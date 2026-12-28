@@ -74,6 +74,8 @@ impl Resolve for Given {
 pub struct Fetcher {
     /// For the servers of the user.
     own: Client,
+    /// For those of this computer or of its network, which no proxy could reach.
+    near: Client,
     others: Client,
     given: Arc<Given>,
     is_own: Arc<dyn Fn(&Url) -> bool + Send + Sync>,
@@ -98,18 +100,28 @@ impl Fetcher {
             Client::builder().user_agent(turbocord_core::client::USER_AGENT).referer(false).redirect(follow)
         };
         let others = client().dns_resolver(given.clone()).build()?;
-        Ok(Self { own: client().build()?, others, given, is_own: Arc::new(is_own) })
+        Ok(Self { own: client().build()?, near: client().no_proxy().build()?, others, given, is_own: Arc::new(is_own) })
     }
 
     pub async fn get(&self, url: &str) -> anyhow::Result<reqwest::Response> {
         let url = Url::parse(url)?;
         let client = if (self.is_own)(&url) {
-            &self.own
+            if is_near(&url) { &self.near } else { &self.own }
         } else {
             anyhow::ensure!(self.given.accepts(&url), "not a public address over HTTPS");
             &self.others
         };
         Ok(client.get(url).send().await?.error_for_status()?)
+    }
+}
+
+/// Whether an address says by itself that it is here, as for the requests of the core.
+fn is_near(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
+        Some(Host::Ipv4(ip)) => !is_public(ip.into()),
+        Some(Host::Ipv6(ip)) => !is_public(ip.into()),
+        None => false,
     }
 }
 
@@ -200,6 +212,15 @@ mod tests {
         ] {
             assert!(!is_public(private.parse().unwrap()), "{private}");
         }
+    }
+
+    #[test]
+    fn servers_of_this_network_are_reached_without_the_proxy() {
+        let near = |url: &str| is_near(&Url::parse(url).unwrap());
+        for url in ["http://localhost:3000/a", "http://192.168.1.10:3000/a", "http://[::1]/a", "https://10.0.0.2/a"] {
+            assert!(near(url), "{url}");
+        }
+        assert!(!near("https://chat.example.com/a") && !near("https://1.1.1.1/a"));
     }
 
     #[tokio::test]
