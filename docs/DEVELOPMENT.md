@@ -186,9 +186,9 @@ The window appears about 0.2 s after the start, or after a click on the icon. Th
 is 42 MB (12 MB once compressed with `xz`), of which about 5 MB are the engine of the
 extensions. A real graphics card was never measured.
 
-The allocator stays the one of the system. Preloaded, mimalloc and jemalloc use as much
-with the window open (64 to 66 MB) and give little back once it is closed (59 to 61 MB
-instead of 23, after `malloc_trim`).
+The allocator stays the one of the system, which gives its free pages back when the window
+closes (`malloc_trim`). Preloaded in its place, without an equivalent call, mimalloc and
+jemalloc used 64 to 66 MB with the window open and kept 59 to 61 MB once it was closed.
 
 ## Generated files
 
