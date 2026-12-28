@@ -9,7 +9,7 @@ use crate::{
 };
 use gpui_kit::{prelude::*, *};
 use turbocord_core::{
-    Change, InstanceId, State,
+    Change, InstanceId, Location, State,
     client::CloseReason,
     state::{Connection, Instance},
 };
@@ -47,13 +47,16 @@ fn trouble(instance: &Instance, lang: Lang) -> Option<(BannerKind, String, Optio
     })
 }
 
-/// The instance on screen alone, or all of them when none is.
+/// The instances on screen, or all of them when a pane is about none.
 fn shown(state: &State) -> impl Iterator<Item = &Instance> {
-    let here = match &state.tabs().active().location {
-        turbocord_core::Location::Channel(key) | turbocord_core::Location::Guild(key) => Some(key.instance),
-        _ => None,
-    };
-    state.instances.iter().filter(move |i| here.is_none_or(|id| id == i.id()))
+    let here: Vec<_> = state
+        .laid_out()
+        .map(|pane| match &pane.active().location {
+            Location::Channel(key) | Location::Guild(key) => Some(key.instance),
+            _ => None,
+        })
+        .collect();
+    state.instances.iter().filter(move |i| here.contains(&None) || here.contains(&Some(i.id())))
 }
 
 impl Banners {

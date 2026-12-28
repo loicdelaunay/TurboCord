@@ -7,7 +7,7 @@ use crate::{
     overlay::{self, Confirm},
     popups,
     shared::{AppExt, act, copy},
-    shell::with_composer,
+    shell::with_composer_of,
 };
 use gpui_kit::{prelude::*, *};
 use turbocord_core::{Key, Snowflake};
@@ -52,9 +52,11 @@ pub fn quick(channel: Key, id: Snowflake, what: Quick, at: Point<Pixels>, window
     }
     let can = |permission| k.permissions.contains(permission);
     match what {
-        Quick::Edit if k.mine && k.written => with_composer(window, cx, |c, window, cx| c.edit(id, window, cx)),
+        Quick::Edit if k.mine && k.written => {
+            with_composer_of(channel, window, cx, |c, window, cx| c.edit(channel, id, window, cx))
+        }
         Quick::Reply if can(Permissions::SEND_MESSAGES) => {
-            with_composer(window, cx, |c, window, cx| c.reply(id, window, cx));
+            with_composer_of(channel, window, cx, |c, window, cx| c.reply(channel, id, window, cx));
         }
         Quick::React if can(Permissions::ADD_REACTIONS) => popups::emoji::react(channel, id, at, window, cx),
         Quick::Delete if k.mine || can(Permissions::MANAGE_MESSAGES) => ask_delete(channel, id, window, cx),
@@ -203,7 +205,7 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
     if k.mine && k.written {
         group.push(
             MenuEntry::new(cx.t(t::EDIT), move |window, cx| {
-                with_composer(window, cx, |c, window, cx| c.edit(id, window, cx));
+                with_composer_of(channel, window, cx, |c, window, cx| c.edit(channel, id, window, cx));
             })
             .icon(Glyph::Edit),
         );
@@ -211,7 +213,7 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
     if can(Permissions::SEND_MESSAGES) {
         group.push(
             MenuEntry::new(cx.t(t::REPLY), move |window, cx| {
-                with_composer(window, cx, |c, window, cx| c.reply(id, window, cx));
+                with_composer_of(channel, window, cx, |c, window, cx| c.reply(channel, id, window, cx));
             })
             .icon(Glyph::Reply),
         );

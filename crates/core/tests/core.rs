@@ -5,8 +5,8 @@ use parking_lot::Mutex;
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
 use turbocord_core::{
-    Change, DeleteDecision, Error, Hooks, InstanceId, Key, Location, Notice, Outgoing, RailEntry, RailFolder,
-    Snowflake,
+    Change, DeleteDecision, Error, Hooks, InstanceId, Key, Location, Notice, Outgoing, PaneId, RailEntry, RailFolder,
+    Side, Snowflake,
     client::{CustomStatus, Upload},
     clock,
     gif::GifSource,
@@ -265,7 +265,7 @@ async fn reading_is_told_once_and_echoes_are_ignored() {
     let general = key(id, GENERAL);
     app.show(general).await;
     // What the interface says once the end is on screen.
-    app.core.view(|v| v.at_bottom = true);
+    app.core.view(|v| v.set_at_bottom(PaneId(0), true));
     for n in 101..110 {
         server.dispatch("MESSAGE_CREATE", message(GENERAL, n, ANA, "more"));
     }
@@ -292,7 +292,7 @@ async fn reading_is_told_once_and_echoes_are_ignored() {
     assert!(!app.core.read(|s| s.badge(id, Some(Snowflake(GUILD))).unread));
 
     // Marked unread on another device, while it is on screen here.
-    app.core.view(|v| v.at_bottom = true);
+    app.core.view(|v| v.set_at_bottom(PaneId(0), true));
     let ack = json!({ "channel_id": GENERAL.to_string(), "message_id": "104", "mention_count": 1, "manual": true });
     server.dispatch("MESSAGE_ACK", ack);
     app.until(|c| c.read(|s| s.messages(general).unwrap().divider == Some(Snowflake(104)))).await;
@@ -648,17 +648,109 @@ async fn opening_a_channel_reads_nothing_until_its_end_is_seen() {
     let general = key(app.join(&server).await, GENERAL);
     app.show(general).await;
     // Laid out: the line of the new messages is on screen, the end far below.
-    app.core.view(|v| v.at_bottom = false);
+    app.core.view(|v| v.set_at_bottom(PaneId(0), false));
     tokio::time::sleep(Duration::from_millis(1600)).await;
     assert_eq!(server.count("POST /channels/11/messages/"), 0, "{:?}", server.lines());
-    app.core.view(|v| v.at_bottom = true);
+    app.core.view(|v| v.set_at_bottom(PaneId(0), true));
     app.until(|_| server.count("POST /channels/11/messages/") == 1).await;
 
     // Gone and back before the interface could look: it has to say it again.
-    let moves = app.core.read(|s| s.moves);
+    let moves = app.core.read(|s| s.moves(PaneId(0)));
     app.core.go(Location::Friends);
     app.core.go(Location::Channel(general));
-    app.core.read(|s| assert_eq!((s.moves, s.view.at_bottom), (moves + 2, false)));
+    app.core.read(|s| assert_eq!((s.moves(PaneId(0)), s.view.at_bottom.len()), (moves + 2, 0)));
+}
+
+#[tokio::test]
+async fn each_pane_lives_on_its_own_server() {
+    let (red, blue) = (Server::start("red").await, Server::start("blue").await);
+    red.write(GENERAL, 100, ANA, "from red");
+    blue.write(GENERAL, 100, ANA, "from blue");
+    let app = App::plain().await;
+    let (r, b) = (app.join(&red).await, app.join(&blue).await);
+    let (in_red, in_blue) = (key(r, GENERAL), key(b, GENERAL));
+    app.core.view(|v| v.members = Some([0, 30]));
+    app.show(in_red).await;
+    let left = app.core.read(|s| s.tabs().active_pane().id);
+    app.core.tabs(|t| t.open_split(left, Side::Right, Location::Channel(in_blue))).unwrap();
+    let right = app.core.read(|s| s.tabs().active_pane().id);
+    // Both are loaded and subscribed to; only the active one lists its members.
+    app.until(|c| c.read(|s| s.messages(in_blue).is_some_and(|w| w.ready))).await;
+    let last =
+        |server: &Server| server.commands(37).last().map(|c| c["subscriptions"]["10"].clone()).unwrap_or_default();
+    app.until(|_| last(&blue)["channels"]["11"].is_array()).await;
+    app.until(|_| last(&red)["typing"] == true && last(&red)["channels"] == json!({})).await;
+
+    // What arrives at the end of either is read, there and nowhere else.
+    app.core.view(|v| v.at_bottom.extend([left, right]));
+    red.dispatch("MESSAGE_CREATE", message(GENERAL, 101, ANA, "again"));
+    app.until(|_| red.count("POST /channels/11/messages/101/ack") == 1).await;
+    assert_eq!(blue.count("POST /channels/11/messages/101/ack"), 0);
+    app.core.view(|v| v.set_at_bottom(left, false));
+    red.dispatch("MESSAGE_CREATE", message(GENERAL, 102, ANA, "unseen"));
+    app.until(|_| app.texts(in_red).last().is_some_and(|t| t == "unseen")).await;
+    assert!(app.core.read(|s| s.instance(r).unwrap().is_unread(in_red.id)));
+
+    // The window is small: the other pane is not looked at any more, then comes back.
+    app.core.view(|v| v.set_at_bottom(left, true));
+    app.until(|c| c.read(|s| !s.instance(r).unwrap().is_unread(in_red.id))).await;
+    let moves = app.core.read(|s| (s.moves(left), s.moves(right)));
+    app.core.view(|v| v.alone = true);
+    app.until(|_| red.commands(37).last().is_some_and(|c| c["subscriptions"]["10"]["typing"] != true)).await;
+    red.dispatch("MESSAGE_CREATE", message(GENERAL, 103, ANA, "hidden"));
+    app.until(|c| c.read(|s| s.instance(r).unwrap().is_unread(in_red.id))).await;
+    app.core.view(|v| v.alone = false);
+    app.core.read(|s| {
+        assert_eq!((s.moves(left), s.moves(right)), (moves.0 + 1, moves.1), "it has to be laid out again");
+        assert!(!s.view.at_bottom.contains(&left) && s.view.at_bottom.contains(&right));
+    });
+    app.until(|_| last(&red)["typing"] == true).await;
+
+    // An answer that comes late goes to the pane that asked.
+    let mut asked = Box::pin(app.core.go_to_channel(key(b, 77)));
+    assert!(futures::poll!(&mut asked).is_pending());
+    app.core.tabs(|t| t.focus(left));
+    asked.await.unwrap();
+    app.core.read(|s| {
+        assert_eq!(s.tabs().pane(right).unwrap().active().location, Location::Channel(key(b, 77)));
+        assert_eq!(s.tabs().pane(left).unwrap().active().location, Location::Channel(in_red));
+        assert_eq!(s.tabs().active_pane().id, left, "where one may be writing");
+    });
+    app.core.set_draft(in_blue, "not for others");
+
+    // Its account gone, a pane goes too.
+    app.core.remove_instance(b).await.unwrap();
+    app.core.read(|s| {
+        assert_eq!((s.tabs().panes().len(), s.tabs().active_pane().id), (1, left));
+        assert_eq!(s.shown_channels(), [in_red]);
+    });
+    // The message field that was there gives its text back after that.
+    app.core.set_draft(in_blue, "not for others");
+    assert_eq!(app.core.read(|s| s.draft(in_blue).map(str::to_owned)), None);
+}
+
+#[tokio::test]
+async fn a_place_that_is_left_is_left_in_every_pane() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let id = app.join(&server).await;
+    let (general, other) = (key(id, GENERAL), key(id, OTHER));
+    app.show(general).await;
+    let left = app.core.read(|s| s.tabs().active_pane().id);
+    app.core.tabs(|t| {
+        t.open_split(left, Side::Right, Location::Channel(other));
+        t.open_split(left, Side::Bottom, Location::Channel(general));
+    });
+    let shown = || app.core.read(|s| s.shown_channels());
+    assert_eq!(shown().len(), 2, "each one once");
+    app.core.reveal(Location::Channel(other));
+    app.core.read(|s| assert_eq!((s.tabs().active().location.channel(), s.tabs().all().count()), (Some(other), 3)));
+    app.core.leave(&app.core.shown_of(general));
+    assert_eq!(shown(), [other]);
+    let shown_of_guild = app.core.shown_of(key(id, GUILD));
+    app.core.leave(&shown_of_guild);
+    assert_eq!(shown(), []);
+    app.core.read(|s| assert_eq!(s.tabs().panes().len(), 3));
 }
 
 #[tokio::test]

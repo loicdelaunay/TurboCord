@@ -13,7 +13,7 @@ use crate::{
 };
 use gpui_kit::{prelude::*, *};
 use std::rc::Rc;
-use turbocord_core::{Change, Key, Location, State, markup};
+use turbocord_core::{Change, Key, Location, PaneId, State, Tab, markup, state::Instance};
 use turbocord_model::ChannelKind;
 use turbocord_plugin_host::Target;
 use turbocord_ui::{
@@ -27,6 +27,7 @@ use turbocord_ui::{
 };
 
 pub struct Header {
+    pane: PaneId,
     narrow: bool,
     members_docked: bool,
     width: f32,
@@ -88,45 +89,62 @@ struct Around<'a> {
     messages: bool,
 }
 
+/// Where the search is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Search {
+    Field,
+    Button,
+    Menu,
+}
+
+/// What stays out of the menu, by order of what goes there last.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Kept {
+    /// How many of the last actions.
+    actions: usize,
+    search: Search,
+    inbox: bool,
+}
+
 impl Around<'_> {
-    /// Left to the name, next to this many buttons and a search of this width.
-    fn name(&self, buttons: usize, search: f32) -> f32 {
+    /// Left to the name, next to `actions` buttons of which these are kept.
+    fn name(&self, actions: usize, kept: Kept) -> f32 {
         let m = self.metrics;
         let button = m.touch_target + m.gap;
         let menu = if self.menu { button } else { 0.0 };
-        let search = if self.messages { search + m.gap } else { 0.0 };
-        let buttons = buttons as f32 * (m.touch_target + m.gap * 0.5) + m.gap * 0.5;
-        let fixed = m.padding * 2.0 + menu + self.leading + m.gap * 2.0 + buttons + search + m.touch_target;
-        self.width - fixed
+        let search = match kept.search {
+            _ if !self.messages => 0.0,
+            Search::Field => self.search_field() + m.gap,
+            Search::Button => button,
+            Search::Menu => 0.0,
+        };
+        let more = usize::from(kept.actions < actions || kept.search == Search::Menu || !kept.inbox);
+        let buttons = (kept.actions + more) as f32 * (m.touch_target + m.gap * 0.5) + m.gap * 0.5;
+        let inbox = if kept.inbox { m.touch_target } else { 0.0 };
+        self.width - (m.padding * 2.0 + menu + self.leading + m.gap * 2.0 + buttons + search + inbox)
     }
 
     /// With less, a name says little.
-    fn fits(&self, buttons: usize, search: f32) -> bool {
-        self.name(buttons, search) >= 88.0 * self.metrics.text_scale
+    fn fits(&self, actions: usize, kept: Kept) -> bool {
+        self.name(actions, kept) >= 88.0 * self.metrics.text_scale
     }
 
     fn search_field(&self) -> f32 {
         self.metrics.sidebar_width * 0.6
     }
 
-    /// Wide enough for the topic and the search field.
-    fn is_roomy(&self, actions: usize) -> bool {
+    /// The first that leaves room for the name. `members`: the last action is their list.
+    fn kept(&self, actions: usize, members: bool) -> Kept {
         const ROOMY: f32 = 560.0;
-        self.width >= ROOMY && self.fits(actions, self.search_field())
-    }
-
-    /// How many of the last actions stay out of the menu: all of them, then the list of
-    /// members alone, then none.
-    fn kept(&self, actions: usize, members: bool) -> usize {
-        let search = if self.is_roomy(actions) { self.search_field() } else { self.metrics.touch_target };
         let members = usize::from(members);
-        if actions < 2 || self.fits(actions, search) {
-            actions
-        } else if actions - members >= 2 && self.fits(1 + members, search) {
-            members
-        } else {
-            0
-        }
+        let all = Kept { actions, search: Search::Button, inbox: true };
+        let field = (self.width >= ROOMY).then_some(Kept { search: Search::Field, ..all });
+        // A menu of a single button saves nothing.
+        let some = (actions - members >= 2).then_some(Kept { actions: members, ..all });
+        let none = (actions >= 2).then_some(Kept { actions: 0, ..all });
+        let inbox = Kept { actions: 0, search: Search::Menu, inbox: true };
+        let mut tried = [field, Some(all), some, none, Some(inbox)].into_iter().flatten();
+        tried.find(|k| self.fits(actions, *k)).unwrap_or(Kept { inbox: false, ..inbox })
     }
 }
 
@@ -139,6 +157,8 @@ struct Shown {
     channel: Option<Key>,
     leading: Leading,
     name: SharedString,
+    /// The guild and the server, next to panes of others.
+    origin: Option<SharedString>,
     topic: Option<SharedString>,
     muted: bool,
     /// In a guild, as opposed to a private conversation.
@@ -148,19 +168,26 @@ struct Shown {
     threads: bool,
 }
 
-fn shown(state: &State, side: f32, lang: crate::i18n::Lang) -> Shown {
+fn origin(state: &State, instance: &Instance, channel: Key) -> String {
+    let guild = instance.guild_of(channel.id).map(|g| g.info.name.as_str());
+    let server = (state.instances.len() > 1).then_some(instance.config.name.as_str());
+    [guild, server].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown {
+    let several = state.laid_out().count() > 1;
     let nowhere = |glyph, name: SharedString| Shown {
         channel: None,
         leading: Leading::Icon(glyph),
         name,
+        origin: None,
         topic: None,
         muted: false,
         guild: false,
         messages: false,
         threads: false,
     };
-    let location = &state.tabs().active().location;
-    let key = match location {
+    let key = match &tab.location {
         Location::Channel(key) => *key,
         Location::Guild(key) => {
             let name = state.guild(*key).map(|g| g.info.name.clone()).unwrap_or_default();
@@ -170,7 +197,7 @@ fn shown(state: &State, side: f32, lang: crate::i18n::Lang) -> Shown {
     };
     let known = state.instance(key.instance).and_then(|i| Some((i, i.channel(key.id)?)));
     let Some((instance, channel)) = known else {
-        return nowhere(Glyph::Text, state.tabs().active().title.clone().into());
+        return nowhere(Glyph::Text, tab.title.clone().into());
     };
     let leading = match channel.kind {
         ChannelKind::Dm => {
@@ -186,6 +213,7 @@ fn shown(state: &State, side: f32, lang: crate::i18n::Lang) -> Shown {
         channel: Some(key),
         leading,
         name: state.channel_name(key).into(),
+        origin: several.then(|| origin(state, instance, key)).filter(|o| !o.is_empty()).map(SharedString::from),
         topic: topic.map(SharedString::from),
         muted: instance.channel_settings(key.id).muted,
         guild: !channel.kind.is_dm(),
@@ -196,7 +224,7 @@ fn shown(state: &State, side: f32, lang: crate::i18n::Lang) -> Shown {
 }
 
 impl Header {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(pane: PaneId, cx: &mut Context<Self>) -> Self {
         let follow = follow(cx, |_, batch, cx| {
             let mine = |c: &Change| {
                 matches!(
@@ -216,7 +244,7 @@ impl Header {
         });
         let ornaments = added::follow(cx, |_, t| matches!(t, Target::Channel(_)));
         let follow = Subscription::join(follow, ornaments);
-        Self { narrow: false, members_docked: true, width: f32::MAX, _follow: follow }
+        Self { pane, narrow: false, members_docked: true, width: f32::MAX, _follow: follow }
     }
 
     /// Without a docked sidebar, a button opens it.
@@ -233,10 +261,13 @@ impl Render for Header {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *cx.ui().metrics();
         let lang = cx.lang();
-        let (shown, members_open, waiting) = cx.core().read(|s| {
-            let waiting = s.total_badge().mentions;
-            (shown(s, m.avatar_list, lang), s.settings.show_member_list && self.members_docked, waiting)
+        let pane = self.pane;
+        let found = cx.core().read(|s| {
+            let tab = s.tabs().pane(pane)?.active();
+            let members = (members::applies(s, &tab.location), s.settings.show_member_list && self.members_docked);
+            Some((shown(s, tab, m.avatar_list, lang), members, s.total_badge().mentions))
         });
+        let Some((shown, (has_members, members_open), waiting)) = found else { return div() };
         let menu = self.narrow.then(|| {
             IconBtn::new("drawer", Glyph::Menu, cx.t(t::OPEN_MENU)).on_click(|_, window, cx| {
                 with_shell(window, cx, |shell, _, cx| shell.toggle_drawer(Drawer::Channels, cx));
@@ -262,12 +293,11 @@ impl Render for Header {
                 }));
             }
             if shown.messages {
-                actions.push(Action::new("pins", Glyph::Pin, cx.t(t::PINS), |at, window, cx| {
-                    popups::pins::open(Some(at), window, cx);
+                actions.push(Action::new("pins", Glyph::Pin, cx.t(t::PINS), move |at, window, cx| {
+                    popups::pins::open(channel, Some(at), window, cx);
                 }));
             }
         }
-        let has_members = members::applies(cx);
         if has_members {
             let label = if members_open { t::HIDE_MEMBERS } else { t::SHOW_MEMBERS };
             let toggle = |_, window: &mut Window, cx: &mut App| {
@@ -284,9 +314,24 @@ impl Render for Header {
             leading: if matches!(shown.leading, Leading::Icon(_)) { m.icon } else { avatar },
             messages: shown.messages,
         };
-        let small = !around.is_roomy(actions.len());
-        let kept = actions.split_off(actions.len() - around.kept(actions.len(), has_members));
-        let more = (!actions.is_empty()).then(|| more(actions, cx.t(crate::i18n::menus::MORE)));
+        let kept = around.kept(actions.len(), has_members);
+        let room = around.name(actions.len(), kept);
+        let small = kept.search != Search::Field;
+        let shown_actions = actions.split_off(actions.len() - kept.actions);
+        if let Some(channel) = shown.channel.filter(|_| shown.messages && kept.search == Search::Menu) {
+            actions.push(Action::new("search", Glyph::Search, cx.t(t::SEARCH), move |_, window, cx| {
+                popups::search::open(channel, window, cx);
+            }));
+        }
+        if !kept.inbox {
+            actions.push(Action::new("inbox", Glyph::Inbox, cx.t(t::INBOX), |at, window, cx| {
+                popups::inbox::open(Some(at), window, cx);
+            }));
+        }
+        let more = (!actions.is_empty()).then(|| {
+            let more = more(actions, cx.t(crate::i18n::menus::MORE));
+            if kept.inbox { more } else { more.badge(waiting) }
+        });
         let leading = match shown.leading {
             Leading::Icon(glyph) => {
                 icon(glyph, px(m.icon)).text_color(color(ColorRole::ON_SURFACE_VARIANT)).into_any_element()
@@ -301,6 +346,11 @@ impl Render for Header {
             o.render(("ornament", i), (m.icon_small - 2.0).max(12.0), ColorRole::SURFACE, cx).into_any_element()
         });
         let ornaments: Vec<_> = ornaments.collect();
+        // The topic gives way first, then where the conversation is: its name says more.
+        let shrink = |mut d: Div, factor: f32| {
+            d.style().flex_shrink = Some(factor);
+            d.min_w_0().truncate()
+        };
         let topic = shown.topic.filter(|_| !small).map(|topic| {
             let full = topic.clone();
             [
@@ -310,10 +360,8 @@ impl Render for Header {
                     .h(px(m.header_height * 0.45))
                     .bg(color(ColorRole::OUTLINE_VARIANT))
                     .into_any_element(),
-                div()
+                shrink(div(), 10_000.0)
                     .id("topic")
-                    .min_w_0()
-                    .truncate()
                     .type_scale(Type::Small)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                     .cursor_pointer()
@@ -327,10 +375,10 @@ impl Render for Header {
                     .into_any_element(),
             ]
         });
-        let search = shown.messages.then(|| {
+        let search = channel.filter(|_| shown.messages && kept.search != Search::Menu).map(|channel| {
             if small {
                 return IconBtn::new("search", Glyph::Search, cx.t(t::SEARCH))
-                    .on_click(|_, window, cx| popups::search::open(window, cx))
+                    .on_click(move |_, window, cx| popups::search::open(channel, window, cx))
                     .into_any_element();
             }
             // Looks like the field it opens: the text is typed in the panel of results.
@@ -355,12 +403,22 @@ impl Render for Header {
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .child(cx.t(t::SEARCH))
                 .child(icon(Glyph::Search, px(m.icon_small)))
-                .on_click(|_, window, cx| popups::search::open(window, cx))
+                .on_click(move |_, window, cx| popups::search::open(channel, window, cx))
                 .into_any_element()
         });
-        let inbox = IconBtn::new("inbox", Glyph::Inbox, cx.t(t::INBOX))
-            .badge(waiting)
-            .on_click(|e, window, cx| popups::inbox::open(Some(e.position()), window, cx));
+        let inbox = kept.inbox.then(|| {
+            IconBtn::new("inbox", Glyph::Inbox, cx.t(t::INBOX))
+                .badge(waiting)
+                .on_click(|e, window, cx| popups::inbox::open(Some(e.position()), window, cx))
+        });
+        let described = topic.is_some();
+        let origin = shown.origin.filter(|_| room >= 150.0 * m.text_scale).map(|origin| {
+            shrink(div(), 100.0)
+                .when(described, |d| d.max_w(relative(0.3)))
+                .type_scale(Type::Small)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(origin)
+        });
         div()
             .flex()
             .size_full()
@@ -370,13 +428,12 @@ impl Render for Header {
             .children(menu)
             .child(leading)
             .child(
-                div()
-                    .min_w_0()
-                    .when(topic.is_some(), |d| d.flex_none().max_w(relative(0.4)))
-                    .truncate()
+                shrink(div(), 1.0)
+                    .when(described, |d| d.max_w(relative(0.4)))
                     .type_scale(Type::Title)
                     .child(shown.name),
             )
+            .children(origin)
             .children(ornaments)
             .children(topic.into_iter().flatten())
             .child(div().flex_1())
@@ -387,10 +444,10 @@ impl Render for Header {
                     .items_center()
                     .gap(px(m.gap * 0.5))
                     .children(more)
-                    .children(kept.into_iter().map(Action::button)),
+                    .children(shown_actions.into_iter().map(Action::button)),
             )
             .children(search)
-            .child(inbox)
+            .children(inbox)
     }
 }
 
@@ -407,19 +464,19 @@ mod tests {
     }
 
     #[test]
-    fn the_name_and_the_inbox_keep_their_room() {
+    fn the_name_keeps_its_room() {
         for density in Density::ALL {
             let metrics = metrics(density.metrics(), 1.0);
-            for width in [320.0, 420.0, 560.0, 700.0, 1280.0] {
-                let around = around(&metrics, width);
-                let kept = around.kept(4, true);
-                let shown = if kept == 4 { 4 } else { kept + 1 };
-                let search = if around.is_roomy(4) { around.search_field() } else { metrics.touch_target };
-                let left = around.name(shown, search);
-                // The narrowest window has no room for a name between the largest buttons,
-                // which only eat into the margin.
-                let fine = around.fits(shown, search) || width < 420.0 && left >= -metrics.padding;
-                assert!(fine, "{density:?} in {width}: {left}");
+            for menu in [true, false] {
+                for width in (260..1400).step_by(20).map(|w| w as f32) {
+                    let around = Around { menu, ..around(&metrics, width) };
+                    // The largest buttons leave less in a pane that no window gives.
+                    if width < 320.0 && metrics.touch_target > 40.0 {
+                        continue;
+                    }
+                    let kept = around.kept(4, true);
+                    assert!(around.fits(4, kept), "{density:?} in {width}: {kept:?}, {}", around.name(4, kept));
+                }
             }
         }
     }
@@ -427,10 +484,12 @@ mod tests {
     #[test]
     fn buttons_only_go_when_they_must() {
         let (normal, large) = (metrics(Density::Normal.metrics(), 1.0), metrics(Density::Large.metrics(), 1.0));
-        assert_eq!(around(&normal, 420.0).kept(4, true), 4);
-        assert_eq!(around(&large, 480.0).kept(4, true), 1, "the list of members stays longer");
-        assert_eq!(around(&large, 420.0).kept(4, true), 0);
-        assert_eq!(around(&large, 420.0).kept(1, false), 1, "a menu of one button saves nothing");
-        assert!(around(&large, 1000.0).is_roomy(4) && !around(&large, 580.0).is_roomy(4));
+        let button = |actions| Kept { actions, search: Search::Button, inbox: true };
+        assert_eq!(around(&normal, 420.0).kept(4, true), button(4));
+        assert_eq!(around(&large, 480.0).kept(4, true), button(1), "the list of members stays longer");
+        assert_eq!(around(&large, 420.0).kept(4, true), button(0));
+        assert_eq!(around(&large, 1000.0).kept(4, true), Kept { search: Search::Field, ..button(4) });
+        assert_eq!(around(&large, 580.0).kept(4, true).search, Search::Button);
+        assert_eq!(around(&large, 300.0).kept(1, false).search, Search::Menu, "never a menu of one button");
     }
 }

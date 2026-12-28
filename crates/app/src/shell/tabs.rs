@@ -1,4 +1,4 @@
-//! The open places, as the tabs of a browser.
+//! The open places of a pane, as the tabs of a browser.
 
 use crate::{
     bridge::follow,
@@ -7,19 +7,26 @@ use crate::{
     keys::{GoBack, GoForward},
     menus,
     shared::AppExt,
-    shell::{navigate::open_in_new_tab, sidebar::channel_icon},
+    shell::{
+        drag::{DraggedPlace, Held},
+        pane::copies,
+        sidebar::channel_icon,
+    },
 };
 use gpui_kit::{prelude::*, *};
-use turbocord_core::{Change, Key, Location, State, Tab as Known, TabId};
+use turbocord_core::{Change, Key, Location, PaneId, State, Tab as Known, TabId};
 use turbocord_model::ChannelKind;
 use turbocord_ui::{
     UiExt,
     base::IconBtn,
     icons::Glyph,
-    tabs::{Tab, TabStrip, tab_height},
+    tabs::{DraggedTab, Tab, TabStrip, tab_height},
 };
 
 pub struct TabBar {
+    pane: PaneId,
+    /// Not the pane in use.
+    quiet: bool,
     scroll: ScrollHandle,
     active: Option<TabId>,
     _follow: Subscription,
@@ -70,7 +77,7 @@ fn channel(state: &State, key: Key, tab: &mut Tab) {
 }
 
 impl TabBar {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(pane: PaneId, cx: &mut Context<Self>) -> Self {
         let follow = follow(cx, |_, batch, cx| {
             let mine = |c: &Change| {
                 matches!(c, Change::Tabs | Change::Unread(_) | Change::Channels(_) | Change::PrivateChannels)
@@ -79,18 +86,27 @@ impl TabBar {
                 cx.notify();
             }
         });
-        Self { scroll: ScrollHandle::new(), active: None, _follow: follow }
+        Self { pane, quiet: false, scroll: ScrollHandle::new(), active: None, _follow: follow }
+    }
+
+    /// The strip changed size or stands out otherwise: its current tab stays in view.
+    pub fn arrange(&mut self, quiet: bool, cx: &mut Context<Self>) {
+        (self.quiet, self.active) = (quiet, None);
+        cx.notify();
     }
 }
 
 impl Render for TabBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = cx.lang();
-        let (tabs, active, back, forward) = cx.core().read(|s| {
-            let tabs: Vec<_> = s.tabs().list().iter().map(|known| tab(s, known, lang)).collect();
-            let active = s.tabs().active();
-            (tabs, active.id, active.can_go_back(), active.can_go_forward())
+        let pane = self.pane;
+        let found = cx.core().read(|s| {
+            let pane = s.tabs().pane(pane)?;
+            let tabs: Vec<_> = pane.list().iter().map(|known| tab(s, known, lang)).collect();
+            let active = pane.active();
+            Some((tabs, active.id, active.can_go_back(), active.can_go_forward()))
         });
+        let Some((tabs, active, back, forward)) = found else { return div() };
         if self.active != Some(active) {
             self.active = Some(active);
             if let Some(index) = tabs.iter().position(|t| t.key == active.0) {
@@ -107,18 +123,28 @@ impl Render for TabBar {
             .on_select(|key, _, cx| cx.core().tabs(|t| t.activate(TabId(key))))
             .on_close(|key, _, cx| cx.core().tabs(|t| t.close(TabId(key))))
             .on_menu(|key, at, window, cx| menus::tab::open(TabId(key), at, window, cx))
-            .on_move(|moved, target, after, _, cx| {
-                cx.core().tabs(|t| {
-                    let place = |id| t.list().iter().position(|tab| tab.id == TabId(id));
-                    if let (Some(from), Some(to)) = (place(moved), place(target)) {
-                        // Taking the tab out shifts those that followed it.
-                        let to = to + usize::from(after) - usize::from(from < to + usize::from(after));
-                        t.reorder(TabId(moved), to);
+            .quiet(self.quiet)
+            .on_drop::<DraggedTab>(
+                |_| true,
+                move |dragged, index, window, cx| {
+                    Held::Tab(TabId(dragged.key())).insert(pane, index, copies(window, cx), cx);
+                },
+            )
+            .on_drop::<DraggedPlace>(
+                |dragged| dragged.place.is_some(),
+                move |dragged, index, _, cx| {
+                    if let Some(place) = dragged.place.clone() {
+                        Held::Place(place).insert(pane, index, false, cx);
                     }
+                },
+            )
+            .on_new(move |_, _, cx| {
+                cx.core().tabs(|t| {
+                    t.focus(pane);
+                    t.open(Location::Friends, true)
                 });
             })
-            .on_new(|_, _, cx| open_in_new_tab(Location::Friends, true, cx))
-            .on_overflow(|e, window, cx| menus::tab::open_list(e.position(), window, cx));
+            .on_overflow(move |e, window, cx| menus::tab::open_list(pane, e.position(), window, cx));
         div()
             .flex()
             .items_center()

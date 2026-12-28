@@ -17,7 +17,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use turbocord_core::{Change, Key, client::SearchQuery};
+use turbocord_core::{Change, Key, PaneId, client::SearchQuery};
 use turbocord_ui::{
     UiExt,
     base::IconBtn,
@@ -28,15 +28,14 @@ use turbocord_ui::{
     theme::{ColorRole, Type, TypeExt, color},
 };
 
-/// Searches the guild on screen, or the private conversation.
-pub fn open(window: &mut Window, cx: &mut App) {
-    let Some(channel) = cx.core().read(|s| s.tabs().active().location.channel()) else { return };
-    let place = cx.core().read(|s| s.guild_of(channel)).unwrap_or(channel);
-    let view = cx.new(|cx| Search::new(place, channel, window, cx));
+/// Searches the guild of the channel of the active pane, or the private conversation.
+pub fn open(channel: Key, window: &mut Window, cx: &mut App) {
+    let (place, pane) = cx.core().read(|s| (s.guild_of(channel).unwrap_or(channel), s.tabs().active_pane().id));
+    let view = cx.new(|cx| Search::new(place, channel, pane, window, cx));
     let field = view.read(cx).query.clone();
     // The shell may be what asks for it.
     window.defer(cx, move |window, cx| {
-        with_shell(window, cx, |shell, _, cx| shell.open_aside(place, view, cx));
+        with_shell(window, cx, |shell, _, cx| shell.open_aside(place, pane, view, cx));
         window.on_next_frame(move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
     });
 }
@@ -53,6 +52,8 @@ struct Search {
     place: Key,
     /// Where names are looked for.
     channel: Key,
+    /// Where results are shown.
+    pane: PaneId,
     query: Entity<InputState>,
     filters: Vec<Filter>,
     suggestions: Vec<(CompletionItem, Suggested)>,
@@ -80,7 +81,7 @@ const PAGE: u32 = 25;
 const LAST_OFFSET: u32 = 9975;
 
 impl Search {
-    fn new(place: Key, channel: Key, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(place: Key, channel: Key, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hint = cx.t(t::SEARCH);
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let typed = cx.subscribe_in(&query, window, |this, query, event: &InputEvent, window, cx| match event {
@@ -113,6 +114,7 @@ impl Search {
         let mut this = Self {
             place,
             channel,
+            pane,
             query,
             filters: Vec::new(),
             suggestions: Vec::new(),
@@ -340,7 +342,7 @@ impl Search {
 
 impl Render for Search {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut former = None;
+        let (mut former, pane) = (None, self.pane);
         let rows = self.found.iter().map(|found| {
             let (channel, id) = (found.channel, found.message.id);
             // Results of the same channel follow each other under one name.
@@ -350,7 +352,10 @@ impl Render for Search {
                 ("result", id.0),
                 heading,
                 found.render(cx),
-                move |_, window, cx| crate::shell::jump(channel, id, window, cx),
+                move |_, _, cx| {
+                    cx.core().tabs(|t| t.focus(pane));
+                    crate::shell::jump(channel, id, cx);
+                },
                 cx,
             )
             .into_any_element()

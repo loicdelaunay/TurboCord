@@ -1,14 +1,14 @@
 use crate::{
+    chat::Composer,
     i18n::{Text, Translate, compose as t},
     overlay, popups,
-    shell::with_composer,
 };
 use gpui_kit::{
     base::input::{InputEvent, InputState},
     prelude::*,
     *,
 };
-use turbocord_core::client::NewPoll;
+use turbocord_core::{Key, client::NewPoll};
 use turbocord_model::{Emoji, PollMedia};
 use turbocord_ui::{
     Label, UiExt,
@@ -34,8 +34,9 @@ const DURATIONS: [(u32, Text); 7] = [
     (336, t::WEEK_2),
 ];
 
-pub fn open(window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| Poll::new(window, cx));
+/// For a channel, from its message field.
+pub fn open(channel: Key, field: WeakEntity<Composer>, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| Poll::new(channel, field, window, cx));
     overlay::dialog(view.clone(), window, cx);
     overlay::focus_field(&view.read(cx).question, window);
 }
@@ -47,6 +48,8 @@ struct Answer {
 }
 
 struct Poll {
+    channel: Key,
+    field: WeakEntity<Composer>,
     question: Entity<InputState>,
     answers: Vec<Answer>,
     hours: u32,
@@ -61,11 +64,11 @@ fn answer(window: &mut Window, cx: &mut Context<Poll>) -> Answer {
 }
 
 impl Poll {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(channel: Key, field: WeakEntity<Composer>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let question = cx.new(|cx| InputState::new(window, cx));
         let changed = cx.subscribe(&question, |_, _, _: &InputEvent, cx| cx.notify());
         let answers = vec![answer(window, cx), answer(window, cx)];
-        Self { question, answers, hours: 24, several: false, _changed: changed }
+        Self { channel, field, question, answers, hours: 24, several: false, _changed: changed }
     }
 
     /// `None` as long as something is missing or too long.
@@ -210,10 +213,11 @@ impl Render for Poll {
             .action(button("post", cx.t(t::POST), Emphasis::Filled, cx).disabled(!ready).on_click(cx.listener(
                 |this, _, window, cx| {
                     let Some(poll) = this.poll(cx) else { return };
+                    let (channel, field) = (this.channel, this.field.clone());
                     // Not from inside this view, which closing gives up.
                     window.defer(cx, move |window, cx| {
                         overlay::close(window, cx);
-                        with_composer(window, cx, |c, _, cx| c.send_poll(poll, cx));
+                        _ = field.update(cx, |c, cx| c.send_poll(channel, poll, cx));
                     });
                 },
             )))

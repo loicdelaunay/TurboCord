@@ -2,7 +2,7 @@
 
 use super::{Core, Inner};
 use crate::{
-    Change, Error, Key, Location, RailEntry, RailSection, Result, Tabs, View,
+    Change, Error, Key, Location, PaneId, RailEntry, RailSection, Result, State, Tabs, View,
     disk::File,
     state::{Connection, History, LoadFailure, PAGE},
 };
@@ -27,12 +27,14 @@ pub struct Forum {
 impl Core {
     // ---- Tabs ----
 
-    /// Changes the tabs, then loads and subscribes to what became visible.
+    /// Changes the tabs or their panes, then loads and subscribes to what became
+    /// visible.
     pub fn tabs<R>(&self, f: impl FnOnce(&mut Tabs) -> R) -> R {
         let inner = &self.0;
         let result = {
             let mut state = inner.state.write();
             let before = state.tabs().clone();
+            let places = state.places();
             let result = f(&mut state.saved.tabs);
             if *state.tabs() == before {
                 return result;
@@ -42,19 +44,9 @@ impl Core {
             {
                 state.remember_channel(guild, channel.id);
             }
-            let moved = before.active().location != state.tabs().active().location;
-            let mut changes = vec![Change::Tabs];
-            if moved {
-                changes = state.all_changes();
-                if let Some(former) = before.active().location.channel() {
-                    state.leave(former);
-                }
-                // Where its reader is, only the interface knows once it is laid out:
-                // until then nothing new counts as read.
-                state.view.at_bottom = false;
-                state.moves += 1;
-            }
-            inner.changes.send(changes, []);
+            state.forget_panes();
+            let moved = state.follow_places(&places);
+            inner.changes.send(if moved { state.all_changes() } else { vec![Change::Tabs] }, []);
             result
         };
         inner.disk.changed(File::State);
@@ -67,25 +59,54 @@ impl Core {
         self.tabs(|tabs| tabs.navigate(location));
     }
 
+    /// Shows a place: in the pane where it is on screen, else in the current tab.
+    pub fn reveal(&self, location: Location) {
+        let there = self.read(|s| s.laid_out().find(|p| p.active().location == location).map(|p| p.id));
+        self.tabs(|tabs| match there {
+            Some(pane) => tabs.focus(pane),
+            None => tabs.navigate(location),
+        });
+    }
+
+    /// What is on screen of a channel, or of a guild. To ask before leaving it: which
+    /// channels were in a guild is forgotten with it.
+    pub fn shown_of(&self, place: Key) -> Vec<Location> {
+        self.read(|s| {
+            let locations = s.tabs().panes().iter().map(|p| &p.active().location);
+            locations.filter(|l| l.channel() == Some(place) || s.guild_at(l) == Some(place)).cloned().collect()
+        })
+    }
+
+    /// Goes to the friends in every pane that shows one of these places.
+    pub fn leave(&self, places: &[Location]) {
+        self.tabs(|tabs| tabs.leave(|l| places.contains(l)));
+    }
+
     /// Goes to a guild, to the channel we were in.
     pub fn go_to_guild(&self, guild: Key) {
         let location = self.read(|state| state.entrance(guild));
         self.go(location);
     }
 
-    /// Goes to a channel that may not be known yet, such as an archived thread.
+    /// Goes to a channel that may not be known yet, such as an archived thread. In
+    /// the pane that is active now, whichever is when the server answers.
     pub async fn go_to_channel(&self, channel: Key) -> Result<()> {
+        let pane = self.read(|state| state.tabs().active_pane().id);
+        self.go_to_channel_in(pane, channel).await
+    }
+
+    async fn go_to_channel_in(&self, pane: PaneId, channel: Key) -> Result<()> {
         if self.read(|state| state.channel(channel).is_none()) {
             let inner = self.0.clone();
             self.run(async move { inner.fetch_channel(channel).await }).await??;
         }
-        self.go(Location::Channel(channel));
+        self.tabs(|tabs| tabs.navigate_in(pane, Location::Channel(channel)));
         Ok(())
     }
 
-    /// Goes to a message, loading what surrounds it.
-    pub async fn go_to_message(&self, channel: Key, message: Snowflake) -> Result<()> {
-        self.go_to_channel(channel).await?;
+    /// Goes to a message in a pane, loading what surrounds it.
+    pub async fn go_to_message(&self, pane: PaneId, channel: Key, message: Snowflake) -> Result<()> {
+        self.go_to_channel_in(pane, channel).await?;
         let loaded = {
             let mut state = self.0.state.write();
             let window = state.instance_mut(channel.instance).and_then(|i| i.window_mut(channel.id));
@@ -111,11 +132,14 @@ impl Core {
         {
             let mut state = inner.state.write();
             let before = state.view.clone();
+            let places = state.places();
             f(&mut state.view);
             if state.view == before {
                 return;
             }
-            if state.view.visible && !before.visible {
+            // Panes came back, or others took their place, when the window was resized.
+            let moved = state.view.alone != before.alone && state.follow_places(&places);
+            if moved || state.view.visible && !before.visible {
                 inner.changes.send(state.all_changes(), []);
             }
         }
@@ -293,7 +317,29 @@ impl Core {
     }
 }
 
-impl crate::State {
+/// What each pane shows.
+pub(super) type Places = HashMap<PaneId, Location>;
+
+impl State {
+    pub(super) fn places(&self) -> Places {
+        self.laid_out().map(|p| (p.id, p.active().location.clone())).collect()
+    }
+
+    /// Compares what panes show with what they did. Tells whether anything came on
+    /// screen.
+    pub(super) fn follow_places(&mut self, before: &Places) -> bool {
+        let after = self.places();
+        let came: Vec<_> =
+            after.iter().filter(|(id, place)| before.get(id) != Some(place)).map(|(id, _)| *id).collect();
+        came.iter().for_each(|pane| self.moved(*pane));
+        for channel in before.values().filter_map(Location::channel) {
+            if !after.values().any(|l| l.channel() == Some(channel)) {
+                self.leave(channel);
+            }
+        }
+        !came.is_empty()
+    }
+
     /// The "new messages" line has been seen, and a failed load may be tried again.
     fn leave(&mut self, channel: Key) {
         if let Some(instance) = self.instance_mut(channel.instance) {
@@ -309,13 +355,12 @@ impl crate::State {
     /// What to receive from each guild, given what is displayed.
     fn subscriptions(&mut self, instance: InstanceId) -> HashMap<Snowflake, GuildSubscription> {
         let (visible, everywhere) = (self.view.visible, self.typing_everywhere);
+        // Only those of the active pane are listed.
         let ranges = self.view.members.filter(|_| visible && self.settings.show_member_list);
-        let location = self.tabs().active().location.clone();
-        let channel = location.channel().filter(|c| c.instance == instance);
-        let guild = match location {
-            Location::Guild(guild) => Some(guild).filter(|g| g.instance == instance),
-            _ => channel.and_then(|c| self.guild_of(c)),
-        };
+        let active = self.tabs().active().location.clone();
+        let channel = active.channel().filter(|c| c.instance == instance);
+        let guild = self.guild_at(&active);
+        let shown: HashSet<_> = self.laid_out().filter_map(|p| self.guild_at(&p.active().location)).collect();
         let Some(state) = self.instance_mut(instance) else { return HashMap::new() };
         let mut wanted = HashMap::new();
         if everywhere {
@@ -328,13 +373,14 @@ impl crate::State {
             if info.kind.is_thread() { info.parent_id } else { Some(info.id) }
         });
         for (id, other) in &mut state.guilds {
-            if ranges.is_none() || guild.map(|g| g.id) != Some(*id) {
+            if ranges.is_none() || guild != Some(Key::new(instance, *id)) {
                 // It is no longer kept up to date.
                 other.member_list = None;
             }
         }
-        if let Some(guild) = guild.filter(|g| state.guilds.contains_key(&g.id)) {
-            let channels = list.zip(ranges).map(|(c, [first, last])| (c, crate::state::ranges(first, last)));
+        for shown in shown.into_iter().filter(|g| g.instance == instance && state.guilds.contains_key(&g.id)) {
+            let list = list.zip(ranges).filter(|_| guild == Some(shown));
+            let channels = list.map(|(c, [first, last])| (c, crate::state::ranges(first, last)));
             let own = GuildSubscription {
                 typing: visible || everywhere,
                 threads: true,
@@ -342,7 +388,7 @@ impl crate::State {
                 channels: channels.into_iter().collect(),
                 ..Default::default()
             };
-            wanted.insert(guild.id, own);
+            wanted.insert(shown.id, own);
         }
         wanted
     }
@@ -352,8 +398,8 @@ impl Inner {
     /// Brings subscriptions, windows and read states in line with what is displayed.
     pub(super) fn sync(self: &Arc<Self>) {
         let (load, read, unknown, subscriptions) = self.update(|state, fx| {
-            let (mut load, mut read, mut unknown) = (None, None, None);
-            if let Some(channel) = state.shown_channel() {
+            let (mut load, mut read, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+            for channel in state.shown_channels() {
                 let instance = state.instance(channel.instance);
                 let online = instance.is_some_and(|i| i.connection == Connection::Online);
                 if instance.is_some_and(|i| i.channel(channel.id).is_some()) {
@@ -361,19 +407,18 @@ impl Inner {
                     state.sought.remove(&channel);
                 } else if online && instance.is_some_and(|i| i.ready) && !state.sought.contains_key(&channel) {
                     state.sought.insert(channel, false);
-                    unknown = Some(channel);
+                    unknown.push(channel);
                 }
                 if state.open_window(channel) && online {
-                    load = Some(channel);
+                    load.push(channel);
                 }
                 if state.is_attended(channel) {
-                    read = state.read(channel, fx).map(|message| (channel, message));
+                    read.extend(state.read(channel, fx).map(|message| (channel, message)));
                 }
             }
             let titles: Vec<_> = state
                 .tabs()
-                .list()
-                .iter()
+                .all()
                 .filter_map(|t| Some((t.id, state.channel_name(t.location.channel()?))))
                 .filter(|(_, name)| !name.is_empty())
                 .collect();
@@ -390,13 +435,13 @@ impl Inner {
         for (instance, wanted) in subscriptions {
             self.subscribe(instance, wanted);
         }
-        if let Some(channel) = load {
+        for channel in load {
             self.load(channel, Page::Latest);
         }
-        if let Some((channel, message)) = read {
+        for (channel, message) in read {
             self.queue_ack(channel, message);
         }
-        if let Some(channel) = unknown {
+        for channel in unknown {
             let inner = self.clone();
             self.rt.spawn(async move {
                 let found = inner.fetch_channel(channel).await.is_ok();
@@ -418,7 +463,7 @@ impl Inner {
         let started = self.update(|state, fx| {
             let allowed = state.permissions(channel).contains(Permissions::READ_MESSAGE_HISTORY);
             let epoch = state.instance_mut(channel.instance)?.window_mut(channel.id)?.begin(page)?;
-            if state.shown_channel() == Some(channel) {
+            if state.shows(channel) {
                 fx.changes.insert(Change::Messages(channel));
             }
             Some((epoch, allowed))
@@ -461,7 +506,7 @@ impl Inner {
     /// meanwhile. Without an answer it stays on this computer.
     async fn send_rail(self: Arc<Self>, instance: InstanceId) {
         let Ok(rest) = self.rest(instance) else { return };
-        let folders = |state: &crate::State| state.instance(instance).map(|i| state.folders(i));
+        let folders = |state: &State| state.instance(instance).map(|i| state.folders(i));
         loop {
             let current = folders(&self.state.read());
             let Some(sent) = current else { return };
@@ -519,7 +564,7 @@ impl Inner {
     }
 }
 
-impl crate::State {
+impl State {
     /// Adds a thread that was looked for, archived or not.
     pub(super) fn learn_thread(&mut self, instance: InstanceId, thread: turbocord_model::Channel) {
         let Some(instance) = self.instance_mut(instance) else { return };

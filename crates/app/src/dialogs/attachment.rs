@@ -1,21 +1,25 @@
 use crate::{
+    chat::Composer,
     i18n::{Translate, common, compose as t},
     overlay,
-    shell::with_composer,
 };
 use gpui_kit::{
     base::input::{InputEvent, InputState},
     prelude::*,
     *,
 };
+use turbocord_core::Key;
 use turbocord_ui::{
     Label, UiExt,
     controls::{Emphasis, button, switch, text_field},
     overlay::{dialog, dialog_body},
 };
 
+/// The field a file is in, the channel it goes to, and its place among the others.
+type Place = (WeakEntity<Composer>, Key, usize);
+
 /// The name, the description and the spoiler mark of a file about to be sent.
-pub fn open(index: usize, file: (String, Option<String>, bool), window: &mut Window, cx: &mut App) {
+pub fn open(place: Place, file: (String, Option<String>, bool), window: &mut Window, cx: &mut App) {
     let (name, description, spoiler) = file;
     let view = cx.new(|cx| {
         let name = cx.new(|cx| InputState::new(window, cx).default_value(name));
@@ -27,14 +31,14 @@ pub fn open(index: usize, file: (String, Option<String>, bool), window: &mut Win
                 }
             })
         });
-        Attachment { index, name, description, spoiler, _enter: enter }
+        Attachment { place, name, description, spoiler, _enter: enter }
     });
     overlay::dialog(view.clone(), window, cx);
     overlay::focus_field(&view.read(cx).description, window);
 }
 
 struct Attachment {
-    index: usize,
+    place: Place,
     name: Entity<InputState>,
     description: Entity<InputState>,
     spoiler: bool,
@@ -43,13 +47,14 @@ struct Attachment {
 
 impl Attachment {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (index, spoiler) = (self.index, self.spoiler);
+        let ((field, channel, index), spoiler) = (self.place.clone(), self.spoiler);
         let name = self.name.read(cx).value();
         let description = self.description.read(cx).value().trim().to_owned();
         window.defer(cx, move |window, cx| {
             overlay::close(window, cx);
-            with_composer(window, cx, |c, _, cx| {
+            _ = field.update(cx, |c, cx| {
                 c.change_file(
+                    channel,
                     index,
                     |file| {
                         file.rename(&name, spoiler);

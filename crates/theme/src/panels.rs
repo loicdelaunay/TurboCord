@@ -24,6 +24,18 @@ impl Panels {
     /// `current` is the previous result, kept near a limit so that resizing does
     /// not flicker. `members_open` is what the user asked for.
     pub fn fit(width: f32, metrics: &Metrics, members_open: bool, current: Option<Panels>) -> Panels {
+        Self::fit_around(metrics.chat_min_width, width, metrics, members_open, current)
+    }
+
+    /// Same as [`Self::fit`], around conversations that need `content` together: the
+    /// members give them their room.
+    pub fn fit_around(
+        content: f32,
+        width: f32,
+        metrics: &Metrics,
+        members_open: bool,
+        current: Option<Panels>,
+    ) -> Panels {
         let place = |panel: fn(&Panels) -> Placement, needed: f32| {
             // Only a panel that was pushed out must win some margin to come back.
             let margin = if current.is_some_and(|c| panel(&c) == Placement::Overlay) { HYSTERESIS } else { 0.0 };
@@ -35,7 +47,8 @@ impl Panels {
             rail: place(|p| p.rail, rail),
             sidebar: place(|p| p.sidebar, sidebar),
             members: if members_open {
-                place(|p| p.members, sidebar + metrics.members_width)
+                let more = (content - metrics.chat_min_width).max(0.0);
+                place(|p| p.members, sidebar + metrics.members_width + more)
             } else {
                 Placement::Hidden
             },
@@ -71,6 +84,15 @@ mod tests {
         assert_eq!(fit(900.0, true, None), (Docked, Docked, Overlay));
         assert_eq!(fit(600.0, true, None), (Docked, Overlay, Overlay));
         assert_eq!(fit(420.0, false, None), (Overlay, Overlay, Hidden));
+    }
+
+    #[test]
+    fn the_members_leave_their_room_to_several_conversations() {
+        let metrics = Density::Normal.metrics();
+        let fit = |content| Panels::fit_around(content, 1280.0, metrics, true, None);
+        assert_eq!(fit(100.0), Panels::fit(1280.0, metrics, true, None));
+        assert_eq!((fit(720.0).members, fit(721.0).members), (Docked, Overlay));
+        assert_eq!((fit(2000.0).sidebar, fit(2000.0).rail), (Docked, Docked), "the way to other channels stays");
     }
 
     #[test]

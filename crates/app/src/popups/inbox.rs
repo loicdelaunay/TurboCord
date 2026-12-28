@@ -126,7 +126,7 @@ impl Inbox {
                 found.render(cx),
                 move |_, window, cx| {
                     overlay::close(window, cx);
-                    crate::shell::jump(channel, id, window, cx);
+                    crate::shell::jump(channel, id, cx);
                 },
                 cx,
             )

@@ -18,7 +18,7 @@ use turbocord_ui::message::{
     new_messages_divider,
 };
 use turbocord_ui::rail::{RailItem, rail_separator};
-use turbocord_ui::tabs::{Tab, TabStrip};
+use turbocord_ui::tabs::{DraggedTab, Tab, TabStrip};
 use turbocord_ui::theme::{ColorRole, Type, TypeExt, color};
 use turbocord_ui::{Label, UiExt};
 
@@ -194,16 +194,17 @@ impl Gallery {
                     cx.notify();
                 });
             })
-            .on_move(move |from, to, after, _, cx| {
-                moved.update(cx, |this, cx| {
-                    let Some(i) = this.tabs.iter().position(|t| t.key == from) else { return };
-                    let tab = this.tabs.remove(i);
-                    let at =
-                        this.tabs.iter().position(|t| t.key == to).map_or(this.tabs.len(), |i| i + usize::from(after));
-                    this.tabs.insert(at, tab);
-                    cx.notify();
-                });
-            })
+            .on_drop::<DraggedTab>(
+                |_| true,
+                move |dragged, at, _, cx| {
+                    moved.update(cx, |this, cx| {
+                        let Some(i) = this.tabs.iter().position(|t| t.key == dragged.key()) else { return };
+                        let tab = this.tabs.remove(i);
+                        this.tabs.insert(at - usize::from(i < at), tab);
+                        cx.notify();
+                    });
+                },
+            )
             .on_new(|_, _, _| {})
             .on_overflow(|_, _, _| {})
     }

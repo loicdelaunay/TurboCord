@@ -1,4 +1,4 @@
-//! Who is here: the list the server sorts and sends by parts, drawn line by line.
+//! Who is in the active pane: the list the server sorts and sends by parts, drawn line by line.
 
 use crate::{
     bridge::follow,
@@ -20,8 +20,9 @@ use turbocord_ui::{
     UiExt,
     avatar::{Presence, RoleBadge},
     channels::{MemberRow, section_title},
+    icons::Glyph,
     media::Source,
-    page::skeleton,
+    page::{EmptyState, skeleton},
     theme::{ColorRole, color, text_px},
 };
 
@@ -31,17 +32,10 @@ pub struct Members {
     _follow: Subscription,
 }
 
-/// Whether the place on screen has a list of members.
-pub fn applies(cx: &App) -> bool {
-    cx.core().read(|s| {
-        let kind = |key: Key| s.channel(key).map(|c| c.kind);
-        match s.tabs().active().location {
-            Location::Channel(key) => {
-                kind(key).is_some_and(|k| k.has_messages() && !k.is_voice() && k != ChannelKind::Dm)
-            }
-            _ => false,
-        }
-    })
+/// Whether a place has a list of members.
+pub fn applies(state: &State, place: &Location) -> bool {
+    let kind = place.channel().and_then(|key| state.channel(key)).map(|c| c.kind);
+    kind.is_some_and(|k| k.has_messages() && !k.is_voice() && k != ChannelKind::Dm)
 }
 
 struct Person {
@@ -122,7 +116,7 @@ impl Members {
                 Some(Shown::Person(user.id, person(s, instance, channel, user, m.avatar_list)))
             };
             let Some(guild) = instance.guild_of(channel.id) else {
-                // A group: everybody at once, ourselves last.
+                // A group, or one person: everybody at once, ourselves last.
                 let people = &instance.channel(channel.id)?.recipient_ids;
                 return match index {
                     0 => Some(Shown::Title(t::group(lang, t::MEMBERS.get(lang), people.len() + 1))),
@@ -172,14 +166,19 @@ impl Render for Members {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = div().size_full().bg(color(ColorRole::SURFACE_CONTAINER_LOW));
         let found = cx.core().read(|s| {
-            let channel = s.tabs().active().location.channel()?;
+            // Nobody will ever be listed for a channel that was deleted.
+            let channel = s.tabs().active().location.channel().filter(|c| !s.is_gone(*c))?;
             let count = match s.guild_of(channel) {
                 Some(guild) => s.guild(guild)?.member_list.as_ref().map(|l| l.len()),
                 None => s.channel(channel).map(|c| c.recipient_ids.len() + 2),
             };
             Some((channel, count))
         });
-        let Some((channel, count)) = found else { return panel };
+        // Only next to several panes, where another one has members.
+        let Some((channel, count)) = found else {
+            self.shown = None;
+            return panel.child(EmptyState::new(Glyph::Members, cx.t(t::NO_MEMBERS)));
+        };
         if self.shown != Some(channel) {
             self.shown = Some(channel);
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);

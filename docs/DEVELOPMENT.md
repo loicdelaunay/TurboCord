@@ -131,7 +131,7 @@ What needs a window can be tested without a screen: `testing::window` opens one,
 empty core and the overlays, for a `#[gpui_kit::test]`.
 
 Two rules avoid most surprises: never call the core again from inside `core.read`, and
-never use `with_shell` or `with_composer` from a listener of that same view.
+never use `with_shell` or `with_composer_of` from a listener of that same view.
 
 ## The component gallery
 

@@ -1,8 +1,9 @@
-//! The channels of the guild on screen, or the private conversations.
+//! The channels of the guild of the active pane, or the private conversations.
 
 use super::{
     Rows,
     channel_order::{Target as Drop, drop_on},
+    drag::DraggedPlace,
     navigate::{follow_click, open_in_new_tab},
 };
 use crate::{
@@ -84,35 +85,7 @@ pub fn channel_icon(kind: ChannelKind) -> ChannelIcon {
     }
 }
 
-/// Payload of a dragged channel or category.
-#[derive(Clone)]
-struct Dragged {
-    channel: Key,
-    name: SharedString,
-    glyph: Glyph,
-}
-
-impl Render for Dragged {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let m = *cx.ui().metrics();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(m.gap))
-            .h(px(m.channel_row))
-            .px(px(m.gap * 1.5))
-            .rounded(cx.ui().radius(m.channel_row / 2.0))
-            .shadow_lg()
-            .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
-            .text_color(color(ColorRole::ON_SURFACE))
-            .font_family(cx.ui().font_family())
-            .type_scale(Type::Body)
-            .child(icon(self.glyph, px(m.icon_small)))
-            .child(self.name.clone())
-    }
-}
-
-/// Lets a row be dragged, and others be dropped on it.
+/// Lets a row be dragged to a pane and, for who may, others be dropped on it.
 fn movable(row: Row, line: AnyElement, cx: &App) -> AnyElement {
     let key = row.key;
     let known = cx.core().read(|s| {
@@ -121,11 +94,16 @@ fn movable(row: Row, line: AnyElement, cx: &App) -> AnyElement {
         let me = s.instance(key.instance)?.me.id;
         // In the whole guild: the others move too.
         let may = s.guild(guild)?.base_permissions(me).contains(Permissions::MANAGE_CHANNELS);
-        (may && row.kind != RowKind::Thread).then(|| (SharedString::from(s.channel_name(key)), channel.kind))
+        Some((SharedString::from(s.channel_name(key)), channel.kind, may && row.kind != RowKind::Thread))
     });
-    let Some((name, kind)) = known else { return line };
+    let Some((name, kind, may)) = known else { return line };
     let category = kind == ChannelKind::Category;
     let glyph = if category { Glyph::Folder } else { channel_icon(kind).glyph() };
+    let place = (!category).then_some(Location::Channel(key));
+    let dragged = DraggedPlace { place, moved: may.then_some(key), name, glyph };
+    if dragged.place.is_none() && !may {
+        return line;
+    }
     let half = |after: bool| {
         div()
             .absolute()
@@ -133,28 +111,30 @@ fn movable(row: Row, line: AnyElement, cx: &App) -> AnyElement {
             .w_full()
             .h_1_2()
             .map(|d| if after { d.bottom_0() } else { d.top_0() })
-            .drag_over::<Dragged>(move |style, dragged: &Dragged, _, _| {
-                if dragged.channel == key {
+            .drag_over::<DraggedPlace>(move |style, dragged, _, _| {
+                if dragged.moved.is_none_or(|moved| moved == key) {
                     return style;
                 }
                 let style = style.border_color(color(ColorRole::PRIMARY));
                 if after { style.border_b_2() } else { style.border_t_2() }
             })
-            .on_drop(move |dragged: &Dragged, _, cx| dropped(dragged, key, category, after, cx))
+            .on_drop(move |dragged: &DraggedPlace, _, cx| {
+                if let Some(moved) = dragged.moved {
+                    dropped(moved, key, category, after, cx);
+                }
+            })
     };
-    div()
-        .id(("move", key.id.0))
-        .relative()
-        .w_full()
-        .on_drag(Dragged { channel: key, name, glyph }, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-        .child(line)
-        .child(half(false))
-        .child(half(true))
+    draggable(("move", key.id.0), dragged, line)
+        .when(may, |d| d.child(half(false)).child(half(true)))
         .into_any_element()
 }
 
-fn dropped(dragged: &Dragged, on: Key, on_category: bool, after: bool, cx: &mut App) {
-    let moved = dragged.channel;
+/// A line that can be taken to a pane, or to its tabs.
+fn draggable(id: impl Into<ElementId>, dragged: DraggedPlace, line: impl IntoElement) -> Stateful<Div> {
+    div().id(id).relative().w_full().on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone())).child(line)
+}
+
+fn dropped(moved: Key, on: Key, on_category: bool, after: bool, cx: &mut App) {
     let found = cx.core().read(|s| {
         let guild = s.guild_of(on).filter(|g| Some(*g) == s.guild_of(moved))?;
         let channels: Vec<_> = s.guild(guild)?.channels.values().cloned().collect();
@@ -393,13 +373,20 @@ impl Sidebar {
                     .child(SearchBox::new("find", &self.find)),
             )
             .child(
-                div().flex_none().px(px(m.gap)).pb(px(m.gap)).child(
+                div().flex_none().px(px(m.gap)).pb(px(m.gap)).child(draggable(
+                    "drag-friends",
+                    DraggedPlace {
+                        place: Some(Location::Friends),
+                        moved: None,
+                        name: cx.t(t::FRIENDS),
+                        glyph: Glyph::Friends,
+                    },
                     ChannelRow::new("friends", cx.t(t::FRIENDS), ChannelIcon::Friends)
                         .selected(friends)
                         .mentions(requests)
                         .on_click(|e, _, cx| follow_click(Location::Friends, e, cx))
                         .on_middle_click(|_, _, cx| open_in_new_tab(Location::Friends, false, cx)),
-                ),
+                )),
             )
             .child(
                 div()
@@ -532,7 +519,13 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
         })
     });
     let Some(view) = view else { return div().into_any_element() };
-    ChannelRow::conversation(
+    let dragged = DraggedPlace {
+        place: Some(Location::Channel(key)),
+        moved: None,
+        name: view.name.clone(),
+        glyph: if view.presence.is_some() { Glyph::Person } else { Glyph::Members },
+    };
+    let row = ChannelRow::conversation(
         ElementId::Name(format!("dm-{}-{}", key.instance.0, key.id).into()),
         view.name,
         view.avatar,
@@ -559,8 +552,9 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
     })
     .on_click(move |e, _, cx| follow_click(Location::Channel(key), e, cx))
     .on_middle_click(move |_, _, cx| open_in_new_tab(Location::Channel(key), false, cx))
-    .on_menu(move |at, window, cx| menus::conversation::open(key, at, window, cx))
-    .into_any_element()
+    .on_menu(move |at, window, cx| menus::conversation::open(key, at, window, cx));
+    let id = ElementId::Name(format!("drag-{}-{}", key.instance.0, key.id).into());
+    draggable(id, dragged, row).into_any_element()
 }
 
 impl Render for Sidebar {

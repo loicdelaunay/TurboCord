@@ -147,7 +147,7 @@ pub(super) fn answered(tag: &str, answer: Answer, cx: &mut App) {
                 && let Some(place) = &place
             {
                 // Before the window opens, which would show the former place, hence read it.
-                shell::go(place.clone(), cx);
+                cx.core().reveal(place.clone());
             }
             window::show(cx, move |cx| {
                 crate::shared::with_window(cx, move |window, cx| arrive(place, reply, window, cx));
@@ -166,9 +166,9 @@ fn arrive(place: Option<Location>, reply: Option<(Key, Snowflake)>, window: &mut
         // Changes that are not saved: the page asks about them.
         return;
     }
-    shell::go(place, cx);
+    cx.core().reveal(place);
     if let Some((channel, message)) = reply {
-        shell::with_composer(window, cx, |composer, window, cx| composer.reply_in(channel, message, window, cx));
+        shell::with_composer_of(channel, window, cx, |c, window, cx| c.reply(channel, message, window, cx));
     }
 }
 

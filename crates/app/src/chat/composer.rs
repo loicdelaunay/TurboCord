@@ -1,7 +1,7 @@
-//! The message field.
+//! The message field of a pane.
 
 use super::{
-    Messages,
+    Desk, Messages,
     command::{Closed, CommandLine},
     complete::{Insert, Suggestions, suggest},
     slash::Slash,
@@ -16,6 +16,7 @@ use crate::{
     menus, overlay,
     popups::expressions,
     shared::{AppExt, act_and_say},
+    shell::with_composer_of,
 };
 use gpui_kit::{
     base::input::{InputEvent, TextareaState},
@@ -24,7 +25,7 @@ use gpui_kit::{
 };
 use std::{path::PathBuf, time::Duration};
 use turbocord_core::{
-    Change, Key, Outgoing, Snowflake, State, clock,
+    Change, Key, Outgoing, PaneId, Snowflake, State, clock,
     composer::{emoticons, silent, to_wire},
     gif::GifItem,
     markup,
@@ -49,14 +50,9 @@ enum Mode {
     Edit(Snowflake),
 }
 
-/// What was being prepared in a channel that is no longer on screen.
-struct Parked {
-    channel: Key,
-    reply: Option<Snowflake>,
-    files: Vec<Pending>,
-}
-
 pub struct Composer {
+    pane: PaneId,
+    desk: Desk,
     messages: Entity<Messages>,
     channel: Option<Key>,
     input: Entity<TextareaState>,
@@ -64,7 +60,6 @@ pub struct Composer {
     /// Whether the person answered is notified.
     ping: bool,
     files: Vec<Pending>,
-    parked: Vec<Parked>,
     suggestions: Option<Suggestions>,
     /// A command being filled, instead of the text.
     command: Option<(Entity<CommandLine>, [Subscription; 2])>,
@@ -74,6 +69,10 @@ pub struct Composer {
     names: Vec<(String, String)>,
     placeholder: SharedString,
     height: Pixels,
+    /// Where it was drawn, for what opens next to it.
+    bounds: Bounds<Pixels>,
+    /// Too narrow for every button.
+    tight: bool,
     /// Counts the seconds of the slow mode, only while there are some.
     countdown: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -160,7 +159,13 @@ fn situation(state: &State, channel: Key, lang: Lang) -> Situation {
 }
 
 impl Composer {
-    pub fn new(messages: Entity<Messages>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        pane: PaneId,
+        desk: Desk,
+        messages: Entity<Messages>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true));
         let subscriptions = vec![
             follow(cx, Self::changed),
@@ -177,19 +182,22 @@ impl Composer {
         let m = cx.ui().metrics();
         let height = px(m.composer_height + 20.0 * m.text_scale);
         Self {
+            pane,
+            desk,
             messages,
             channel: None,
             input,
             mode: Mode::Write,
             ping: true,
             files: Vec::new(),
-            parked: Vec::new(),
             suggestions: None,
             command: None,
             asking: None,
             names: Vec::new(),
             placeholder: SharedString::default(),
             height,
+            bounds: Bounds::default(),
+            tight: false,
             countdown: None,
             _subscriptions: subscriptions,
         }
@@ -198,6 +206,12 @@ impl Composer {
     /// What it needs, measured the last time it was drawn.
     pub fn height(&self) -> Pixels {
         self.height
+    }
+
+    /// The text and the number of files.
+    #[cfg(test)]
+    pub fn content(&self, cx: &App) -> (String, usize) {
+        (self.input.read(cx).value().to_string(), self.files.len())
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -229,34 +243,93 @@ impl Composer {
         }
     }
 
-    /// Changes channel: the text is a draft there, the rest waits here.
+    /// Gives up its channel: the text is a draft there, the rest waits for whichever
+    /// pane shows it next.
+    fn give_up(&mut self, cx: &mut Context<Self>) {
+        if let Some(former) = self.channel.take() {
+            let reply = if let Mode::Reply(id) = self.mode { Some(id) } else { None };
+            self.desk.park(former, reply, std::mem::take(&mut self.files));
+            // Another pane may have made its own text the draft meanwhile.
+            if let Some(text) = self.desk.written(self.pane, former).filter(|t| !t.trim().is_empty()) {
+                cx.core().set_draft(former, text);
+            }
+            self.desk.leave(self.pane);
+        }
+        (self.mode, self.names, self.countdown) = (Mode::Write, Vec::new(), None);
+        (self.suggestions, self.command) = (None, None);
+    }
+
+    /// Its pane may show something else: gives up the former channel, for another
+    /// pane to show it. Then comes [`Self::arrive`].
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        if self.channel != self.place(cx) {
+            self.give_up(cx);
+            cx.notify();
+        }
+    }
+
+    /// Takes the channel of its pane, without waiting to be drawn: what is typed next
+    /// is for that one.
+    pub fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.place(cx), window, cx);
+    }
+
+    /// Takes over a draft that no pane has on screen any more.
+    pub fn adopt_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel) = self.channel.filter(|_| self.mode == Mode::Write && self.command.is_none()) else { return };
+        let written = !self.input.read(cx).value().trim().is_empty();
+        if written || self.desk.elsewhere(self.pane, channel).is_some() {
+            return;
+        }
+        if let Some(draft) = cx.core().read(|s| s.draft(channel).map(str::to_owned)) {
+            // From now on no other pane takes it.
+            self.desk.write(self.pane, channel, draft);
+            self.restore_draft(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn place(&self, cx: &App) -> Option<Key> {
+        cx.core().read(|s| s.tabs().pane(self.pane)?.active().location.channel())
+    }
+
     fn move_to(&mut self, channel: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {
         if self.channel == channel {
             return;
         }
-        if let Some(former) = self.channel {
-            let reply = if let Mode::Reply(id) = self.mode { Some(id) } else { None };
-            let files = std::mem::take(&mut self.files);
-            if reply.is_some() || !files.is_empty() {
-                self.parked.push(Parked { channel: former, reply, files });
-            }
-        }
+        self.give_up(cx);
         self.channel = channel;
-        (self.mode, self.names, self.countdown) = (Mode::Write, Vec::new(), None);
-        (self.suggestions, self.command) = (None, None);
-        if let Some(i) = self.parked.iter().position(|p| Some(p.channel) == channel) {
-            let parked = self.parked.remove(i);
+        if let Some(parked) = channel.and_then(|c| self.desk.unpark(c)) {
             self.files = parked.files;
             self.mode = parked.reply.map_or(Mode::Write, Mode::Reply);
         }
         self.restore_draft(window, cx);
     }
 
+    /// Back to what was written here. The draft of a channel open twice stays in the
+    /// pane where it is written.
     fn restore_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let draft = self.channel.and_then(|c| cx.core().read(|s| Some(markup::editable(s, c, s.draft(c)?))));
+        let draft = self.channel.map(|channel| {
+            let own = self.desk.written(self.pane, channel);
+            let taken = own.is_none() && self.desk.elsewhere(self.pane, channel).is_some();
+            let draft = own.or_else(|| cx.core().read(|s| s.draft(channel).map(str::to_owned)).filter(|_| !taken));
+            let draft = draft.unwrap_or_default();
+            let editable = cx.core().read(|s| markup::editable(s, channel, &draft));
+            self.desk.write(self.pane, channel, draft);
+            editable
+        });
         let (text, names) = draft.unwrap_or_default();
         self.names = names;
         self.set_text(text, window, cx);
+    }
+
+    /// Keeps what is written, as it is sent: the names would mean nothing without
+    /// their identifiers.
+    fn store(&self, cx: &App) {
+        if let Some(channel) = self.channel {
+            let text = to_wire(&self.input.read(cx).value(), &self.names);
+            cx.core().set_draft(channel, self.desk.write(self.pane, channel, text));
+        }
     }
 
     fn set_text(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -271,8 +344,7 @@ impl Composer {
         let Some(channel) = self.channel else { return };
         let text = self.input.read(cx).value();
         if !matches!(self.mode, Mode::Edit(_)) {
-            // As it is sent: the names would mean nothing without their identifiers.
-            cx.core().set_draft(channel, to_wire(&text, &self.names));
+            self.store(cx);
             if !text.trim().is_empty() && !text.starts_with('/') {
                 cx.core().typing(channel);
             }
@@ -363,7 +435,7 @@ impl Composer {
     fn start_command(&mut self, slash: Slash, window: &mut Window, cx: &mut Context<Self>) {
         let Some(channel) = self.channel else { return };
         self.set_text(String::new(), window, cx);
-        cx.core().set_draft(channel, "");
+        self.store(cx);
         let command = cx.new(|cx| CommandLine::new(channel, slash, window, cx));
         let subscriptions = [
             cx.subscribe_in(&command, window, |this, _, _: &Closed, window, cx| {
@@ -406,30 +478,24 @@ impl Composer {
 
     // ---- Answering and editing ----
 
-    /// Answers a message of a channel just gone to, which this does not show yet.
-    pub fn reply_in(&mut self, channel: Key, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
+    /// Answers a message of the channel of this pane, which may have just gone there.
+    pub fn reply(&mut self, channel: Key, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         self.move_to(Some(channel), window, cx);
-        self.reply(message, window, cx);
-    }
-
-    pub fn reply(&mut self, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.mode, Mode::Edit(_)) {
             self.restore_draft(window, cx);
         }
         self.mode = Mode::Reply(message);
         // Answering oneself never notifies.
-        self.ping = self.channel.is_some_and(|channel| {
-            cx.core().read(|s| {
-                let author = s.message(channel, message).map(|i| i.message.author.id);
-                s.settings.chat.reply_ping && author != s.instance(channel.instance).map(|i| i.me.id)
-            })
+        self.ping = cx.core().read(|s| {
+            let author = s.message(channel, message).map(|i| i.message.author.id);
+            s.settings.chat.reply_ping && author != s.instance(channel.instance).map(|i| i.me.id)
         });
         self.focus(window, cx);
         cx.notify();
     }
 
-    pub fn edit(&mut self, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(channel) = self.channel else { return };
+    pub fn edit(&mut self, channel: Key, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(Some(channel), window, cx);
         let written = cx.core().read(|s| {
             let content = s.message(channel, message)?.message.content.clone();
             Some(markup::editable(s, channel, &content))
@@ -451,13 +517,31 @@ impl Composer {
 
     // ---- Files ----
 
-    /// Asks which files to attach.
+    /// Asks which files to attach. The system shows that in a window of its own: this
+    /// one can go elsewhere meanwhile, and the files are still for the same channel.
     pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel) = self.channel else { return };
         let options = PathPromptOptions { files: true, directories: false, multiple: true, prompt: None };
         let chosen = cx.prompt_for_paths(options);
+        let desk = self.desk.clone();
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = chosen.await {
-                let _ = this.update(cx, |this, cx| this.attach(&paths, cx));
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let take = |this: &mut Self, cx: &mut Context<Self>| {
+                let here = this.channel == Some(channel);
+                if here {
+                    this.attach(&paths, cx);
+                }
+                here
+            };
+            if this.update(cx, take).is_ok_and(|taken| taken) {
+                return;
+            }
+            let mut taken = false;
+            let elsewhere = cx.update(|window, cx| {
+                with_composer_of(channel, window, cx, |other, _, cx| taken = take(other, cx));
+            });
+            if elsewhere.is_ok() && !taken {
+                desk.park(channel, None, paths.iter().filter_map(|p| Pending::file(p)).take(MAX_FILES).collect());
             }
         })
         .detach();
@@ -530,7 +614,7 @@ impl Composer {
                         overlay::toast(errors::describe(&e, cx.lang()), cx);
                         // What was written comes back, unless something else was begun.
                         if this.channel == Some(channel) && this.input.read(cx).value().is_empty() {
-                            this.edit(message, window, cx);
+                            this.edit(channel, message, window, cx);
                             this.set_text(typed.to_string(), window, cx);
                         }
                     });
@@ -548,7 +632,7 @@ impl Composer {
         }
         if self.files.is_empty() && crate::plugins::run_command(&text, channel, cx) {
             self.cancel(window, cx);
-            return self.empty(channel, window, cx);
+            return self.empty(window, cx);
         }
         let quiet = silent(&text).map(str::to_owned);
         let (is_silent, text) = (quiet.is_some(), quiet.unwrap_or(text));
@@ -559,23 +643,26 @@ impl Composer {
             silent: is_silent,
             ..Default::default()
         };
-        self.empty(channel, window, cx);
+        self.empty(window, cx);
         self.post(channel, outgoing, cx);
     }
 
     /// What was in the field left: so does the draft, which changes made from here
     /// do not touch.
-    fn empty(&mut self, channel: Key, window: &mut Window, cx: &mut Context<Self>) {
+    fn empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.names.clear();
         self.suggestions = None;
         self.set_text(String::new(), window, cx);
-        cx.core().set_draft(channel, "");
+        self.store(cx);
     }
 
     /// Sends something, as an answer if one was being written.
     fn post(&mut self, channel: Key, outgoing: Outgoing, cx: &mut Context<Self>) {
         let reply_to = if let Mode::Reply(id) = self.mode { Some((id, self.ping)) } else { None };
-        self.mode = Mode::Write;
+        if reply_to.is_some() {
+            // A message being edited, on the other hand, goes on after a GIF.
+            self.mode = Mode::Write;
+        }
         let outgoing = Outgoing { reply_to, ..outgoing };
         let core = cx.core().clone();
         // What becomes of it shows on the message itself.
@@ -587,7 +674,7 @@ impl Composer {
     /// `/nick`: an empty name goes back to the one of the account.
     fn rename(&mut self, channel: Key, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(guild) = cx.core().read(|s| s.guild_of(channel)) else { return };
-        self.empty(channel, window, cx);
+        self.empty(window, cx);
         let said = cx.t(compose::RENAMED);
         act_and_say(
             cx,
@@ -641,13 +728,12 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let Some(channel) = self.channel else { return };
-        let at = at.unwrap_or_else(|| {
-            let size = window.bounds().size;
-            point(size.width - px(24.0), size.height - self.height)
-        });
+        let at = at.unwrap_or_else(|| self.bounds.top_right() - point(px(24.0), px(0.0)));
         let this = cx.weak_entity();
         expressions::open(channel, page, at, window, cx, move |chosen, window, cx| {
             let _ = this.update(cx, |this, cx| match chosen {
+                // A notification led this pane elsewhere: it was not for that one.
+                _ if this.channel != Some(channel) => {}
                 expressions::Chosen::Emoji { text, wire } => {
                     let text = this.name(text, wire);
                     this.insert(&text, window, cx);
@@ -687,7 +773,10 @@ impl Composer {
                 entries.push(thread.icon(Glyph::Thread));
             }
             if can.contains(Permissions::SEND_POLLS) {
-                let poll = MenuEntry::new(cx.t(compose::POLL), dialogs::poll::open);
+                let this = this.clone();
+                let poll = MenuEntry::new(cx.t(compose::POLL), move |window, cx| {
+                    dialogs::poll::open(channel, this.clone(), window, cx);
+                });
                 entries.push(poll.icon(Glyph::Poll));
             }
             if can.contains(Permissions::USE_APPLICATION_COMMANDS) {
@@ -704,15 +793,16 @@ impl Composer {
         });
     }
 
-    /// Posts a poll made in its dialog.
-    pub fn send_poll(&mut self, poll: turbocord_core::client::NewPoll, cx: &mut Context<Self>) {
-        if let Some(channel) = self.may_post(cx) {
+    /// Posts a poll made in its dialog, unless another conversation came here since.
+    pub fn send_poll(&mut self, to: Key, poll: turbocord_core::client::NewPoll, cx: &mut Context<Self>) {
+        if let Some(channel) = self.may_post(cx).filter(|c| *c == to) {
             self.post(channel, Outgoing { poll: Some(poll), ..Default::default() }, cx);
         }
     }
 
-    pub fn change_file(&mut self, index: usize, f: impl FnOnce(&mut Pending), cx: &mut Context<Self>) {
-        if let Some(file) = self.files.get_mut(index) {
+    /// A file of the message to `channel`, which may have left this pane since.
+    pub fn change_file(&mut self, channel: Key, index: usize, f: impl FnOnce(&mut Pending), cx: &mut Context<Self>) {
+        if let Some(file) = self.files.get_mut(index).filter(|_| self.channel == Some(channel)) {
             f(file);
             cx.notify();
         }
@@ -767,7 +857,11 @@ impl Composer {
         let mut notice = if left < 200 { Some(left.to_string().into()) } else { now.slow.clone() };
         let mut buttons = vec![ComposerButton::Emoji];
         if !editing {
-            buttons.splice(0..0, [ComposerButton::Attach, ComposerButton::Gif, ComposerButton::Sticker]);
+            buttons.insert(0, ComposerButton::Attach);
+            // The pop-up of the emoji leads to the others.
+            if !self.tight {
+                buttons.splice(1..1, [ComposerButton::Gif, ComposerButton::Sticker]);
+            }
         }
         let mut can_send = if editing { left >= 0 } else { self.can_send(&now, &text) };
         let mut completion = self.suggestions.as_ref().map(Suggestions::view).map(|c| {
@@ -840,7 +934,7 @@ impl Composer {
             .on_spoiler({
                 let this = cx.weak_entity();
                 move |i, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.change_file(i, Pending::toggle_spoiler, cx));
+                    let _ = this.update(cx, |this, cx| this.change_file(channel, i, Pending::toggle_spoiler, cx));
                 }
             })
             .on_edit_upload({
@@ -851,7 +945,7 @@ impl Composer {
                         Some((file.name().to_owned(), file.upload.description.clone(), file.is_spoiler()))
                     });
                     if let Some(file) = file {
-                        dialogs::attachment::open(i, file, window, cx);
+                        dialogs::attachment::open((this.clone(), channel, i), file, window, cx);
                     }
                 }
             })
@@ -894,21 +988,25 @@ impl Composer {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let channel = cx.core().read(|s| s.tabs().active().location.channel());
+        let channel = self.place(cx);
         self.move_to(channel, window, cx);
         let Some(channel) = channel else { return div() };
         self.placeholder(channel, window, cx);
         let field = self.field(channel, cx);
         let this = cx.weak_entity();
-        let known = self.height;
+        let (known, tight) = (self.height, self.tight);
+        // A message has to fit between the buttons.
+        let narrow = px(cx.ui().metrics().composer_height * 9.0);
         let measure = canvas(
             move |bounds, window, cx| {
                 let height = bounds.size.height.ceil();
-                if height != known {
-                    // The shell gives this view its height: it has to be drawn again.
+                _ = this.update(cx, |this, _| this.bounds = bounds);
+                let too_narrow = bounds.size.width < narrow;
+                if height != known || too_narrow != tight {
+                    // The pane gives this view its height: it has to be drawn again.
                     window.defer(cx, move |_, cx| {
                         let _ = this.update(cx, |this, cx| {
-                            this.height = height;
+                            (this.height, this.tight) = (height, too_narrow);
                             cx.notify();
                         });
                     });
@@ -929,8 +1027,9 @@ impl Render for Composer {
                         return;
                     }
                     let empty = this.mode == Mode::Write && this.input.read(cx).value().is_empty();
-                    match this.messages.read(cx).last_own(cx).filter(|_| empty && this.command.is_none()) {
-                        Some(message) => this.edit(message, window, cx),
+                    let last = this.messages.read(cx).last_own(cx).filter(|_| empty && this.command.is_none());
+                    match last.zip(this.channel) {
+                        Some((message, channel)) => this.edit(channel, message, window, cx),
                         None => cx.propagate(),
                     }
                 }))

@@ -9,7 +9,7 @@ use crate::{
     overlay::{self, Confirm},
     popups,
     shared::{AppExt, act, act_then},
-    shell::with_shell,
+    shell::{active_channel, with_composer_of},
     signals,
 };
 use gpui_kit::{App, Pixels, Point, SharedString, Window};
@@ -80,8 +80,10 @@ fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, c
         entries.push(
             MenuEntry::new(cx.t(t::MENTION), move |window, cx| {
                 let (label, wire) = (format!("@{mentioned}"), format!("<@{user}>"));
-                with_shell(window, cx, |shell, window, cx| {
-                    shell.composer().update(cx, |c, cx| c.insert_name(label, wire, window, cx));
+                // From the list of members, `place` is what the active pane shows.
+                let shown = active_channel(cx).filter(|c| cx.core().read(|s| s.guild_of(*c)) == Some(place));
+                with_composer_of(shown.unwrap_or(place), window, cx, |c, window, cx| {
+                    c.insert_name(label, wire, window, cx);
                 });
             })
             .icon(Glyph::At),

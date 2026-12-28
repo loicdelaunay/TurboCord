@@ -11,6 +11,18 @@ use turbocord_ui::{
 /// Keys are separated by spaces, `ctrl` standing for Command on macOS.
 type Line = (Text, &'static [&'static str]);
 
+/// From a pane to another, as in `keys.rs`.
+const BESIDE: &[&str] = if cfg!(target_os = "macos") {
+    &["ctrl alt left", "ctrl alt right"]
+} else {
+    &["alt shift left", "alt shift right"]
+};
+const ABOVE: &[&str] = if cfg!(target_os = "macos") {
+    &["ctrl alt pageup", "ctrl alt pagedown"]
+} else {
+    &["alt shift pageup", "alt shift pagedown"]
+};
+
 const GROUPS: &[(Text, &[Line])] = &[
     (
         t::NAVIGATION,
@@ -64,6 +76,16 @@ const GROUPS: &[(Text, &[Line])] = &[
             (t::CLOSE_TAB, &["ctrl w"]),
             (t::REOPEN_TAB, &["ctrl shift t"]),
             (t::NEXT_TAB, &["control tab", "control shift tab"]),
+        ],
+    ),
+    (
+        t::PANES,
+        &[
+            (t::SPLIT_RIGHT, &["ctrl \\"]),
+            (t::SPLIT_DOWN, &["ctrl shift \\"]),
+            (t::PANE_BESIDE, BESIDE),
+            (t::PANE_ABOVE, ABOVE),
+            (t::CLOSE_PANE, &["ctrl shift w"]),
         ],
     ),
     (t::WINDOW, &[(t::SETTINGS, &["ctrl ,"]), (t::ZOOM, &["ctrl +", "ctrl -", "ctrl 0"]), (t::HELP, &["ctrl /"])]),

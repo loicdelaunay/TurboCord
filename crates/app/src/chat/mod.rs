@@ -5,6 +5,7 @@ mod complete;
 mod components;
 mod composer;
 mod content;
+mod desk;
 mod invitation;
 mod message;
 mod messages;
@@ -16,6 +17,7 @@ mod uploads;
 
 pub use composer::Composer;
 pub use content::{Medium, names};
+pub use desk::Desk;
 pub use message::{Preview, failure, preview};
 pub use messages::Messages;
 pub use names::Names;

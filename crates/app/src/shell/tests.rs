@@ -1,0 +1,333 @@
+//! The panes as they are used: a window without a screen, on real servers of this
+//! computer.
+
+use super::{Shell, window};
+use crate::{bridge, cache, files, http, interactions, keys, look, shared::AppExt, shared::Shared};
+use gpui_kit::{
+    AppContext, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
+};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+use tokio::runtime::Runtime;
+use turbocord_core::{
+    Core, CoreConfig, InstanceId, Key, Location, LoginStep, MemoryStore, NoHooks, PaneId, Side, State,
+};
+use turbocord_server::{Server, admin::Admin, config::Config};
+
+const PASSWORD: &str = "correct horse battery";
+
+struct App<'a> {
+    /// The first channel of a guild on each server.
+    channels: [Key; 2],
+    core: Core,
+    shell: Entity<Shell>,
+    cx: &'a mut VisualTestContext,
+    dir: tempfile::TempDir,
+    _servers: [Admin; 2],
+    // Last: what is above still uses it when it goes.
+    _runtime: Runtime,
+}
+
+/// A server with someone who owns a guild, and the account of that person.
+fn join(runtime: &Runtime, core: &Core, dir: PathBuf) -> (Admin, Key) {
+    let _inside = runtime.enter();
+    let config = Config { data_dir: dir, bind: Some(([127, 0, 0, 1], 0).into()), ..Default::default() };
+    let server = Server::bind(config).unwrap();
+    let (admin, address) = (server.admin(), server.address().to_string());
+    runtime.spawn(server.run(std::future::pending()));
+    let owner = admin.add_user("alice", PASSWORD, true).unwrap();
+    let guild = admin.create_guild(owner, "Home").unwrap();
+    let id: InstanceId = runtime.block_on(async {
+        let endpoints = core.discover(&address).await.unwrap();
+        let LoginStep::Done(id) = core.log_in(endpoints).unwrap().password("alice", PASSWORD).await.unwrap() else {
+            panic!("no second factor was asked for");
+        };
+        id
+    });
+    let guild = Key::new(id, guild);
+    until(|| core.read(|s| s.guild(guild).is_some()));
+    let Location::Channel(channel) = core.read(|s| s.entrance(guild)) else { panic!("a guild without a channel") };
+    (admin, channel)
+}
+
+#[track_caller]
+fn until(mut done: impl FnMut() -> bool) {
+    for _ in 0..2000 {
+        if done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("it never happened");
+}
+
+impl<'a> App<'a> {
+    /// The window, on the friends.
+    fn open(cx: &'a mut TestAppContext) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let mut config = CoreConfig::new(dir.path().join("data"), "en-US");
+        config.runtime = Some(runtime.handle().clone());
+        config.secrets = Arc::new(MemoryStore::default());
+        let (core, changes) = runtime.block_on(Core::start(config, Arc::new(NoHooks))).unwrap();
+        let (one, first) = join(&runtime, &core, dir.path().join("one"));
+        let (two, second) = join(&runtime, &core, dir.path().join("two"));
+        // The network answers from threads that the executor of the test does not know.
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            let hub = cx.new(|_| bridge::Hub);
+            cx.set_global(Shared { core: core.clone(), hub, data_dir: dir.path().into(), window: None });
+            look::init(turbocord_theme::Library::load(&dir.path().join("themes")), cx);
+            keys::init(cx);
+            interactions::init(cx);
+            let downloads = http::Downloads::new(&core, cache::Cache::new(dir.path().join("pictures"))).unwrap();
+            turbocord_ui::Media::init(Arc::new(downloads.clone()), 1 << 20, look::animate(cx), cx);
+            files::init(downloads, cx);
+            bridge::pump(changes, cx);
+            window::show(cx, |_| ());
+        });
+        cx.run_until_parked();
+        let window = cx.update(|cx| cx.shared().window.clone().unwrap());
+        let shell = window.shell.upgrade().unwrap();
+        let cx = VisualTestContext::from_window(window.handle, cx).into_mut();
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let channels = [first, second];
+        Self { channels, core, shell, cx, dir, _servers: [one, two], _runtime: runtime }
+    }
+
+    /// The conversation of each server in a pane, the one of the second being active.
+    fn side_by_side(cx: &'a mut TestAppContext) -> (Self, [PaneId; 2]) {
+        let mut app = Self::open(cx);
+        let [first, second] = app.channels;
+        app.core.go(Location::Channel(first));
+        let left = app.pane();
+        app.core.tabs(|t| t.open_split(left, Side::Right, Location::Channel(second)));
+        let right = app.pane();
+        app.until(|s| [first, second].iter().all(|c| s.messages(*c).is_some_and(|w| w.ready)));
+        app.settle();
+        (app, [left, right])
+    }
+
+    /// Keys one after the other, without a pause, named as outside of macOS.
+    fn press(&mut self, keys: &str) {
+        let own = |key: &str| match key.strip_prefix("ctrl-").filter(|k| !k.ends_with("tab")) {
+            Some(key) => format!("cmd-{key}"),
+            None => key.replace("alt-shift-", "cmd-alt-"),
+        };
+        let keys: Vec<_> =
+            keys.split(' ').map(|k| if cfg!(target_os = "macos") { own(k) } else { k.to_owned() }).collect();
+        self.cx.simulate_keystrokes(&keys.join(" "));
+    }
+
+    fn pane(&self) -> PaneId {
+        self.core.read(|s| s.tabs().active_pane().id)
+    }
+
+    /// Draws what is pending.
+    fn settle(&mut self) {
+        self.cx.run_until_parked();
+        self.cx.update(|window, _| window.refresh());
+        self.cx.run_until_parked();
+    }
+
+    #[track_caller]
+    fn until(&mut self, done: impl Fn(&State) -> bool) {
+        until(|| {
+            self.cx.run_until_parked();
+            self.core.read(&done)
+        });
+    }
+
+    /// The text and the number of files of a message field.
+    fn field(&mut self, pane: PaneId) -> (String, usize) {
+        let shell = self.shell.clone();
+        self.cx.update(|_, cx| {
+            let composer = shell.read(cx).pane(pane).unwrap().read(cx).composer().clone();
+            composer.read(cx).content(cx)
+        })
+    }
+
+    fn texts(&self, channel: Key) -> Vec<String> {
+        self.core.read(|s| {
+            let sent = s.messages(channel).into_iter().flat_map(|w| w.iter().map(|i| i.message.content.clone()));
+            sent.filter(|t| !t.is_empty()).collect()
+        })
+    }
+
+    /// Somewhere among the messages of a pane.
+    fn middle(&mut self, pane: PaneId) -> Point<Pixels> {
+        let shell = self.shell.clone();
+        self.cx.update(|_, cx| {
+            let pane = shell.read(cx).pane(pane).unwrap().read(cx);
+            pane.messages().read(cx).viewport().center()
+        })
+    }
+
+    /// The first tab of a pane: above its messages, past the two arrows.
+    fn tab(&mut self, pane: PaneId) -> Point<Pixels> {
+        let shell = self.shell.clone();
+        self.cx.update(|_, cx| {
+            let view = shell.read(cx).pane(pane).unwrap().read(cx);
+            let left = view.messages().read(cx).viewport().origin.x;
+            point(left + px(100.0), px(turbocord_ui::tabs::tab_height(cx) / 2.0))
+        })
+    }
+
+    fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        self.cx.simulate_mouse_move(from, None, Modifiers::none());
+        self.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        for step in [from + point(px(10.0), px(0.0)), to - point(px(3.0), px(0.0)), to] {
+            self.cx.simulate_mouse_move(step, MouseButton::Left, Modifiers::none());
+            self.settle();
+        }
+    }
+
+    fn drop(&mut self, at: Point<Pixels>) {
+        self.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        self.settle();
+    }
+}
+
+#[gpui_kit::test]
+fn what_is_typed_goes_to_the_pane_just_reached(cx: &mut TestAppContext) {
+    let (mut app, [left, right]) = App::side_by_side(cx);
+    let [first, second] = app.channels;
+    app.press("r i g h t");
+    assert_eq!((app.field(left).0.as_str(), app.field(right).0.as_str()), ("", "right"));
+    // Without a pause, as one types: nothing was drawn in between.
+    app.press("alt-shift-left l e f t enter alt-shift-right enter");
+    app.until(|s| {
+        let sent =
+            |c: Key| s.messages(c).is_some_and(|w| w.iter().any(|i| !i.is_pending() && !i.message.content.is_empty()));
+        sent(first) && sent(second)
+    });
+    assert_eq!((app.texts(first), app.texts(second)), (vec!["left".into()], vec!["right".into()]));
+    // The same goes for a tab, and for a pane that opens.
+    app.press("a ctrl-t ctrl-shift-tab b ctrl-\\ c");
+    let last = app.pane();
+    assert_eq!((app.field(right).0.as_str(), app.field(last).0.as_str()), ("ab", "c"));
+    assert!(app.core.read(|s| s.draft(first).is_none()));
+}
+
+#[gpui_kit::test]
+fn files_go_where_they_were_asked_for(cx: &mut TestAppContext) {
+    let (mut app, [left, right]) = App::side_by_side(cx);
+    let [first, second] = app.channels;
+    let file = app.dir.path().join("notes.txt");
+    std::fs::write(&file, "notes").unwrap();
+    let choose = |app: &mut App| {
+        let file = file.clone();
+        app.cx.simulate_path_prompt_response(move |_| Some(vec![file]));
+        app.settle();
+    };
+    // Nothing keeps the window from going on while the system asks.
+    app.press("ctrl-shift-u alt-shift-left");
+    choose(&mut app);
+    assert_eq!((app.field(left).1, app.field(right).1), (0, 1));
+    // Another conversation came there: the file waits for its own.
+    app.press("alt-shift-right ctrl-shift-u");
+    app.core.go(Location::Channel(first));
+    app.settle();
+    choose(&mut app);
+    assert_eq!((app.field(left).1, app.field(right).1), (0, 0));
+    // It joins the one that was put aside, wherever the conversation comes back.
+    app.press("alt-shift-left");
+    app.core.go(Location::Channel(second));
+    app.settle();
+    assert_eq!((app.field(left).1, app.field(right).1), (2, 0));
+}
+
+#[gpui_kit::test]
+fn an_account_goes_with_what_was_written_for_it(cx: &mut TestAppContext) {
+    let (mut app, [left, _]) = App::side_by_side(cx);
+    let [first, second] = app.channels;
+    app.press("s e c r e t alt-shift-left k e p t alt-shift-right");
+    assert_eq!(app.core.read(|s| s.draft(second).map(str::to_owned)).as_deref(), Some("secret"));
+    app._runtime.block_on(app.core.remove_instance(second.instance)).unwrap();
+    app.settle();
+    assert_eq!((app.pane(), app.core.read(|s| s.tabs().panes().len())), (left, 1));
+    assert_eq!(app.core.read(|s| s.draft(first).map(str::to_owned)).as_deref(), Some("kept"));
+    let saved = app.core.read(|s| serde_json::to_string(&s.saved)).unwrap();
+    assert!(saved.contains("kept") && !saved.contains("secret"), "{saved}");
+    // The keyboard is where it can be used.
+    app.press("!");
+    assert_eq!(app.field(left).0, "kept!");
+}
+
+#[gpui_kit::test]
+fn a_draft_changes_hands_and_panes_leave_nothing(cx: &mut TestAppContext) {
+    let (mut app, [left, right]) = App::side_by_side(cx);
+    app.press("d r a f t");
+    let mut gone = Vec::new();
+    for _ in 0..100 {
+        // The same conversation twice: what is written stays where it is.
+        app.press("ctrl-\\");
+        let copy = app.pane();
+        assert_eq!((app.field(right).0.as_str(), app.field(copy).0.as_str()), ("draft", ""));
+        gone.push(app.shell.read_with(app.cx, |s, _| s.pane(copy).unwrap().downgrade()));
+        app.press("ctrl-shift-w");
+        app.core.tabs(|t| t.focus(right));
+    }
+    app.settle();
+    assert!(gone.iter().all(|pane| pane.upgrade().is_none()), "closed panes are still in memory");
+    // Its pane closes: the draft goes to the other one that shows the conversation.
+    app.press("ctrl-\\");
+    let copy = app.pane();
+    app.core.tabs(|t| t.close_pane(right));
+    app.settle();
+    assert_eq!((app.field(copy).0.as_str(), app.field(left).0.as_str()), ("draft", ""));
+}
+
+#[gpui_kit::test]
+fn a_tab_is_dropped_given_up_or_put_back(cx: &mut TestAppContext) {
+    let (mut app, [left, right]) = App::side_by_side(cx);
+    let from = app.tab(right);
+    let middle = app.middle(left);
+    // Given up, then dropped on its own pane, where it is alone.
+    app.drag(from, middle);
+    app.press("escape");
+    app.drop(middle);
+    assert_eq!(app.core.read(|s| s.tabs().panes().len()), 2);
+    let own = app.middle(right);
+    app.drag(from, own);
+    app.drop(own);
+    assert_eq!(app.core.read(|s| s.tabs().panes().len()), 2);
+    // Its account leaves while it is held: there is nothing to drop any more.
+    app.drag(from, middle);
+    app._runtime.block_on(app.core.remove_instance(app.channels[1].instance)).unwrap();
+    app.settle();
+    app.drop(middle);
+    assert_eq!(app.core.read(|s| (s.tabs().panes().len(), s.tabs().all().count())), (1, 1));
+}
+
+#[gpui_kit::test]
+fn a_tab_joins_another_pane(cx: &mut TestAppContext) {
+    let (mut app, [left, right]) = App::side_by_side(cx);
+    app.press("m i n e");
+    let (from, middle) = (app.tab(right), app.middle(left));
+    app.drag(from, middle);
+    app.drop(middle);
+    assert_eq!(app.core.read(|s| (s.tabs().panes().len(), s.tabs().list().len())), (1, 2));
+    assert_eq!((app.pane(), app.field(left).0.as_str()), (left, "mine"), "with what was being written");
+}
+
+#[gpui_kit::test]
+fn a_hidden_pane_takes_no_draft(cx: &mut TestAppContext) {
+    let (mut app, [left, right]) = App::side_by_side(cx);
+    let [first, second] = app.channels;
+    app.core.tabs(|t| t.navigate(Location::Channel(first)));
+    app.settle();
+    app.press("d r a f t");
+    app.cx.simulate_resize(size(px(500.0), px(600.0)));
+    app.settle();
+    assert!(app.core.read(|s| s.view.alone));
+    // Gone and back: the other pane, which is not on screen, shows the same channel.
+    app.core.go(Location::Channel(second));
+    app.settle();
+    app.core.go(Location::Channel(first));
+    app.settle();
+    assert_eq!(app.field(right).0, "draft");
+    app.cx.simulate_resize(size(px(1280.0), px(800.0)));
+    app.settle();
+    assert_eq!((app.core.read(|s| s.view.alone), app.field(left).0.as_str()), (false, ""));
+}

@@ -251,13 +251,22 @@ impl Core {
     pub async fn remove_instance(&self, instance: InstanceId) -> Result<()> {
         self.log_out(instance).await?;
         let inner = &self.0;
-        inner.state.write().remove_instance(instance);
+        let mut changes = vec![Change::Instances, Change::Guilds, Change::PrivateChannels, Change::Tabs];
+        {
+            let mut state = inner.state.write();
+            let places = state.places();
+            state.remove_instance(instance);
+            state.forget_panes();
+            if state.follow_places(&places) {
+                changes.extend(state.all_changes());
+            }
+        }
         // None starts for an instance that is not there, but one may have just before.
         inner.links.lock().remove(&instance);
         inner.unsent.lock().retain(|(channel, _), _| channel.instance != instance);
         inner.disk.changed(File::Config);
         inner.disk.changed(File::State);
-        inner.changes.send([Change::Instances, Change::Guilds, Change::PrivateChannels, Change::Tabs], []);
+        inner.changes.send(changes, []);
         inner.sync();
         Ok(())
     }

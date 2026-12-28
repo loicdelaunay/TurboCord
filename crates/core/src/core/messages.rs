@@ -257,7 +257,7 @@ impl Core {
     pub async fn toggle_reaction(&self, channel: Key, message: Snowflake, emoji: Emoji) -> Result<()> {
         let react = |add: bool| {
             self.0.update(|state, fx| {
-                let shown = state.shown_channel().filter(|c| *c == channel).map(|c| c.id);
+                let shown = state.shown(channel.instance);
                 let Some(instance) = state.instance_mut(channel.instance) else { return };
                 let event = ReactionEvent {
                     user_id: instance.me.id,
@@ -266,7 +266,7 @@ impl Core {
                     guild_id: None,
                     emoji: emoji.clone(),
                 };
-                instance.react(&event, add, shown, fx);
+                instance.react(&event, add, &shown, fx);
             });
         };
         let add = self.read(|state| {
@@ -355,7 +355,7 @@ impl Inner {
                 if transfer.set(sent, total)
                     && let Some(inner) = inner.upgrade()
                     // Never waits: the next percent will do.
-                    && inner.state.try_read().is_some_and(|s| s.shown_channel() == Some(channel))
+                    && inner.state.try_read().is_some_and(|s| s.shows(channel))
                 {
                     inner.changes.send([Change::Messages(channel)], []);
                 }

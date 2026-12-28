@@ -1,7 +1,7 @@
 //! Unread messages, mentions and notifications, by Discord's rules.
 
 use super::{Fx, GuildState, Instance, Item, State};
-use crate::{Change, clock, markup};
+use crate::{Change, clock, markup, tabs::Pane};
 use turbocord_model::{
     Channel, ChannelNotificationSettings, GuildNotificationSettings, InstanceId, Key, Message, MessageFlags,
     MessageKind, MuteEnd, NotificationLevel, Permissions, RelationshipKind, Snowflake, Status,
@@ -320,11 +320,19 @@ impl State {
 
     /// Whether messages of this channel are read as they arrive.
     pub(crate) fn is_attended(&self, channel: Key) -> bool {
+        let ends_here =
+            |p: &Pane| p.active().location.channel() == Some(channel) && self.view.at_bottom.contains(&p.id);
         self.view.focused
-            && self.view.at_bottom
             && !self.view.covered
-            && self.shown_channel() == Some(channel)
+            && self.on_screen().any(ends_here)
             && self.messages(channel).is_some_and(|w| w.is_live())
+    }
+
+    /// Whether someone reads the past of this channel: what is on screen must not
+    /// leave the memory.
+    pub(super) fn is_scrolled(&self, channel: Key) -> bool {
+        let scrolled = |p: &Pane| !self.view.at_bottom.contains(&p.id);
+        self.on_screen().any(|p| p.active().location.channel() == Some(channel) && scrolled(p))
     }
 
     /// Whether the user wants to hear about a message just received.

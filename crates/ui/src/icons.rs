@@ -69,6 +69,8 @@ glyphs! {
     Settings = "settings" 1 "settings-fill",
     Menu = "menu" 0 "menu",
     Tab = "tab" 0 "tab",
+    SplitRight = "splitscreen_right" 0 "splitscreen_right",
+    SplitDown = "splitscreen_bottom" 0 "splitscreen_bottom",
     // Actions.
     Add = "add" 0 "add",
     AddCircle = "add_circle" 1 "add_circle-fill",

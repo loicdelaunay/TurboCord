@@ -44,7 +44,7 @@ texts! {
 
     GENERAL = "General" | "Général";
     ENABLED = "Show notifications" | "Afficher les notifications";
-    ENABLED_DETAIL = "None is shown for the conversation in front of you, nor while your status is Do Not Disturb." | "Aucune pour la conversation que vous avez sous les yeux, ni quand votre statut est Ne pas déranger.";
+    ENABLED_DETAIL = "None is shown for the conversations in front of you, nor while your status is Do Not Disturb." | "Aucune pour les conversations que vous avez sous les yeux, ni quand votre statut est Ne pas déranger.";
     SOUND = "Play a sound" | "Jouer un son";
     CONTENT = "Show the text of messages" | "Afficher le texte des messages";
     CONTENT_DETAIL = "Otherwise, only who wrote." | "Sinon, seulement qui a écrit.";
@@ -111,6 +111,12 @@ texts! {
     CLOSE_TAB = "Close the tab" | "Fermer l’onglet";
     REOPEN_TAB = "Reopen the last closed tab" | "Rouvrir le dernier onglet fermé";
     NEXT_TAB = "Next or previous tab" | "Onglet suivant ou précédent";
+    PANES = "Split view" | "Vue partagée";
+    SPLIT_RIGHT = "Split to the right" | "Partager à droite";
+    SPLIT_DOWN = "Split downwards" | "Partager vers le bas";
+    PANE_BESIDE = "Pane on the left or on the right" | "Volet de gauche ou de droite";
+    PANE_ABOVE = "Pane above or below" | "Volet du dessus ou du dessous";
+    CLOSE_PANE = "Close the pane" | "Fermer le volet";
     SETTINGS = "Settings" | "Paramètres";
     ZOOM = "Zoom in, out or back" | "Agrandir, réduire ou rétablir";
     HELP = "This list" | "Cette liste";

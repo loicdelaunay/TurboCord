@@ -26,7 +26,8 @@ pub(crate) use members::ranges;
 use crate::{
     Change,
     config::{InstanceConfig, Saved, Settings},
-    tabs::{Location, Tabs},
+    panes::PaneId,
+    tabs::{Location, Pane, Tabs},
 };
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -39,7 +40,7 @@ use turbocord_model::{
 };
 use window::{Ghosts, Recent};
 
-/// Channels whose messages stay in memory. The displayed one is always among them.
+/// Channels whose messages stay in memory. The displayed ones are always among them.
 pub const MAX_WINDOWS: usize = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -283,10 +284,12 @@ pub struct View {
     pub visible: bool,
     /// Whether the window has the keyboard: messages arriving are read.
     pub focused: bool,
-    /// Whether the end of the conversation is on screen. Unknown, hence false, from
-    /// the moment another one opens until the interface has laid it out.
-    pub at_bottom: bool,
-    /// Whether a page, such as the settings, hides the conversation.
+    /// Whether there is only room for the active pane.
+    pub alone: bool,
+    /// The panes with the end of their conversation on screen. Unknown, hence absent,
+    /// from the moment another one opens there until the interface has laid it out.
+    pub at_bottom: BTreeSet<PaneId>,
+    /// Whether a page, such as the settings, hides the conversations.
     pub covered: bool,
     /// Lines of the member list on screen, or `None` when it is hidden.
     pub members: Option<[u32; 2]>,
@@ -296,7 +299,45 @@ pub struct View {
 
 impl Default for View {
     fn default() -> Self {
-        Self { visible: true, focused: true, at_bottom: true, covered: false, members: None, watched: BTreeSet::new() }
+        Self {
+            visible: true,
+            focused: true,
+            alone: false,
+            at_bottom: BTreeSet::new(),
+            covered: false,
+            members: None,
+            watched: BTreeSet::new(),
+        }
+    }
+}
+
+impl View {
+    pub fn set_at_bottom(&mut self, pane: PaneId, at_bottom: bool) {
+        if at_bottom {
+            self.at_bottom.insert(pane);
+        } else {
+            self.at_bottom.remove(&pane);
+        }
+    }
+}
+
+/// What the panes show of one instance, for what is worth telling the interface.
+#[derive(Debug, Default)]
+pub(crate) struct Shown {
+    channels: Vec<Snowflake>,
+    guilds: Vec<Snowflake>,
+    /// The friends, or a private conversation.
+    private: bool,
+    /// The one of the active pane, whose members are listed.
+    active: Option<Snowflake>,
+}
+
+impl Shown {
+    pub fn channel(&self, id: Snowflake) -> bool {
+        self.channels.contains(&id)
+    }
+    pub fn guild(&self, id: Snowflake) -> bool {
+        self.guilds.contains(&id)
     }
 }
 
@@ -312,9 +353,8 @@ pub struct State {
     /// GIF providers whose key the user gave.
     pub gif_keys: BTreeSet<crate::gif::GifSource>,
     pub view: View,
-    /// How many times another place came on screen: each time, the interface has to
-    /// say again whether it shows the end, even when it is back where it was.
-    pub moves: u64,
+    /// How many times another place came on screen in each pane, see [`Self::moves`].
+    moves: HashMap<PaneId, u64>,
     /// Receives who is typing everywhere, and not only where we are.
     pub(crate) typing_everywhere: bool,
     ghosts: Ghosts,
@@ -366,31 +406,98 @@ impl State {
         &self.saved.tabs
     }
 
-    /// The channel in front of the user, if the window shows anything.
+    /// The panes that the window has room for, whether it is visible or not.
+    pub fn laid_out(&self) -> impl Iterator<Item = &Pane> {
+        let (alone, active) = (self.view.alone, self.tabs().active_pane().id);
+        self.tabs().panes().iter().filter(move |p| !alone || p.id == active)
+    }
+
+    /// The panes in front of the user.
+    fn on_screen(&self) -> impl Iterator<Item = &Pane> {
+        self.laid_out().filter(|_| self.view.visible)
+    }
+
+    /// How many times another place came on screen in a pane: each time, the
+    /// interface has to say again whether it shows the end, even when it is back
+    /// where it was.
+    pub fn moves(&self, pane: PaneId) -> u64 {
+        self.moves.get(&pane).copied().unwrap_or(0)
+    }
+
+    /// Another place came on screen there. Where its reader is, only the interface
+    /// knows once it is laid out: until then nothing new counts as read.
+    pub(crate) fn moved(&mut self, pane: PaneId) {
+        self.view.at_bottom.remove(&pane);
+        *self.moves.entry(pane).or_default() += 1;
+    }
+
+    /// Forgets the panes that were closed.
+    pub(crate) fn forget_panes(&mut self) {
+        let tabs = &self.saved.tabs;
+        self.moves.retain(|id, _| tabs.pane(*id).is_some());
+        self.view.at_bottom.retain(|id| tabs.pane(*id).is_some());
+    }
+
+    /// The channel of the active pane, if the window shows anything.
     pub fn shown_channel(&self) -> Option<Key> {
         self.view.visible.then(|| self.tabs().active().location.channel()).flatten()
     }
 
-    /// The guild whose channels are on screen.
-    pub fn shown_guild(&self) -> Option<Key> {
-        if !self.view.visible {
-            return None;
+    /// Every channel in front of the user, each one once.
+    pub fn shown_channels(&self) -> Vec<Key> {
+        let mut found = Vec::new();
+        for channel in self.on_screen().filter_map(|p| p.active().location.channel()) {
+            if !found.contains(&channel) {
+                found.push(channel);
+            }
         }
-        match &self.tabs().active().location {
+        found
+    }
+
+    /// Whether a channel is on screen, in any pane.
+    pub fn shows(&self, channel: Key) -> bool {
+        self.on_screen().any(|p| p.active().location.channel() == Some(channel))
+    }
+
+    /// The guild a place is in.
+    pub fn guild_at(&self, location: &Location) -> Option<Key> {
+        match location {
             Location::Channel(key) => self.guild_of(*key),
             Location::Guild(key) => Some(*key),
             _ => None,
         }
     }
 
+    /// The guild whose channels are on screen: the one of the active pane.
+    pub fn shown_guild(&self) -> Option<Key> {
+        if !self.view.visible {
+            return None;
+        }
+        self.guild_at(&self.tabs().active().location)
+    }
+
     /// Whether the list of private conversations is on screen.
     pub fn shows_private_channels(&self) -> bool {
-        self.view.visible
-            && match &self.tabs().active().location {
-                Location::Friends => true,
-                Location::Channel(key) => self.guild_of(*key).is_none(),
-                _ => false,
-            }
+        self.view.visible && self.is_private(&self.tabs().active().location)
+    }
+
+    fn is_private(&self, location: &Location) -> bool {
+        match location {
+            Location::Friends => true,
+            Location::Channel(key) => self.guild_of(*key).is_none(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn shown(&self, id: InstanceId) -> Shown {
+        let mut shown =
+            Shown { active: self.shown_channel().filter(|c| c.instance == id).map(|c| c.id), ..Shown::default() };
+        for location in self.on_screen().map(|p| &p.active().location) {
+            shown.channels.extend(location.channel().filter(|c| c.instance == id).map(|c| c.id));
+            shown.guilds.extend(self.guild_at(location).filter(|g| g.instance == id).map(|g| g.id));
+            shown.private |= self.is_private(location);
+        }
+        shown
     }
 
     /// People typing in a channel, ourselves excluded.
@@ -415,6 +522,10 @@ impl State {
     pub(crate) fn set_draft(&mut self, channel: Key, text: String) {
         const MAX_DRAFTS: usize = 100;
         self.saved.drafts.retain(|(k, _)| *k != channel);
+        // A message field learns that an account was removed after it is.
+        if self.instance(channel.instance).is_none() {
+            return;
+        }
         if !text.trim().is_empty() {
             self.saved.drafts.push((channel, text));
         }
@@ -485,12 +596,12 @@ impl State {
     }
 
     fn evict_windows(&mut self) {
-        let shown = self.tabs().active().location.channel();
+        let shown: Vec<_> = self.laid_out().filter_map(|p| p.active().location.channel()).collect();
         loop {
             let all = self.instances.iter().flat_map(|i| i.windows.iter().map(|(id, w)| (i.key(*id), w)));
             let (count, oldest) = all.fold((0, None), |(n, oldest): (usize, Option<(u64, Key)>), (key, w)| {
                 let candidate = (w.used, key);
-                let keep = Some(key) == shown || w.is_unsent();
+                let keep = shown.contains(&key) || w.is_unsent();
                 (n + 1, if keep { oldest } else { Some(oldest.map_or(candidate, |o| o.min(candidate))) })
             });
             let Some((_, key)) = oldest.filter(|_| count > MAX_WINDOWS) else { break };
@@ -564,8 +675,10 @@ impl State {
             Change::Relationships,
             Change::Tabs,
         ];
-        all.extend(self.shown_channel().into_iter().flat_map(|c| [Change::Messages(c), Change::Typing(c)]));
-        all.extend(self.shown_guild().into_iter().flat_map(|g| [Change::Channels(g), Change::Members(g)]));
+        for location in self.on_screen().map(|p| &p.active().location) {
+            all.extend(location.channel().into_iter().flat_map(|c| [Change::Messages(c), Change::Typing(c)]));
+            all.extend(self.guild_at(location).into_iter().flat_map(|g| [Change::Channels(g), Change::Members(g)]));
+        }
         all
     }
 }

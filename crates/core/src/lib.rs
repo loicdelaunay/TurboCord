@@ -17,6 +17,7 @@ mod fuzzy;
 pub mod gif;
 mod hooks;
 pub mod markup;
+mod panes;
 mod secrets;
 pub mod state;
 mod tabs;
@@ -29,8 +30,9 @@ pub use config::{
 pub use core::{Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, WeakCore};
 pub use error::{Error, Result};
 pub use hooks::{DeleteDecision, Hooks, NoHooks};
+pub use panes::{Axis, Layout, MAX_PANES, PaneId, Part, Side, Split};
 pub use secrets::{MemoryStore, SecretStore, SystemKeyring};
 pub use state::{State, View};
-pub use tabs::{Location, Tab, TabId, Tabs};
+pub use tabs::{Location, Pane, Tab, TabId, Tabs};
 pub use turbocord_client as client;
 pub use turbocord_model::{InstanceId, Key, Snowflake};

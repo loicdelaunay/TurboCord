@@ -13,9 +13,8 @@ use turbocord_ui::{
     page::{EmptyState, message_skeletons, search_result},
 };
 
-/// The pinned messages of the channel on screen.
-pub fn open(at: Option<Point<Pixels>>, window: &mut Window, cx: &mut App) {
-    let Some(channel) = cx.core().read(|s| s.tabs().active().location.channel()) else { return };
+/// The pinned messages of a channel.
+pub fn open(channel: Key, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
         cx.spawn(async move |this: WeakEntity<Pins>, cx| {
             let core = cx.update(|cx| cx.core().clone());
@@ -58,7 +57,7 @@ impl Render for Pins {
                         pin.render(cx),
                         move |_, window, cx| {
                             overlay::close(window, cx);
-                            crate::shell::jump(channel, id, window, cx);
+                            crate::shell::jump(channel, id, cx);
                         },
                         cx,
                     )

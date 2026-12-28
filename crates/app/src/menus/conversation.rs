@@ -1,4 +1,4 @@
-use super::{copy_id, notifications, open_in_tab};
+use super::{copy_id, notifications, open_beside, open_in_tab};
 use crate::{
     dialogs::group,
     i18n::{Translate, menus as t, social},
@@ -13,10 +13,9 @@ use turbocord_ui::{icons::Glyph, overlay::MenuEntry};
 /// Takes a conversation out of the list. Groups are left, see [`group::leave`].
 pub fn close(channel: Key, cx: &mut App) {
     act(cx, |core| async move {
+        let shown = core.shown_of(channel);
         core.delete_channel(channel).await?;
-        if core.read(|s| s.tabs().active().location == Location::Channel(channel)) {
-            core.go(Location::Friends);
-        }
+        core.leave(&shown);
         Ok(())
     });
 }
@@ -38,6 +37,7 @@ fn entries(channel: Key, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
             .icon(Glyph::MarkRead)
             .disabled(!unread),
         open_in_tab(Location::Channel(channel), cx),
+        open_beside(Location::Channel(channel), cx),
     ];
     if let Some(user) = person {
         entries.push(

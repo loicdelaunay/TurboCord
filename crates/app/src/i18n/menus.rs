@@ -1,6 +1,7 @@
 use super::texts;
 
 texts! {
+    OPEN_BESIDE = "Open to the side" | "Ouvrir sur le côté";
     OPEN_IN_TAB = "Open in a new tab" | "Ouvrir dans un nouvel onglet";
     MARK_READ = "Mark as read" | "Marquer comme lu";
     COPY_LINK = "Copy link" | "Copier le lien";
@@ -86,6 +87,11 @@ texts! {
     DUPLICATE_TAB = "Duplicate" | "Dupliquer";
     KEY_CLOSE = "Ctrl+W" | "Ctrl+W";
     KEY_REOPEN = "Ctrl+Shift+T" | "Ctrl+Maj+T";
+    SPLIT_RIGHT = "Split right" | "Partager à droite";
+    SPLIT_DOWN = "Split down" | "Partager vers le bas";
+    MOVE_TO_OTHER = "Move to the other pane" | "Déplacer dans l’autre volet";
+    CLOSE_PANE = "Close the pane" | "Fermer le volet";
+    KEY_CLOSE_PANE = "Ctrl+Shift+W" | "Ctrl+Maj+W";
     PIN_TAB = "Pin" | "Épingler";
     UNPIN_TAB = "Unpin" | "Désépingler";
 

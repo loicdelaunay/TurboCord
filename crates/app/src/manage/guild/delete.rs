@@ -12,7 +12,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use turbocord_core::{Key, Location, Snowflake, client::GuildEdit};
+use turbocord_core::{Key, Snowflake, client::GuildEdit};
 use turbocord_ui::{
     Label, UiExt,
     controls::{Emphasis, button, text_field},
@@ -54,11 +54,9 @@ impl Delete {
             overlay::close(window, cx);
             let said = cx.t(t::GUILD_DELETED);
             factor::act_and_say(guild.instance, said, window, cx, move |core| async move {
-                let there = core.read(|s| s.shown_guild() == Some(guild));
+                let shown = core.shown_of(guild);
                 core.delete_guild(guild).await?;
-                if there {
-                    core.go(Location::Friends);
-                }
+                core.leave(&shown);
                 Ok(())
             });
         });
