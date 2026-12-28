@@ -4,10 +4,10 @@ use crate::{
     files,
     i18n::{Translate, themes as t},
     overlay,
-    themes::{address, download, import},
+    themes::{UNNAMED, address, download, import},
 };
 use gpui_kit::{
-    base::input::{InputState, TextareaState},
+    base::input::{InputEvent, InputState, TextareaState},
     prelude::*,
     *,
 };
@@ -23,14 +23,19 @@ struct Import {
     text: Entity<TextareaState>,
     problems: Vec<SharedString>,
     busy: bool,
+    _entered: Subscription,
 }
 
 pub fn open(window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| Import {
-        link: cx.new(|cx| InputState::new(window, cx)),
-        text: cx.new(|cx| TextareaState::new(window, cx).rows(6)),
-        problems: Vec::new(),
-        busy: false,
+    let view = cx.new(|cx: &mut Context<Import>| {
+        let link = cx.new(|cx| InputState::new(window, cx));
+        let entered = cx.subscribe_in(&link, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) && !this.busy {
+                this.run(window, cx);
+            }
+        });
+        let text = cx.new(|cx| TextareaState::new(window, cx).rows(6));
+        Import { link, text, problems: Vec::new(), busy: false, _entered: entered }
     });
     overlay::focus_field(&view.read(cx).link.clone(), window);
     overlay::dialog(view, window, cx);
@@ -52,7 +57,7 @@ impl Import {
         let pasted = self.text.read(cx).value().to_string();
         if typed.is_empty() {
             if !pasted.trim().is_empty() {
-                self.add(pasted, "imported", window, cx);
+                self.add(pasted, UNNAMED, window, cx);
             }
             return;
         }
@@ -60,7 +65,7 @@ impl Import {
             self.problems = vec![cx.t(t::NOT_A_LINK)];
             return cx.notify();
         };
-        let name = url.rsplit('/').next().and_then(|f| f.strip_suffix(".toml")).unwrap_or("imported").to_owned();
+        let name = url.rsplit('/').next().and_then(|f| f.strip_suffix(".toml")).unwrap_or(UNNAMED).to_owned();
         self.busy = true;
         let work = download(url, cx);
         cx.spawn_in(window, async move |this, cx| {

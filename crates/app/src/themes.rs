@@ -207,11 +207,18 @@ pub fn download(url: String, cx: &App) -> impl Future<Output = anyhow::Result<St
     async move { work.await? }
 }
 
+/// The name of a theme that comes without any.
+pub const UNNAMED: &str = "imported";
+
 /// Checks the text of a theme, then keeps it as it is, comments included.
 /// `name` gives it an identifier when it has none.
 pub fn import(text: String, name: &str, cx: &mut App) -> Result<(), Vec<SharedString>> {
     let lang = cx.lang();
-    let Parsed { theme, .. } = Theme::parse(&text, &slug(name)).map_err(|p| describe_all(&p, lang))?;
+    let Parsed { mut theme, .. } = Theme::parse(&text, &slug(name)).map_err(|p| describe_all(&p, lang))?;
+    if theme.id == name && matches!(name, UNNAMED | "theme") {
+        // Many repositories name their file like this: its title says more.
+        theme.id = slug(&theme.name);
+    }
     let owner = cx.global::<Look>().library.get(&theme.id).map(|e| e.source.clone());
     match owner {
         // Its own file, whatever its name.
