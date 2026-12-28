@@ -1,0 +1,535 @@
+//! Rows of the sidebar and of the member list.
+
+use crate::avatar::{Avatar, Presence};
+use crate::base::{Buttons, IconBtn, OnClick, StatesExt, count_badge, ripple, tip, tip_with};
+use crate::icons::{Glyph, icon};
+use crate::media::Source;
+use crate::strings::Label;
+use crate::theme::{ColorRole, Type, TypeExt, UiExt, color};
+use gpui_kit::{prelude::*, *};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ChannelIcon {
+    #[default]
+    Text,
+    Voice,
+    Announcement,
+    Forum,
+    Media,
+    Stage,
+    Thread,
+}
+
+impl ChannelIcon {
+    pub fn glyph(self) -> Glyph {
+        match self {
+            Self::Text => Glyph::Text,
+            Self::Voice => Glyph::Voice,
+            Self::Announcement => Glyph::Announcement,
+            Self::Forum => Glyph::Forum,
+            Self::Media => Glyph::Media,
+            Self::Stage => Glyph::Stage,
+            Self::Thread => Glyph::Thread,
+        }
+    }
+}
+
+/// Someone typing, for the avatars next to a channel.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Typist {
+    pub name: SharedString,
+    pub avatar: Option<Source>,
+}
+
+/// Three dots. They do not move: something typing somewhere must cost nothing.
+pub fn typing_dots(size: f32, role: ColorRole) -> Div {
+    let dot = |opacity| div().size(px(size)).rounded_full().bg(color(role)).opacity(opacity);
+    div().flex().flex_none().items_center().gap(px(size * 0.5)).children([dot(0.5), dot(0.75), dot(1.0)])
+}
+
+/// Overlapping avatars of the people typing, with their names as a tooltip.
+pub fn typing_avatars(id: impl Into<ElementId>, typists: &[Typist], size: f32, cx: &App) -> Stateful<Div> {
+    const SHOWN: usize = 3;
+    let names: Vec<&str> = typists.iter().map(|t| t.name.as_ref()).collect();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(3.0))
+        .child(div().flex().children(typists.iter().take(SHOWN).enumerate().map(|(i, t)| {
+            div()
+                .when(i > 0, |d| d.ml(px(-size * 0.3)))
+                .child(Avatar::new(("typist", i), t.name.clone(), size).image(t.avatar.clone()))
+        })))
+        .child(typing_dots(3.0, ColorRole::PRIMARY))
+        .tooltip(tip_with(names.join(", "), Some(cx.tr(Label::TypingCount(typists.len() as u32)))))
+}
+
+/// A channel, a thread or a conversation.
+#[derive(IntoElement)]
+pub struct ChannelRow {
+    id: ElementId,
+    name: SharedString,
+    subtitle: Option<SharedString>,
+    icon: ChannelIcon,
+    private: bool,
+    person: Option<(Option<Source>, Option<Presence>)>,
+    depth: u8,
+    selected: bool,
+    unread: bool,
+    mentions: u32,
+    muted: bool,
+    typing: Vec<Typist>,
+    actions: Option<Buttons>,
+    on_click: Option<OnClick>,
+    on_middle_click: Option<OnClick>,
+}
+
+impl ChannelRow {
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, icon: ChannelIcon) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            subtitle: None,
+            icon,
+            private: false,
+            person: None,
+            depth: 0,
+            selected: false,
+            unread: false,
+            mentions: 0,
+            muted: false,
+            typing: Vec::new(),
+            actions: None,
+            on_click: None,
+            on_middle_click: None,
+        }
+    }
+
+    /// A direct conversation: an avatar takes the place of the icon.
+    pub fn conversation(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        avatar: Option<Source>,
+        presence: Option<Presence>,
+    ) -> Self {
+        Self { person: Some((avatar, presence)), ..Self::new(id, name, ChannelIcon::Text) }
+    }
+
+    /// Second line, where the density leaves room for it.
+    pub fn subtitle(mut self, subtitle: Option<SharedString>) -> Self {
+        self.subtitle = subtitle;
+        self
+    }
+
+    /// Adds a small lock.
+    pub fn private(mut self, private: bool) -> Self {
+        self.private = private;
+        self
+    }
+
+    /// 1 for a thread below its channel.
+    pub fn depth(mut self, depth: u8) -> Self {
+        self.depth = depth;
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub fn unread(mut self, unread: bool) -> Self {
+        self.unread = unread;
+        self
+    }
+
+    pub fn mentions(mut self, mentions: u32) -> Self {
+        self.mentions = mentions;
+        self
+    }
+
+    pub fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
+    }
+
+    pub fn typing(mut self, typing: Vec<Typist>) -> Self {
+        self.typing = typing;
+        self
+    }
+
+    /// Buttons of the selected row and of the one under the pointer; not built
+    /// for the others.
+    pub fn actions(mut self, buttons: impl FnOnce(&mut App) -> Vec<IconBtn> + 'static) -> Self {
+        self.actions = Some(Box::new(buttons));
+        self
+    }
+
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(f));
+        self
+    }
+
+    pub fn on_middle_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_middle_click = Some(Box::new(f));
+        self
+    }
+}
+
+impl RenderOnce for ChannelRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let m = *cx.ui().metrics();
+        let hovered = window.use_keyed_state(ElementId::from((self.id.clone(), "hover")), cx, |_, _| false);
+        let shows_actions = self.selected || *hovered.read(cx);
+        let height = if self.person.is_some() { m.member_row } else { m.channel_row };
+        let radius = cx.ui().radius(height / 2.0);
+        let surface = ColorRole::SURFACE_CONTAINER_LOW;
+        let strong = self.unread && !self.muted;
+        let (container, content) = if self.selected {
+            (Some(ColorRole::SECONDARY_CONTAINER), ColorRole::ON_SECONDARY_CONTAINER)
+        } else {
+            (None, if strong { ColorRole::ON_SURFACE } else { ColorRole::ON_SURFACE_VARIANT })
+        };
+        let mut description = Vec::new();
+        if self.mentions > 0 {
+            description.push(cx.tr(Label::Mentions(self.mentions)).to_string());
+        } else if self.unread {
+            description.push(cx.tr(Label::Unread).to_string());
+        }
+        if self.muted {
+            description.push(cx.tr(Label::Muted).to_string());
+        }
+
+        let leading = match self.person {
+            Some((avatar, presence)) => Avatar::new("avatar", self.name.clone(), m.avatar_list)
+                .image(avatar)
+                .presence(presence)
+                .on(container.unwrap_or(surface))
+                .into_any_element(),
+            None => {
+                let size = if self.depth > 0 { m.icon_small } else { m.icon };
+                let lock = self.private.then(|| {
+                    div()
+                        .absolute()
+                        .top(px(-2.0))
+                        .right(px(-3.0))
+                        .rounded_full()
+                        .bg(color(container.unwrap_or(surface)))
+                        .child(icon(Glyph::LockFill, px(size * 0.5)))
+                });
+                div().relative().flex_none().child(icon(self.icon.glyph(), px(size))).children(lock).into_any_element()
+            }
+        };
+        let text = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .type_scale(Type::Body)
+                    .line_height(relative(1.25))
+                    .when(strong || self.selected, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(self.name.clone()),
+            )
+            .children(self.subtitle.filter(|_| height >= 32.0).map(|subtitle| {
+                div()
+                    .truncate()
+                    .type_scale(Type::Small)
+                    .line_height(relative(1.25))
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(subtitle)
+            }));
+        let actions = self.actions.filter(|_| shows_actions).map(|build| {
+            let buttons = build(cx).into_iter().map(|b| b.size(m.icon_small + 6.0).icon_size(m.icon_small));
+            div().flex().flex_none().children(buttons)
+        });
+        let typing = (!self.typing.is_empty())
+            .then(|| typing_avatars("typing", &self.typing, (m.icon_small - 2.0).max(12.0), cx));
+        let row = div()
+            .id("row")
+            .role(Role::ListItem)
+            .aria_label(self.name)
+            .aria_selected(self.selected)
+            .when(!description.is_empty(), |d| d.aria_description(description.join(", ")))
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(height))
+            .gap(px(m.gap))
+            .pl(px(m.gap + f32::from(self.depth) * (m.icon + m.gap)))
+            .pr(px(m.gap))
+            .rounded(radius)
+            .when_some(container, |d, c| d.bg(color(c)))
+            .text_color(color(content))
+            .states(container, content)
+            .child(leading)
+            .child(text)
+            .children(typing)
+            .children(actions)
+            .when(self.mentions > 0, |d| d.child(count_badge(self.mentions, cx)))
+            .when_some(self.on_click, |d, f| d.on_click(f))
+            .when_some(self.on_middle_click, |d, f| {
+                d.on_aux_click(move |e, window, cx| {
+                    if e.is_middle_click() {
+                        f(e, window, cx);
+                    }
+                })
+            });
+        // The unread mark sticks to the edge of the panel, as in Discord.
+        let mark = (strong && !self.selected).then(|| {
+            let size = (m.channel_row * 0.24).max(4.0);
+            div()
+                .absolute()
+                .left(px(-m.gap))
+                .top(px((height - size) / 2.0))
+                .w(px(size / 2.0))
+                .h(px(size))
+                .rounded_r_full()
+                .bg(color(ColorRole::ON_SURFACE))
+        });
+        div()
+            .id(self.id)
+            .relative()
+            .flex_none()
+            .w_full()
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *over;
+                    cx.notify();
+                });
+            })
+            .when(self.muted && !self.selected, |d| d.opacity(0.55))
+            .child(ripple("ripple", radius, content, row))
+            .children(mark)
+    }
+}
+
+/// Collapsible title of a group of channels.
+#[derive(IntoElement)]
+pub struct CategoryHeader {
+    id: ElementId,
+    name: SharedString,
+    collapsed: bool,
+    on_toggle: Option<OnClick>,
+    on_add: Option<OnClick>,
+}
+
+impl CategoryHeader {
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, collapsed: bool) -> Self {
+        Self { id: id.into(), name: name.into(), collapsed, on_toggle: None, on_add: None }
+    }
+
+    pub fn on_toggle(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_toggle = Some(Box::new(f));
+        self
+    }
+
+    /// Shows a button to create a channel, on hover.
+    pub fn on_add(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_add = Some(Box::new(f));
+        self
+    }
+}
+
+impl RenderOnce for CategoryHeader {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let m = *cx.ui().metrics();
+        let group = SharedString::from("category");
+        let add = self.on_add.map(|f| {
+            div().invisible().group_hover(group.clone(), |s| s.visible()).child(
+                IconBtn::new("add", Glyph::Add, cx.tr(Label::CreateChannel))
+                    .size(m.icon_small + 4.0)
+                    .icon_size(m.icon_small)
+                    .on_click(f),
+            )
+        });
+        let chevron = if self.collapsed { Glyph::ChevronRight } else { Glyph::ChevronDown };
+        let title = div()
+            .id("toggle")
+            .role(Role::Button)
+            .aria_label(self.name.clone())
+            .aria_expanded(!self.collapsed)
+            .tab_index(0)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(2.0))
+            .cursor_pointer()
+            .rounded(px(4.0))
+            .hover(|s| s.text_color(color(ColorRole::ON_SURFACE)))
+            .focus_visible(|s| s.shadow(crate::base::focus_ring()))
+            .child(div().truncate().child(self.name))
+            .child(icon(chevron, px(m.icon_small - 2.0)))
+            .when_some(self.on_toggle, |d, f| d.on_click(f));
+        div()
+            .id(self.id)
+            .group(group)
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .pt(px(m.gap))
+            .px(px(m.gap))
+            .min_h(px(m.channel_row))
+            .type_scale(Type::Small)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+            .child(title)
+            .children(add)
+    }
+}
+
+/// Title of a role in the member list: "Moderators — 4".
+pub fn section_title(text: impl Into<SharedString>, cx: &App) -> Div {
+    let m = cx.ui().metrics();
+    div()
+        .flex()
+        .flex_none()
+        .w_full()
+        .pt(px(m.gap * 1.5))
+        .pb(px(2.0))
+        .px(px(m.gap))
+        .type_scale(Type::Small)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+        .child(div().truncate().child(text.into()))
+}
+
+/// Someone in the member list.
+#[derive(IntoElement)]
+pub struct MemberRow {
+    id: ElementId,
+    name: SharedString,
+    avatar: Option<Source>,
+    presence: Presence,
+    name_color: Option<u32>,
+    status: Option<SharedString>,
+    tag: Option<SharedString>,
+    owner: Option<SharedString>,
+    typing: bool,
+    on_click: Option<OnClick>,
+}
+
+impl MemberRow {
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, presence: Presence) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            avatar: None,
+            presence,
+            name_color: None,
+            status: None,
+            tag: None,
+            owner: None,
+            typing: false,
+            on_click: None,
+        }
+    }
+
+    pub fn avatar(mut self, avatar: Option<Source>) -> Self {
+        self.avatar = avatar;
+        self
+    }
+
+    /// The colour of the member's highest role; adjusted to stay readable.
+    pub fn name_color(mut self, rgb: Option<u32>) -> Self {
+        self.name_color = rgb;
+        self
+    }
+
+    /// Custom status or activity.
+    pub fn status(mut self, status: Option<SharedString>) -> Self {
+        self.status = status;
+        self
+    }
+
+    /// Marks an application.
+    pub fn tag(mut self, tag: Option<SharedString>) -> Self {
+        self.tag = tag;
+        self
+    }
+
+    /// Adds a crown with this tooltip.
+    pub fn owner(mut self, label: Option<SharedString>) -> Self {
+        self.owner = label;
+        self
+    }
+
+    pub fn typing(mut self, typing: bool) -> Self {
+        self.typing = typing;
+        self
+    }
+
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(f));
+        self
+    }
+}
+
+impl RenderOnce for MemberRow {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let m = *cx.ui().metrics();
+        let surface = ColorRole::SURFACE_CONTAINER_LOW;
+        let radius = cx.ui().radius(m.member_row / 2.0);
+        let name_color = self.name_color.map_or_else(|| color(ColorRole::ON_SURFACE).into(), crate::theme::readable);
+        let title = div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .type_scale(Type::Body)
+                    .line_height(relative(1.25))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(name_color)
+                    .child(self.name.clone()),
+            )
+            .children(self.tag.map(|t| crate::base::tag(t, ColorRole::PRIMARY, ColorRole::ON_PRIMARY)))
+            .children(self.owner.map(|label| {
+                div()
+                    .id("owner")
+                    .text_color(color(ColorRole::WARNING))
+                    .child(icon(Glyph::Crown, px(m.icon_small - 4.0)))
+                    .tooltip(tip(label))
+            }));
+        let status = self.status.filter(|_| m.member_row >= 32.0).map(|status| {
+            div()
+                .truncate()
+                .type_scale(Type::Small)
+                .line_height(relative(1.25))
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(status)
+        });
+        let row = div()
+            .id(self.id.clone())
+            .role(Role::ListItem)
+            .aria_label(self.name.clone())
+            .aria_description(cx.tr(self.presence.label()))
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .h(px(m.member_row))
+            .px(px(m.gap))
+            .gap(px(m.gap * 1.25))
+            .rounded(radius)
+            .states(None, ColorRole::ON_SURFACE)
+            .when(self.presence == Presence::Offline, |d| d.opacity(0.5))
+            .child(
+                Avatar::new("avatar", self.name, m.avatar_list).image(self.avatar).presence(self.presence).on(surface),
+            )
+            .child(div().flex().flex_col().flex_1().min_w_0().child(title).children(status))
+            .when(self.typing, |d| d.child(typing_dots(4.0, ColorRole::PRIMARY)))
+            .when_some(self.on_click, |d, f| d.on_click(f));
+        ripple(ElementId::from((self.id, "ripple")), radius, ColorRole::ON_SURFACE, row)
+    }
+}

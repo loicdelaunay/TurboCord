@@ -1,0 +1,24 @@
+# Pure black: pixels that are off use no power on an OLED screen.
+id = "amoled"
+name = "AMOLED"
+author = "TurboCord"
+seed = "#7C8CFF"
+variant = "vibrant"
+mode = "dark"
+
+[chat]
+mention = "#FFB74D"
+
+[overrides.dark]
+surface = "#000000"
+surface_dim = "#000000"
+surface_bright = "#2A2B31"
+surface_container_lowest = "#000000"
+surface_container_low = "#08080A"
+surface_container = "#0D0D10"
+surface_container_high = "#151519"
+surface_container_highest = "#1D1D22"
+surface_variant = "#1D1D22"
+on_surface = "#ECECF1"
+on_surface_variant = "#B9BAC4"
+outline_variant = "#2C2D34"

@@ -1,0 +1,58 @@
+# TurboCord server configuration. Everything is optional; the values shown are
+# the defaults. Any setting can also be given as an environment variable:
+# TURBOCORD_DOMAIN, TURBOCORD_LIMITS__FILE_MB (two underscores for a section).
+
+# Name shown to people.
+name = "TurboCord"
+
+# Public DNS name of the server. With it, HTTPS is automatic: the certificate is
+# requested and renewed by the server itself, which needs port 443 open.
+# domain = "chat.example.org"
+
+# Where messages, accounts and files are kept. Relative to the working directory.
+data_dir = "data"
+
+# "auto": automatic HTTPS when `domain` is set.
+# "off": plain HTTP, for use behind a reverse proxy that provides HTTPS.
+tls = "auto"
+
+# Listening address. Defaults to all addresses on port 443 with automatic HTTPS,
+# to 127.0.0.1:3080 (this machine only) otherwise.
+# bind = "127.0.0.1:3080"
+
+# Where http:// visitors are redirected to https://. Defaults to port 80.
+# redirect_bind = "0.0.0.0:80"
+
+# Address given to clients, when it cannot be told from `domain`.
+# public_url = "https://chat.example.org"
+
+# Serve unencrypted HTTP to a network. Passwords and messages can then be read
+# by anyone on the way: only for a trusted local network, or inside a container
+# whose port is not published.
+# allow_plain_http = false
+
+# Reverse proxies allowed to tell the address of clients (X-Forwarded-For).
+# trusted_proxies = ["127.0.0.1/32"]
+
+[acme]
+# The certificate authority writes there when something is wrong.
+# email = "you@example.org"
+# Another authority than Let's Encrypt, or its test environment:
+# directory = "https://acme-staging-v02.api.letsencrypt.org/directory"
+# Certificates (PEM) to trust for a private authority:
+# ca_file = "/etc/ssl/my-authority.pem"
+
+[registration]
+# Accounts are only created with an invitation to this server
+# (`turbocord-server invite create`). Set to true to also accept the invitations
+# that members create for their guilds.
+guild_invites = false
+
+[limits]
+# Largest file, in megabytes.
+file_mb = 25
+# Files kept for each account, then for the whole server.
+user_storage_mb = 2000
+total_storage_mb = 20000
+# Guilds each account can own.
+guilds_per_user = 20

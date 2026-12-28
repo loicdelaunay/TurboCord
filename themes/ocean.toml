@@ -1,0 +1,9 @@
+id = "ocean"
+name = "Ocean"
+author = "TurboCord"
+seed = "#1565A9"
+variant = "expressive"
+mode = "auto"
+
+[chat]
+mention = "#E07A5F"

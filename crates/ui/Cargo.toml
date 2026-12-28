@@ -10,9 +10,33 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Only for the example that regenerates `assets/icons`: embeds a 15 MB font.
+export-icons = ["gpui-material-symbols/rounded"]
+
 [dependencies]
-turbocord-theme.workspace = true
 anyhow.workspace = true
+async-lock = "3"
+bitflags.workspace = true
+futures.workspace = true
 gpui-kit.workspace = true
 gpui-kit-material.workspace = true
 gpui-material-symbols.workspace = true
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+unicode-segmentation = "1"
+
+# Already used by GPUI on these systems.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+fontdb = { version = "0.23", default-features = false, features = ["memmap", "std"] }
+swash = "0.2"
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[[example]]
+name = "export_icons"
+required-features = ["export-icons"]
+
+[[example]]
+name = "gallery"
+path = "examples/gallery/main.rs"

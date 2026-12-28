@@ -1,0 +1,245 @@
+name: Release
+
+# How to make a release, and the key it needs: docs/RELEASING.md
+on:
+  push:
+    tags: ["v[0-9]*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: Compare the tag with Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME but Cargo.toml says $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  app:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          # The oldest system available: the program then runs on newer ones.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc }
+          - { os: macos-15, target: aarch64-apple-darwin, arch: aarch64 }
+          - { os: macos-15, target: x86_64-apple-darwin, arch: x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      ARCH: ${{ matrix.arch }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-packages
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - run: rustup default stable
+      # No cache: what is published is built from the sources alone.
+      - run: cargo build --release --locked -p turbocord --target ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: packaging/linux/package.sh "target/$TARGET/release/turbocord" "$VERSION" dist
+      - if: runner.os == 'Windows'
+        run: packaging/windows/package.ps1 "target/$env:TARGET/release/turbocord.exe" "$env:VERSION" dist
+      - if: runner.os == 'macOS'
+        run: packaging/macos/package.sh "target/$TARGET/release/turbocord" "$VERSION" "$ARCH" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  server:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      NAME: turbocord-server-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends musl-tools cmake
+      - run: rustup toolchain install stable --profile minimal --target "$TARGET" && rustup default stable
+      # Static: one file that runs on any distribution.
+      - run: cargo build --release --locked -p turbocord-server --target "$TARGET"
+      - run: |
+          mkdir -p "dist/$NAME"
+          install -m755 "target/$TARGET/release/turbocord-server" LICENSE "dist/$NAME/"
+          chmod 644 "dist/$NAME/LICENSE"
+          "dist/$NAME/turbocord-server" --version
+          tar -C dist --owner=0 --group=0 -czf "dist/$NAME.tar.gz" "$NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    needs: [version, app, server]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # Holds TURBOCORD_SIGNING_KEY; can require an approval.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      # Everything is compiled before the key is within reach.
+      - name: Build the signing tools and the extensions
+        run: |
+          cargo build --release --locked -p turbocord-update --example sign
+          scripts/build-extensions.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The message of an annotated tag, or the list of changes.
+          read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | "\(.type) \(.sha)"')
+          if [ "$type" = tag ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .message > "$RUNNER_TEMP/notes.md"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > "$RUNNER_TEMP/notes.md"
+          fi
+      - name: Sign
+        env:
+          TURBOCORD_SIGNING_KEY: ${{ secrets.TURBOCORD_SIGNING_KEY }}
+        run: |
+          if [ -z "$TURBOCORD_SIGNING_KEY" ]; then
+            if grep -qE '^[^#[:space:]]' crates/update/keys/app.pub; then
+              echo "::error::crates/update/keys/app.pub holds a key but the secret TURBOCORD_SIGNING_KEY is missing"
+              exit 1
+            fi
+            echo "::warning::no signing key yet: this release will not update installed apps, and has no plugins. See docs/RELEASING.md"
+            exit 0
+          fi
+          target/release/examples/sign app \
+            --version "$VERSION" --repo "$GITHUB_REPOSITORY" --out dist \
+            --notes "$RUNNER_TEMP/notes.md" --published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --trusted crates/update/keys/app.pub \
+            --asset "linux-x86_64=dist/TurboCord-$VERSION-linux-x86_64.tar.gz" \
+            --asset "linux-x86_64-appimage=dist/TurboCord-$VERSION-linux-x86_64.AppImage" \
+            --asset "windows-x86_64=dist/update-$VERSION-windows-x86_64.tar.gz" \
+            --asset "macos-aarch64=dist/update-$VERSION-macos-aarch64.tar.gz" \
+            --asset "macos-x86_64=dist/update-$VERSION-macos-x86_64.tar.gz"
+
+          key=$(mktemp -p "$RUNNER_TEMP")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$TURBOCORD_SIGNING_KEY" > "$key"
+          unset TURBOCORD_SIGNING_KEY
+          scripts/build-extensions.sh "$key" "$GITHUB_REF_NAME"
+          for plugin in typing-everywhere deleted-messages; do
+            cp "extensions/$plugin/dist/$plugin".* dist/
+          done
+      - name: Checksums
+        working-directory: dist
+        run: |
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum | tee "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" .
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # As a draft first: nobody must see a release whose files are still
+          # arriving, and an immutable release cannot be completed afterwards.
+          kind=(--latest)
+          [[ "$VERSION" != *-* ]] || kind=(--prerelease --latest=false)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "TurboCord $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false "${kind[@]}"
+
+  docker:
+    # After the release, so that `latest` never points to one that failed.
+    needs: [version, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-*
+          path: dist
+          merge-multiple: true
+      - id: image
+        run: |
+          for pair in amd64:x86_64 arm64:aarch64; do
+            mkdir -p "dist/linux/${pair%%:*}"
+            tar -xzf "dist/turbocord-server-$VERSION-linux-${pair##*:}.tar.gz" -C "dist/linux/${pair%%:*}" --strip-components=1
+          done
+          # Image names are lowercase.
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/turbocord-server"
+          {
+            echo "tags<<END"
+            echo "$image:$VERSION"
+            [[ "$VERSION" == *-* ]] || echo "$image:latest"
+            echo "END"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: dist
+          file: packaging/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.image.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+            org.opencontainers.image.licenses=GPL-3.0-only

@@ -1,0 +1,548 @@
+//! Everything the interface displays, for every instance.
+
+mod apply;
+mod badge;
+mod members;
+mod names;
+mod switcher;
+mod tree;
+mod window;
+
+#[cfg(test)]
+mod tests;
+
+pub use badge::{Badge, ChannelSettings, Notification, NotificationKind};
+pub use members::{MemberList, MemberRow};
+pub use switcher::{Completion, Found, FoundKind};
+pub use tree::{ChannelRow, Conversation, Friend, FriendList, PostOrder, RailItem, RailView, RowKind, SlowMode};
+pub use window::{
+    Delivery, Edit, Item, LoadFailure, Loading, MAX_GHOSTS, MAX_MESSAGES, MAX_RECENT, PAGE, SendFailure, Transfer,
+    Window,
+};
+
+pub(crate) use apply::{Fx, Prepared, Work};
+pub(crate) use members::ranges;
+
+use crate::{
+    Change,
+    config::{InstanceConfig, Saved, Settings},
+    tabs::{Location, Tabs},
+};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    time::Instant,
+};
+use turbocord_client::{CloseReason, DropReason, UserSettings};
+use turbocord_model::{
+    Channel, ChannelKind, ForumTag, Guild, GuildNotificationSettings, InstanceId, Key, Member, NotificationLevel,
+    Permissions, Presence, ReadState, Relationship, RelationshipKind, Snowflake, User, VoiceState,
+};
+use window::{Ghosts, Recent};
+
+/// Channels whose messages stay in memory. The displayed one is always among them.
+pub const MAX_WINDOWS: usize = 12;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Connection {
+    /// Without a token: the user has to log in.
+    #[default]
+    LoggedOut,
+    /// Disconnected by the user.
+    Off,
+    Connecting,
+    Online,
+    /// Tries again by itself.
+    Waiting {
+        until: Instant,
+        failures: u32,
+        reason: DropReason,
+    },
+    /// Will not come back without the user.
+    Refused(CloseReason),
+}
+
+/// One account on one server.
+#[derive(Debug)]
+pub struct Instance {
+    pub config: InstanceConfig,
+    pub connection: Connection,
+    /// Received its state at least once since the application started.
+    pub ready: bool,
+    pub me: User,
+    pub guilds: HashMap<Snowflake, GuildState>,
+    /// The guild of each channel and thread.
+    pub(crate) homes: HashMap<Snowflake, Snowflake>,
+    pub private_channels: HashMap<Snowflake, Channel>,
+    /// People met so far, not the whole server.
+    pub users: HashMap<Snowflake, User>,
+    pub presences: HashMap<Snowflake, Presence>,
+    pub relationships: HashMap<Snowflake, Relationship>,
+    pub(crate) read_states: HashMap<Snowflake, ReadState>,
+    /// By guild; private conversations are under zero.
+    pub(crate) notifications: HashMap<Snowflake, GuildNotificationSettings>,
+    /// Status and guild order of the account.
+    pub account: UserSettings,
+    pub(crate) windows: HashMap<Snowflake, Window>,
+    pub(crate) typing: HashMap<Snowflake, Vec<Typist>>,
+    /// Guilds as `READY` listed them, until its supplement refers to them.
+    order: Vec<Snowflake>,
+    /// When we last wrote in channels with a slow mode, in Unix milliseconds.
+    pub(crate) wrote_at: HashMap<Snowflake, u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Typist {
+    pub user: Snowflake,
+    pub(crate) until: Instant,
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct GuildState {
+    /// Without its channels, threads, members and presences, which are below.
+    pub info: Guild,
+    pub channels: HashMap<Snowflake, Channel>,
+    /// Active threads and posts, and the archived ones that were opened.
+    pub threads: HashMap<Snowflake, Channel>,
+    /// Members met so far.
+    pub members: HashMap<Snowflake, Member>,
+    /// The part of the member list being displayed.
+    pub member_list: Option<MemberList>,
+    pub voice: HashMap<Snowflake, VoiceState>,
+    /// What applies when neither the user nor the channel says otherwise.
+    pub(crate) default_level: NotificationLevel,
+    /// Threads we take part in.
+    pub(crate) followed: HashSet<Snowflake>,
+    pub badge: Badge,
+}
+
+impl Instance {
+    pub(crate) fn new(config: InstanceConfig, connection: Connection) -> Self {
+        let me = User { id: config.user_id, username: config.username.clone(), ..Default::default() };
+        Self {
+            config,
+            connection,
+            ready: false,
+            me,
+            guilds: HashMap::new(),
+            homes: HashMap::new(),
+            private_channels: HashMap::new(),
+            users: HashMap::new(),
+            presences: HashMap::new(),
+            relationships: HashMap::new(),
+            read_states: HashMap::new(),
+            notifications: HashMap::new(),
+            account: UserSettings::default(),
+            windows: HashMap::new(),
+            typing: HashMap::new(),
+            order: Vec::new(),
+            wrote_at: HashMap::new(),
+        }
+    }
+
+    pub fn id(&self) -> InstanceId {
+        self.config.id
+    }
+
+    pub fn key(&self, id: Snowflake) -> Key {
+        Key::new(self.config.id, id)
+    }
+
+    pub fn channel(&self, id: Snowflake) -> Option<&Channel> {
+        match self.homes.get(&id) {
+            Some(guild) => {
+                let guild = self.guilds.get(guild)?;
+                guild.channels.get(&id).or_else(|| guild.threads.get(&id))
+            }
+            None => self.private_channels.get(&id),
+        }
+    }
+
+    pub(crate) fn channel_mut(&mut self, id: Snowflake) -> Option<&mut Channel> {
+        match self.homes.get(&id) {
+            Some(guild) => {
+                let guild = self.guilds.get_mut(guild)?;
+                guild.channels.get_mut(&id).or_else(|| guild.threads.get_mut(&id))
+            }
+            None => self.private_channels.get_mut(&id),
+        }
+    }
+
+    /// The guild a channel or thread is in.
+    pub fn guild_of(&self, channel: Snowflake) -> Option<&GuildState> {
+        self.guilds.get(self.homes.get(&channel)?)
+    }
+
+    pub fn relationship(&self, user: Snowflake) -> RelationshipKind {
+        self.relationships.get(&user).map_or(RelationshipKind::None, |r| r.kind)
+    }
+
+    pub fn is_blocked(&self, user: Snowflake) -> bool {
+        self.relationship(user) == RelationshipKind::Blocked
+    }
+
+    /// Who is in a private conversation, ourselves excluded.
+    pub fn recipients<'a>(&'a self, channel: &'a Channel) -> impl Iterator<Item = &'a User> {
+        channel.recipient_ids.iter().filter_map(|id| self.users.get(id))
+    }
+
+    pub fn permissions(&self, channel: Snowflake) -> Permissions {
+        self.permissions_of(channel, self.me.id)
+    }
+
+    /// What someone may do in a channel. Nothing for members never met.
+    pub fn permissions_of(&self, channel: Snowflake, user: Snowflake) -> Permissions {
+        let Some(guild) = self.guild_of(channel) else {
+            return if self.private_channels.contains_key(&channel) { PRIVATE } else { Permissions::empty() };
+        };
+        guild.permissions(channel, user)
+    }
+
+    /// Whether we may moderate this member: a higher role is needed.
+    pub fn outranks(&self, guild: Snowflake, user: Snowflake) -> bool {
+        self.guilds.get(&guild).is_some_and(|g| g.outranks(self.me.id, user))
+    }
+
+    /// The instance keeps up with a removal of its own accord.
+    pub(crate) fn window_mut(&mut self, channel: Snowflake) -> Option<&mut Window> {
+        self.windows.get_mut(&channel)
+    }
+}
+
+/// What everyone may do in a private conversation.
+const PRIVATE: Permissions = Permissions::VIEW_CHANNEL
+    .union(Permissions::SEND_MESSAGES)
+    .union(Permissions::READ_MESSAGE_HISTORY)
+    .union(Permissions::ADD_REACTIONS)
+    .union(Permissions::ATTACH_FILES)
+    .union(Permissions::EMBED_LINKS)
+    .union(Permissions::MENTION_EVERYONE)
+    .union(Permissions::USE_EXTERNAL_EMOJIS)
+    .union(Permissions::USE_EXTERNAL_STICKERS)
+    .union(Permissions::USE_APPLICATION_COMMANDS)
+    .union(Permissions::SEND_VOICE_MESSAGES)
+    .union(Permissions::SEND_POLLS)
+    .union(Permissions::CONNECT)
+    .union(Permissions::SPEAK);
+
+impl GuildState {
+    fn member_roles(&self, user: Snowflake) -> &[Snowflake] {
+        self.members.get(&user).map_or(&[], |m| &m.roles)
+    }
+
+    /// Guild-wide permissions, before those of any channel.
+    pub fn base_permissions(&self, user: Snowflake) -> Permissions {
+        Permissions::in_guild(self.info.id, self.info.owner_id, &self.info.roles, user, self.member_roles(user))
+    }
+
+    pub fn permissions(&self, channel: Snowflake, user: Snowflake) -> Permissions {
+        self.permissions_from(self.base_permissions(user), channel, user)
+    }
+
+    /// Same as [`Self::permissions`], for many channels in a row.
+    pub(crate) fn permissions_from(&self, base: Permissions, channel: Snowflake, user: Snowflake) -> Permissions {
+        let thread = self.threads.get(&channel);
+        let id = thread.map_or(Some(channel), |t| t.parent_id);
+        let Some(channel) = id.and_then(|id| self.channels.get(&id)) else { return Permissions::empty() };
+        let mut allowed = base.in_channel(self.info.id, channel, user, self.member_roles(user));
+        if thread.is_some() {
+            allowed.set(Permissions::SEND_MESSAGES, allowed.contains(Permissions::SEND_MESSAGES_IN_THREADS));
+        }
+        let until = self.members.get(&user).and_then(|m| m.communication_disabled_until.as_deref());
+        if !allowed.contains(Permissions::ADMINISTRATOR)
+            && until.and_then(crate::clock::parse_iso).is_some_and(|until| until > crate::clock::now_ms())
+        {
+            allowed &= Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY;
+        }
+        allowed
+    }
+
+    fn rank(&self, user: Snowflake) -> i32 {
+        if self.info.owner_id == Some(user) {
+            return i32::MAX;
+        }
+        let mine = self.member_roles(user);
+        self.info.roles.iter().filter(|r| mine.contains(&r.id)).map(|r| r.position).max().unwrap_or(0)
+    }
+
+    pub fn outranks(&self, user: Snowflake, other: Snowflake) -> bool {
+        self.rank(user) > self.rank(other)
+    }
+
+    pub fn tag(&self, forum: Snowflake, tag: Snowflake) -> Option<&ForumTag> {
+        self.channels.get(&forum)?.available_tags.iter().find(|t| t.id == tag)
+    }
+}
+
+/// What the window shows, told by the interface.
+#[derive(Clone, PartialEq, Debug)]
+pub struct View {
+    /// Whether anything is drawn. When not, only badges and notices are sent.
+    pub visible: bool,
+    /// Whether the window has the keyboard: messages arriving are read.
+    pub focused: bool,
+    /// Whether the end of the conversation is on screen.
+    pub at_bottom: bool,
+    /// Lines of the member list on screen, or `None` when it is hidden.
+    pub members: Option<[u32; 2]>,
+    /// People whose status matters, such as the one of an open profile.
+    pub watched: BTreeSet<Key>,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self { visible: true, focused: true, at_bottom: true, members: None, watched: BTreeSet::new() }
+    }
+}
+
+/// The state of the application. It never holds a token.
+#[derive(Debug, Default)]
+pub struct State {
+    pub settings: Settings,
+    pub saved: Saved,
+    /// In the order of the guild rail.
+    pub instances: Vec<Instance>,
+    /// Some secrets could not be stored in the system keyring.
+    pub secrets_for_session_only: bool,
+    /// GIF providers whose key the user gave.
+    pub gif_keys: BTreeSet<crate::gif::GifSource>,
+    pub view: View,
+    /// Receives who is typing everywhere, and not only where we are.
+    pub(crate) typing_everywhere: bool,
+    ghosts: Ghosts,
+    recent: Recent,
+    uses: u64,
+}
+
+impl State {
+    pub fn instance(&self, id: InstanceId) -> Option<&Instance> {
+        self.instances.iter().find(|i| i.config.id == id)
+    }
+
+    pub(crate) fn instance_mut(&mut self, id: InstanceId) -> Option<&mut Instance> {
+        self.instances.iter_mut().find(|i| i.config.id == id)
+    }
+
+    pub fn guild(&self, key: Key) -> Option<&GuildState> {
+        self.instance(key.instance)?.guilds.get(&key.id)
+    }
+
+    /// A channel, a thread or a private conversation.
+    pub fn channel(&self, key: Key) -> Option<&Channel> {
+        self.instance(key.instance)?.channel(key.id)
+    }
+
+    /// The guild a channel or thread is in.
+    pub fn guild_of(&self, channel: Key) -> Option<Key> {
+        self.instance(channel.instance)?.homes.get(&channel.id).map(|id| channel.with(*id))
+    }
+
+    pub fn user(&self, key: Key) -> Option<&User> {
+        let instance = self.instance(key.instance)?;
+        if instance.me.id == key.id { Some(&instance.me) } else { instance.users.get(&key.id) }
+    }
+
+    pub fn permissions(&self, channel: Key) -> Permissions {
+        self.instance(channel.instance).map_or(Permissions::empty(), |i| i.permissions(channel.id))
+    }
+
+    /// The messages in memory for a channel.
+    pub fn messages(&self, channel: Key) -> Option<&Window> {
+        self.instance(channel.instance)?.windows.get(&channel.id)
+    }
+
+    pub fn tabs(&self) -> &Tabs {
+        &self.saved.tabs
+    }
+
+    /// The channel in front of the user, if the window shows anything.
+    pub fn shown_channel(&self) -> Option<Key> {
+        self.view.visible.then(|| self.tabs().active().location.channel()).flatten()
+    }
+
+    /// The guild whose channels are on screen.
+    pub fn shown_guild(&self) -> Option<Key> {
+        if !self.view.visible {
+            return None;
+        }
+        match &self.tabs().active().location {
+            Location::Channel(key) => self.guild_of(*key),
+            Location::Guild(key) => Some(*key),
+            _ => None,
+        }
+    }
+
+    /// Whether the list of private conversations is on screen.
+    pub fn shows_private_channels(&self) -> bool {
+        self.view.visible
+            && match &self.tabs().active().location {
+                Location::Friends => true,
+                Location::Channel(key) => self.guild_of(*key).is_none(),
+                _ => false,
+            }
+    }
+
+    /// People typing in a channel, ourselves excluded.
+    pub fn typing(&self, channel: Key) -> impl Iterator<Item = Key> {
+        let now = Instant::now();
+        let list = self.instance(channel.instance).and_then(|i| i.typing.get(&channel.id));
+        list.into_iter().flatten().filter(move |t| t.until > now).map(move |t| channel.with(t.user))
+    }
+
+    /// Channels of a guild where someone is typing.
+    pub fn typing_in_guild(&self, guild: Key) -> Vec<Key> {
+        let Some(instance) = self.instance(guild.instance) else { return Vec::new() };
+        let here = |id: &&Snowflake| instance.homes.get(id) == Some(&guild.id);
+        let ids = instance.typing.keys().filter(here).map(|id| guild.with(*id));
+        ids.filter(|c| self.typing(*c).next().is_some()).collect()
+    }
+
+    pub fn draft(&self, channel: Key) -> Option<&str> {
+        self.saved.drafts.iter().find(|(k, _)| *k == channel).map(|(_, text)| text.as_str())
+    }
+
+    pub(crate) fn set_draft(&mut self, channel: Key, text: String) {
+        const MAX_DRAFTS: usize = 100;
+        self.saved.drafts.retain(|(k, _)| *k != channel);
+        if !text.trim().is_empty() {
+            self.saved.drafts.push((channel, text));
+        }
+        let excess = self.saved.drafts.len().saturating_sub(MAX_DRAFTS);
+        self.saved.drafts.drain(..excess);
+    }
+
+    pub(crate) fn remember_channel(&mut self, guild: Key, channel: Snowflake) {
+        self.saved.last_channels.retain(|(k, _)| *k != guild);
+        self.saved.last_channels.push((guild, channel));
+    }
+
+    /// Where to go when opening a guild: where we were, or its first channel.
+    pub fn entrance(&self, guild: Key) -> Location {
+        let last = self.saved.last_channels.iter().find(|(k, _)| *k == guild).map(|(_, id)| *id);
+        let first = || {
+            let rows = self.channel_rows(guild, true);
+            let kind = |row: &ChannelRow| self.channel(row.key).map(|c| c.kind);
+            rows.iter()
+                .find(|r| kind(r).is_some_and(|k| matches!(k, ChannelKind::Text | ChannelKind::Announcement)))
+                .map(|r| r.key.id)
+        };
+        last.filter(|id| self.permissions(guild.with(*id)).contains(Permissions::VIEW_CHANNEL))
+            .or_else(first)
+            .map_or(Location::Guild(guild), |id| Location::Channel(guild.with(id)))
+    }
+
+    // ---- Windows ----
+
+    /// The window of a channel about to be shown, created when needed. Returns
+    /// whether it has to be loaded.
+    pub(crate) fn open_window(&mut self, channel: Key) -> bool {
+        self.uses += 1;
+        let used = self.uses;
+        let ghosts: Vec<_> = self.ghosts.of(channel).collect();
+        let Some(instance) = self.instance_mut(channel.instance) else { return false };
+        let Some(info) = instance.channel(channel.id) else { return false };
+        if !info.kind.has_messages() {
+            return false;
+        }
+        let last = info.last_message_id;
+        let read = instance.read_state(channel.id);
+        let unread = instance.is_unread(channel.id);
+        let window = instance.windows.entry(channel.id).or_default();
+        window.used = used;
+        if unread && window.divider.is_none() {
+            window.divider = Some(read);
+        }
+        window.restore(ghosts.into_iter());
+        // Without a subscription a guild only announces that a channel moved on.
+        let behind = !window.has_newer && last > window.newest() && window.checked < last;
+        if behind {
+            window.checked = last;
+        }
+        let load = !window.ready || window.stale || behind;
+        // Until it is done, whatever happens to the request.
+        window.stale = load;
+        // Not in a loop: a failure waits for the user, or for the next connection.
+        let load = load && window.failure.is_none();
+        self.evict_windows();
+        load
+    }
+
+    fn evict_windows(&mut self) {
+        let shown = self.tabs().active().location.channel();
+        loop {
+            let all = self.instances.iter().flat_map(|i| i.windows.iter().map(|(id, w)| (i.key(*id), w)));
+            let (count, oldest) = all.fold((0, None), |(n, oldest): (usize, Option<(u64, Key)>), (key, w)| {
+                let candidate = (w.used, key);
+                let keep = Some(key) == shown || w.is_unsent();
+                (n + 1, if keep { oldest } else { Some(oldest.map_or(candidate, |o| o.min(candidate))) })
+            });
+            let Some((_, key)) = oldest.filter(|_| count > MAX_WINDOWS) else { break };
+            if let Some(instance) = self.instance_mut(key.instance) {
+                instance.windows.remove(&key.id);
+            }
+        }
+    }
+
+    /// A message in memory, whether its channel is open or not.
+    pub fn message(&self, channel: Key, id: Snowflake) -> Option<&std::sync::Arc<Item>> {
+        self.messages(channel).and_then(|w| w.get(id)).or_else(|| self.recent.get(channel, id))
+    }
+
+    /// Removes a deleted message that was kept.
+    pub(crate) fn forget_ghost(&mut self, channel: Key, id: Snowflake) -> bool {
+        let found = self.ghosts.remove(channel, id);
+        if found && let Some(window) = self.instance_mut(channel.instance).and_then(|i| i.window_mut(channel.id)) {
+            window.remove(id);
+        }
+        found
+    }
+
+    /// Deleted messages kept in memory.
+    pub fn ghosts(&self) -> usize {
+        self.ghosts.len()
+    }
+
+    /// Messages remembered for channels that are not open.
+    pub fn recent_messages(&self) -> usize {
+        self.recent.len()
+    }
+
+    pub(crate) fn remove_instance(&mut self, id: InstanceId) {
+        self.instances.retain(|i| i.config.id != id);
+        self.ghosts.forget_instance(id);
+        self.recent.forget_instance(id);
+        let saved = &mut self.saved;
+        saved.tabs.forget(|l| match l {
+            Location::Channel(key) | Location::Guild(key) => key.instance == id,
+            _ => false,
+        });
+        saved.rail.retain(|r| r.instance != id);
+        saved.collapsed.retain(|k| k.instance != id);
+        saved.hide_muted.retain(|k| k.instance != id);
+        saved.last_channels.retain(|(k, _)| k.instance != id);
+        saved.drafts.retain(|(k, _)| k.instance != id);
+        saved.timed_mutes.retain(|m| m.target.instance != id);
+        self.settings.notifications.muted_instances.remove(&id);
+    }
+
+    /// After a connection came back.
+    pub(crate) fn forget_failures(&mut self, id: InstanceId) {
+        if let Some(instance) = self.instance_mut(id) {
+            instance.windows.values_mut().for_each(|w| w.failure = None);
+        }
+    }
+
+    /// Everything to draw again after the window was hidden.
+    pub(crate) fn all_changes(&self) -> Vec<Change> {
+        let mut all = vec![
+            Change::Instances,
+            Change::Guilds,
+            Change::PrivateChannels,
+            Change::Presence,
+            Change::Relationships,
+            Change::Tabs,
+        ];
+        all.extend(self.shown_channel().into_iter().flat_map(|c| [Change::Messages(c), Change::Typing(c)]));
+        all.extend(self.shown_guild().into_iter().flat_map(|g| [Change::Channels(g), Change::Members(g)]));
+        all
+    }
+}

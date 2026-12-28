@@ -1,1 +1,36 @@
-//! Headless application state and per-instance routing
+//! Headless application state and per-instance routing: everything TurboCord
+//! does, without its window.
+//!
+//! [`Core`] is the entry point. [`Core::read`] gives access to the [`State`],
+//! a [`ChangeReceiver`] tells when to look at it again, and every action takes a
+//! [`Key`], whose instance alone decides where the request goes.
+
+mod changes;
+pub mod clock;
+pub mod composer;
+mod config;
+mod core;
+pub mod devtools;
+mod disk;
+mod error;
+mod fuzzy;
+pub mod gif;
+mod hooks;
+pub mod markup;
+mod secrets;
+pub mod state;
+mod tabs;
+
+pub use changes::{Change, ChangeReceiver, Changes, Form, Notice};
+pub use config::{
+    Animations, Appearance, Density, GifSettings, InstanceConfig, Language, NotificationSettings, PluginSettings,
+    RailEntry, RailFolder, RailSection, Saved, Settings, TimedMute, UpdateSettings,
+};
+pub use core::{Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep};
+pub use error::{Error, Result};
+pub use hooks::{DeleteDecision, Hooks, NoHooks};
+pub use secrets::{MemoryStore, SecretStore, SystemKeyring};
+pub use state::{State, View};
+pub use tabs::{Location, Tab, TabId, Tabs};
+pub use turbocord_client as client;
+pub use turbocord_model::{InstanceId, Key, Snowflake};

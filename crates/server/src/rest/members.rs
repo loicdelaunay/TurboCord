@@ -1,0 +1,409 @@
+//! Members: joining, leaving, moderation.
+
+use super::{In, P, Q, text};
+use crate::{
+    app::{App, Tx},
+    auth::Login,
+    error::{Error, Result},
+    gateway::search_members,
+    guild::GuildState,
+    hub::Audience,
+    id::{now_ms, parse_iso},
+    limit,
+    messages::Draft,
+    store::{self, RowExt, Sql, ToDb},
+};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::StatusCode,
+    routing::{delete, get, patch, put},
+};
+use serde::Deserialize;
+use std::sync::Arc;
+use turbocord_model::{double_option, *};
+
+const MAX_TIMEOUT_MS: u64 = 28 * 86_400_000;
+
+pub fn router() -> Router<Arc<App>> {
+    Router::new()
+        .route("/users/@me/guilds/{id}", delete(leave))
+        .route("/guilds/{id}/members", get(list))
+        .route("/guilds/{id}/members/search", get(search))
+        .route("/guilds/{id}/members/@me", patch(edit_own))
+        .route("/guilds/{id}/members/{user}", get(read).patch(edit).delete(kick))
+        .route("/guilds/{id}/members/{user}/roles/{role}", put(add_role).delete(remove_role))
+        .route("/guilds/{id}/bans", get(bans))
+        .route("/guilds/{id}/bans/{user}", get(ban_of).put(ban).delete(unban))
+}
+
+impl Tx<'_> {
+    /// Returns false if the user already was a member.
+    pub fn join_guild(&mut self, id: Snowflake, user: Snowflake) -> Result<bool> {
+        if self.exists("SELECT 1 FROM bans WHERE guild_id = ? AND user_id = ?", [id.db(), user.db()])? {
+            return Err(Error::BANNED);
+        }
+        let joined = self.run(
+            "INSERT OR IGNORE INTO members (guild_id, user_id, joined_at) VALUES (?, ?, ?)",
+            [id.db(), user.db(), now_ms().db()],
+        )?;
+        if joined == 0 {
+            return Ok(false);
+        }
+        self.touch(id);
+        let state = GuildState::load(self, id)?.map(Arc::new).ok_or(Error::UNKNOWN_GUILD)?;
+        // What was said before is not news.
+        for (channel, _) in state.channels.iter().filter(|(c, _)| state.can_see(user, **c)) {
+            self.run(
+                "INSERT OR IGNORE INTO read_states (user_id, channel_id, last_message_id)
+                 SELECT ?1, id, last_message_id FROM channels WHERE id = ?2 AND last_message_id IS NOT NULL",
+                [user.db(), channel.db()],
+            )?;
+        }
+        let created = super::guilds::guild_create(self, &state, user)?;
+        self.emit(Audience::user(user), "GUILD_CREATE", &created)?;
+        let member = store::member(self, id, user)?.ok_or(Error::UNKNOWN_MEMBER)?;
+        self.emit(Audience::Guild(id), "GUILD_MEMBER_ADD", &gateway::GuildMember { guild_id: id, member })?;
+        if let Some(channel) = state.system_channel.filter(|c| state.channels.contains_key(c)) {
+            let channel = store::channel(self, channel)?.ok_or(Error::UNKNOWN_CHANNEL)?;
+            let access =
+                crate::app::Access { channel, perms: Permissions::empty(), guild: Some(state), people: Vec::new() };
+            self.post(user, &access, Draft { kind: MessageKind::UserJoin, ..Default::default() })?;
+        }
+        Ok(true)
+    }
+
+    fn remove_member(&mut self, guild: &GuildState, user: Snowflake) -> Result<()> {
+        self.run("DELETE FROM members WHERE guild_id = ? AND user_id = ?", [guild.id.db(), user.db()])?;
+        for table in ["thread_members", "read_states"] {
+            self.run(
+                &format!(
+                    "DELETE FROM {table} WHERE user_id = ? AND channel_id IN (SELECT id FROM channels WHERE guild_id = ?)"
+                ),
+                [user.db(), guild.id.db()],
+            )?;
+        }
+        self.run(
+            "DELETE FROM overwrites WHERE kind = 1 AND target_id = ? AND channel_id IN
+             (SELECT id FROM channels WHERE guild_id = ?)",
+            [user.db(), guild.id.db()],
+        )?;
+        self.touch(guild.id);
+        let gone = gateway::GuildDelete { id: guild.id, unavailable: false };
+        self.emit(Audience::user(user), "GUILD_DELETE", &gone)?;
+        let user = store::user(self, user)?.unwrap_or_default();
+        let event = gateway::GuildMemberRemove { guild_id: guild.id, user };
+        self.emit(Audience::Guild(guild.id), "GUILD_MEMBER_REMOVE", &event)
+    }
+
+    fn member_changed(&mut self, guild_id: Snowflake, user: Snowflake) -> Result<Member> {
+        self.touch(guild_id);
+        let member = store::member(self, guild_id, user)?.ok_or(Error::UNKNOWN_MEMBER)?;
+        let event = gateway::GuildMember { guild_id, member: member.clone() };
+        self.emit(Audience::Guild(guild_id), "GUILD_MEMBER_UPDATE", &event)?;
+        Ok(member)
+    }
+}
+
+async fn leave(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Result<StatusCode> {
+    app.write(move |tx| {
+        let guild = tx.guild_of(me.user, id)?;
+        if guild.owner == me.user {
+            return Err(Error::CANNOT_LEAVE_OWNED);
+        }
+        tx.remove_member(&guild, me.user)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Page {
+    #[serde(default)]
+    after: Snowflake,
+    limit: Option<u32>,
+}
+
+async fn list(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P(id): P<Snowflake>,
+    Q(page): Q<Page>,
+) -> Result<Json<Vec<Member>>> {
+    app.limits.check(limit::EXPENSIVE, me.user)?;
+    app.read(move |cx| {
+        cx.guild_of(me.user, id)?;
+        let limit = page.limit.unwrap_or(100).clamp(1, 1000);
+        let filter = "m.guild_id = ? AND m.user_id > ? ORDER BY m.user_id LIMIT ?";
+        Ok(Json(store::members(cx, filter, (id.db(), page.after.db(), limit))?))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Search {
+    query: String,
+    limit: Option<u32>,
+}
+
+async fn search(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P(id): P<Snowflake>,
+    Q(q): Q<Search>,
+) -> Result<Json<Vec<Member>>> {
+    app.read(move |cx| {
+        cx.guild_of(me.user, id)?;
+        Ok(Json(search_members(cx, id, &q.query, q.limit.unwrap_or(25).clamp(1, 100))?))
+    })
+    .await
+}
+
+async fn read(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P((id, user)): P<(Snowflake, Snowflake)>,
+) -> Result<Json<Member>> {
+    app.read(move |cx| {
+        cx.guild_of(me.user, id)?;
+        store::member(cx, id, user)?.map(Json).ok_or(Error::UNKNOWN_MEMBER)
+    })
+    .await
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct EditOwn {
+    #[serde(deserialize_with = "double_option")]
+    nick: Option<Option<String>>,
+}
+
+async fn edit_own(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P(id): P<Snowflake>,
+    In(e): In<EditOwn>,
+) -> Result<Json<Member>> {
+    let nick = e.nick.map(|n| text("nick", n, 32)).transpose()?;
+    app.write(move |tx| {
+        let perms = tx.guild_of(me.user, id)?.permissions(me.user);
+        if let Some(nick) = nick {
+            if !perms.intersects(Permissions::CHANGE_NICKNAME | Permissions::MANAGE_NICKNAMES) {
+                return Err(Error::MISSING_PERMISSIONS);
+            }
+            let sql = "UPDATE members SET nick = ? WHERE guild_id = ? AND user_id = ?";
+            tx.run(sql, (nick, id.db(), me.user.db()))?;
+        }
+        tx.member_changed(id, me.user).map(Json)
+    })
+    .await
+}
+
+/// `target` must be a member ranking below `me`.
+fn require_authority(guild: &GuildState, me: Snowflake, target: Snowflake, perms: Permissions) -> Result<()> {
+    if !guild.members.contains_key(&target) {
+        return Err(Error::UNKNOWN_MEMBER);
+    }
+    if !guild.permissions(me).contains(perms) || guild.rank(me) <= guild.rank(target) {
+        return Err(Error::MISSING_PERMISSIONS);
+    }
+    Ok(())
+}
+
+/// One can only hand out or take away roles below one's own.
+fn require_grantable(guild: &GuildState, me: Snowflake, role: Snowflake) -> Result<()> {
+    let role = guild.roles.iter().find(|r| r.id == role && r.id != guild.id).ok_or(Error::UNKNOWN_ROLE)?;
+    if !guild.permissions(me).contains(Permissions::MANAGE_ROLES) || role.position >= guild.rank(me) {
+        return Err(Error::MISSING_PERMISSIONS);
+    }
+    Ok(())
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct EditMember {
+    #[serde(deserialize_with = "double_option")]
+    nick: Option<Option<String>>,
+    roles: Option<Vec<Snowflake>>,
+    #[serde(deserialize_with = "double_option")]
+    communication_disabled_until: Option<Option<String>>,
+}
+
+async fn edit(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P((id, user)): P<(Snowflake, Snowflake)>,
+    In(e): In<EditMember>,
+) -> Result<Json<Member>> {
+    let nick = e.nick.map(|n| text("nick", n, 32)).transpose()?;
+    app.write(move |tx| {
+        let guild = tx.guild_of(me.user, id)?;
+        let member = guild.members.get(&user).ok_or(Error::UNKNOWN_MEMBER)?;
+        if let Some(nick) = nick {
+            if user != me.user || !guild.permissions(me.user).contains(Permissions::CHANGE_NICKNAME) {
+                require_authority(&guild, me.user, user, Permissions::MANAGE_NICKNAMES)?;
+            }
+            let sql = "UPDATE members SET nick = ? WHERE guild_id = ? AND user_id = ?";
+            tx.run(sql, (nick, id.db(), user.db()))?;
+        }
+        if let Some(until) = e.communication_disabled_until {
+            require_authority(&guild, me.user, user, Permissions::MODERATE_MEMBERS)?;
+            let invalid =
+                || Error::field("communication_disabled_until", "DATETIME_INVALID", "Must be a date within 28 days.");
+            let until = until.map(|d| parse_iso(&d).ok_or_else(invalid)).transpose()?;
+            if until.is_some_and(|t| t > now_ms() + MAX_TIMEOUT_MS) {
+                return Err(invalid());
+            }
+            let sql = "UPDATE members SET timeout_until = ? WHERE guild_id = ? AND user_id = ?";
+            tx.run(sql, (until.map(ToDb::db), id.db(), user.db()))?;
+        }
+        if let Some(roles) = e.roles {
+            let added = roles.iter().filter(|r| !member.roles.contains(r));
+            let removed = member.roles.iter().filter(|r| !roles.contains(r));
+            for role in added.chain(removed) {
+                require_grantable(&guild, me.user, *role)?;
+            }
+            tx.run("DELETE FROM member_roles WHERE guild_id = ? AND user_id = ?", [id.db(), user.db()])?;
+            for role in &roles {
+                tx.run("INSERT OR IGNORE INTO member_roles VALUES (?, ?, ?)", [id.db(), user.db(), role.db()])?;
+            }
+        }
+        tx.member_changed(id, user).map(Json)
+    })
+    .await
+}
+
+async fn add_role(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P((id, user, role)): P<(Snowflake, Snowflake, Snowflake)>,
+) -> Result<StatusCode> {
+    set_role(app, me, id, user, role, "INSERT OR IGNORE INTO member_roles VALUES (?, ?, ?)").await
+}
+
+async fn remove_role(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P((id, user, role)): P<(Snowflake, Snowflake, Snowflake)>,
+) -> Result<StatusCode> {
+    let sql = "DELETE FROM member_roles WHERE guild_id = ? AND user_id = ? AND role_id = ?";
+    set_role(app, me, id, user, role, sql).await
+}
+
+async fn set_role(
+    app: Arc<App>,
+    me: Login,
+    id: Snowflake,
+    user: Snowflake,
+    role: Snowflake,
+    sql: &'static str,
+) -> Result<StatusCode> {
+    app.write(move |tx| {
+        let guild = tx.guild_of(me.user, id)?;
+        if !guild.members.contains_key(&user) {
+            return Err(Error::UNKNOWN_MEMBER);
+        }
+        require_grantable(&guild, me.user, role)?;
+        if tx.run(sql, [id.db(), user.db(), role.db()])? > 0 {
+            tx.member_changed(id, user)?;
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn kick(State(app): State<Arc<App>>, me: Login, P((id, user)): P<(Snowflake, Snowflake)>) -> Result<StatusCode> {
+    app.write(move |tx| {
+        let guild = tx.guild_of(me.user, id)?;
+        require_authority(&guild, me.user, user, Permissions::KICK_MEMBERS)?;
+        tx.remove_member(&guild, user)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+// ---- Bans -----------------------------------------------------------------
+
+fn moderators(guild: Snowflake) -> Audience {
+    Audience::Holders { guild, channel: None, perms: Permissions::BAN_MEMBERS }
+}
+
+async fn bans(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Result<Json<Vec<Ban>>> {
+    app.read(move |cx| {
+        cx.guild_with(me.user, id, Permissions::BAN_MEMBERS)?;
+        let all = cx.all("SELECT user_id, reason FROM bans WHERE guild_id = ? LIMIT 1000", [id.db()], |r| {
+            Ok((r.id(0)?, r.get(1)?))
+        })?;
+        let read = |(user, reason)| Ok(Ban { user: store::user(cx, user)?.unwrap_or_default(), reason });
+        all.into_iter().map(read).collect::<Result<_>>().map(Json)
+    })
+    .await
+}
+
+async fn ban_of(State(app): State<Arc<App>>, me: Login, P((id, user)): P<(Snowflake, Snowflake)>) -> Result<Json<Ban>> {
+    app.read(move |cx| {
+        cx.guild_with(me.user, id, Permissions::BAN_MEMBERS)?;
+        let sql = "SELECT reason FROM bans WHERE guild_id = ? AND user_id = ?";
+        let reason = cx.one(sql, [id.db(), user.db()], |r| r.get(0))?.ok_or(Error::UNKNOWN_BAN)?;
+        Ok(Json(Ban { user: store::user(cx, user)?.unwrap_or_default(), reason }))
+    })
+    .await
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct NewBan {
+    reason: Option<String>,
+    delete_message_seconds: u64,
+    delete_message_days: u64,
+}
+
+async fn ban(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P((id, user)): P<(Snowflake, Snowflake)>,
+    In(b): In<NewBan>,
+) -> Result<StatusCode> {
+    let reason = text("reason", b.reason, 512)?;
+    let erase = b.delete_message_seconds.max(b.delete_message_days.saturating_mul(86_400)).min(7 * 86_400);
+    app.write(move |tx| {
+        let guild = tx.guild_with(me.user, id, Permissions::BAN_MEMBERS)?;
+        let target = store::user(tx, user)?.ok_or(Error::UNKNOWN_USER)?;
+        if guild.members.contains_key(&user) {
+            require_authority(&guild, me.user, user, Permissions::BAN_MEMBERS)?;
+            tx.remove_member(&guild, user)?;
+        }
+        tx.run(
+            "INSERT INTO bans (guild_id, user_id, reason) VALUES (?, ?, ?)
+             ON CONFLICT DO UPDATE SET reason = excluded.reason",
+            (id.db(), user.db(), reason),
+        )?;
+        let event = gateway::GuildBan { guild_id: id, user: target };
+        tx.emit(moderators(id), "GUILD_BAN_ADD", &event)?;
+        if erase > 0 {
+            let since = Snowflake::from_timestamp_ms(now_ms() - erase * 1000);
+            let sql = "SELECT m.id, m.channel_id FROM messages m JOIN channels c ON c.id = m.channel_id
+                       WHERE m.author_id = ? AND c.guild_id = ? AND m.id > ? ORDER BY m.channel_id";
+            let recent = tx.all(sql, [user.db(), id.db(), since.db()], |r| Ok((r.id(1)?, r.id(0)?)))?;
+            for batch in recent.chunk_by(|a, b| a.0 == b.0) {
+                let ids = batch.iter().map(|(_, m)| *m).collect::<Vec<_>>();
+                super::messages::delete_many(tx, batch[0].0, &ids)?;
+            }
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn unban(State(app): State<Arc<App>>, me: Login, P((id, user)): P<(Snowflake, Snowflake)>) -> Result<StatusCode> {
+    app.write(move |tx| {
+        tx.guild_with(me.user, id, Permissions::BAN_MEMBERS)?;
+        if tx.run("DELETE FROM bans WHERE guild_id = ? AND user_id = ?", [id.db(), user.db()])? == 0 {
+            return Err(Error::UNKNOWN_BAN);
+        }
+        let event = gateway::GuildBan { guild_id: id, user: store::user(tx, user)?.unwrap_or_default() };
+        tx.emit(moderators(id), "GUILD_BAN_REMOVE", &event)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}

@@ -1,0 +1,330 @@
+use crate::{Cdn, Error, Result, tls};
+use reqwest::{Client, redirect::Policy};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{net::IpAddr, time::Duration};
+use url::{Host, Url};
+
+/// What differs between servers speaking the same protocol.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Quirks {
+    pub official: bool,
+    /// Understands operation 37; older servers want one operation 14 per guild.
+    pub bulk_subscriptions: bool,
+    /// The CDN honours `?size=` and converts formats.
+    pub cdn_resize: bool,
+    /// `/gifs` answers. Self-hosted servers relied on Tenor, which closed.
+    pub gif_search: bool,
+}
+
+/// Where one instance lives.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Endpoints {
+    pub name: String,
+    /// Versioned, such as `https://discord.com/api/v9`.
+    pub api: Url,
+    pub gateway: Url,
+    pub cdn: Url,
+    pub quirks: Quirks,
+    /// Login by QR code, which only official Discord has.
+    #[serde(default)]
+    pub remote_auth: Option<Url>,
+}
+
+fn constant(url: &str) -> Url {
+    Url::parse(url).expect("a constant address")
+}
+
+impl Endpoints {
+    pub fn discord() -> Self {
+        Self {
+            name: "Discord".into(),
+            api: constant("https://discord.com/api/v9"),
+            gateway: constant("wss://gateway.discord.gg/"),
+            cdn: constant("https://cdn.discordapp.com/"),
+            quirks: Quirks { official: true, bulk_subscriptions: true, cdn_resize: true, gif_search: true },
+            remote_auth: Some(constant("wss://remote-auth-gateway.discord.gg/")),
+        }
+    }
+
+    /// Finds the instance behind what the user typed: a host, `host:port` or a link.
+    pub async fn discover(host_or_url: &str) -> Result<Self> {
+        let candidates = candidates(host_or_url)?;
+        let host = candidates[0].host_str().unwrap_or_default();
+        if ["discord.com", "discordapp.com", "discord.gg"]
+            .iter()
+            .any(|d| host == *d || host.strip_suffix(d).is_some_and(|rest| rest.ends_with('.')))
+        {
+            return Ok(Self::discord());
+        }
+        let mut outcome = Error::NotCompatible;
+        for origin in &candidates {
+            let probe = Probe::new(is_local(origin))?;
+            match probe.run(origin).await {
+                Ok(found) => return Ok(found),
+                // The last candidate is the most likely one: its failure is the one to show.
+                Err(e) => outcome = e,
+            }
+        }
+        Err(outcome)
+    }
+
+    pub fn cdn(&self) -> Cdn {
+        Cdn::new(self)
+    }
+
+    /// The full address of an API path, which must already be percent-encoded.
+    pub(crate) fn url(&self, path: &str, query: &[(&str, String)]) -> Result<Url> {
+        let mut url = self.api.clone();
+        let full = format!("{}{path}", self.api.path().trim_end_matches('/'));
+        url.set_path(&full);
+        // Dot segments would silently designate another resource.
+        if url.path() != full {
+            return Err(Error::InvalidAddress);
+        }
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+        Ok(url)
+    }
+}
+
+/// The origins to try, best first.
+fn candidates(input: &str) -> Result<Vec<Url>> {
+    let input = input.trim();
+    let origin = |text: &str| -> Result<Url> {
+        let mut url = Url::parse(text).map_err(|_| Error::InvalidAddress)?;
+        let named = url.host_str().is_some_and(|h| !h.is_empty());
+        if !named || !url.username().is_empty() || url.password().is_some() {
+            return Err(Error::InvalidAddress);
+        }
+        url.set_path("/");
+        url.set_query(None);
+        url.set_fragment(None);
+        Ok(url)
+    };
+    let Some((scheme, _)) = input.split_once("://") else {
+        let secure = origin(&format!("https://{input}"))?;
+        // Parsed again rather than patched: a port that is the default of one
+        // scheme is dropped by the parser.
+        return Ok(if is_local(&secure) { vec![secure, origin(&format!("http://{input}"))?] } else { vec![secure] });
+    };
+    let url = origin(input)?;
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => Ok(vec![url]),
+        "http" if is_local(&url) => Ok(vec![url]),
+        "http" => Err(Error::InsecureAddress),
+        _ => Err(Error::InvalidAddress),
+    }
+}
+
+/// Whether an address designates this computer or a private network, the only
+/// places where doing without encryption is acceptable.
+pub(crate) fn is_local(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(d)) => d == "localhost" || d.ends_with(".localhost"),
+        Some(Host::Ipv4(ip)) => is_private(ip.into()),
+        Some(Host::Ipv6(ip)) => is_private(ip.into()),
+        None => false,
+    }
+}
+
+fn is_private(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => {
+            // 100.64.0.0/10 is where mesh VPNs put their machines.
+            let shared = ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || shared
+        }
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
+pub(crate) fn is_encrypted(url: &Url) -> bool {
+    matches!(url.scheme(), "https" | "wss")
+}
+
+struct Probe {
+    http: Client,
+    local: bool,
+}
+
+#[derive(Deserialize)]
+struct Based {
+    #[serde(rename = "baseUrl")]
+    base_url: String,
+}
+
+impl Probe {
+    fn new(local: bool) -> Result<Self> {
+        let follow = Policy::custom(move |attempt| {
+            let safe = is_encrypted(attempt.url()) || (local && is_local(attempt.url()));
+            if safe && attempt.previous().len() <= 4 { attempt.follow() } else { attempt.stop() }
+        });
+        let mut http = tls::http()?.redirect(follow).timeout(Duration::from_secs(10));
+        if local {
+            http = http.no_proxy();
+        }
+        Ok(Self { http: http.build()?, local })
+    }
+
+    async fn run(&self, origin: &Url) -> Result<Endpoints> {
+        #[derive(Deserialize)]
+        struct WellKnown {
+            api: Based,
+            cdn: Based,
+            gateway: Based,
+        }
+        #[derive(Deserialize)]
+        struct Legacy {
+            api: String,
+        }
+
+        // Current servers describe themselves here.
+        let mut found = match self.get::<WellKnown>(origin, "/.well-known/spacebar/client").await? {
+            Some(w) => self.assemble(origin, &w.api.base_url, &w.cdn.base_url, &w.gateway.base_url, true)?,
+            None => {
+                let api = match self.get::<Legacy>(origin, "/.well-known/spacebar").await? {
+                    Some(legacy) => self.api(&legacy.api)?,
+                    None => self.api(origin.as_str())?,
+                };
+                self.domains(origin, &api).await?
+            }
+        };
+
+        #[derive(Deserialize)]
+        struct General {
+            #[serde(rename = "instanceName")]
+            name: String,
+        }
+        // Only decorative, so its failure does not matter.
+        let about = found.url("/policies/instance", &[])?;
+        if let Ok(Some(general)) = self.fetch::<General>(about).await
+            && !general.name.trim().is_empty()
+        {
+            found.name = general.name.trim().chars().take(64).collect();
+        }
+        Ok(found)
+    }
+
+    async fn domains(&self, origin: &Url, api: &Url) -> Result<Endpoints> {
+        let mut address = api.clone();
+        address.set_path(&format!("{}/policies/instance/domains", api.path()));
+        let domains: serde_json::Value = self.fetch(address).await?.ok_or(Error::NotCompatible)?;
+        let field = |name: &str| domains.get(name).and_then(|v| v.as_str());
+        let base = field("api").or_else(|| field("apiEndpoint")).unwrap_or(api.as_str());
+        let (cdn, gateway) = field("cdn").zip(field("gateway")).ok_or(Error::NotCompatible)?;
+        self.assemble(origin, base, cdn, gateway, false)
+    }
+
+    fn assemble(&self, origin: &Url, api: &str, cdn: &str, gateway: &str, current: bool) -> Result<Endpoints> {
+        let mut gateway = self.accept(gateway)?;
+        let scheme = if is_encrypted(&gateway) { "wss" } else { "ws" };
+        gateway.set_scheme(scheme).map_err(|()| Error::NotCompatible)?;
+        gateway.set_query(None);
+        let mut name = origin.host_str().unwrap_or_default().to_owned();
+        if let Some(port) = origin.port() {
+            name.push_str(&format!(":{port}"));
+        }
+        Ok(Endpoints {
+            name,
+            api: self.api(api)?,
+            gateway,
+            cdn: self.accept(cdn)?,
+            quirks: Quirks { bulk_subscriptions: current, ..Quirks::default() },
+            remote_auth: None,
+        })
+    }
+
+    /// Servers write their API address with or without `/api`, a version and a slash.
+    fn api(&self, raw: &str) -> Result<Url> {
+        let mut url = self.accept(raw)?;
+        let path = url.path().trim_end_matches('/');
+        let path = match path.rsplit_once("/v") {
+            Some((base, version)) if version.bytes().all(|b| b.is_ascii_digit()) => base,
+            _ => path,
+        };
+        let path = path.strip_suffix("/api").unwrap_or(path).to_owned();
+        url.set_path(&format!("{path}/api/v9"));
+        Ok(url)
+    }
+
+    /// An address given by the server. A public one can neither downgrade to
+    /// plain http nor send the token to the user's own network.
+    fn accept(&self, raw: &str) -> Result<Url> {
+        let url = Url::parse(raw).map_err(|_| Error::NotCompatible)?;
+        let known = matches!(url.scheme(), "http" | "https" | "ws" | "wss");
+        if !known || url.host_str().is_none_or(str::is_empty) {
+            return Err(Error::NotCompatible);
+        }
+        if is_encrypted(&url) || (self.local && is_local(&url)) { Ok(url) } else { Err(Error::InsecureAddress) }
+    }
+
+    async fn get<T: DeserializeOwned>(&self, origin: &Url, path: &str) -> Result<Option<T>> {
+        self.fetch(origin.join(path).map_err(|_| Error::InvalidAddress)?).await
+    }
+
+    /// `None` when the server answers something else than the document.
+    async fn fetch<T: DeserializeOwned>(&self, url: Url) -> Result<Option<T>> {
+        let response = self.http.get(url).send().await?;
+        if !response.status().is_success() {
+            return Ok(None);
+        }
+        let body = crate::rest::read_body(response, 256 * 1024).await?;
+        Ok(serde_json::from_slice(&body).ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(input: &str) -> Vec<String> {
+        candidates(input).unwrap().iter().map(Url::to_string).collect()
+    }
+
+    #[test]
+    fn what_people_type() {
+        assert_eq!(texts("chat.example.com"), ["https://chat.example.com/"]);
+        assert_eq!(texts(" chat.example.com:8443 "), ["https://chat.example.com:8443/"]);
+        assert_eq!(texts("https://chat.example.com/channels/@me?x#y"), ["https://chat.example.com/"]);
+        assert_eq!(texts("localhost:3001"), ["https://localhost:3001/", "http://localhost:3001/"]);
+        assert_eq!(texts("192.168.1.4:443"), ["https://192.168.1.4/", "http://192.168.1.4:443/"]);
+        assert_eq!(texts("http://[::1]:3001"), ["http://[::1]:3001/"]);
+        for public in
+            ["http://chat.example.com", "http://8.8.8.8", "http://localhost.example.com", "http://100.128.0.1"]
+        {
+            assert!(matches!(candidates(public), Err(Error::InsecureAddress)), "{public}");
+        }
+        for bad in ["", "ftp://x", "https://", "a b", "https://user:pw@example.com"] {
+            assert!(matches!(candidates(bad), Err(Error::InvalidAddress)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn api_addresses_are_normalized() {
+        let probe = Probe::new(false).unwrap();
+        for raw in [
+            "https://a.b",
+            "https://a.b/",
+            "https://a.b/api",
+            "https://a.b/api/",
+            "https://a.b/api/v9",
+            "https://a.b/api/v10/",
+        ] {
+            assert_eq!(probe.api(raw).unwrap().as_str(), "https://a.b/api/v9", "{raw}");
+        }
+        assert_eq!(probe.api("https://a.b:443/chat/api/").unwrap().as_str(), "https://a.b/chat/api/v9");
+        assert!(matches!(probe.accept("http://a.b"), Err(Error::InsecureAddress)));
+        assert!(matches!(probe.accept("http://127.0.0.1:3001"), Err(Error::InsecureAddress)));
+    }
+
+    #[test]
+    fn paths_cannot_escape() {
+        let e = Endpoints::discord();
+        let url = e.url("/invites/a%2Fb", &[("q", "é&=".into())]).unwrap();
+        assert_eq!(url.as_str(), "https://discord.com/api/v9/invites/a%2Fb?q=%C3%A9%26%3D");
+        assert!(e.url("/invites/..", &[]).is_err());
+        assert!(e.url("/invites/%2e%2e", &[]).is_err());
+    }
+}

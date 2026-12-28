@@ -1,0 +1,29 @@
+# First start:
+#   docker compose run --rm server init --owner alice
+#   docker compose up -d
+services:
+  server:
+    image: ghcr.io/loicdelaunay/turbocord-server:latest
+    # To build it yourself instead: docker compose build
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      # The DNS name of this machine. Required: put it here or in a .env file.
+      TURBOCORD_DOMAIN: ${TURBOCORD_DOMAIN:?set the DNS name of the server}
+      # Told to the certificate authority (optional).
+      TURBOCORD_ACME__EMAIL: ${TURBOCORD_ACME__EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - data:/data
+    # Leave time to finish current requests.
+    stop_grace_period: 15s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

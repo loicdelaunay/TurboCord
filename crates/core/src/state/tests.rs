@@ -1,0 +1,827 @@
+use super::{window::*, *};
+use crate::{Change, DeleteDecision, Notice, clock::to_iso, composer::query_at, config::RailEntry};
+use serde_json::{Value, json};
+use turbocord_client::{Endpoints, Page};
+use turbocord_model::{Event, Message, MessagePatch, gateway::Ready};
+
+const ONE: InstanceId = InstanceId(1);
+const ME: u64 = 100;
+const GUILD: u64 = 10;
+const GENERAL: u64 = 11;
+const SECRET: u64 = 12;
+const CATEGORY: u64 = 13;
+const LOUNGE: u64 = 14;
+const NESTED: u64 = 15;
+const MOD: u64 = 20;
+const FRIEND: u64 = 200;
+const DM: u64 = 300;
+/// Every message is after our arrival in the guild.
+const START: u64 = 1_700_000_000_000;
+
+fn key(id: u64) -> Key {
+    Key::new(ONE, Snowflake(id))
+}
+
+/// The n-th message.
+fn nth(n: u64) -> Snowflake {
+    Snowflake::from_timestamp_ms(START + n * 1000)
+}
+
+fn ready() -> Value {
+    let view = Permissions::VIEW_CHANNEL.bits().to_string();
+    let all = (Permissions::DEFAULT_EVERYONE | Permissions::ADD_REACTIONS).bits().to_string();
+    json!({
+        "v": 9,
+        "session_id": "s",
+        "user": { "id": ME.to_string(), "username": "loic" },
+        "guilds": [
+            {
+                "id": GUILD.to_string(), "joined_at": to_iso(START), "member_count": 3,
+                "properties": { "name": "Rust FR", "owner_id": "1", "default_message_notifications": 1 },
+                "roles": [
+                    { "id": GUILD.to_string(), "name": "@everyone", "permissions": all, "position": 0 },
+                    { "id": MOD.to_string(), "name": "mod", "permissions": "0", "position": 5, "color": 255, "hoist": true },
+                    { "id": "21", "name": "blue", "permissions": "0", "position": 2, "color": 7 },
+                ],
+                "channels": [
+                    { "id": LOUNGE.to_string(), "type": 2, "name": "Lounge", "position": 0 },
+                    { "id": NESTED.to_string(), "type": 0, "name": "nested", "parent_id": CATEGORY.to_string(), "position": 1 },
+                    { "id": GENERAL.to_string(), "type": 0, "name": "general", "position": 1, "last_message_id": nth(3) },
+                    { "id": CATEGORY.to_string(), "type": 4, "name": "Projects", "position": 0 },
+                    { "id": SECRET.to_string(), "type": 0, "name": "secret", "position": 0, "last_message_id": nth(9),
+                      "permission_overwrites": [{ "id": GUILD.to_string(), "type": 0, "allow": "0", "deny": view }] },
+                ],
+                "threads": [{ "id": "40", "type": 11, "name": "a thread", "parent_id": GENERAL.to_string(),
+                    "last_message_id": nth(1), "thread_metadata": { "archived": false } }],
+                "emojis": [{ "id": "50", "name": "party", "animated": false }],
+            },
+            { "id": "60", "unavailable": true },
+        ],
+        "merged_members": [[{ "user_id": ME.to_string(), "roles": ["21"], "nick": "Lolo" }], []],
+        "users": [{ "id": FRIEND.to_string(), "username": "ana", "global_name": "Ana" }],
+        "private_channels": [
+            { "id": DM.to_string(), "type": 1, "recipient_ids": [FRIEND.to_string()], "last_message_id": nth(2) },
+        ],
+        "relationships": [{ "id": FRIEND.to_string(), "type": 1, "user_id": FRIEND.to_string() }],
+        "read_state": { "entries": [
+            { "id": GENERAL.to_string(), "last_message_id": nth(2), "mention_count": 1 },
+            { "id": DM.to_string(), "last_message_id": nth(2), "mention_count": 0 },
+            { "id": GUILD.to_string(), "last_message_id": "1", "mention_count": 9, "read_state_type": 1 },
+        ]},
+        "user_guild_settings": { "entries": [] },
+    })
+}
+
+fn config(id: InstanceId, endpoints: Endpoints) -> InstanceConfig {
+    let (name, username) = (String::new(), String::new());
+    InstanceConfig { id, name, user_id: Snowflake(ME), username, connect: true, endpoints }
+}
+
+fn server() -> Endpoints {
+    Endpoints { quirks: Default::default(), ..Endpoints::discord() }
+}
+
+struct World {
+    state: State,
+    fx: Fx,
+}
+
+impl World {
+    fn new() -> Self {
+        Self::with(server(), ready())
+    }
+
+    fn with(endpoints: Endpoints, ready: Value) -> Self {
+        let mut state = State::default();
+        state.instances.push(Instance::new(config(ONE, endpoints), Connection::Online));
+        let mut world = Self { state, fx: Fx::default() };
+        world.ready(ready);
+        world
+    }
+
+    fn ready(&mut self, mut ready: Value) {
+        let read = |value: Value| {
+            let default = value["properties"]["default_message_notifications"].clone();
+            Some(turbocord_client::ReadyGuild {
+                default_message_notifications: serde_json::from_value(default).ok(),
+                guild: Guild::normalize(value).unwrap(),
+                voice_states: Vec::new(),
+            })
+        };
+        let Value::Array(guilds) = ready["guilds"].take() else { panic!() };
+        ready.as_object_mut().unwrap().remove("guilds");
+        let ready: Ready = serde_json::from_value(ready).unwrap();
+        let official = self.state.instances[0].config.endpoints.quirks.official;
+        let ready = Prepared::new(ready, guilds.into_iter().map(read).collect(), official);
+        self.fx = Fx::default();
+        self.state.apply_ready(ONE, ready, &mut self.fx);
+    }
+
+    fn event(&mut self, event: Event) {
+        self.fx = Fx::default();
+        self.state.apply(ONE, event, &mut self.fx);
+    }
+
+    fn receive(&mut self, name: &str, data: Value) {
+        let raw = serde_json::value::to_raw_value(&data).unwrap();
+        self.event(Event::parse(name, Some(&raw)).unwrap());
+    }
+
+    /// Opens a channel and loads `messages`, as the server would send them.
+    fn open(&mut self, channel: u64, messages: Vec<Value>) {
+        self.state.saved.tabs.navigate(Location::Channel(key(channel)));
+        assert!(self.state.open_window(key(channel)));
+        self.answer(channel, Page::Latest, messages);
+    }
+
+    fn answer(&mut self, channel: u64, page: Page, messages: Vec<Value>) -> Vec<Snowflake> {
+        let messages = messages.into_iter().map(|m| serde_json::from_value(m).unwrap()).collect();
+        let window = self.state.instance_mut(ONE).unwrap().window_mut(Snowflake(channel)).unwrap();
+        let epoch = window.begin(page).expect("nothing to load");
+        self.fx = Fx::default();
+        self.state.history_received(key(channel), epoch, page, Ok(messages), &mut self.fx)
+    }
+
+    fn window(&self, channel: u64) -> &Window {
+        self.state.messages(key(channel)).unwrap()
+    }
+
+    fn ids(&self, channel: u64) -> Vec<Snowflake> {
+        self.window(channel).iter().map(|i| i.message.id).collect()
+    }
+
+    fn badge(&self) -> (bool, u32) {
+        let badge = self.state.badge(ONE, Some(Snowflake(GUILD)));
+        (badge.unread, badge.mentions)
+    }
+
+    fn notified(&self) -> Option<&Notification> {
+        self.fx.notices.iter().find_map(|n| if let Notice::Notify(n) = n { Some(n) } else { None })
+    }
+
+    fn settings(&mut self, settings: Value) {
+        self.receive("USER_GUILD_SETTINGS_UPDATE", settings);
+    }
+}
+
+fn message(n: u64, channel: u64, author: u64, extra: Value) -> Value {
+    let mut message = json!({
+        "id": nth(n), "channel_id": channel.to_string(), "content": format!("message {n}"),
+        "author": { "id": author.to_string(), "username": format!("user{author}") },
+    });
+    if channel != DM {
+        message["guild_id"] = GUILD.to_string().into();
+    }
+    message.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    message
+}
+
+fn plain(n: u64) -> Value {
+    message(n, GENERAL, FRIEND, json!({}))
+}
+
+fn calling(n: u64, channel: u64) -> Value {
+    message(n, channel, FRIEND, json!({ "mentions": [{ "id": ME.to_string(), "username": "loic" }] }))
+}
+
+#[test]
+fn ready_is_sorted_out() {
+    let world = World::new();
+    let instance = world.state.instance(ONE).unwrap();
+    assert_eq!(instance.guilds.len(), 2);
+    assert!(instance.guilds[&Snowflake(60)].info.unavailable);
+    assert_eq!(world.state.channel_name(key(DM)), "Ana");
+    let me = instance.me.clone();
+    assert_eq!(world.state.display_name(key(GENERAL), &me), "Lolo");
+    assert_eq!(world.state.display_name(key(DM), &me), "loic");
+    assert_eq!(world.state.name_color(key(GENERAL), me.id), Some(7));
+    assert_eq!(world.state.guild_of(key(40)), Some(key(GUILD)));
+    assert_eq!(instance.guilds[&Snowflake(GUILD)].default_level, NotificationLevel::Mentions);
+    // The entry that is not about a channel is left out.
+    assert_eq!(world.badge(), (true, 1));
+    assert!(world.fx.work.contains(&Work::Sync));
+}
+
+#[test]
+fn supplement_gives_presences_to_people_we_know() {
+    let mut world = World::new();
+    world.receive(
+        "READY_SUPPLEMENTAL",
+        json!({
+            "merged_presences": {
+                "friends": [{ "user_id": FRIEND.to_string(), "status": "dnd" }],
+                "guilds": [[{ "user_id": "777", "status": "online" }], []],
+            },
+            "merged_members": [[{ "user_id": FRIEND.to_string(), "nick": "Nana", "roles": [] }], []],
+            "lazy_private_channels": [{ "id": "301", "type": 3, "name": "group", "recipient_ids": [FRIEND.to_string()] }],
+        }),
+    );
+    let instance = world.state.instance(ONE).unwrap();
+    assert_eq!(instance.presences.len(), 1);
+    let ana = instance.users[&Snowflake(FRIEND)].clone();
+    assert_eq!(world.state.display_name(key(GENERAL), &ana), "Nana");
+    assert_eq!(world.state.friends(FriendList::Online, None).len(), 1);
+    assert_eq!(world.state.conversations(None).len(), 2);
+    assert_eq!(world.state.channel_name(key(301)), "group");
+}
+
+#[test]
+fn the_channel_tree_follows_permissions_and_order() {
+    let mut world = World::new();
+    let names = |world: &World| {
+        let rows = world.state.channel_rows(key(GUILD), false);
+        rows.iter().map(|r| world.state.channel_name(r.key)).collect::<Vec<_>>()
+    };
+    // The thread has no read state: we do not follow it on this kind of server.
+    assert_eq!(names(&world), ["general", "Lounge", "Projects", "nested"]);
+    // Becoming a moderator does not open the channel by itself.
+    let role =
+        json!({ "id": MOD.to_string(), "name": "mod", "permissions": Permissions::ADMINISTRATOR, "position": 5 });
+    world.receive("GUILD_ROLE_UPDATE", json!({ "guild_id": GUILD.to_string(), "role": role }));
+    assert!(!names(&world).contains(&"secret".into()));
+    world.receive(
+        "GUILD_MEMBER_UPDATE",
+        json!({ "guild_id": GUILD.to_string(), "user": { "id": ME.to_string() }, "roles": [MOD.to_string()] }),
+    );
+    assert_eq!(names(&world)[0], "secret");
+    assert!(world.state.channel_rows(key(GUILD), false)[0].private);
+    assert!(world.state.permissions(key(SECRET)).contains(Permissions::BAN_MEMBERS));
+
+    // A closed category only shows what calls us.
+    world.state.saved.collapsed.insert(key(CATEGORY));
+    assert!(!names(&world).contains(&"nested".into()));
+    world.receive("MESSAGE_CREATE", calling(20, NESTED));
+    assert!(names(&world).contains(&"nested".into()));
+    world.receive("CHANNEL_DELETE", json!({ "id": NESTED.to_string(), "type": 0, "guild_id": GUILD.to_string() }));
+    world.receive(
+        "GUILD_MEMBER_UPDATE",
+        json!({ "guild_id": GUILD.to_string(), "user": { "id": ME.to_string() }, "roles": [] }),
+    );
+    assert_eq!(names(&world), ["general", "Lounge"], "an empty category disappears");
+}
+
+#[test]
+fn threads_use_the_permissions_of_their_channel() {
+    let mut world = World::new();
+    assert!(world.state.permissions(key(40)).contains(Permissions::SEND_MESSAGES));
+    let deny = Permissions::SEND_MESSAGES_IN_THREADS.bits().to_string();
+    let overwrites = json!([{ "id": GUILD.to_string(), "type": 0, "allow": "0", "deny": deny }]);
+    world.receive(
+        "CHANNEL_UPDATE",
+        json!({ "id": GENERAL.to_string(), "guild_id": GUILD.to_string(), "type": 0, "name": "general", "permission_overwrites": overwrites }),
+    );
+    assert!(!world.state.permissions(key(40)).contains(Permissions::SEND_MESSAGES));
+    assert!(world.state.permissions(key(GENERAL)).contains(Permissions::SEND_MESSAGES));
+    // The event did not repeat the last message.
+    assert_eq!(world.state.channel(key(GENERAL)).unwrap().last_message_id, Some(nth(3)));
+    // During a timeout one can only read.
+    world.receive(
+        "GUILD_MEMBER_UPDATE",
+        json!({ "guild_id": GUILD.to_string(), "user": { "id": ME.to_string() }, "roles": [],
+            "communication_disabled_until": to_iso(crate::clock::now_ms() + 60_000) }),
+    );
+    let left = world.state.permissions(key(GENERAL));
+    assert_eq!(left, Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY);
+}
+
+#[test]
+fn unread_and_mentions_follow_discord() {
+    let mut world = World::new();
+    world
+        .receive("MESSAGE_ACK", json!({ "channel_id": GENERAL.to_string(), "message_id": nth(3), "mention_count": 0 }));
+    assert_eq!(world.badge(), (false, 0));
+    assert!(world.fx.changes.contains(&Change::Unread(key(GUILD))));
+
+    // Unread, but the guild only notifies of mentions.
+    world.receive("MESSAGE_CREATE", plain(4));
+    assert_eq!((world.badge(), world.notified()), ((true, 0), None));
+    // Again: the badge does not change, so nothing wakes up.
+    world.receive("MESSAGE_CREATE", plain(5));
+    assert_eq!(world.fx.changes.len(), 0);
+
+    world.receive("MESSAGE_CREATE", calling(6, GENERAL));
+    assert_eq!(world.badge(), (true, 1));
+    let notification = world.notified().unwrap();
+    assert_eq!((notification.kind, notification.author.as_str()), (NotificationKind::Mention, "user200"));
+    assert_eq!(notification.guild_name.as_deref(), Some("Rust FR"));
+    assert_eq!(notification.channel_name.as_deref(), Some("general"));
+
+    world.receive("MESSAGE_CREATE", message(7, GENERAL, FRIEND, json!({ "mention_everyone": true })));
+    world.receive("MESSAGE_CREATE", message(8, GENERAL, FRIEND, json!({ "mention_roles": ["21"] })));
+    world.receive("MESSAGE_CREATE", message(9, GENERAL, FRIEND, json!({ "mention_roles": [MOD.to_string()] })));
+    assert_eq!(world.badge(), (true, 3), "one of the roles is not ours");
+    world.settings(json!({ "guild_id": GUILD.to_string(), "suppress_everyone": true, "suppress_roles": true }));
+    world.receive("MESSAGE_CREATE", message(10, GENERAL, FRIEND, json!({ "mention_everyone": true })));
+    world.receive("MESSAGE_CREATE", message(11, GENERAL, FRIEND, json!({ "mention_roles": ["21"] })));
+    assert_eq!(world.badge(), (true, 3));
+
+    // Our own message reads the channel.
+    world.receive("MESSAGE_CREATE", message(12, GENERAL, ME, json!({})));
+    assert_eq!((world.badge(), world.notified()), ((false, 0), None));
+    assert!(world.fx.work.is_empty(), "the server knows");
+
+    // Someone blocked does not exist.
+    world.receive("RELATIONSHIP_ADD", json!({ "id": "201", "type": 2, "user": { "id": "201", "username": "troll" } }));
+    let troll = json!({ "mentions": [{ "id": ME.to_string() }] });
+    world.receive("MESSAGE_CREATE", message(13, GENERAL, 201, troll));
+    assert_eq!((world.badge().1, world.notified()), (0, None));
+}
+
+#[test]
+fn muting_hides_unread_but_not_mentions() {
+    let mut world = World::new();
+    world.receive("MESSAGE_ACK", json!({ "channel_id": GENERAL.to_string(), "message_id": nth(3) }));
+    // The category is muted, so its channel is.
+    let overrides = json!([{ "channel_id": CATEGORY.to_string(), "muted": true, "message_notifications": 3 }]);
+    let settings = json!({ "guild_id": GUILD.to_string(), "message_notifications": 0, "channel_overrides": overrides });
+    world.settings(settings);
+    world.receive("MESSAGE_CREATE", message(4, NESTED, FRIEND, json!({})));
+    assert_eq!((world.badge(), world.notified()), ((false, 0), None));
+    let instance = world.state.instance(ONE).unwrap();
+    assert!(instance.channel_settings(Snowflake(NESTED)).muted && instance.is_unread(Snowflake(NESTED)));
+    world.receive("MESSAGE_CREATE", calling(5, NESTED));
+    assert_eq!(world.badge(), (false, 1));
+    assert!(world.notified().is_some());
+    // Not muted, and this guild notifies of everything.
+    world.receive("MESSAGE_CREATE", plain(6));
+    assert_eq!(world.notified().unwrap().kind, NotificationKind::Message);
+    world.receive("MESSAGE_CREATE", message(7, GENERAL, FRIEND, json!({ "flags": 4096 })));
+    assert_eq!(world.notified(), None, "sent without notification");
+    world.settings(json!({ "guild_id": GUILD.to_string(), "muted": true, "message_notifications": 0 }));
+    assert_eq!(world.badge(), (false, 1));
+    world.receive("MESSAGE_CREATE", plain(8));
+    assert_eq!(world.notified(), None);
+}
+
+#[test]
+fn private_messages_count_one_by_one() {
+    let mut world = World::new();
+    let private = |n| message(n, DM, FRIEND, json!({}));
+    world.receive("MESSAGE_CREATE", private(5));
+    world.receive("MESSAGE_CREATE", private(6));
+    assert_eq!(world.state.badge(ONE, None), Badge { unread: true, mentions: 2 });
+    let notification = world.notified().unwrap();
+    assert_eq!((notification.kind, &notification.channel_name), (NotificationKind::PrivateMessage, &None));
+    world.settings(json!({ "channel_overrides": [{ "channel_id": DM.to_string(), "muted": true }] }));
+    world.receive("MESSAGE_CREATE", private(7));
+    assert_eq!(world.state.instance(ONE).unwrap().mentions(Snowflake(DM)), 2);
+    assert_eq!(world.notified(), None);
+    // A conversation that was closed.
+    world.receive("MESSAGE_CREATE", json!({ "id": nth(8), "channel_id": "999", "author": { "id": "200" } }));
+    assert_eq!(world.fx.work, [Work::FetchChannel(key(999))]);
+    // A new friend request adds to the same badge.
+    let someone = json!({ "id": "210", "type": 3, "user": { "id": "210", "username": "bob" } });
+    world.receive("RELATIONSHIP_ADD", someone);
+    assert_eq!(world.notified().unwrap().kind, NotificationKind::FriendRequest);
+    assert_eq!(world.state.badge(ONE, None).mentions, 3);
+}
+
+#[test]
+fn an_attended_channel_is_read_as_it_goes() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![plain(3), plain(2)]);
+    assert_eq!(world.window(GENERAL).divider, Some(nth(2)));
+    world.receive("MESSAGE_CREATE", calling(4, GENERAL));
+    assert_eq!((world.badge(), world.notified()), ((false, 0), None));
+    assert_eq!(world.fx.work, [Work::Ack(key(GENERAL), nth(4))]);
+    // Reading something older.
+    world.state.view.at_bottom = false;
+    world.receive("MESSAGE_CREATE", calling(5, GENERAL));
+    assert_eq!((world.badge(), world.notified().is_some()), ((true, 1), true));
+    // The window is behind others.
+    world.state.view = View { focused: false, ..View::default() };
+    world.receive("MESSAGE_CREATE", calling(6, GENERAL));
+    assert_eq!(world.badge(), (true, 2));
+    let mut fx = Fx::default();
+    assert_eq!(world.state.read(key(GENERAL), &mut fx), Some(nth(6)));
+    assert_eq!(world.badge(), (false, 0));
+    assert_eq!(world.state.read(key(GENERAL), &mut fx), None);
+    assert_eq!(world.state.mentions_since(key(GENERAL), nth(5)), 2);
+}
+
+#[test]
+fn a_window_never_has_a_hole() {
+    let mut world = World::new();
+    let page = |range: std::ops::Range<u64>| range.rev().map(plain).collect::<Vec<_>>();
+    let ids = |range: std::ops::Range<u64>| range.map(nth).collect::<Vec<_>>();
+    world.open(GENERAL, page(100..150));
+    assert!(world.window(GENERAL).has_older && !world.window(GENERAL).has_newer);
+    world.answer(GENERAL, Page::Before(nth(100)), page(50..100));
+    assert_eq!(world.ids(GENERAL), ids(50..150));
+    world.receive("MESSAGE_CREATE", plain(150));
+    assert_eq!(world.ids(GENERAL), ids(50..151));
+
+    // The connection was lost, and more than one page was written.
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    assert_eq!(world.answer(GENERAL, Page::Latest, page(300..350)), []);
+    assert_eq!(world.ids(GENERAL), ids(300..350), "what precedes the hole is gone");
+    assert!(world.window(GENERAL).has_older);
+
+    // Lost again, but this time the page joins. One message was deleted meanwhile.
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    let mut some = page(310..360);
+    some.retain(|m| m["id"] != json!(nth(320)));
+    some.push(plain(309));
+    assert_eq!(world.answer(GENERAL, Page::Latest, some), [nth(320)]);
+    assert_eq!(world.ids(GENERAL), ids(300..360));
+
+    // Jumping leaves the present: new messages wait until we are back.
+    world.answer(GENERAL, Page::Around(nth(20)), page(0..50));
+    assert!(!world.window(GENERAL).has_older && world.window(GENERAL).has_newer);
+    assert_eq!(world.window(GENERAL).target, Some(nth(20)));
+    world.receive("MESSAGE_CREATE", plain(400));
+    assert_eq!(world.ids(GENERAL), ids(0..50));
+    world.answer(GENERAL, Page::After(nth(49)), page(50..60));
+    assert!(world.window(GENERAL).is_live());
+}
+
+#[test]
+fn a_window_is_bounded_and_does_not_move_under_the_reader() {
+    let mut world = World::new();
+    world.open(GENERAL, (1000..1050).rev().map(plain).collect());
+    for start in [950, 900, 850, 800, 750] {
+        world.answer(GENERAL, Page::Before(nth(start + 50)), (start..start + 50).rev().map(plain).collect());
+    }
+    assert_eq!(world.window(GENERAL).len(), MAX_MESSAGES);
+    world.receive("MESSAGE_CREATE", plain(1050));
+    assert_eq!(world.window(GENERAL).oldest(), Some(nth(751)), "following the conversation");
+    world.state.view.at_bottom = false;
+    world.receive("MESSAGE_CREATE", plain(1051));
+    assert_eq!(world.window(GENERAL).oldest(), Some(nth(751)), "reading older messages");
+    assert!(world.window(GENERAL).has_newer);
+    world.answer(GENERAL, Page::Before(nth(751)), (701..751).rev().map(plain).collect());
+    assert_eq!((world.window(GENERAL).len(), world.window(GENERAL).oldest()), (MAX_MESSAGES, Some(nth(701))));
+}
+
+#[test]
+fn deletions_during_a_load_are_not_undone() {
+    let mut world = World::new();
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    world.state.open_window(key(GENERAL));
+    let window = world.state.instance_mut(ONE).unwrap().window_mut(Snowflake(GENERAL)).unwrap();
+    let epoch = window.begin(Page::Latest).unwrap();
+    assert!(window.begin(Page::Latest).is_none(), "asked once");
+    world.receive("MESSAGE_CREATE", plain(5));
+    world.receive("MESSAGE_DELETE", json!({ "id": nth(4), "channel_id": GENERAL.to_string() }));
+    let answer = [4, 3, 2].map(|n| serde_json::from_value(plain(n)).unwrap()).to_vec();
+    world.state.history_received(key(GENERAL), epoch, Page::Latest, Ok(answer), &mut world.fx);
+    assert_eq!(world.ids(GENERAL), [nth(2), nth(3), nth(5)]);
+    let late = vec![serde_json::from_value(plain(1)).unwrap()];
+    world.state.history_received(key(GENERAL), epoch - 1, Page::Latest, Ok(late), &mut world.fx);
+    assert_eq!(world.ids(GENERAL).len(), 3, "an answer for a former window");
+}
+
+#[test]
+fn deleted_messages_can_stay() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![plain(3), plain(2), plain(1)]);
+    let delete = |world: &mut World, n, decision| {
+        world.state.delete_message(key(GENERAL), nth(n), decision, &mut Fx::default());
+    };
+    delete(&mut world, 1, DeleteDecision::Remove);
+    delete(&mut world, 2, DeleteDecision::Keep);
+    assert_eq!(world.ids(GENERAL), [nth(2), nth(3)]);
+    assert!(world.window(GENERAL).get(nth(2)).unwrap().deleted_at.is_some());
+    // It survives a reload, at its place.
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    assert_eq!(world.answer(GENERAL, Page::Latest, vec![plain(4), plain(3)]), []);
+    assert_eq!(world.ids(GENERAL), [nth(2), nth(3), nth(4)]);
+    // And the eviction of its window.
+    world.state.instance_mut(ONE).unwrap().windows.clear();
+    world.open(GENERAL, vec![plain(4), plain(3)]);
+    assert_eq!(world.ids(GENERAL), [nth(2), nth(3), nth(4)]);
+    assert!(world.state.forget_ghost(key(GENERAL), nth(2)));
+    assert_eq!((world.ids(GENERAL), world.state.ghosts()), (vec![nth(3), nth(4)], 0));
+
+    for n in 0..MAX_GHOSTS as u64 + 5 {
+        world.receive("MESSAGE_CREATE", plain(1000 + n));
+        delete(&mut world, 1000 + n, DeleteDecision::Keep);
+    }
+    assert_eq!(world.state.ghosts(), MAX_GHOSTS);
+    assert!(world.window(GENERAL).get(nth(1000)).is_none(), "the oldest left the screen too");
+}
+
+#[test]
+fn recent_messages_make_deletions_elsewhere_visible() {
+    let mut world = World::new();
+    let received: Message = serde_json::from_value(plain(5)).unwrap();
+    world.state.message_received(ONE, received, true, &mut Fx::default());
+    assert!(world.state.messages(key(GENERAL)).is_none());
+    let known = world.state.known_message(key(GENERAL), nth(5)).unwrap();
+    assert_eq!(known.message.content, "message 5");
+    let edit = MessagePatch { id: nth(5), content: Some("new".into()), ..Default::default() };
+    world.state.edit_message(key(GENERAL), edit, true, &mut Fx::default());
+    world.state.delete_message(key(GENERAL), nth(5), DeleteDecision::Keep, &mut Fx::default());
+    world.open(GENERAL, vec![plain(6), plain(4)]);
+    assert_eq!(world.ids(GENERAL), [nth(4), nth(5), nth(6)]);
+    let ghost = world.window(GENERAL).get(nth(5)).unwrap();
+    assert_eq!((ghost.message.content.as_str(), ghost.edits[0].content.as_str()), ("new", "message 5"));
+}
+
+#[test]
+fn our_messages_are_reconciled_whatever_comes_first() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![plain(1)]);
+    let pending = |nonce: &str| Message { nonce: Some(nonce.into()), ..Default::default() };
+    let mut fx = Fx::default();
+    assert!(world.state.add_pending(key(GENERAL), pending("a"), &mut fx));
+    assert!(world.state.add_pending(key(GENERAL), pending("b"), &mut fx));
+    let ids = world.ids(GENERAL);
+    assert!(ids.is_sorted() && ids.len() == 3);
+    // Someone else's message goes above ours.
+    world.receive("MESSAGE_CREATE", plain(2));
+    assert_eq!(world.window(GENERAL).item(1).unwrap().message.id, nth(2));
+    let sent = message(3, GENERAL, ME, json!({ "nonce": "a" }));
+    world.receive("MESSAGE_CREATE", sent.clone());
+    let answer = serde_json::from_value(sent).unwrap();
+    world.state.message_received(ONE, answer, false, &mut fx);
+    assert_eq!(world.window(GENERAL).len(), 4);
+    world.state.set_delivery(key(GENERAL), "b", Delivery::Failed(SendFailure::Network), &mut fx);
+    let last = world.window(GENERAL).iter().next_back().unwrap();
+    assert_eq!(last.delivery, Delivery::Failed(SendFailure::Network));
+    assert!(world.state.drop_pending(key(GENERAL), "b", &mut fx));
+    assert_eq!(world.ids(GENERAL), [nth(1), nth(2), nth(3)]);
+}
+
+#[test]
+fn unchanged_messages_are_shared() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![plain(2), plain(1)]);
+    let before: Vec<_> = world.window(GENERAL).iter().cloned().collect();
+    world.receive("MESSAGE_UPDATE", json!({ "id": nth(1), "channel_id": GENERAL.to_string(), "content": "edited" }));
+    let after: Vec<_> = world.window(GENERAL).iter().cloned().collect();
+    assert!(!std::sync::Arc::ptr_eq(&before[0], &after[0]) && std::sync::Arc::ptr_eq(&before[1], &after[1]));
+    assert_eq!((before[0].message.content.as_str(), after[0].message.content.as_str()), ("message 1", "edited"));
+}
+
+#[test]
+fn reactions_and_votes_are_counted_once() {
+    let mut world = World::new();
+    let poll = json!({ "poll": { "question": { "text": "?" }, "answers": [{ "answer_id": 1 }] } });
+    world.open(GENERAL, vec![message(1, GENERAL, FRIEND, poll)]);
+    let event = |user: u64, emoji: &str| json!({ "user_id": user.to_string(), "channel_id": GENERAL.to_string(), "message_id": nth(1), "emoji": { "name": emoji } });
+    let reactions = |world: &World| {
+        let item = world.window(GENERAL).get(nth(1)).unwrap();
+        item.message.reactions.iter().map(|r| (r.count, r.me)).collect::<Vec<_>>()
+    };
+    world.receive("MESSAGE_REACTION_ADD", event(FRIEND, "👍"));
+    world.receive("MESSAGE_REACTION_ADD", event(ME, "👍"));
+    world.receive("MESSAGE_REACTION_ADD", event(ME, "👍"));
+    world.receive("MESSAGE_REACTION_ADD", event(FRIEND, "🎉"));
+    assert_eq!(reactions(&world), [(2, true), (1, false)]);
+    world.receive("MESSAGE_REACTION_REMOVE", event(ME, "👍"));
+    world.receive("MESSAGE_REACTION_REMOVE", event(ME, "👍"));
+    world.receive("MESSAGE_REACTION_REMOVE", event(FRIEND, "🎉"));
+    assert_eq!(reactions(&world), [(1, false)]);
+    world.receive("MESSAGE_REACTION_REMOVE_EMOJI", event(0, "👍"));
+    assert!(reactions(&world).is_empty());
+
+    let vote =
+        json!({ "user_id": ME.to_string(), "channel_id": GENERAL.to_string(), "message_id": nth(1), "answer_id": 1 });
+    world.receive("MESSAGE_POLL_VOTE_ADD", vote.clone());
+    world.receive("MESSAGE_POLL_VOTE_ADD", vote);
+    let poll = world.window(GENERAL).get(nth(1)).unwrap().message.poll.clone().unwrap();
+    assert_eq!(poll.results.unwrap().answer_counts[0].count, 1);
+}
+
+#[test]
+fn floods_do_not_wake_for_what_is_not_shown() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![]);
+    let typing = |channel: u64| json!({ "channel_id": channel.to_string(), "guild_id": GUILD.to_string(), "user_id": "200", "timestamp": 1 });
+    let presence = |user: u64, status: &str| json!({ "user": { "id": user.to_string() }, "status": status });
+
+    world.receive("TYPING_START", typing(NESTED));
+    assert_eq!(world.fx.changes.len(), 0);
+    assert_eq!(world.state.typing(key(NESTED)).count(), 1, "known nevertheless");
+    world.receive("TYPING_START", typing(GENERAL));
+    assert_eq!(world.fx.changes, [Change::Typing(key(GENERAL))].into());
+    world.receive("TYPING_START", typing(GENERAL));
+    assert_eq!(world.fx.changes.len(), 0, "still typing");
+    world.receive("MESSAGE_CREATE", plain(9));
+    assert_eq!(world.state.typing(key(GENERAL)).count(), 0, "wrote");
+
+    world.receive("PRESENCE_UPDATE", presence(FRIEND, "idle"));
+    world.receive("PRESENCE_UPDATE", presence(12345, "idle"));
+    assert_eq!(world.fx.changes.len(), 0);
+    assert_eq!(world.state.instance(ONE).unwrap().presences.len(), 1);
+    world.state.saved.tabs.navigate(Location::Friends);
+    world.receive("PRESENCE_UPDATE", presence(FRIEND, "idle"));
+    assert_eq!(world.fx.changes.len(), 0, "the same status");
+    world.receive("PRESENCE_UPDATE", presence(FRIEND, "online"));
+    assert_eq!(world.fx.changes, [Change::Presence].into());
+
+    // With the window closed only badges matter.
+    world.state.view.visible = false;
+    world.receive("PRESENCE_UPDATE", presence(FRIEND, "dnd"));
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    world.receive("TYPING_START", typing(GENERAL));
+    world.receive("MESSAGE_CREATE", plain(10));
+    assert_eq!(world.fx.changes, [Change::Unread(key(GUILD))].into());
+    world.receive("MESSAGE_CREATE", plain(11));
+    assert_eq!(world.fx.changes.len(), 0);
+}
+
+#[test]
+fn typing_everywhere_and_its_end() {
+    let mut world = World::new();
+    world.state.typing_everywhere = true;
+    let typing = json!({ "channel_id": NESTED.to_string(), "guild_id": GUILD.to_string(), "user_id": "200",
+        "member": { "user": { "id": "200", "username": "ana" }, "nick": "Nana", "roles": [] } });
+    world.receive("TYPING_START", typing);
+    assert_eq!(world.fx.changes, [Change::Typing(key(NESTED))].into());
+    assert!(world.fx.work.contains(&Work::Typing));
+    assert_eq!(world.state.typing_in_guild(key(GUILD)), [key(NESTED)]);
+    let mut fx = Fx::default();
+    assert!(world.state.expire_typing(&mut fx).is_some());
+    let list = world.state.instance_mut(ONE).unwrap().typing.get_mut(&Snowflake(NESTED)).unwrap();
+    list[0].until = Instant::now() - std::time::Duration::from_millis(1);
+    assert_eq!(world.state.expire_typing(&mut fx), None, "nothing to wait for");
+    assert!(fx.changes.contains(&Change::Typing(key(NESTED))));
+}
+
+#[test]
+fn member_lists_of_other_channels_are_ignored() {
+    let sync = |id: &str| {
+        json!({ "guild_id": GUILD.to_string(), "id": id, "member_count": 9, "online_count": 1,
+            "groups": [{ "id": "online", "count": 1 }],
+            "ops": [{ "op": "SYNC", "range": [0, 99], "items": [
+                { "group": { "id": "online", "count": 1 } },
+                { "member": { "user": { "id": "777", "username": "zoe" }, "nick": "Zoé", "roles": [], "presence": { "status": "idle" } } },
+            ]}] })
+    };
+    let mut world = World::with(Endpoints::discord(), ready());
+    world.open(GENERAL, vec![]);
+    world.receive("GUILD_MEMBER_LIST_UPDATE", sync("123456"));
+    assert_eq!(world.fx.changes.len(), 0);
+    world.receive("GUILD_MEMBER_LIST_UPDATE", sync("everyone"));
+    assert!(world.fx.changes.contains(&Change::Members(key(GUILD))));
+    let guild = world.state.guild(key(GUILD)).unwrap();
+    let list = guild.member_list.as_ref().unwrap();
+    assert_eq!((list.len(), list.row(1)), (2, Some(&MemberRow::Member(Snowflake(777)))));
+    let instance = world.state.instance(ONE).unwrap();
+    assert_eq!(instance.presences[&Snowflake(777)].status, turbocord_model::Status::Idle);
+    // On official Discord every thread received at first is followed.
+    assert!(instance.follows(Snowflake(40)));
+}
+
+#[test]
+fn threads_come_and_go() {
+    let mut world = World::new();
+    let thread = |id: u64, archived: bool| {
+        json!({ "id": id.to_string(), "guild_id": GUILD.to_string(), "parent_id": GENERAL.to_string(), "type": 11,
+            "name": format!("t{id}"), "owner_id": ME.to_string(), "thread_metadata": { "archived": archived } })
+    };
+    world.receive("THREAD_CREATE", thread(41, false));
+    let rows = world.state.channel_rows(key(GUILD), false);
+    assert!(rows.iter().any(|r| r.key == key(41) && r.kind == RowKind::Thread), "our own thread is followed");
+    let sync = json!({ "guild_id": GUILD.to_string(), "channel_ids": [NESTED.to_string()], "threads": [] });
+    world.receive("THREAD_LIST_SYNC", sync);
+    assert!(world.state.channel(key(41)).is_some(), "another channel's list");
+    world.receive("THREAD_LIST_SYNC", json!({ "guild_id": GUILD.to_string(), "threads": [thread(42, false)] }));
+    assert!(world.state.channel(key(41)).is_none() && world.state.channel(key(40)).is_none());
+    assert_eq!(world.state.posts(key(GENERAL), PostOrder::Creation, &[]), [key(42)]);
+    world.receive("THREAD_UPDATE", thread(42, true));
+    assert!(world.state.channel(key(42)).is_none());
+    world.receive("CHANNEL_DELETE", json!({ "id": GENERAL.to_string(), "guild_id": GUILD.to_string(), "type": 0 }));
+    assert_eq!(world.state.guild_of(key(GENERAL)), None);
+}
+
+#[test]
+fn an_outage_keeps_the_guild() {
+    let mut world = World::new();
+    world.receive("GUILD_DELETE", json!({ "id": GUILD.to_string(), "unavailable": true }));
+    assert!(world.state.guild(key(GUILD)).unwrap().info.unavailable);
+    let mut again = ready();
+    again["guilds"][0] = json!({ "id": GUILD.to_string(), "unavailable": true });
+    world.ready(again);
+    assert_eq!(world.state.channel_name(key(GENERAL)), "general", "still readable");
+    let mut back = ready()["guilds"][0].clone();
+    back["channels"].as_array_mut().unwrap().truncate(3);
+    world.receive("GUILD_CREATE", back);
+    assert!(!world.state.guild(key(GUILD)).unwrap().info.unavailable);
+    assert!(world.state.channel(key(SECRET)).is_none());
+    world.receive("GUILD_DELETE", json!({ "id": GUILD.to_string() }));
+    assert!(world.state.guild(key(GUILD)).is_none() && world.state.guild_of(key(GENERAL)).is_none());
+}
+
+#[test]
+fn windows_leave_the_least_used_first() {
+    let mut raw = ready();
+    let channels = raw["guilds"][0]["channels"].as_array_mut().unwrap();
+    channels.extend((1000..1030).map(|n| json!({ "id": n.to_string(), "type": 0, "name": format!("c{n}") })));
+    let mut world = World::with(server(), raw);
+    for n in 1000..1030 {
+        world.state.saved.tabs.navigate(Location::Channel(key(n)));
+        world.state.open_window(key(n));
+        world.state.open_window(key(1000));
+    }
+    let windows = &world.state.instance(ONE).unwrap().windows;
+    assert_eq!(windows.len(), MAX_WINDOWS);
+    assert!(windows.contains_key(&Snowflake(1000)) && windows.contains_key(&Snowflake(1029)));
+}
+
+#[test]
+fn strangers_are_forgotten() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![message(1, GENERAL, 5_000_000, json!({}))]);
+    for n in 0..5000 {
+        let member = json!({ "nick": "x", "roles": [] });
+        world.receive("MESSAGE_CREATE", message(10 + n, NESTED, 1_000_000 + n, json!({ "member": member })));
+    }
+    let instance = world.state.instance(ONE).unwrap();
+    assert!(instance.users.len() < 4500, "{}", instance.users.len());
+    assert!(instance.guilds[&Snowflake(GUILD)].members.len() < 4500);
+    assert!(instance.users.contains_key(&Snowflake(FRIEND)) && instance.users.contains_key(&Snowflake(5_000_000)));
+    assert_eq!(world.state.permissions(key(GENERAL)), Permissions::DEFAULT_EVERYONE);
+}
+
+#[test]
+fn quick_switcher_and_completions() {
+    let mut world = World::new();
+    let names = |world: &World, query: &str| {
+        world.state.quick_switch(query, 10).into_iter().map(|f| f.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&world, "gene"), ["general"]);
+    assert_eq!(names(&world, "gen rust"), ["general"]);
+    assert_eq!(names(&world, "*rust"), ["Rust FR"]);
+    assert_eq!(names(&world, "@ana"), ["Ana"]);
+    assert_eq!(names(&world, "!lou"), ["Lounge"]);
+    assert!(names(&world, "secret").is_empty(), "hidden channels stay hidden");
+    assert_eq!(names(&world, ""), ["Ana"]);
+    let found = world.state.quick_switch("rust", 1).remove(0);
+    assert_eq!(found.location(&world.state), Some(Location::Channel(key(GENERAL))));
+
+    let member = json!({ "guild_id": GUILD.to_string(), "members": [
+        { "user": { "id": "777", "username": "zoe" }, "nick": "Zoé", "roles": [] } ] });
+    world.receive("GUILD_MEMBERS_CHUNK", member);
+    let complete = |text: &str| {
+        let query = query_at(text, text.len()).unwrap();
+        let found = world.state.complete(key(GENERAL), &query, 5);
+        found.into_iter().map(|c| (c.label, c.wire)).collect::<Vec<_>>()
+    };
+    assert_eq!(complete("hi @zo"), [("@Zoé".into(), "<@777>".into())]);
+    assert_eq!(complete("#gen"), [("#general".into(), format!("<#{GENERAL}>"))]);
+    assert_eq!(complete(":par"), [(":party:".into(), "<:party:50>".into())]);
+    assert!(complete("@everyone").is_empty(), "not allowed here");
+}
+
+#[test]
+fn the_rail_follows_the_account_until_changed_here() {
+    let mut world = World::new();
+    let guilds = |world: &World| {
+        let items = world.state.rail().remove(0).items;
+        items
+            .into_iter()
+            .map(|i| match i {
+                RailItem::Guild { key, .. } => key.id.0.to_string(),
+                RailItem::Folder { folder, guilds, .. } => {
+                    format!("{}:{}", folder.name.unwrap_or_default(), guilds.len())
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(guilds(&world), ["10", "60"]);
+    let instance = world.state.instance_mut(ONE).unwrap();
+    instance.account = serde_json::from_value(json!({ "guild_folders": [
+        { "id": null, "guild_ids": ["60"] }, { "id": "7", "name": "Work", "guild_ids": ["10", "999"] } ] }))
+    .unwrap();
+    assert_eq!(guilds(&world), ["60", "Work:1"]);
+    let entries = vec![RailEntry::Guild(Snowflake(GUILD))];
+    world.state.saved.rail = vec![crate::config::RailSection { instance: ONE, custom: true, entries }];
+    assert_eq!(guilds(&world), ["60", "10"], "a guild placed nowhere comes first");
+}
+
+#[test]
+fn slow_mode_counts_from_our_last_message() {
+    let mut world = World::new();
+    assert_eq!(world.state.slow_mode(key(GENERAL)), None);
+    let slow =
+        json!({ "id": GENERAL.to_string(), "guild_id": GUILD.to_string(), "type": 0, "rate_limit_per_user": 30 });
+    world.receive("CHANNEL_UPDATE", slow);
+    assert_eq!(world.state.slow_mode(key(GENERAL)), Some(SlowMode { interval: 30, until: 0 }));
+    world.receive("MESSAGE_CREATE", message(50, GENERAL, ME, json!({})));
+    let until = nth(50).timestamp_ms() + 30_000;
+    assert_eq!(world.state.slow_mode(key(GENERAL)), Some(SlowMode { interval: 30, until }));
+}
+
+#[test]
+fn passive_updates_move_channels_we_do_not_receive() {
+    let mut world = World::new();
+    world.receive("MESSAGE_ACK", json!({ "channel_id": GENERAL.to_string(), "message_id": nth(3) }));
+    world.open(GENERAL, vec![plain(3)]);
+    world.state.saved.tabs.navigate(Location::Friends);
+    let moved = vec![turbocord_client::ChannelUnread { id: Snowflake(GENERAL), last_message_id: Some(nth(8)) }];
+    let mut fx = Fx::default();
+    world.state.channels_moved(ONE, Snowflake(GUILD), moved, &mut fx);
+    assert_eq!(world.badge(), (true, 0));
+    assert!(fx.changes.contains(&Change::Unread(key(GUILD))));
+    // The window has to catch up, once.
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, vec![plain(7), plain(3)]);
+    assert!(!world.state.open_window(key(GENERAL)), "the last message was deleted");
+}

@@ -1,0 +1,41 @@
+# Packaging
+
+What turns executables into the files of a release. `.github/workflows/release.yml`
+runs all of it; see `docs/RELEASING.md`.
+
+| Path | Purpose |
+|---|---|
+| `icon.svg` | The icon, original work. `icons.py` makes the other formats |
+| `linux/` | Desktop entry, archive and AppImage |
+| `macos/` | `Info.plist`, `.app` bundle with an ad hoc signature |
+| `windows/` | Archives |
+| `docker/` | Image of the server |
+
+The identifier of the app is `io.github.loicdelaunay.TurboCord`. The window must use
+it as its Wayland `app_id` and X11 class, or Linux desktops show no icon.
+
+## Windows executable
+
+The icon and the version belong inside the `.exe`, so `crates/app/build.rs` has to add
+them, with `winresource` as a build dependency:
+
+```rust
+fn main() {
+    println!("cargo::rerun-if-changed=../../packaging/icon.ico");
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        let mut resource = winresource::WindowsResource::new();
+        resource.set_icon("../../packaging/icon.ico");
+        resource.set("ProductName", "TurboCord");
+        resource.compile().expect("cannot compile the Windows resources");
+    }
+}
+```
+
+`#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]` at
+the top of `crates/app/src/main.rs` keeps a console from opening with the window.
+
+## Linux libraries
+
+The program needs glibc 2.35 (Ubuntu 22.04, Debian 12, Fedora 36 or newer), libxcb,
+libxkbcommon and libxkbcommon-x11, and a Vulkan or OpenGL driver. Desktop systems have
+them. They are not in the AppImage.

@@ -1,0 +1,134 @@
+//! The state of the world, as sent to a client that connects.
+
+use super::session::{Packet, Session};
+use crate::{
+    app::Tx,
+    auth,
+    error::Result,
+    id::{hex, now_ms, random},
+    rest,
+    store::{self, RowExt, Sql, ToDb},
+};
+use serde::Serialize;
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
+use turbocord_model::{
+    gateway::{MergedPresences, Ready, ReadySupplemental, Versioned},
+    *,
+};
+
+pub struct Opened {
+    pub session: Arc<Session>,
+    pub ready: String,
+    pub supplemental: Arc<Packet>,
+}
+
+/// Fields that the shared types do not have.
+#[derive(Serialize)]
+struct FullReady {
+    #[serde(flatten)]
+    ready: Ready,
+    user_settings: serde_json::Map<String, serde_json::Value>,
+    user_settings_proto: String,
+    sessions: [(); 0],
+}
+
+pub fn open(tx: &mut Tx, token: &str, presence: Option<(Status, Vec<Activity>)>) -> Result<Opened> {
+    let login = auth::verify(tx, token)?;
+    let me = login.user;
+    tx.run("UPDATE sessions SET last_used = ? WHERE id = ?", [now_ms().db(), login.id.db()])?;
+
+    let mut ready = Ready {
+        v: 9,
+        user: store::full_user(tx, me, true)?.unwrap_or_default(),
+        session_id: hex(&random::<16>()),
+        resume_gateway_url: Some(tx.app.urls.ws.clone()),
+        ..Default::default()
+    };
+    // Users and channels referred to elsewhere in the payload.
+    let (mut users, mut visible) = (BTreeSet::new(), HashSet::new());
+
+    let ids = tx.all("SELECT guild_id FROM members WHERE user_id = ? ORDER BY joined_at", [me.db()], |r| r.id(0))?;
+    let mut guilds = Vec::with_capacity(ids.len());
+    for id in ids {
+        let state = tx.guild(id)?;
+        let Some(guild) = visible_guild(tx, &state, me)? else { continue };
+        visible.extend(guild.channels.iter().chain(&guild.threads).map(|c| c.id));
+        ready.guilds.push(serde_json::to_value(&guild)?);
+        let own = store::member(tx, id, me)?.unwrap_or_default();
+        ready.merged_members.push(vec![Member { user: None, user_id: Some(me), ..own }]);
+        guilds.push(state);
+    }
+
+    ready.private_channels = conversations(tx, me)?;
+    for channel in &ready.private_channels {
+        visible.insert(channel.id);
+        users.extend(channel.recipient_ids.iter().copied());
+    }
+    ready.relationships = store::relationships(tx, me)?;
+    ready.users = store::users(tx, &users.into_iter().collect::<Vec<_>>())?;
+
+    let mut read_states = tx.all(
+        "SELECT channel_id, last_message_id, mention_count FROM read_states WHERE user_id = ?",
+        [me.db()],
+        |r| {
+            Ok(ReadState {
+                id: r.id(0)?,
+                last_message_id: r.id(1)?,
+                mention_count: r.get(2)?,
+                read_state_type: Some(0),
+            })
+        },
+    )?;
+    read_states.retain(|r| visible.contains(&r.id));
+    ready.read_state = Versioned::Wrapped { entries: read_states };
+    ready.user_guild_settings = Versioned::Wrapped { entries: rest::notifications(tx, me)? };
+
+    let friends = store::friends(tx, me)?;
+    let others = |s: &Arc<crate::guild::GuildState>| s.members.keys().copied().filter(|u| *u != me).collect::<Vec<_>>();
+    let supplemental = ReadySupplemental {
+        merged_presences: MergedPresences {
+            guilds: guilds.iter().map(|g| tx.app.hub.presences(others(g))).collect(),
+            friends: tx.app.hub.presences(friends.iter().copied()),
+        },
+        merged_members: vec![Vec::new(); guilds.len()],
+        lazy_private_channels: Vec::new(),
+    };
+
+    let session = Arc::new(Session::new(ready.session_id.clone(), me, login.id));
+    let (user_settings, user_settings_proto) = (rest::preferences(tx, me)?, rest::proto(tx, me, 1)?);
+    let ready = serde_json::to_string(&FullReady { ready, user_settings, user_settings_proto, sessions: [] })?;
+    let supplemental = Packet::new("READY_SUPPLEMENTAL", &supplemental)?;
+    tx.app.hub.open(session.clone(), guilds, friends, presence);
+    Ok(Opened { session, ready, supplemental })
+}
+
+/// A guild with the channels and threads `user` may see.
+pub fn visible_guild(
+    cx: &crate::app::Ctx,
+    state: &crate::guild::GuildState,
+    user: Snowflake,
+) -> anyhow::Result<Option<Guild>> {
+    let Some(mut guild) = store::guild(cx, state.id)? else { return Ok(None) };
+    guild.channels = store::guild_channels(cx, state.id)?;
+    guild.channels.retain(|c| state.can_see(user, c.id));
+    guild.threads = cx.active_threads(state, user, None)?;
+    guild.joined_at = store::member(cx, state.id, user)?.and_then(|m| m.joined_at);
+    Ok(Some(guild))
+}
+
+/// Open direct and group conversations, their people given by identifier.
+fn conversations(conn: &rusqlite::Connection, user: Snowflake) -> anyhow::Result<Vec<Channel>> {
+    let mut channels = store::channels(
+        conn,
+        "c.id IN (SELECT channel_id FROM recipients WHERE user_id = ? AND closed = 0) ORDER BY c.last_message_id DESC",
+        [user.db()],
+    )?;
+    for channel in &mut channels {
+        channel.recipient_ids = store::recipients(conn, channel.id)?;
+        channel.recipient_ids.retain(|u| *u != user);
+    }
+    Ok(channels)
+}

@@ -1,0 +1,14 @@
+# Warm tones, easy on the eyes in the evening.
+id = "ember"
+name = "Ember"
+author = "TurboCord"
+seed = "#C4552D"
+variant = "content"
+mode = "auto"
+
+[shape]
+scale = 1.1
+
+[chat]
+mention = "#D9A426"
+deleted = { light = "#8C1D18", dark = "#FF8A80" }

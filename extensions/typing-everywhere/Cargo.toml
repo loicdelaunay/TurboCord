@@ -1,0 +1,19 @@
+[package]
+name = "typing-everywhere"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+turbocord-plugin-sdk = { path = "../../crates/plugin-sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

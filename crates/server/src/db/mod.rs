@@ -1,0 +1,123 @@
+//! SQLite access: one writer, a few readers, schema migrations.
+
+use anyhow::{Context, Result, bail};
+use parking_lot::{Condvar, Mutex, MutexGuard};
+use rusqlite::{Connection, OpenFlags};
+use std::{
+    ops::Deref,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// Applied in order; `user_version` counts those already applied.
+const MIGRATIONS: &[&str] = &[include_str!("001.sql")];
+const READERS: usize = 3;
+
+pub struct Db {
+    path: PathBuf,
+    writer: Mutex<Connection>,
+    idle: Mutex<Vec<Connection>>,
+    returned: Condvar,
+}
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut writer = connect(path, OpenFlags::default())?;
+        migrate(&mut writer)?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let idle = (0..READERS).map(|_| connect(path, flags)).collect::<Result<_>>()?;
+        Ok(Self { path: path.to_owned(), writer: Mutex::new(writer), idle: Mutex::new(idle), returned: Condvar::new() })
+    }
+
+    /// The only connection that writes. Holding it orders everything that
+    /// follows from a change, events included.
+    pub fn writer(&self) -> MutexGuard<'_, Connection> {
+        self.writer.lock()
+    }
+
+    /// Blocks while every reader is taken: only call it off the async threads.
+    pub fn reader(&self) -> Reader<'_> {
+        let mut idle = self.idle.lock();
+        loop {
+            if let Some(conn) = idle.pop() {
+                return Reader { db: self, conn: Some(conn) };
+            }
+            self.returned.wait(&mut idle);
+        }
+    }
+
+    /// Writes a consistent copy of the database while the server may be running.
+    pub fn snapshot(&self, dest: &Path) -> Result<()> {
+        let mut out = Connection::open(dest)?;
+        let source = self.reader();
+        rusqlite::backup::Backup::new(&source, &mut out)?
+            .run_to_completion(256, Duration::from_millis(5), None)
+            .with_context(|| format!("cannot copy {}", self.path.display()))
+    }
+}
+
+pub struct Reader<'a> {
+    db: &'a Db,
+    conn: Option<Connection>,
+}
+
+impl Deref for Reader<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.conn.as_ref().expect("held until dropped")
+    }
+}
+
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        self.db.idle.lock().extend(self.conn.take());
+        self.db.returned.notify_one();
+    }
+}
+
+fn connect(path: &Path, flags: OpenFlags) -> Result<Connection> {
+    let conn = Connection::open_with_flags(path, flags)
+        .with_context(|| format!("cannot open the database {}", path.display()))?;
+    conn.busy_timeout(Duration::from_secs(10))?;
+    // NORMAL is safe in WAL mode: a power cut can lose the last instants, never corrupt.
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;
+         PRAGMA cache_size = -1024; PRAGMA temp_store = MEMORY; PRAGMA trusted_schema = OFF;",
+    )?;
+    conn.set_prepared_statement_cache_capacity(128);
+    Ok(conn)
+}
+
+fn migrate(conn: &mut Connection) -> Result<()> {
+    let version: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let done = version as usize;
+    if done > MIGRATIONS.len() {
+        bail!("the database was written by a newer version of turbocord-server (schema {version})");
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(done) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql).with_context(|| format!("migration {} failed", i + 1))?;
+        tx.pragma_update(None, "user_version", i as u32 + 1)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_from_empty_then_reopens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        for _ in 0..2 {
+            let db = Db::open(&path).unwrap();
+            let version: u32 = db.reader().pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            assert_eq!(version as usize, MIGRATIONS.len());
+            assert!(db.reader().execute("DELETE FROM users", []).is_err(), "readers must not write");
+        }
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
+        assert!(Db::open(&path).is_err(), "a newer schema must be refused");
+    }
+}

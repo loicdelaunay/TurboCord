@@ -9,3 +9,7 @@ license = "MIT"
 repository.workspace = true
 
 [dependencies]
+wit-bindgen = { version = "0.64.1", default-features = false, features = ["macros", "realloc"] }
+
+[lints]
+workspace = true

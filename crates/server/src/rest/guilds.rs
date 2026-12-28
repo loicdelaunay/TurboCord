@@ -1,0 +1,310 @@
+//! Guilds themselves, and their emojis.
+
+use super::{In, MAX_PICTURE_BODY, P, name, text};
+use crate::{
+    app::{App, Ctx, Tx},
+    auth::Login,
+    error::{Error, Result},
+    hub::Audience,
+    id::now_ms,
+    limit,
+    media::MAX_SIDE,
+    store::{self, RowExt, Sql, ToDb},
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::StatusCode,
+    routing::{get, patch, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use turbocord_model::{double_option, *};
+
+const MAX_EMOJIS: u32 = 250;
+
+pub fn router() -> Router<Arc<App>> {
+    let pictures = DefaultBodyLimit::max(MAX_PICTURE_BODY);
+    Router::new()
+        .route("/guilds", post(create).layer(pictures))
+        .route("/guilds/{id}", get(read).patch(edit).delete(delete).layer(pictures))
+        .route("/guilds/{id}/delete", post(delete))
+        .route("/users/@me/guilds", get(mine))
+        .route("/guilds/{id}/emojis", get(emojis).post(create_emoji).layer(pictures))
+        .route("/guilds/{id}/emojis/{emoji}", patch(edit_emoji).delete(delete_emoji))
+}
+
+/// A guild without what must be filtered for each member.
+fn reply(cx: &Ctx, id: Snowflake) -> Result<Json<Guild>> {
+    store::guild(cx, id)?.map(Json).ok_or(Error::UNKNOWN_GUILD)
+}
+
+#[derive(Deserialize)]
+struct NewGuild {
+    name: String,
+    #[serde(default)]
+    icon: Option<String>,
+}
+
+async fn create(State(app): State<Arc<App>>, me: Login, In(new): In<NewGuild>) -> Result<(StatusCode, Json<Guild>)> {
+    app.limits.check(limit::CREATE_GUILD, me.user)?;
+    let name = name("name", &new.name, 100)?;
+    let icon = app.read_picture_change("icon", Some(new.icon)).await?.flatten();
+    app.write(move |tx| {
+        let owned: u32 = tx.value("SELECT count(*) FROM guilds WHERE owner_id = ?", [me.user.db()])?;
+        if owned >= tx.app.config.limits.guilds_per_user {
+            return Err(Error::TOO_MANY_GUILDS);
+        }
+        let id = create_guild(tx, me.user, &name)?;
+        if let Some(icon) = &icon {
+            tx.set_picture("guilds", "icon", id, Some(icon))?;
+        }
+        let state = crate::guild::GuildState::load(tx, id)?.ok_or(Error::UNKNOWN_GUILD)?;
+        tx.emit(Audience::user(me.user), "GUILD_CREATE", &guild_create(tx, &state, me.user)?)?;
+        Ok((StatusCode::CREATED, reply(tx, id)?))
+    })
+    .await
+}
+
+/// The guild with its default role, a category and a first channel.
+pub fn create_guild(tx: &mut Tx, owner: Snowflake, name: &str) -> Result<Snowflake> {
+    let ids = &tx.app.ids;
+    let (id, category, channel) = (ids.next(), ids.next(), ids.next());
+    tx.run(
+        "INSERT INTO guilds (id, name, owner_id, system_channel_id) VALUES (?, ?, ?, ?)",
+        (id.db(), name, owner.db(), channel.db()),
+    )?;
+    tx.run(
+        "INSERT INTO roles (id, guild_id, name, permissions) VALUES (?1, ?1, '@everyone', ?2)",
+        [id.db(), Permissions::DEFAULT_EVERYONE.db()],
+    )?;
+    let insert = "INSERT INTO channels (id, guild_id, kind, name, parent_id) VALUES (?, ?, ?, ?, ?)";
+    tx.run(insert, (category.db(), id.db(), ChannelKind::Category.code(), "Text", None::<i64>))?;
+    tx.run(insert, (channel.db(), id.db(), ChannelKind::Text.code(), "general", category.db()))?;
+    tx.run(
+        "INSERT INTO members (guild_id, user_id, joined_at) VALUES (?, ?, ?)",
+        [id.db(), owner.db(), now_ms().db()],
+    )?;
+    tx.touch(id);
+    Ok(id)
+}
+
+/// `GUILD_CREATE` as `user` must receive it.
+pub fn guild_create(cx: &Ctx, state: &crate::guild::GuildState, user: Snowflake) -> Result<Guild> {
+    let mut guild = crate::gateway::visible_guild(cx, state, user)?.ok_or(Error::UNKNOWN_GUILD)?;
+    guild.members = store::member(cx, state.id, user)?.into_iter().collect();
+    guild.presences = cx.app.hub.presences(state.members.keys().copied());
+    Ok(guild)
+}
+
+async fn read(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Result<Json<Guild>> {
+    app.read(move |cx| {
+        cx.guild_of(me.user, id)?;
+        reply(cx, id)
+    })
+    .await
+}
+
+async fn mine(State(app): State<Arc<App>>, me: Login) -> Result<Json<Vec<Value>>> {
+    app.read(move |cx| {
+        let ids =
+            cx.all("SELECT guild_id FROM members WHERE user_id = ? ORDER BY joined_at", [me.user.db()], |r| r.id(0))?;
+        ids.into_iter()
+            .map(|id| {
+                let state = cx.guild_of(me.user, id)?;
+                let g = store::guild(cx, id)?.ok_or(Error::UNKNOWN_GUILD)?;
+                Ok(json!({
+                    "id": id, "name": g.name, "icon": g.icon, "banner": g.banner, "owner": state.owner == me.user,
+                    "permissions": state.permissions(me.user), "features": [],
+                    "approximate_member_count": g.member_count,
+                }))
+            })
+            .collect::<Result<_>>()
+            .map(Json)
+    })
+    .await
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct EditGuild {
+    name: Option<String>,
+    #[serde(deserialize_with = "double_option")]
+    icon: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    banner: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    description: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    system_channel_id: Option<Option<Snowflake>>,
+    #[serde(deserialize_with = "double_option")]
+    rules_channel_id: Option<Option<Snowflake>>,
+    owner_id: Option<Snowflake>,
+}
+
+async fn edit(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P(id): P<Snowflake>,
+    In(e): In<EditGuild>,
+) -> Result<Json<Guild>> {
+    // Before decoding pictures, which costs more.
+    app.read(move |cx| cx.guild_with(me.user, id, Permissions::MANAGE_GUILD).map(|_| ())).await?;
+    let new_name = e.name.map(|n| name("name", &n, 100)).transpose()?;
+    let description = e.description.map(|d| text("description", d, 300)).transpose()?;
+    let icon = app.read_picture_change("icon", e.icon).await?;
+    let banner = app.read_picture_change("banner", e.banner).await?;
+    app.write(move |tx| {
+        let guild = tx.guild_with(me.user, id, Permissions::MANAGE_GUILD)?;
+        if let Some(name) = new_name {
+            tx.run("UPDATE guilds SET name = ? WHERE id = ?", (name, id.db()))?;
+        }
+        if let Some(d) = description {
+            tx.run("UPDATE guilds SET description = ? WHERE id = ?", (d, id.db()))?;
+        }
+        for (column, channel) in [("system_channel_id", e.system_channel_id), ("rules_channel_id", e.rules_channel_id)]
+        {
+            let Some(channel) = channel else { continue };
+            if channel.is_some_and(|c| guild.channels.get(&c).is_none_or(|c| c.kind != ChannelKind::Text)) {
+                return Err(Error::UNKNOWN_CHANNEL);
+            }
+            tx.run(&format!("UPDATE guilds SET {column} = ? WHERE id = ?"), (channel.map(ToDb::db), id.db()))?;
+        }
+        for (column, picture) in [("icon", &icon), ("banner", &banner)] {
+            if let Some(picture) = picture {
+                tx.set_picture("guilds", column, id, picture.as_ref())?;
+            }
+        }
+        if let Some(owner) = e.owner_id.filter(|o| *o != guild.owner) {
+            if guild.owner != me.user {
+                return Err(Error::MISSING_PERMISSIONS);
+            }
+            if !guild.members.contains_key(&owner) {
+                return Err(Error::UNKNOWN_MEMBER);
+            }
+            tx.run("UPDATE guilds SET owner_id = ? WHERE id = ?", [owner.db(), id.db()])?;
+        }
+        tx.touch(id);
+        let reply = reply(tx, id)?;
+        tx.emit(Audience::Guild(id), "GUILD_UPDATE", &reply.0)?;
+        Ok(reply)
+    })
+    .await
+}
+
+async fn delete(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Result<StatusCode> {
+    app.write(move |tx| {
+        if tx.guild_of(me.user, id)?.owner != me.user {
+            return Err(Error::MISSING_PERMISSIONS);
+        }
+        let members = tx.all("SELECT user_id FROM members WHERE guild_id = ?", [id.db()], |r| r.id(0))?;
+        let blobs = tx.blobs("m.channel_id IN (SELECT id FROM channels WHERE guild_id = ?)", [id.db()])?;
+        tx.run(
+            "DELETE FROM images WHERE owner_id = ?1 OR owner_id IN (SELECT id FROM emojis WHERE guild_id = ?1)",
+            [id.db()],
+        )?;
+        tx.run("DELETE FROM notification_settings WHERE guild_id = ?", [id.db()])?;
+        tx.run("DELETE FROM guilds WHERE id = ?", [id.db()])?;
+        tx.release(blobs)?;
+        tx.touch(id);
+        let event = gateway::GuildDelete { id, unavailable: false };
+        tx.emit(Audience::Users(members), "GUILD_DELETE", &event)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+// ---- Emojis ---------------------------------------------------------------
+
+async fn emojis(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Result<Json<Vec<Emoji>>> {
+    app.read(move |cx| {
+        cx.guild_of(me.user, id)?;
+        Ok(Json(store::emojis(cx, id)?))
+    })
+    .await
+}
+
+fn emoji_name(name: &str) -> Result<()> {
+    if (2..=32).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return Ok(());
+    }
+    Err(Error::field("name", "EMOJI_NAME_INVALID", "Must be 2 to 32 letters, digits or underscores."))
+}
+
+fn emojis_changed(tx: &mut Tx, guild_id: Snowflake) -> Result<()> {
+    let event = gateway::GuildEmojis { guild_id, emojis: store::emojis(tx, guild_id)? };
+    tx.emit(Audience::Guild(guild_id), "GUILD_EMOJIS_UPDATE", &event)
+}
+
+#[derive(Deserialize)]
+struct NewEmoji {
+    name: String,
+    image: String,
+}
+
+async fn create_emoji(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P(id): P<Snowflake>,
+    In(new): In<NewEmoji>,
+) -> Result<(StatusCode, Json<Emoji>)> {
+    emoji_name(&new.name)?;
+    app.read(move |cx| cx.guild_with(me.user, id, Permissions::MANAGE_EXPRESSIONS).map(|_| ())).await?;
+    let picture = app.read_picture("image", new.image, MAX_SIDE / 8).await?;
+    app.write(move |tx| {
+        tx.guild_with(me.user, id, Permissions::MANAGE_EXPRESSIONS)?;
+        if tx.value::<u32>("SELECT count(*) FROM emojis WHERE guild_id = ?", [id.db()])? >= MAX_EMOJIS {
+            return Err(Error::TOO_MANY_EMOJIS);
+        }
+        let emoji = tx.app.ids.next();
+        tx.run(
+            "INSERT INTO emojis (id, guild_id, name, animated) VALUES (?, ?, ?, ?)",
+            (emoji.db(), id.db(), &new.name, picture.animated),
+        )?;
+        tx.store_picture(emoji, "", &picture)?;
+        emojis_changed(tx, id)?;
+        let emoji = Emoji { id: Some(emoji), name: Some(new.name), animated: picture.animated, available: Some(true) };
+        Ok((StatusCode::CREATED, Json(emoji)))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct EditEmoji {
+    name: String,
+}
+
+async fn edit_emoji(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P((id, emoji)): P<(Snowflake, Snowflake)>,
+    In(e): In<EditEmoji>,
+) -> Result<Json<Emoji>> {
+    emoji_name(&e.name)?;
+    app.write(move |tx| {
+        tx.guild_with(me.user, id, Permissions::MANAGE_EXPRESSIONS)?;
+        tx.run("UPDATE emojis SET name = ? WHERE id = ? AND guild_id = ?", (e.name, emoji.db(), id.db()))?;
+        emojis_changed(tx, id)?;
+        store::emojis(tx, id)?.into_iter().find(|x| x.id == Some(emoji)).map(Json).ok_or(Error::UNKNOWN_EMOJI)
+    })
+    .await
+}
+
+async fn delete_emoji(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P((id, emoji)): P<(Snowflake, Snowflake)>,
+) -> Result<StatusCode> {
+    app.write(move |tx| {
+        tx.guild_with(me.user, id, Permissions::MANAGE_EXPRESSIONS)?;
+        if tx.run("DELETE FROM emojis WHERE id = ? AND guild_id = ?", [emoji.db(), id.db()])? == 0 {
+            return Err(Error::UNKNOWN_EMOJI);
+        }
+        tx.run("DELETE FROM images WHERE owner_id = ?", [emoji.db()])?;
+        tx.app.cache.forget(&emoji.to_string());
+        emojis_changed(tx, id)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}

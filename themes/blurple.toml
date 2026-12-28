@@ -1,0 +1,46 @@
+id = "blurple"
+name = "Blurple"
+author = "TurboCord"
+seed = "#5865F2"
+variant = "fidelity"
+mode = "auto"
+
+[shape]
+scale = 0.75
+
+[chat]
+mention = "#F0B232"
+deleted = { light = "#B3261E", dark = "#F2777A" }
+
+# Neutral greys instead of the tinted ones derived from the seed.
+[overrides.dark]
+primary = "#A9B1FF"
+on_primary = "#151B5C"
+surface = "#313338"
+surface_dim = "#232428"
+surface_bright = "#43464D"
+surface_container_lowest = "#1E1F22"
+surface_container_low = "#2B2D31"
+surface_container = "#2B2D31"
+surface_container_high = "#383A40"
+surface_container_highest = "#404249"
+surface_variant = "#404249"
+on_surface = "#EEEFF2"
+on_surface_variant = "#C1C4CB"
+outline = "#8E929B"
+outline_variant = "#4A4D55"
+
+[overrides.light]
+primary = "#4752C4"
+on_primary = "#FFFFFF"
+surface = "#FFFFFF"
+surface_dim = "#DDDFE3"
+surface_bright = "#FFFFFF"
+surface_container_lowest = "#FFFFFF"
+surface_container_low = "#F5F6F8"
+surface_container = "#EFF0F3"
+surface_container_high = "#E8E9ED"
+surface_container_highest = "#E0E2E6"
+surface_variant = "#E0E2E6"
+on_surface = "#1E1F22"
+on_surface_variant = "#4A4D55"

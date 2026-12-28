@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "typing-everywhere",
+      "repo": "loicdelaunay/TurboCord#typing-everywhere",
+      "author": "TurboCord",
+      "name": { "en": "Typing everywhere", "fr": "Saisie partout" },
+      "description": {
+        "en": "Shows who is typing next to channels and servers, not only in the open channel.",
+        "fr": "Affiche qui est en train d'écrire à côté des salons et des serveurs, pas seulement dans le salon ouvert."
+      }
+    },
+    {
+      "id": "deleted-messages",
+      "repo": "loicdelaunay/TurboCord#deleted-messages",
+      "author": "TurboCord",
+      "name": { "en": "Deleted messages", "fr": "Messages supprimés" },
+      "description": {
+        "en": "Leaves deleted messages on screen, marked with the time of the deletion. They are only kept in memory and disappear with the application.",
+        "fr": "Laisse à l'écran les messages supprimés, avec l'heure de suppression. Ils ne sont gardés qu'en mémoire et disparaissent avec l'application."
+      }
+    }
+  ]
+}

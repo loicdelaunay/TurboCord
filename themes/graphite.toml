@@ -1,0 +1,12 @@
+id = "graphite"
+name = "Graphite"
+author = "TurboCord"
+seed = "#6B7280"
+variant = "neutral"
+mode = "auto"
+
+[shape]
+scale = 0.5
+
+[chat]
+mention = "#D39B2A"

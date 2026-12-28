@@ -1,0 +1,116 @@
+//! What the owner of the machine can do, without an account.
+
+use crate::{
+    app::{App, restrict},
+    auth::{self, NewUser},
+    config::Config,
+    error::Error,
+    id::now_ms,
+    rest::{NewInvite, create_guild, insert_invite},
+    store::Sql,
+};
+use anyhow::{Context, Result, anyhow, bail};
+use std::{fs, path::Path, sync::Arc};
+use turbocord_model::Snowflake;
+
+/// Direct access to the data. Works beside a running server, which notices
+/// accounts signed out from here within a minute.
+pub struct Admin(pub(crate) Arc<App>);
+
+impl Admin {
+    pub fn open(config: Config) -> Result<Self> {
+        let urls = config.urls(config.bind_address());
+        Ok(Self(Arc::new(App::open(config, urls, 1)?)))
+    }
+
+    pub fn has_users(&self) -> Result<bool> {
+        Ok(self.0.db.reader().exists("SELECT 1 FROM users", [])?)
+    }
+
+    pub fn add_user(&self, username: &str, password: &str, admin: bool) -> Result<Snowflake> {
+        auth::check_password_strength("password", password).map_err(explain)?;
+        let username = username.to_lowercase();
+        let password_hash = auth::hash(password).map_err(explain)?;
+        let new = NewUser { username, global_name: None, email: None, password_hash, admin };
+        self.0.write_now(|tx| auth::create_user(tx, &new)).map_err(explain)
+    }
+
+    pub fn create_guild(&self, owner: Snowflake, name: &str) -> Result<Snowflake> {
+        self.0.write_now(|tx| create_guild(tx, owner, name)).map_err(explain)
+    }
+
+    /// Also ends every session of the account.
+    pub fn reset_password(&self, username: &str, password: &str) -> Result<()> {
+        auth::check_password_strength("password", password).map_err(explain)?;
+        let hash = auth::hash(password).map_err(explain)?;
+        let changed = self.0.write_now(|tx| {
+            let changed = tx.run("UPDATE users SET password = ? WHERE username = ?", (&hash, username))?;
+            tx.run("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)", [username])?;
+            Ok(changed)
+        });
+        if changed.map_err(explain)? == 0 {
+            bail!("no user named {username:?}");
+        }
+        Ok(())
+    }
+
+    /// `max_age` is in seconds; 0 means no limit, for `max_uses` too.
+    pub fn invite(&self, max_uses: u32, max_age: u64, guild_id: Option<Snowflake>) -> Result<String> {
+        let new = NewInvite { max_uses, max_age, guild_id };
+        self.0.write_now(|tx| insert_invite(tx, &new)).map_err(explain)
+    }
+
+    pub fn public_url(&self) -> &str {
+        &self.0.urls.http
+    }
+
+    /// Copies everything needed to restore the server into `dest`. Files already
+    /// there from an earlier backup are not copied again: they never change.
+    pub fn backup(&self, dest: &Path) -> Result<()> {
+        let files = dest.join("files");
+        let new = !dest.exists();
+        fs::create_dir_all(&files).with_context(|| format!("cannot create {}", files.display()))?;
+        if new {
+            restrict(dest)?;
+        }
+        // The database first: it must not mention a file that is not copied.
+        let partial = dest.join(format!("turbocord.db.{}", now_ms()));
+        self.0.db.snapshot(&partial)?;
+        fs::rename(&partial, dest.join("turbocord.db"))?;
+        for dir in fs::read_dir(self.0.config.files())?.flatten() {
+            let target = files.join(dir.file_name());
+            fs::create_dir_all(&target)?;
+            for file in fs::read_dir(dir.path())?.flatten() {
+                let to = target.join(file.file_name());
+                // Files with an extension are uploads in progress.
+                if Path::new(&file.file_name()).extension().is_some() || to.exists() {
+                    continue;
+                }
+                match fs::copy(file.path(), &to) {
+                    // Deleted since it was listed.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    copied => drop(copied.with_context(|| format!("cannot copy {}", file.path().display()))?),
+                }
+            }
+        }
+        // Files deleted since the previous backup, so that it does not only grow.
+        let reader = self.0.db.reader();
+        for file in fs::read_dir(&files)?.flatten().filter_map(|d| fs::read_dir(d.path()).ok()).flatten().flatten() {
+            let blob = file.file_name().to_string_lossy().into_owned();
+            let sql = "SELECT 1 FROM attachments WHERE blob = ?1 UNION SELECT 1 FROM uploads WHERE blob = ?1";
+            if !reader.exists(sql, [blob])? {
+                fs::remove_file(file.path())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn explain(e: Error) -> anyhow::Error {
+    match e {
+        Error::Known(_, _, message) => anyhow!(message),
+        Error::Field(field, _, message) => anyhow!("{field}: {message}"),
+        Error::RateLimited(_) => anyhow!("too many attempts"),
+        Error::Internal(e) => e,
+    }
+}

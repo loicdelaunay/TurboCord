@@ -1,0 +1,13 @@
+id = "forest"
+name = "Forest"
+author = "TurboCord"
+seed = "#4C7A3F"
+variant = "fidelity"
+mode = "auto"
+
+[shape]
+scale = 1.25
+
+[chat]
+mention = "#C98A1B"
+own_message = { light = "#DDEBD2", dark = "#22301D" }

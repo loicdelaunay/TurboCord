@@ -1,0 +1,13 @@
+name: Linux packages
+description: What the interface needs to be compiled on Ubuntu
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -qy --no-install-recommends \
+          clang cmake pkg-config \
+          libasound2-dev libfontconfig-dev libfreetype-dev \
+          libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
+          libxkbcommon-dev libxkbcommon-x11-dev

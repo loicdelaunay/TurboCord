@@ -1,0 +1,318 @@
+//! What is kept between two runs, and how it is read back whatever happened to it.
+
+use crate::{InstanceId, Key, gif::GifItem, tabs::Tabs};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
+use turbocord_client::Endpoints;
+use turbocord_model::Snowflake;
+
+/// A choice stored under a readable name.
+macro_rules! choice {
+    ($($(#[$m:meta])* $name:ident { $($(#[$vm:meta])* $v:ident),+ $(,)? })+) => { $(
+        $(#[$m])*
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        pub enum $name { $($(#[$vm])* $v),+ }
+    )+ };
+}
+
+choice! {
+    Language { #[default] System, French, English }
+    Appearance { System, Light, #[default] Dark }
+    Density { SuperCompact, Compact, #[default] Normal, Large }
+    /// When animated images move.
+    Animations { Always, #[default] OnHover, Never }
+}
+
+/// Groups of settings: a missing one takes its default.
+macro_rules! settings {
+    ($($(#[$m:meta])* $name:ident { $($(#[$fm:meta])* $f:ident: $t:ty = $d:expr),* $(,)? })+) => { $(
+        $(#[$m])*
+        #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct $name { $($(#[$fm])* pub $f: $t),* }
+        impl Default for $name {
+            fn default() -> Self { Self { $($f: $d),* } }
+        }
+    )+ };
+}
+
+settings! {
+    Settings {
+        language: Language = Language::default(),
+        /// Identifier of a built-in theme or file name of one in `themes/`.
+        theme: String = "blurple".into(),
+        appearance: Appearance = Appearance::default(),
+        /// Used as it is, unless `auto_density` lets the window's width decide.
+        density: Density = Density::default(),
+        auto_density: bool = false,
+        /// In percent.
+        zoom: u16 = 100,
+        animations: Animations = Animations::default(),
+        /// Tells the others when we are typing.
+        send_typing: bool = true,
+        show_member_list: bool = true,
+        /// Closing the window keeps receiving messages.
+        run_in_background: bool = true,
+        start_hidden: bool = false,
+        developer_mode: bool = false,
+        /// The warning about official Discord was read and accepted.
+        official_warning_accepted: bool = false,
+        notifications: NotificationSettings = NotificationSettings::default(),
+        updates: UpdateSettings = UpdateSettings::default(),
+        gifs: GifSettings = GifSettings::default(),
+        plugins: BTreeMap<String, PluginSettings> = BTreeMap::new(),
+    }
+
+    NotificationSettings {
+        enabled: bool = true,
+        sound: bool = true,
+        /// Shows what was written, and not only by whom.
+        show_content: bool = true,
+        /// Counts mentions on the application's icon.
+        badge: bool = true,
+        /// Instances that stay silent.
+        muted_instances: BTreeSet<InstanceId> = BTreeSet::new(),
+    }
+
+    UpdateSettings {
+        check: bool = true,
+        download: bool = true,
+        plugins: bool = true,
+    }
+
+    GifSettings {
+        instance: bool = true,
+        klipy: bool = true,
+        giphy: bool = true,
+        favourites: bool = true,
+        /// Folder of images on this computer.
+        folder: Option<PathBuf> = None,
+        /// Leaves out what the providers find unsuitable for everyone.
+        safe: bool = true,
+    }
+
+    PluginSettings {
+        enabled: bool = false,
+        /// Permissions the user agreed to.
+        granted: BTreeSet<String> = BTreeSet::new(),
+        values: BTreeMap<String, Value> = BTreeMap::new(),
+    }
+}
+
+/// An instance and the account used there. Its token is in the keyring.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct InstanceConfig {
+    pub id: InstanceId,
+    /// Chosen by the user, or given by the instance.
+    pub name: String,
+    pub user_id: Snowflake,
+    #[serde(default)]
+    pub username: String,
+    /// Connects when the application starts.
+    #[serde(default = "yes")]
+    pub connect: bool,
+    pub endpoints: Endpoints,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl InstanceConfig {
+    /// Name of its token in the keyring. It contains the host, so that no mix-up
+    /// of identifiers can ever hand a token to another server.
+    pub(crate) fn secret_name(&self) -> String {
+        format!("{} {}", self.endpoints.api.origin().ascii_serialization(), self.user_id)
+    }
+}
+
+/// `config.toml`
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ConfigFile {
+    pub settings: Settings,
+    pub instances: Vec<InstanceConfig>,
+}
+
+/// One entry of the guild rail.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RailEntry {
+    Guild(Snowflake),
+    Folder(RailFolder),
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RailFolder {
+    /// Unique within its instance.
+    pub id: u64,
+    pub name: Option<String>,
+    pub color: Option<u32>,
+    pub open: bool,
+    pub guilds: Vec<Snowflake>,
+}
+
+/// The order of an instance's guilds.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct RailSection {
+    pub instance: InstanceId,
+    /// Changed on this computer, so the order of the account no longer applies.
+    #[serde(default)]
+    pub custom: bool,
+    #[serde(default)]
+    pub entries: Vec<RailEntry>,
+}
+
+/// A mute to lift, made from this computer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct TimedMute {
+    /// A channel, a guild, or a private conversation.
+    pub target: Key,
+    pub until: u64,
+}
+
+/// `state.json`: what the user did not decide in the settings.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Saved {
+    pub(crate) next_instance: u16,
+    pub tabs: Tabs,
+    pub rail: Vec<RailSection>,
+    /// Closed categories.
+    pub collapsed: BTreeSet<Key>,
+    /// Guilds whose muted channels are hidden.
+    pub hide_muted: BTreeSet<Key>,
+    /// The channel to come back to, by guild.
+    pub(crate) last_channels: Vec<(Key, Snowflake)>,
+    /// Most recent last.
+    pub(crate) drafts: Vec<(Key, String)>,
+    pub gif_favourites: Vec<GifItem>,
+    /// Most recent first.
+    pub recent_emojis: Vec<String>,
+    pub(crate) timed_mutes: Vec<TimedMute>,
+    /// Position of the window or anything else that only the interface understands.
+    pub interface: Value,
+}
+
+/// Reads as much of `input` as possible. Tells whether something was lost.
+pub(crate) fn tolerant<T: Default + Serialize + DeserializeOwned>(input: Value) -> (T, bool) {
+    if let Ok(whole) = T::deserialize(&input) {
+        return (whole, false);
+    }
+    let Ok(mut good) = serde_json::to_value(T::default()) else { return (T::default(), true) };
+    merge::<T>(&mut good, &mut Vec::new(), input);
+    (T::deserialize(&good).unwrap_or_default(), true)
+}
+
+/// Adds `value` at `path` of `good`, or the parts of it that `T` accepts.
+fn merge<T: DeserializeOwned>(good: &mut Value, path: &mut Vec<String>, value: Value) {
+    fn at<'a>(root: &'a mut Value, path: &[String]) -> Option<&'a mut Value> {
+        path.iter().try_fold(root, |v, key| match v {
+            Value::Object(map) => Some(map.entry(key.clone()).or_insert(Value::Null)),
+            Value::Array(list) => list.get_mut(key.parse::<usize>().ok()?),
+            _ => None,
+        })
+    }
+    let Some(slot) = at(good, path) else { return };
+    let before = std::mem::replace(slot, value.clone());
+    if !path.is_empty() && T::deserialize(&*good).is_ok() {
+        return;
+    }
+    if let Some(slot) = at(good, path) {
+        *slot = before;
+    }
+    match value {
+        Value::Object(map) => {
+            if at(good, path).is_some_and(|v| v.is_object()) {
+                for (key, value) in map {
+                    path.push(key);
+                    merge::<T>(good, path, value);
+                    path.pop();
+                }
+                // A refused key that did not exist before must not remain as `null`.
+                if let Some(Value::Object(map)) = at(good, path) {
+                    map.retain(|_, v| !v.is_null());
+                }
+            }
+        }
+        Value::Array(list) if at(good, path).is_some_and(|v| v.is_array()) => {
+            for value in list {
+                let Some(Value::Array(kept)) = at(good, path) else { return };
+                kept.push(value);
+                if T::deserialize(&*good).is_err()
+                    && let Some(Value::Array(kept)) = at(good, path)
+                {
+                    kept.pop();
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn damaged_settings_keep_what_is_readable() {
+        let (config, lost) = tolerant::<ConfigFile>(json!({
+            "settings": {
+                "theme": "forest", "zoom": "big", "unknown": 1, "density": "gigantic",
+                "notifications": { "sound": false, "enabled": 12 },
+            },
+            "instances": [
+                { "id": "x" },
+                { "id": 3, "name": "home", "user_id": "9", "endpoints": Endpoints::discord() },
+            ],
+        }));
+        assert!(lost);
+        assert_eq!((config.settings.theme.as_str(), config.settings.zoom), ("forest", 100));
+        assert_eq!(config.settings.density, Density::Normal);
+        assert!(!config.settings.notifications.sound && config.settings.notifications.enabled);
+        assert_eq!(config.instances.len(), 1);
+        assert_eq!(config.instances[0].id, InstanceId(3));
+    }
+
+    #[test]
+    fn config_round_trips_through_toml() {
+        let mut config = ConfigFile::default();
+        config.settings.plugins.insert(
+            "typing".into(),
+            PluginSettings { enabled: true, values: [("a".into(), json!(1))].into(), ..Default::default() },
+        );
+        config.instances.push(InstanceConfig {
+            id: InstanceId(1),
+            name: "Discord".into(),
+            user_id: Snowflake(5),
+            username: "loic".into(),
+            connect: true,
+            endpoints: Endpoints::discord(),
+        });
+        let text = toml::to_string_pretty(&config).unwrap();
+        let (read, lost) = tolerant::<ConfigFile>(toml::from_str(&text).unwrap());
+        assert_eq!((read, lost), (config, false));
+    }
+
+    #[test]
+    fn secret_names_depend_on_the_host() {
+        let mut a = InstanceConfig {
+            id: InstanceId(1),
+            name: String::new(),
+            user_id: Snowflake(5),
+            username: String::new(),
+            connect: true,
+            endpoints: Endpoints::discord(),
+        };
+        let before = a.secret_name();
+        a.endpoints.api = "https://chat.example.org/api/v9".parse().unwrap();
+        assert_ne!(before, a.secret_name());
+    }
+}
