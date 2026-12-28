@@ -351,7 +351,9 @@ impl Render for Header {
             d.style().flex_shrink = Some(factor);
             d.min_w_0().truncate()
         };
-        let topic = shown.topic.filter(|_| !small).map(|topic| {
+        // Next to both names, or not at all: a few letters of it say nothing.
+        let before = if shown.origin.is_some() { 360.0 } else { 200.0 };
+        let topic = shown.topic.filter(|_| !small && room >= before * m.text_scale).map(|topic| {
             let full = topic.clone();
             [
                 div()

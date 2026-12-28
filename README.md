@@ -48,6 +48,8 @@ Tes guildes Discord et ton propre serveur, dans la même fenêtre.**
 - Épingle, déplace, rouvre un onglet fermé, reviens en arrière : comme dans un navigateur
 
 ### 🪟 Une vue partagée
+<img src="docs/images/vue-partagee.webp" alt="Trois conversations côte à côte, sur deux serveurs différents">
+
 - Glisse un onglet, un salon ou un message privé vers un bord de la fenêtre : la vue se partage, comme dans VS Code
 - Jusqu'à six volets côte à côte ou l'un au-dessus de l'autre, chacun avec ses onglets et son message en cours
 - Des conversations de serveurs différents sous les yeux en même temps, retrouvées au redémarrage
