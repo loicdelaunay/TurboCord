@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use turbocord_model::{audit as action, double_option, *};
 
+/// Bytes. It is kept as it was sent; the others are made smaller.
+const MAX_ANIMATED_EMOJI: usize = 256 << 10;
 const MAX_EMOJIS: u32 = 250;
 
 pub fn router() -> Router<Arc<App>> {
@@ -319,6 +321,9 @@ async fn create_emoji(
     let user = me.user;
     app.read(move |cx| cx.guild_with(user, id, Permissions::MANAGE_EXPRESSIONS).map(|_| ())).await?;
     let picture = app.read_picture("image", new.image, MAX_SIDE / 8).await?;
+    if picture.animated && picture.size() > MAX_ANIMATED_EMOJI {
+        return Err(Error::field("image", "BINARY_TYPE_MAX_SIZE", "An animated emoji cannot be larger than 256 KB."));
+    }
     app.write(move |tx| {
         tx.guild_with(me.user, id, Permissions::MANAGE_EXPRESSIONS)?;
         if tx.value::<u32>("SELECT count(*) FROM emojis WHERE guild_id = ?", [id.db()])? >= MAX_EMOJIS {

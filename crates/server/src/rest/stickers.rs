@@ -90,9 +90,12 @@ async fn create(
     let description = text("description", fields.remove("description"), 100)?.unwrap_or_default();
     let tags = name("tags", fields.remove("tags").as_deref().unwrap_or_default(), 200)?;
     let file = file.ok_or_else(|| Error::field("file", "BASE_TYPE_REQUIRED", "This field is required"))?;
-    let permit = app.imaging.acquire().await?;
-    let (format, picture) = tokio::task::spawn_blocking(move || media::read_sticker(file.into())).await??;
-    drop(permit);
+    let permit = app.imaging.clone().acquire_owned().await?;
+    let (format, picture) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        media::read_sticker(file.into())
+    })
+    .await??;
     app.write(move |tx| {
         tx.guild_with(me.user, id, Permissions::MANAGE_EXPRESSIONS)?;
         if tx.value::<u32>("SELECT count(*) FROM stickers WHERE guild_id = ?", [id.db()])? >= MAX_STICKERS {

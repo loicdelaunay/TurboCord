@@ -37,8 +37,9 @@ pub struct App {
     /// Password hashing needs 19 MiB each time: a burst of logins must not
     /// become a burst of memory.
     pub hashing: Semaphore,
-    /// Same for decoding images.
-    pub imaging: Semaphore,
+    /// Same for decoding images, one at a time. The permit goes with the work, which
+    /// does not stop when the client that asked for it leaves.
+    pub imaging: Arc<Semaphore>,
     /// Guilds whose member list is about to be recomputed.
     pub stale_lists: parking_lot::Mutex<BTreeSet<Snowflake>>,
 }
@@ -64,7 +65,7 @@ impl App {
             limits: Limiter::default(),
             signer: Signer::default(),
             hashing: Semaphore::new(2),
-            imaging: Semaphore::new(2),
+            imaging: Arc::new(Semaphore::new(1)),
             stale_lists: Default::default(),
             config,
         })

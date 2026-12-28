@@ -45,6 +45,9 @@ pub const EXPENSIVE: Rule = rule(16, 20, 60);
 /// Codes of a second factor, whatever the address.
 pub const MFA: Rule = rule(17, 5, 600);
 pub const WEBHOOK: Rule = rule(18, 5, 5);
+/// Pictures and files from one address. Apart from the rest, and generous: a client
+/// asks for all those of a page at once, and does not ask again when refused.
+pub const MEDIA: Rule = rule(19, 1000, 20);
 
 /// Past this many tracked keys, forget the expired ones, then any.
 const MAX_KEYS: usize = 50_000;

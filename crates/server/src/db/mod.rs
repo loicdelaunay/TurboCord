@@ -13,7 +13,8 @@ use std::{
 };
 
 /// Applied in order; `user_version` counts those already applied.
-const MIGRATIONS: &[&str] = &[include_str!("001.sql"), include_str!("002.sql"), include_str!("003.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("001.sql"), include_str!("002.sql"), include_str!("003.sql"), include_str!("004.sql")];
 const READERS: usize = 3;
 
 pub struct Db {
