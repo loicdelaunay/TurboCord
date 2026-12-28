@@ -526,14 +526,14 @@ impl Composer {
         let desk = self.desk.clone();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let mut take = |this: &mut Self, cx: &mut Context<Self>| {
+            let take = |this: &mut Self, cx: &mut Context<Self>| {
                 let here = this.channel == Some(channel);
                 if here {
                     this.attach(&paths, cx);
                 }
                 here
             };
-            if this.update(cx, &mut take).is_ok_and(|taken| taken) {
+            if this.update(cx, take).is_ok_and(|taken| taken) {
                 return;
             }
             let mut taken = false;
