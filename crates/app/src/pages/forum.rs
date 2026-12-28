@@ -6,16 +6,16 @@ use crate::{
     dialogs, format,
     i18n::{Translate, chat, find, pages as t},
     images, menus,
-    shared::{AppExt, act},
+    shared::{AppExt, act, act_then},
 };
 use gpui_kit::{
     base::input::{InputEvent, InputState},
     prelude::*,
     *,
 };
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, rc::Rc, time::Duration};
 use turbocord_core::{Change, Key, Snowflake, client::ThreadQuery, state::PostOrder};
-use turbocord_model::{ChannelFlags, ForumTag, Permissions};
+use turbocord_model::{Channel, ChannelFlags, DefaultReaction, Emoji, ForumTag, Message, Permissions};
 use turbocord_ui::{
     UiExt,
     avatar::Avatar,
@@ -23,6 +23,7 @@ use turbocord_ui::{
     controls::{Emphasis, SearchBox, button, chip, segmented},
     icons::{Glyph, icon},
     media::Source,
+    message::{Reaction, ReactionEmoji, ReactionsBar},
     page::{EmptyState, message_skeletons},
     theme::{ColorRole, Type, TypeExt, color, tint},
 };
@@ -63,6 +64,37 @@ pub fn tag_name(tag: &ForumTag) -> String {
     emoji.into_iter().chain([&tag.name]).cloned().collect::<Vec<_>>().join(" ")
 }
 
+/// What the people who run the forum chose, until the reader picks another.
+fn usual_order(forum: &Channel) -> PostOrder {
+    if forum.default_sort_order == Some(1) { PostOrder::Creation } else { PostOrder::LastActivity }
+}
+
+/// The reaction a forum offers, as reactions are sent. `emojis` are those of the guild:
+/// a custom one is only known there by its number.
+fn usual_reaction(chosen: &DefaultReaction, emojis: &[Emoji]) -> Option<Emoji> {
+    match chosen.emoji_id.filter(|id| id.0 != 0) {
+        Some(id) => emojis.iter().find(|e| e.id == Some(id)).cloned(),
+        None => {
+            let name = chosen.emoji_name.clone().filter(|n| !n.is_empty())?;
+            Some(Emoji { name: Some(name), ..Default::default() })
+        }
+    }
+}
+
+/// How many people used `emoji`, and whether we did.
+fn reacted(message: &Message, emoji: &Emoji) -> (u32, bool) {
+    message.reactions.iter().find(|r| r.emoji.same(emoji)).map_or((0, false), |r| (r.count, r.me))
+}
+
+/// Adds ours to what was known of a message.
+fn react(message: &mut Message, emoji: Emoji) {
+    match message.reactions.iter_mut().find(|r| r.emoji.same(&emoji)) {
+        Some(known) if known.me => {}
+        Some(known) => (known.count, known.me) = (known.count + 1, true),
+        None => message.reactions.push(turbocord_model::Reaction { count: 1, me: true, emoji }),
+    }
+}
+
 impl Forum {
     pub fn new(channel: Key, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hint = cx.t(find::FIND_POST);
@@ -86,11 +118,12 @@ impl Forum {
                 this.load(cx);
             }
         });
+        let order = cx.core().read(|s| s.channel(channel).map_or(PostOrder::LastActivity, usual_order));
         let mut this = Self {
             channel,
             first: HashMap::new(),
             loaded: 0,
-            order: PostOrder::LastActivity,
+            order,
             tags: Vec::new(),
             query,
             searching: None,
@@ -184,7 +217,56 @@ impl Forum {
         })
     }
 
-    fn card(&self, post: Post, now: u64, cx: &App) -> impl IntoElement + use<> {
+    /// The reaction this forum offers, with how many gave it to a post.
+    fn reaction(&self, post: Key, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let known = self.first.get(&post.id)?;
+        let (emoji, shown, live) = cx.core().read(|s| {
+            let guild = s.guild(s.guild_of(self.channel)?)?;
+            let chosen = s.channel(self.channel)?.default_reaction_emoji.as_deref()?;
+            let emoji = usual_reaction(chosen, &guild.info.emojis)?;
+            // A post that was opened is followed; the others are as the server gave them.
+            let live = s.message(post, post.id);
+            let (count, me) = reacted(live.map_or(&known.message, |i| &i.message), &emoji);
+            if count == 0 && !s.permissions(post).contains(Permissions::ADD_REACTIONS) {
+                return None;
+            }
+            let name: SharedString = emoji.name.clone().unwrap_or_default().into();
+            let drawn = match emoji.id {
+                Some(id) => {
+                    let image = images::emoji(s, post.instance, id, emoji.animated, 20.0);
+                    ReactionEmoji::Custom { name, image }
+                }
+                None => ReactionEmoji::Unicode(name),
+            };
+            Some((emoji, Reaction { emoji: drawn, count, me }, live.is_some()))
+        })?;
+        let me = shown.me;
+        let bar = ReactionsBar::new(vec![shown]);
+        if me && !live {
+            // Only a post in memory can take it back: the press opens it.
+            return Some(bar.into_any_element());
+        }
+        let this = cx.weak_entity();
+        let bar = bar.on_toggle(move |_, _, cx| {
+            cx.stop_propagation();
+            let (this, sent, emoji) = (this.clone(), emoji.clone(), emoji.clone());
+            act_then(
+                cx,
+                |core| async move { core.toggle_reaction(post, post.id, sent).await },
+                move |(), cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        if !live && let Some(first) = this.first.get_mut(&post.id) {
+                            react(Rc::make_mut(&mut first.message), emoji);
+                        }
+                        cx.notify();
+                    });
+                },
+            );
+        });
+        Some(bar.into_any_element())
+    }
+
+    fn card(&self, post: Post, now: u64, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let m = *cx.ui().metrics();
         let lang = cx.lang();
         let key = post.key;
@@ -217,6 +299,7 @@ impl Forum {
                 .into_any_element()
         });
         let tags: Vec<_> = pinned.into_iter().chain(tags).collect();
+        let reaction = self.reaction(key, cx);
         div()
             .id(("post", key.id.0))
             .role(Role::Button)
@@ -240,6 +323,7 @@ impl Forum {
                     .child(post.name),
             )
             .children(excerpt.filter(|e| !e.is_empty()).map(|e| div().truncate().text_color(muted).child(e)))
+            .children(reaction)
             .child(
                 div()
                     .flex()
@@ -351,5 +435,40 @@ impl Render for Forum {
                 .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
         });
         page.child(column.children(cards).children(more.map(|b| div().flex().justify_center().child(b))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::*;
+    use core::prelude::v1::test;
+    use serde_json::json;
+
+    #[test]
+    fn a_forum_starts_as_it_was_set() {
+        let order = |value| usual_order(&Channel { default_sort_order: value, ..Default::default() });
+        assert!(order(Some(1)) == PostOrder::Creation);
+        assert!(order(Some(0)) == PostOrder::LastActivity && order(None) == PostOrder::LastActivity);
+    }
+
+    #[test]
+    fn the_reaction_of_a_forum_is_offered_once() {
+        let guild: Vec<Emoji> =
+            serde_json::from_value(json!([{ "id": "7", "name": "cat", "animated": true }])).unwrap();
+        let read = |chosen| usual_reaction(&serde_json::from_value(chosen).unwrap(), &guild);
+        let cat = read(json!({ "emoji_id": "7", "emoji_name": null })).expect("one of the guild");
+        assert_eq!((cat.name.as_deref(), cat.animated), (Some("cat"), true), "its name is needed to send it");
+        assert!(read(json!({ "emoji_id": "8", "emoji_name": null })).is_none(), "it was deleted");
+        assert!(read(json!({ "emoji_id": null, "emoji_name": null })).is_none());
+
+        let thumb = read(json!({ "emoji_id": "0", "emoji_name": "👍" })).expect("an emoji");
+        assert_eq!(thumb.id, None);
+        let mut message = Message::default();
+        assert_eq!(reacted(&message, &thumb), (0, false));
+        react(&mut message, thumb.clone());
+        react(&mut message, thumb.clone());
+        assert_eq!(reacted(&message, &thumb), (1, true));
+        assert_eq!(reacted(&message, &cat), (0, false));
     }
 }
