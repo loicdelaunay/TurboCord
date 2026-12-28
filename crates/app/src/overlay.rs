@@ -1,0 +1,205 @@
+//! What appears over the window: menus, pop-ups, dialogs, short messages.
+//!
+//! None of them has to be declared here. A menu is a function giving its
+//! entries; anything else is a view that draws itself and calls [`close`]:
+//!
+//! ```ignore
+//! overlay::menu(at, window, cx, |window, cx| vec![MenuEntry::new("Copy", |window, cx| ..)]);
+//! overlay::popup(cx.new(|cx| Pins::new(channel, cx)), at, Anchor::TopRight, window, cx);
+//! overlay::dialog(cx.new(|cx| CreateGuild::new(window, cx)), window, cx);
+//! ```
+
+use crate::shared::AppExt;
+use gpui_kit::{base::input::InputState, prelude::*, *};
+use std::rc::Rc;
+use turbocord_ui::overlay::{Menu, MenuEntry, confirm_dialog, popup_at, snackbar};
+
+type Entries = Rc<dyn Fn(&mut Window, &mut App) -> Vec<MenuEntry>>;
+type Header = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+type Run = Rc<dyn Fn(&mut Window, &mut App)>;
+
+enum Overlay {
+    Menu {
+        at: Point<Pixels>,
+        entries: Entries,
+        header: Option<Header>,
+    },
+    Popup {
+        at: Point<Pixels>,
+        anchor: Anchor,
+        view: AnyView,
+    },
+    /// A Material dialog, or anything that covers the window by itself.
+    Dialog(AnyView),
+}
+
+struct Layer {
+    id: usize,
+    overlay: Overlay,
+    /// What had the keyboard, to give it back.
+    focus: Option<FocusHandle>,
+}
+
+#[derive(Default)]
+pub struct Overlays {
+    /// The last one is on top.
+    layers: Vec<Layer>,
+    toast: Option<(usize, SharedString)>,
+    next: usize,
+}
+
+fn overlays(cx: &App) -> Option<Entity<Overlays>> {
+    cx.shared().window.as_ref().map(|w| w.overlays.clone())
+}
+
+fn open(overlay: Overlay, window: &Window, cx: &mut App) {
+    let Some(overlays) = overlays(cx) else { return };
+    let focus = window.focused(cx);
+    overlays.update(cx, |this, cx| {
+        this.next += 1;
+        this.layers.push(Layer { id: this.next, overlay, focus });
+        cx.notify();
+    });
+}
+
+/// A context menu. `entries` is called each time the menu is drawn.
+pub fn menu(
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    entries: impl Fn(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
+) {
+    open(Overlay::Menu { at, entries: Rc::new(entries), header: None }, window, cx);
+}
+
+/// A context menu with something above its entries.
+pub fn menu_with(
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    header: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    entries: impl Fn(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
+) {
+    open(Overlay::Menu { at, entries: Rc::new(entries), header: Some(Rc::new(header)) }, window, cx);
+}
+
+/// A view next to `at`, closed by a press outside or Escape.
+pub fn popup(view: impl Into<AnyView>, at: Point<Pixels>, anchor: Anchor, window: &mut Window, cx: &mut App) {
+    open(Overlay::Popup { at, anchor, view: view.into() }, window, cx);
+}
+
+/// A view that draws a dialog, or covers the window.
+pub fn dialog(view: impl Into<AnyView>, window: &mut Window, cx: &mut App) {
+    open(Overlay::Dialog(view.into()), window, cx);
+}
+
+/// Gives the keyboard to a field of a dialog just opened. The dialog takes it
+/// for itself when it is first drawn: this comes after.
+pub fn focus_field(field: &Entity<InputState>, window: &mut Window) {
+    let field = field.clone();
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+    });
+}
+
+/// Closes what is on top. Returns whether there was anything.
+pub fn close(window: &mut Window, cx: &mut App) -> bool {
+    let layer = overlays(cx).and_then(|o| {
+        o.update(cx, |this, cx| {
+            cx.notify();
+            this.layers.pop()
+        })
+    });
+    if let Some(focus) = layer.as_ref().and_then(|l| l.focus.as_ref()) {
+        window.focus(focus, cx);
+    }
+    layer.is_some()
+}
+
+pub fn is_open(cx: &App) -> bool {
+    overlays(cx).is_some_and(|o| !o.read(cx).layers.is_empty())
+}
+
+/// A short message at the bottom, which leaves by itself.
+pub fn toast(text: impl Into<SharedString>, cx: &mut App) {
+    let text = text.into();
+    let Some(overlays) = overlays(cx) else { return };
+    overlays.update(cx, |this, cx| {
+        this.next += 1;
+        this.toast = Some((this.next, text));
+        cx.notify();
+    });
+}
+
+/// A question before something that matters.
+pub struct Confirm {
+    pub title: SharedString,
+    pub text: SharedString,
+    pub action: SharedString,
+    pub danger: bool,
+}
+
+struct ConfirmView {
+    question: Confirm,
+    run: Run,
+}
+
+impl Render for ConfirmView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (q, run) = (&self.question, self.run.clone());
+        confirm_dialog(
+            "confirm",
+            q.title.clone(),
+            q.text.clone(),
+            (q.action.clone(), q.danger),
+            move |window, cx| {
+                close(window, cx);
+                run(window, cx);
+            },
+            |window, cx| _ = close(window, cx),
+            cx,
+        )
+    }
+}
+
+pub fn confirm(question: Confirm, window: &mut Window, cx: &mut App, run: impl Fn(&mut Window, &mut App) + 'static) {
+    let view = cx.new(|_| ConfirmView { question, run: Rc::new(run) });
+    dialog(view, window, cx);
+}
+
+impl Render for Overlays {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dismiss = |window: &mut Window, cx: &mut App| _ = close(window, cx);
+        let layers: Vec<_> = self
+            .layers
+            .iter()
+            .map(|layer| match &layer.overlay {
+                Overlay::Menu { at, entries, header } => {
+                    let menu = Menu::new(("menu", layer.id), entries(window, cx), dismiss);
+                    let menu = match header {
+                        Some(header) => menu.header(header(window, cx)),
+                        None => menu,
+                    };
+                    menu.at(*at).into_any_element()
+                }
+                Overlay::Popup { at, anchor, view } => popup_at(*at, *anchor, view.clone(), dismiss).into_any_element(),
+                Overlay::Dialog(view) => {
+                    deferred(div().absolute().inset_0().child(view.clone())).with_priority(1).into_any_element()
+                }
+            })
+            .collect();
+        let toast = self.toast.clone().map(|(id, text)| {
+            let this = cx.weak_entity();
+            deferred(snackbar(("toast", id), text, move |_, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if this.toast.as_ref().is_some_and(|t| t.0 == id) {
+                        this.toast = None;
+                        cx.notify();
+                    }
+                });
+            }))
+            .with_priority(2)
+        });
+        div().absolute().inset_0().children(layers).children(toast)
+    }
+}

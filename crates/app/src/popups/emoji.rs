@@ -1,0 +1,152 @@
+//! The emoji picker, to react or to write.
+
+use crate::{
+    images, interface, overlay,
+    shared::{AppExt, act},
+};
+use gpui_kit::{prelude::*, *};
+use turbocord_core::{Key, Snowflake, State};
+use turbocord_model::{Emoji, Permissions};
+use turbocord_ui::picker::{
+    CustomEmoji, EmojiChoice, EmojiPicker, EmojiPickerEvent, EmojiSection, PickerFrame, emoji_picker_size,
+};
+
+/// Emoji of the guild on screen first, then of the others of the same account.
+/// The names belong to a server: they mean nothing on another one.
+fn sections(state: &State, channel: Key) -> Vec<EmojiSection> {
+    let Some(instance) = state.instance(channel.instance) else { return Vec::new() };
+    let here = state.guild_of(channel).map(|g| g.id);
+    let premium = instance.me.premium_type.is_some_and(|t| t > 0) || !instance.config.endpoints.quirks.official;
+    let external = state.permissions(channel).contains(Permissions::USE_EXTERNAL_EMOJIS);
+    let mut guilds: Vec<_> = instance.guilds.values().filter(|g| !g.info.emojis.is_empty()).collect();
+    guilds.sort_by_key(|g| (Some(g.info.id) != here, g.info.name.to_lowercase()));
+    let section = |g: &turbocord_core::state::GuildState| {
+        let away = Some(g.info.id) != here;
+        EmojiSection {
+            title: g.info.name.clone().into(),
+            icon: images::guild_icon(instance, &g.info, 24.0),
+            emoji: g
+                .info
+                .emojis
+                .iter()
+                .filter_map(|e| {
+                    let id = e.id?;
+                    Some(CustomEmoji {
+                        id: id.0,
+                        name: e.name.clone().unwrap_or_default().into(),
+                        image: images::emoji(state, channel.instance, id, e.animated, 32.0),
+                        locked: e.available == Some(false) || (!premium && (e.animated || away)) || (away && !external),
+                    })
+                })
+                .collect(),
+        }
+    };
+    guilds.into_iter().map(section).collect()
+}
+
+/// Custom emoji are remembered by their identifier, the others by themselves.
+fn remembered(choice: &EmojiChoice) -> String {
+    match choice {
+        EmojiChoice::Unicode(emoji) => emoji.to_string(),
+        EmojiChoice::Custom(custom) => custom.id.to_string(),
+    }
+}
+
+fn recent(state: &State, sections: &[EmojiSection]) -> Vec<EmojiChoice> {
+    let find = |id: u64| sections.iter().flat_map(|s| &s.emoji).find(|e| e.id == id).cloned();
+    let recent = state.saved.recent_emojis.iter();
+    recent
+        .filter_map(|known| match known.parse::<u64>() {
+            Ok(id) => find(id).map(EmojiChoice::Custom),
+            Err(_) => Some(EmojiChoice::Unicode(known.clone().into())),
+        })
+        .collect()
+}
+
+fn open(
+    channel: Key,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    picked: impl Fn(EmojiChoice, &mut Window, &mut App) + 'static,
+) {
+    let (sections, recent) = cx.core().read(|s| {
+        let sections = sections(s, channel);
+        let recent = recent(s, &sections);
+        (sections, recent)
+    });
+    let tone = interface::read(cx.core()).skin_tone;
+    let picker = cx.new(|cx| EmojiPicker::new(sections, recent, tone, window, cx));
+    let handle = window.window_handle();
+    let events = cx.subscribe(&picker, move |_, event: &EmojiPickerEvent, cx| match event.clone() {
+        EmojiPickerEvent::ToneChanged(tone) => interface::update(cx, |i| i.skin_tone = tone),
+        EmojiPickerEvent::Pick { choice, keep_open } => {
+            cx.core().used_emoji(&remembered(&choice));
+            let _ = handle.update(cx, |_, window, cx| {
+                if !keep_open {
+                    overlay::close(window, cx);
+                }
+                picked(choice, window, cx);
+            });
+        }
+    });
+    let view = cx.new(|_| Framed { picker: picker.clone(), _events: events });
+    overlay::popup(view, at, Anchor::BottomRight, window, cx);
+    picker.focus_handle(cx).focus(window, cx);
+}
+
+/// Keeps the subscription as long as the picker is on screen.
+struct Framed {
+    picker: Entity<EmojiPicker>,
+    _events: Subscription,
+}
+
+impl Render for Framed {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        PickerFrame::new("emoji", emoji_picker_size(cx)).child(self.picker.clone())
+    }
+}
+
+/// Adds a reaction to a message.
+pub fn react(channel: Key, message: Snowflake, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    open(channel, at, window, cx, move |choice, _, cx| {
+        let emoji = match choice {
+            EmojiChoice::Unicode(emoji) => Emoji { name: Some(emoji.to_string()), ..Default::default() },
+            EmojiChoice::Custom(c) => {
+                Emoji { id: Some(Snowflake(c.id)), name: Some(c.name.to_string()), ..Default::default() }
+            }
+        };
+        // The picker adds: taking a reaction back is done on the message.
+        let present = cx.core().read(|s| {
+            s.message(channel, message)
+                .is_some_and(|i| i.message.reactions.iter().any(|r| r.me && r.emoji.same(&emoji)))
+        });
+        if !present {
+            act(cx, |core| async move { core.toggle_reaction(channel, message, emoji).await });
+        }
+    });
+}
+
+/// Gives the text to write for an emoji.
+pub fn pick(
+    channel: Key,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    write: impl Fn(String, &mut Window, &mut App) + 'static,
+) {
+    open(channel, at, window, cx, move |choice, window, cx| {
+        let text = match &choice {
+            EmojiChoice::Unicode(emoji) => emoji.to_string(),
+            EmojiChoice::Custom(custom) => {
+                let animated = cx.core().read(|s| {
+                    let guilds = s.instance(channel.instance).into_iter().flat_map(|i| i.guilds.values());
+                    let mut emoji = guilds.flat_map(|g| &g.info.emojis);
+                    emoji.any(|e| e.animated && e.id == Some(Snowflake(custom.id)))
+                });
+                format!("<{}:{}:{}>", if animated { "a" } else { "" }, custom.name, custom.id)
+            }
+        };
+        write(text, window, cx);
+    });
+}

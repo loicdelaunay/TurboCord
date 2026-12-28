@@ -1,0 +1,429 @@
+//! The channels of the guild on screen, or the private conversations.
+
+use super::{
+    Rows,
+    navigate::{follow_click, open_in_new_tab},
+};
+use crate::{
+    bridge::{Batch, follow},
+    dialogs,
+    i18n::{Translate, shell as t},
+    images, menus,
+    people::{presence, status_text},
+    shared::AppExt,
+};
+use gpui_kit::{
+    base::input::{InputEvent, InputState},
+    prelude::*,
+    *,
+};
+use turbocord_core::{
+    Change, InstanceId, Key, Location, Snowflake, State,
+    state::{ChannelRow as Row, FriendList, RowKind},
+};
+use turbocord_model::{ChannelKind, Permissions, RelationshipKind};
+use turbocord_ui::{
+    UiExt,
+    avatar::{Avatar, Presence},
+    base::IconBtn,
+    channels::{CategoryHeader, ChannelIcon, ChannelRow},
+    controls::SearchBox,
+    icons::{Glyph, icon},
+    media::Source,
+    page::{EmptyState, row_skeletons},
+    theme::{ColorRole, Type, TypeExt, color},
+};
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum RowId {
+    Channel(Snowflake),
+    /// Someone in a voice channel.
+    Voice(Snowflake, Snowflake),
+}
+
+/// The channels of a guild, or the conversations when there is none.
+pub struct Sidebar {
+    guild: Option<Key>,
+    /// The former lists, so that coming back finds the same scroll.
+    rows: Rows<RowId>,
+    lines: Vec<Line>,
+    find: Entity<InputState>,
+    conversations: UniformListScrollHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Clone)]
+enum Line {
+    Channel(Row),
+    Voice { channel: Snowflake, user: Snowflake },
+}
+
+impl Line {
+    fn id(&self) -> RowId {
+        match self {
+            Self::Channel(row) => RowId::Channel(row.key.id),
+            Self::Voice { channel, user } => RowId::Voice(*channel, *user),
+        }
+    }
+}
+
+pub fn channel_icon(kind: ChannelKind) -> ChannelIcon {
+    match kind {
+        ChannelKind::Voice => ChannelIcon::Voice,
+        ChannelKind::Stage => ChannelIcon::Stage,
+        ChannelKind::Announcement => ChannelIcon::Announcement,
+        ChannelKind::Forum => ChannelIcon::Forum,
+        ChannelKind::Media => ChannelIcon::Media,
+        kind if kind.is_thread() => ChannelIcon::Thread,
+        _ => ChannelIcon::Text,
+    }
+}
+
+/// Who is in a voice channel comes right below it.
+fn lines(state: &State, guild: Key) -> Vec<Line> {
+    let voice = state.guild(guild).map(|g| &g.voice);
+    let people = |channel: Snowflake| {
+        let mut here: Vec<_> =
+            voice.into_iter().flatten().filter(|(_, v)| v.channel_id == Some(channel)).map(|(user, _)| *user).collect();
+        here.sort_unstable();
+        here.into_iter().map(move |user| Line::Voice { channel, user })
+    };
+    let rows = state.channel_rows(guild, false).into_iter();
+    rows.flat_map(|row| std::iter::once(Line::Channel(row)).chain(people(row.key.id))).collect()
+}
+
+impl Sidebar {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let placeholder = cx.t(t::FIND);
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let subscriptions = vec![
+            follow(cx, Self::changed),
+            cx.subscribe(&find, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        ];
+        let list = ListState::new(0, ListAlignment::Top, px(200.0));
+        let mut this = Self {
+            guild: None,
+            rows: Rows::new(list),
+            lines: Vec::new(),
+            find,
+            conversations: UniformListScrollHandle::new(),
+            _subscriptions: subscriptions,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    fn changed(&mut self, batch: &Batch, cx: &mut Context<Self>) {
+        let mine = match self.guild {
+            Some(guild) => {
+                batch.has(Change::Channels(guild))
+                    || batch.has(Change::Guild(guild))
+                    || batch.has(Change::Unread(guild))
+                    || batch.any(|c| matches!(c, Change::Unread(k) if k.instance == guild.instance))
+            }
+            None => {
+                batch.has(Change::PrivateChannels)
+                    || batch.has(Change::Presence)
+                    || batch.has(Change::Relationships)
+                    || batch.any(|c| matches!(c, Change::Unread(_)))
+            }
+        };
+        if mine || batch.has(Change::Tabs) || batch.instances() {
+            self.refresh(cx);
+        }
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let (guild, lines) = cx.core().read(|s| {
+            let guild = match &s.tabs().active().location {
+                Location::Channel(key) => s.guild_of(*key),
+                Location::Guild(key) => Some(*key),
+                _ => None,
+            };
+            (guild, guild.map(|g| lines(s, g)).unwrap_or_default())
+        });
+        let ids = lines.iter().map(Line::id).collect();
+        if guild == self.guild {
+            self.rows.update(ids);
+        } else {
+            self.rows.reset(ids);
+        }
+        (self.guild, self.lines) = (guild, lines);
+        cx.notify();
+    }
+
+    fn line(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(line) = self.lines.get(index).cloned() else { return div().into_any_element() };
+        let line = match line {
+            Line::Channel(row) => match row.kind {
+                RowKind::Category { open } => category(row, open, cx),
+                RowKind::Channel | RowKind::Thread => channel(row, cx),
+            },
+            Line::Voice { channel, user } => self.participant(channel, user, cx),
+        };
+        div().w_full().px(px(cx.ui().metrics().gap)).pb(px(1.0)).child(line).into_any_element()
+    }
+
+    fn participant(&self, channel: Snowflake, user: Snowflake, cx: &App) -> AnyElement {
+        let m = *cx.ui().metrics();
+        let Some(guild) = self.guild else { return div().into_any_element() };
+        let side = m.avatar_list * 0.75;
+        let found = cx.core().read(|s| {
+            let instance = s.instance(guild.instance)?;
+            let user = s.user(guild.with(user))?;
+            let avatar = images::member_avatar(instance, Some(guild.id), user, side);
+            Some((SharedString::from(s.display_name(guild, user).to_owned()), avatar))
+        });
+        let (name, avatar) = found.unwrap_or_default();
+        div()
+            .id(("voice", channel.0 ^ user.0))
+            .flex()
+            .items_center()
+            .h(px(m.channel_row))
+            .pl(px(m.icon + m.gap * 3.0))
+            .gap(px(m.gap))
+            .type_scale(Type::Small)
+            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+            .child(Avatar::new("avatar", name.clone(), side).image(avatar))
+            .child(div().min_w_0().truncate().child(name))
+            .into_any_element()
+    }
+
+    fn channels(&mut self, guild: Key, cx: &mut Context<Self>) -> AnyElement {
+        let m = *cx.ui().metrics();
+        let (name, ready) = cx.core().read(|s| {
+            let ready = s.instance(guild.instance).is_some_and(|i| i.ready);
+            (s.guild(guild).map(|g| SharedString::from(g.info.name.clone())), ready)
+        });
+        let header = div()
+            .id("guild")
+            .role(Role::Button)
+            .aria_label(name.clone().unwrap_or_default())
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(m.header_height))
+            .px(px(m.padding))
+            .gap(px(m.gap))
+            .type_scale(Type::Title)
+            .cursor_pointer()
+            .hover(|s| s.bg(turbocord_ui::theme::tint(ColorRole::ON_SURFACE, 0.08)))
+            .child(div().flex_1().min_w_0().truncate().child(name.unwrap_or_default()))
+            .child(icon(Glyph::ChevronDown, px(m.icon_small)))
+            .on_click(move |e, window, cx| menus::guild::open(guild, e.position(), window, cx))
+            .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+                menus::guild::open(guild, e.position, window, cx);
+            });
+        let content = if self.lines.is_empty() {
+            if ready {
+                EmptyState::new(Glyph::Text, cx.t(t::NO_CHANNEL)).detail(cx.t(t::NO_CHANNEL_DETAIL)).into_any_element()
+            } else {
+                row_skeletons(9, m.channel_row, m.icon, cx).into_any_element()
+            }
+        } else {
+            list(self.rows.list.clone(), cx.processor(|this, i: usize, _, cx| this.line(i, cx)))
+                .size_full()
+                .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(div().flex_1().min_h_0().child(content))
+            .into_any_element()
+    }
+
+    fn private(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let m = *cx.ui().metrics();
+        let wanted = self.find.read(cx).value().trim().to_lowercase();
+        let (conversations, shown, friends, requests) = cx.core().read(|s| {
+            let named = |key: Key| wanted.is_empty() || s.channel_name(key).to_lowercase().contains(&wanted);
+            let all: Vec<_> = s.conversations(None).into_iter().filter(|c| named(c.key)).collect();
+            let received =
+                s.friends(FriendList::Pending, None).iter().filter(|f| f.kind == RelationshipKind::Incoming).count();
+            let location = s.tabs().active().location.clone();
+            (all, location.channel(), location == Location::Friends, received as u32)
+        });
+        let count = conversations.len();
+        let rows = uniform_list("conversations", count, move |range, _, cx| {
+            let gap = cx.ui().metrics().gap;
+            conversations[range]
+                .iter()
+                .map(|c| div().px(px(gap)).pb(px(1.0)).w_full().child(conversation(*c, shown, cx)))
+                .collect::<Vec<_>>()
+        })
+        .track_scroll(&self.conversations)
+        .size_full();
+        let empty = (count == 0).then(|| {
+            div()
+                .p(px(m.padding))
+                .type_scale(Type::Small)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(cx.t(t::NO_CONVERSATION))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(m.header_height.max(m.list_row + m.gap)))
+                    .px(px(m.gap))
+                    .child(SearchBox::new("find", &self.find)),
+            )
+            .child(
+                div().flex_none().px(px(m.gap)).pb(px(m.gap)).child(
+                    ChannelRow::new("friends", cx.t(t::FRIENDS), ChannelIcon::Friends)
+                        .selected(friends)
+                        .mentions(requests)
+                        .on_click(|e, _, cx| follow_click(Location::Friends, e, cx))
+                        .on_middle_click(|_, _, cx| open_in_new_tab(Location::Friends, false, cx)),
+                ),
+            )
+            .child(turbocord_ui::channels::section_title(cx.t(t::DIRECT_MESSAGES), cx).px(px(m.gap * 2.0)))
+            .child(div().flex_1().min_h_0().children(empty).child(rows))
+            .into_any_element()
+    }
+}
+
+fn category(row: Row, open: bool, cx: &App) -> AnyElement {
+    let key = row.key;
+    let (name, can_create) = cx.core().read(|s| {
+        let name = SharedString::from(s.channel_name(key));
+        (name, s.permissions(key).contains(Permissions::MANAGE_CHANNELS))
+    });
+    let header = CategoryHeader::new(("category", key.id.0), name, !open)
+        .on_toggle(move |_, _, cx| cx.core().set_collapsed(key, open))
+        .on_menu(move |at, window, cx| menus::category::open(key, at, window, cx));
+    let header = if can_create {
+        header.on_add(move |_, window, cx| dialogs::create_channel::open(key, window, cx))
+    } else {
+        header
+    };
+    header.into_any_element()
+}
+
+fn channel(row: Row, cx: &App) -> AnyElement {
+    let key = row.key;
+    struct Shown {
+        name: SharedString,
+        kind: ChannelKind,
+        selected: bool,
+        can_invite: bool,
+        can_edit: bool,
+    }
+    let shown = cx.core().read(|s| {
+        let permissions = s.permissions(key);
+        Some(Shown {
+            name: s.channel_name(key).into(),
+            kind: s.channel(key)?.kind,
+            selected: s.tabs().active().location.channel() == Some(key),
+            can_invite: permissions.contains(Permissions::CREATE_INSTANT_INVITE),
+            can_edit: permissions.contains(Permissions::MANAGE_CHANNELS),
+        })
+    });
+    let Some(shown) = shown else { return div().into_any_element() };
+    let thread = row.kind == RowKind::Thread;
+    let (invite, edit) = (shown.can_invite && !thread, shown.can_edit && !thread);
+    ChannelRow::new(("channel", key.id.0), shown.name, channel_icon(shown.kind))
+        .private(row.private && !thread)
+        .depth(u8::from(thread))
+        .selected(shown.selected)
+        .unread(row.badge.unread)
+        .mentions(row.badge.mentions)
+        .muted(row.muted)
+        .actions(move |cx| {
+            let invite = invite.then(|| {
+                IconBtn::new("invite", Glyph::PersonAdd, cx.t(t::INVITE)).on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    dialogs::invite::open(key, window, cx);
+                })
+            });
+            let edit = edit.then(|| {
+                IconBtn::new("edit", Glyph::Settings, cx.t(t::EDIT_CHANNEL)).on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    dialogs::edit_channel::open(key, window, cx);
+                })
+            });
+            invite.into_iter().chain(edit).collect()
+        })
+        .on_click(move |e, _, cx| follow_click(Location::Channel(key), e, cx))
+        .on_middle_click(move |_, _, cx| open_in_new_tab(Location::Channel(key), false, cx))
+        .on_menu(move |at, window, cx| menus::channel::open(key, at, window, cx))
+        .into_any_element()
+}
+
+fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: &App) -> AnyElement {
+    let key = c.key;
+    let side = cx.ui().metrics().avatar_list;
+    struct Shown {
+        name: SharedString,
+        avatar: Option<Source>,
+        presence: Option<Presence>,
+        detail: Option<SharedString>,
+    }
+    let several = |s: &State| s.instances.len() > 1;
+    let origin = |s: &State, id: InstanceId| s.instance(id).map(|i| i.config.name.clone());
+    let lang = cx.lang();
+    let view = cx.core().read(|s| {
+        let instance = s.instance(key.instance)?;
+        let channel = instance.private_channels.get(&key.id)?;
+        let person = (channel.kind == ChannelKind::Dm).then(|| instance.recipients(channel).next()).flatten();
+        let status = person.and_then(|u| instance.presences.get(&u.id));
+        let detail = match person {
+            Some(_) => status.and_then(status_text),
+            None => Some(t::members(lang, channel.recipient_ids.len() as u64 + 1)),
+        };
+        // With several accounts, where someone is matters more than what they do.
+        let place = several(s).then(|| origin(s, key.instance)).flatten();
+        let detail = [place, detail].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        Some(Shown {
+            name: s.channel_name(key).into(),
+            avatar: images::conversation(instance, channel, side),
+            presence: person.map(|_| presence(status.map(|p| p.status))),
+            detail: (!detail.is_empty()).then(|| detail.into()),
+        })
+    });
+    let Some(view) = view else { return div().into_any_element() };
+    ChannelRow::conversation(
+        ElementId::Name(format!("dm-{}-{}", key.instance.0, key.id).into()),
+        view.name,
+        view.avatar,
+        view.presence,
+    )
+    .subtitle(view.detail)
+    .selected(shown == Some(key))
+    .unread(c.badge.unread)
+    .mentions(c.badge.mentions)
+    .muted(c.muted)
+    .actions(move |cx| {
+        let close = IconBtn::new("close", Glyph::Close, cx.t(t::CLOSE_CONVERSATION));
+        vec![close.on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            menus::conversation::close(key, cx);
+        })]
+    })
+    .on_click(move |e, _, cx| follow_click(Location::Channel(key), e, cx))
+    .on_middle_click(move |_, _, cx| open_in_new_tab(Location::Channel(key), false, cx))
+    .on_menu(move |at, window, cx| menus::conversation::open(key, at, window, cx))
+    .into_any_element()
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = match self.guild {
+            Some(guild) => self.channels(guild, cx),
+            None => self.private(cx),
+        };
+        div().size_full().bg(color(ColorRole::SURFACE_CONTAINER_LOW)).child(content)
+    }
+}

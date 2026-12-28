@@ -1,0 +1,68 @@
+//! Where pictures come from. Only the hosts of an instance are asked: a picture
+//! elsewhere would tell a stranger that its message was read.
+
+use turbocord_core::{Snowflake, State, state::Instance};
+use turbocord_model::{Attachment, Channel, EmbedMedia, Emoji, Guild, Sticker, StickerFormat, User};
+use turbocord_ui::media::Source;
+
+/// Most screens have at least that many pixels per point; servers only know a few sizes.
+const SCALE: f32 = 2.0;
+
+fn pixels(side: f32) -> u32 {
+    (side * SCALE) as u32
+}
+
+/// `None` leaves the initials: only official Discord draws default avatars.
+pub fn avatar(instance: &Instance, user: &User, side: f32) -> Option<Source> {
+    let known = user.avatar.is_some() || instance.config.endpoints.quirks.official;
+    known.then(|| instance.config.endpoints.cdn().avatar(user, pixels(side), false).into())
+}
+
+/// The avatar someone has in a guild.
+pub fn member_avatar(instance: &Instance, guild: Option<Snowflake>, user: &User, side: f32) -> Option<Source> {
+    let member = guild.and_then(|g| instance.guilds.get(&g)?.members.get(&user.id));
+    let own = member
+        .filter(|m| m.avatar.is_some())
+        .and_then(|m| instance.config.endpoints.cdn().member_avatar(guild?, m, pixels(side), false));
+    own.map(Source::from).or_else(|| avatar(instance, user, side))
+}
+
+pub fn guild_icon(instance: &Instance, guild: &Guild, side: f32) -> Option<Source> {
+    instance.config.endpoints.cdn().guild_icon(guild, pixels(side), false).map(Source::from)
+}
+
+/// Of a private conversation: the other person, or the icon of the group.
+pub fn conversation(instance: &Instance, channel: &Channel, side: f32) -> Option<Source> {
+    match instance.recipients(channel).next().filter(|_| channel.kind == turbocord_model::ChannelKind::Dm) {
+        Some(user) => avatar(instance, user, side),
+        None => instance.config.endpoints.cdn().channel_icon(channel, pixels(side)).map(Source::from),
+    }
+}
+
+pub fn emoji(state: &State, instance: turbocord_core::InstanceId, id: Snowflake, animated: bool, side: f32) -> Source {
+    let emoji = Emoji { id: Some(id), animated, ..Emoji::default() };
+    let address = state.instance(instance).and_then(|i| i.config.endpoints.cdn().emoji(&emoji, pixels(side), true));
+    address.unwrap_or_default().into()
+}
+
+/// `None` for Lottie animations, which cannot be drawn.
+pub fn sticker(instance: &Instance, sticker: &Sticker) -> Option<Source> {
+    let drawable = sticker.format_type != StickerFormat::Lottie;
+    drawable.then(|| instance.config.endpoints.cdn().sticker(sticker).into())
+}
+
+pub fn attachment(instance: &Instance, file: &Attachment, width: f32, height: f32) -> Source {
+    instance.config.endpoints.cdn().attachment(file, pixels(width), pixels(height)).into()
+}
+
+/// The copy the server made of a picture found elsewhere, or a picture of its own.
+pub fn embed(instance: &Instance, media: &EmbedMedia) -> Option<Source> {
+    let own = |url: &&String| {
+        let endpoints = &instance.config.endpoints;
+        let bases = [endpoints.cdn.as_str(), "https://media.discordapp.net/", "https://images-ext-"];
+        let allowed = if endpoints.quirks.official { &bases[..] } else { &bases[..1] };
+        allowed.iter().any(|base| url.starts_with(base))
+    };
+    let copy = media.proxy_url.as_ref().filter(|u| !u.is_empty());
+    copy.or(media.url.as_ref().filter(own)).map(|u| u.clone().into())
+}

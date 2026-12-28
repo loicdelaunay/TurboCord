@@ -1,0 +1,103 @@
+//! What is wrong with the connections, and what to do about it.
+
+use crate::{
+    accounts::Accounts,
+    bridge::follow,
+    i18n::Translate,
+    i18n::{Lang, Text, shell as t},
+    shared::{AppExt, act},
+};
+use gpui_kit::{prelude::*, *};
+use turbocord_core::{
+    Change, InstanceId, State,
+    client::CloseReason,
+    state::{Connection, Instance},
+};
+use turbocord_ui::overlay::{Banner, BannerKind};
+
+pub struct Banners {
+    /// The user knows that nothing keeps the passwords here.
+    keyring_seen: bool,
+    _follow: Subscription,
+}
+
+#[derive(Clone, Copy)]
+enum Remedy {
+    LogIn,
+    Reconnect(Text),
+}
+
+fn trouble(instance: &Instance, lang: Lang) -> Option<(BannerKind, String, Option<Remedy>)> {
+    let name = &instance.config.name;
+    let again = Remedy::Reconnect(t::RECONNECT);
+    Some(match instance.connection {
+        Connection::Online => return None,
+        // The first connection shows empty lists already.
+        Connection::Connecting if instance.ready => return None,
+        Connection::Connecting => (BannerKind::Info, t::connecting(lang, name), None),
+        // A short cut is not worth a word.
+        Connection::Waiting { failures: 0..=1, .. } => return None,
+        Connection::Waiting { .. } => {
+            (BannerKind::Warning, t::waiting(lang, name), Some(Remedy::Reconnect(t::TRY_NOW)))
+        }
+        Connection::LoggedOut => (BannerKind::Error, t::logged_out(lang, name), Some(Remedy::LogIn)),
+        Connection::Off => (BannerKind::Info, t::disconnected(lang, name), Some(again)),
+        Connection::Refused(CloseReason::TooManySessions) => (BannerKind::Error, t::too_many(lang, name), Some(again)),
+        Connection::Refused(_) => (BannerKind::Error, t::refused(lang, name), Some(again)),
+    })
+}
+
+/// The instance on screen alone, or all of them when none is.
+fn shown(state: &State) -> impl Iterator<Item = &Instance> {
+    let here = match &state.tabs().active().location {
+        turbocord_core::Location::Channel(key) | turbocord_core::Location::Guild(key) => Some(key.instance),
+        _ => None,
+    };
+    state.instances.iter().filter(move |i| here.is_none_or(|id| id == i.id()))
+}
+
+impl Banners {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let follow = follow(cx, |_, batch, cx| {
+            if batch.instances() || batch.has(Change::Tabs) || batch.has(Change::Secrets) {
+                cx.notify();
+            }
+        });
+        Self { keyring_seen: false, _follow: follow }
+    }
+}
+
+fn remedy(instance: InstanceId, remedy: Remedy, window: &mut Window, cx: &mut App) {
+    match remedy {
+        Remedy::LogIn => Accounts::open_again(instance, window, cx),
+        Remedy::Reconnect(_) => act(cx, |core| async move { core.reconnect(instance).await }),
+    }
+}
+
+impl Render for Banners {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = cx.lang();
+        let (troubles, no_keyring) = cx.core().read(|s| {
+            let found: Vec<_> = shown(s).filter_map(|i| Some((i.id(), trouble(i, lang)?))).collect();
+            (found, s.secrets_for_session_only && !s.instances.is_empty())
+        });
+        let banners = troubles.into_iter().map(|(id, (kind, text, action))| {
+            let banner = Banner::new(("instance", id.0 as usize), kind, text);
+            match action {
+                Some(action) => {
+                    let label = if let Remedy::Reconnect(label) = action { label } else { t::LOG_IN };
+                    banner.action(label.get(lang), move |_, window, cx| remedy(id, action, window, cx))
+                }
+                None => banner,
+            }
+        });
+        let banners: Vec<_> = banners.collect();
+        let keyring = (no_keyring && !self.keyring_seen).then(|| {
+            Banner::new("keyring", BannerKind::Info, cx.t(t::KEYRING)).on_dismiss(cx.listener(|this, _, _, cx| {
+                this.keyring_seen = true;
+                cx.notify();
+            }))
+        });
+        div().flex().flex_col().flex_none().w_full().children(banners).children(keyring)
+    }
+}
