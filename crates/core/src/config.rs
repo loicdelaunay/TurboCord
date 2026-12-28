@@ -65,6 +65,7 @@ settings! {
         notifications: NotificationSettings = NotificationSettings::default(),
         updates: UpdateSettings = UpdateSettings::default(),
         gifs: GifSettings = GifSettings::default(),
+        chat: ChatSettings = ChatSettings::default(),
         plugins: BTreeMap<String, PluginSettings> = BTreeMap::new(),
     }
 
@@ -83,6 +84,19 @@ settings! {
         check: bool = true,
         download: bool = true,
         plugins: bool = true,
+    }
+
+    ChatSettings {
+        /// Pictures in messages, or only a card to open them.
+        show_media: bool = true,
+        /// Previews of links.
+        show_embeds: bool = true,
+        /// Turns `:)` into its emoji when sending.
+        emoticons: bool = true,
+        /// Whether answering someone notifies them, unless told otherwise.
+        reply_ping: bool = true,
+        /// Pictures kept on the disk, in megabytes. 0 keeps none.
+        cache_size: u32 = 256,
     }
 
     GifSettings {

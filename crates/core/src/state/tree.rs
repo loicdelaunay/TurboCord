@@ -4,7 +4,9 @@ use super::{Badge, Instance, State};
 use crate::config::{RailEntry, RailFolder};
 use std::cmp::Reverse;
 use turbocord_client::GuildFolder;
-use turbocord_model::{Channel, ChannelKind, InstanceId, Key, Permissions, RelationshipKind, Snowflake, Status};
+use turbocord_model::{
+    Channel, ChannelFlags, ChannelKind, InstanceId, Key, Permissions, RelationshipKind, Snowflake, Status,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RowKind {
@@ -170,7 +172,8 @@ impl State {
         let mut posts: Vec<_> = guild.threads.values().filter(wanted).collect();
         posts.sort_unstable_by_key(|t| {
             let archived = t.thread_metadata.as_ref().is_some_and(|m| m.archived);
-            (archived, Reverse(if order == PostOrder::Creation { t.id } else { activity(t) }))
+            let pinned = t.flags.contains(ChannelFlags::PINNED);
+            (!pinned, archived, Reverse(if order == PostOrder::Creation { t.id } else { activity(t) }))
         });
         posts.into_iter().map(|t| channel.with(t.id)).collect()
     }

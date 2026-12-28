@@ -14,6 +14,7 @@ pub(crate) type SharedClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type OnIndex = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub(crate) type OnKey = Rc<dyn Fn(u64, &mut Window, &mut App)>;
 pub(crate) type OnAction = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type SharedMenu = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 pub(crate) type OnMenu = Box<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 /// Buttons built only when they are about to be seen.
 pub(crate) type Buttons = Box<dyn FnOnce(&mut App) -> Vec<IconBtn>>;

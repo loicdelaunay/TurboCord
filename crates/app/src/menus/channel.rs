@@ -32,7 +32,7 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
         Some(Known {
             name: s.channel_name(channel),
             unread: badge.unread || badge.mentions > 0 || instance.is_unread(channel.id),
-            muted: instance.channel_settings(channel.id).muted,
+            muted: instance.is_own_muted(channel.id),
             thread: info.kind.is_thread(),
             follows: instance.follows(channel.id),
             category: info.parent_id.map(|id| channel.with(id)),
@@ -54,7 +54,9 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
     }
     entries.extend(copy_link(channel, cx));
     entries.push(notifications::mute(channel, k.muted, cx).separated());
-    entries.push(MenuEntry::submenu(cx.t(t::NOTIFICATIONS), notifications::levels(channel, cx)).icon(Glyph::Tune));
+    let mut levels = notifications::levels(channel, cx);
+    levels.push(notifications::options(channel, cx).separated());
+    entries.push(MenuEntry::submenu(cx.t(t::NOTIFICATIONS), levels).icon(Glyph::Tune));
     if k.thread {
         let (label, glyph) = if k.follows { (t::LEAVE_THREAD, Glyph::Logout) } else { (t::JOIN_THREAD, Glyph::Add) };
         let follow = MenuEntry::new(cx.t(label), move |_, cx| {

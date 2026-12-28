@@ -9,8 +9,9 @@ use crate::{
     bridge::{Batch, follow},
     format,
     i18n::{Translate, chat as t, common},
+    interactions, menus,
     shared::{AppExt, act},
-    shell::Rows,
+    shell::{Rows, with_composer},
 };
 use gpui_kit::{prelude::*, *};
 use std::{
@@ -20,7 +21,7 @@ use std::{
     time::Duration,
 };
 use turbocord_core::{
-    Change, Key, Snowflake,
+    Change, ChatSettings, Key, Snowflake,
     state::{Item, LoadFailure},
 };
 use turbocord_model::{ChannelKind, MessageKind};
@@ -82,16 +83,30 @@ pub struct Messages {
     unread_seen: bool,
     positions: Vec<(Key, RowKey, Pixels)>,
     choices: HashMap<Snowflake, Vec<u32>>,
+    /// The list has the keyboard, on this message.
+    cursor: Option<Snowflake>,
+    focus: FocusHandle,
     /// Messages of blocked people the user wanted to see.
     unfolded: HashSet<Snowflake>,
+    wanted_chat: ChatSettings,
     /// What the heights were measured with.
     measured: Option<(Metrics, crate::i18n::Lang, f32)>,
-    _follow: Subscription,
+    _subscriptions: [Subscription; 3],
 }
 
 impl Messages {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(0, ListAlignment::Bottom, px(400.0));
+        let focus = cx.focus_handle();
+        let subscriptions = [
+            follow(cx, Self::changed),
+            // Buttons waiting for their application.
+            cx.observe(&interactions::shared(cx), |_, _, cx| cx.notify()),
+            cx.on_blur(&focus, window, |this, _, cx| {
+                this.cursor = None;
+                cx.notify();
+            }),
+        ];
         let mut this = Self {
             channel: None,
             rows: Rows::new(list),
@@ -108,9 +123,12 @@ impl Messages {
             unread_seen: false,
             positions: Vec::new(),
             choices: HashMap::new(),
+            cursor: None,
+            focus,
             unfolded: HashSet::new(),
+            wanted_chat: cx.core().read(|s| s.settings.chat.clone()),
             measured: None,
-            _follow: follow(cx, Self::changed),
+            _subscriptions: subscriptions,
         };
         this.refresh(cx);
         this
@@ -118,6 +136,14 @@ impl Messages {
 
     fn changed(&mut self, batch: &Batch, cx: &mut Context<Self>) {
         let messages = self.channel.is_some_and(|c| batch.has(Change::Messages(c)));
+        let wanted = cx.core().read(|s| s.settings.chat.clone());
+        if batch.has(Change::Settings) && wanted != self.wanted_chat {
+            // What is hidden or shown changed: everything has to be read again.
+            self.wanted_chat = wanted;
+            self.parsed.clear();
+            self.rows.list.remeasure();
+            return self.refresh(cx);
+        }
         if messages || batch.has(Change::Tabs) || batch.has(Change::Relationships) {
             self.refresh(cx);
         } else if let Some(channel) = self.channel {
@@ -151,6 +177,77 @@ impl Messages {
     pub fn scroll(&mut self, pages: f32, cx: &mut Context<Self>) {
         self.rows.list.scroll_by(self.rows.list.viewport_bounds().size.height * pages);
         cx.notify();
+    }
+
+    /// Gives the keyboard to the list, on the last message in view.
+    pub fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        if self.cursor.is_none() {
+            let last = self.drawn.map_or(self.lines.len(), |(_, last)| last).min(self.lines.len());
+            self.point(last, cx);
+        }
+    }
+
+    /// Puts the cursor on a row, the first one being the start of the channel.
+    fn point(&mut self, row: usize, cx: &mut Context<Self>) {
+        let line = row.checked_sub(1).and_then(|i| self.lines.get(i));
+        if let Some(line) = line {
+            self.cursor = Some(line.item.message.id);
+            self.rows.list.scroll_to_reveal_item(row);
+            cx.notify();
+        }
+    }
+
+    /// The keys of Discord, on the message chosen with the arrows.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel) = self.channel else { return };
+        let keys = &event.keystroke;
+        let (alt, held) = (keys.modifiers.alt, keys.modifiers.secondary(cx) || keys.modifiers.platform);
+        let place = self.cursor.and_then(|c| self.position(c));
+        let last = self.lines.len();
+        // What is typed says more than the key: `+` is not at the same place everywhere.
+        let typed = keys.key_char.as_deref().unwrap_or(&keys.key).to_lowercase();
+        let step = match keys.key.as_str() {
+            "up" if !alt && !held => Some(place.map_or(last, |p| p.saturating_sub(1).max(1))),
+            "down" if !alt && !held => Some(place.map_or(last, |p| (p + 1).min(last))),
+            "home" => Some(1),
+            "end" => Some(last),
+            _ => None,
+        };
+        if let Some(row) = step {
+            cx.stop_propagation();
+            // Past the last message is the message field.
+            if keys.key == "down" && place == Some(last) {
+                return window.defer(cx, |window, cx| with_composer(window, cx, |c, window, cx| c.focus(window, cx)));
+            }
+            return self.point(row, cx);
+        }
+        let Some(message) = self.cursor else { return };
+        if keys.key == "escape" || keys.key == "tab" {
+            cx.stop_propagation();
+            return window.defer(cx, |window, cx| with_composer(window, cx, |c, window, cx| c.focus(window, cx)));
+        }
+        let action = match keys.key.as_str() {
+            "backspace" | "delete" if !held => menus::message::Quick::Delete,
+            "enter" if alt => menus::message::Quick::MarkUnread,
+            "enter" | "space" if !held => menus::message::Quick::Menu,
+            "c" if held => menus::message::Quick::Copy,
+            _ if held || alt => return,
+            _ => match typed.as_str() {
+                "e" => menus::message::Quick::Edit,
+                "r" => menus::message::Quick::Reply,
+                "+" => menus::message::Quick::React,
+                "p" => menus::message::Quick::Pin,
+                "f" => menus::message::Quick::Forward,
+                "t" => menus::message::Quick::Thread,
+                _ => return,
+            },
+        };
+        cx.stop_propagation();
+        // Where a menu goes: next to the message, on its right.
+        let bounds = place.and_then(|p| self.rows.list.bounds_for_item(p));
+        let at = bounds.map_or_else(|| window.mouse_position(), |b| point(b.right() - px(220.0), b.top() + px(24.0)));
+        window.defer(cx, move |window, cx| menus::message::quick(channel, message, action, at, window, cx));
     }
 
     /// Our last message that can still be edited, for the Up key.
@@ -200,8 +297,8 @@ impl Messages {
                         line.key.clone(),
                         Parsed {
                             item: line.item.clone(),
-                            content: Rc::new(Content::new(instance, shown)),
-                            forwarded: forwarded.map(|f| Rc::new(Content::new(instance, &f.message))),
+                            content: Rc::new(Content::new(instance, shown, &s.settings.chat)),
+                            forwarded: forwarded.map(|f| Rc::new(Content::new(instance, &f.message, &s.settings.chat))),
                         },
                     );
                 }
@@ -247,6 +344,7 @@ impl Messages {
         self.rows.reset(Vec::new());
         self.progress = Progress::default();
         (self.opening, self.at_end, self.unread_seen, self.marked) = (true, None, false, None);
+        self.cursor = None;
     }
 
     /// Replaces the lines without moving what is being read.
@@ -376,6 +474,7 @@ impl Messages {
                     forwarded: parsed.forwarded.as_ref(),
                     width: self.width,
                     marked: self.marked.as_ref().is_some_and(|(m, _)| *m == id),
+                    focused: self.cursor == Some(id),
                     choices: self.choices.get(&id).map_or(&[], Vec::as_slice),
                     on_choice: Rc::new(move |answer, cx| {
                         let _ = this.update(cx, |this, cx| {
@@ -592,7 +691,17 @@ impl Render for Messages {
             }
             self.measured = Some(signature);
         }
-        let area = div().relative().flex().flex_col().size_full().overflow_hidden().bg(color(ColorRole::SURFACE));
+        let area = div()
+            // Only once a message is chosen: after a mere click, letters go to the field.
+            .when(self.cursor.is_some(), |d| d.key_context(crate::keys::MESSAGES))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_hidden()
+            .bg(color(ColorRole::SURFACE));
         let Some(channel) = self.channel else { return area };
         if self.lines.is_empty() && !self.progress.ready {
             let Some(failure) = self.progress.failure else {

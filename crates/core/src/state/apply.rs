@@ -307,7 +307,6 @@ impl State {
             | Event::Unknown(_)
             | Event::UserNoteUpdate(_)
             | Event::InteractionCreate(_)
-            | Event::InteractionSuccess(_)
             | Event::CommandsChanged(_)
             | Event::RateLimited(_)
             | Event::WebhooksUpdate(_)
@@ -700,6 +699,9 @@ impl State {
             }
             Event::InteractionModalCreate(modal) => {
                 return fx.notices.push(Notice::Form(Box::new(Form::new(id, *modal))));
+            }
+            Event::InteractionSuccess(done) => {
+                return fx.notices.push(Notice::InteractionDone { instance: id, nonce: done.nonce });
             }
             Event::InteractionFailure(failed) => {
                 return fx.notices.push(Notice::InteractionFailed { instance: id, nonce: failed.nonce });

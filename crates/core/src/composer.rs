@@ -61,13 +61,67 @@ pub fn expand_command(content: &str) -> Option<String> {
     let rest = rest.trim();
     let after = |ending: &str| if rest.is_empty() { ending.to_owned() } else { format!("{rest} {ending}") };
     Some(match name {
-        "shrug" => after(r"¯\\_(ツ)_/¯"),
+        // Escaped, or the underscores would make the face italic.
+        "shrug" => after(r"¯\\\_(ツ)\_/¯"),
         "tableflip" => after("(╯°□°)╯︵ ┻━┻"),
         "unflip" => after("┬─┬ノ( º _ ºノ)"),
         "me" if !rest.is_empty() => format!("_{rest}_"),
         "spoiler" if !rest.is_empty() => format!("||{rest}||"),
         _ => return None,
     })
+}
+
+/// Longest first, since `:)` starts several of them.
+const EMOTICONS: [(&str, &str); 24] = [
+    (">:(", "😠"),
+    (":'(", "😢"),
+    (":-)", "🙂"),
+    (":-(", "🙁"),
+    (":-D", "😄"),
+    (":-P", "😛"),
+    (":-O", "😮"),
+    (":-|", "😐"),
+    (";-)", "😉"),
+    ("8-)", "😎"),
+    ("</3", "💔"),
+    (":)", "🙂"),
+    ("=)", "🙂"),
+    (":(", "🙁"),
+    ("=(", "🙁"),
+    (":D", "😄"),
+    ("=D", "😄"),
+    (":P", "😛"),
+    (":p", "😛"),
+    (":O", "😮"),
+    (":o", "😮"),
+    (":|", "😐"),
+    (";)", "😉"),
+    ("<3", "❤️"),
+];
+
+/// Turns the emoticons standing alone between spaces into emoji, except in code.
+pub fn emoticons(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let bare = word.trim_end();
+        let emoji = EMOTICONS.iter().find(|(e, _)| *e == bare).filter(|_| !in_code(&text[..start]));
+        match emoji {
+            Some((_, emoji)) => {
+                out.push_str(emoji);
+                out.push_str(&word[bare.len()..]);
+            }
+            None => out.push_str(word),
+        }
+        start += word.len();
+    }
+    out
+}
+
+/// A message starting by `@silent` notifies nobody. Returns the rest of it.
+pub fn silent(content: &str) -> Option<&str> {
+    let rest = content.strip_prefix("@silent")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim_start())
 }
 
 /// Replaces the names chosen among suggestions by what the server expects.
@@ -138,10 +192,25 @@ mod tests {
 
     #[test]
     fn text_commands() {
-        assert_eq!(expand_command("/shrug").unwrap(), r"¯\\_(ツ)_/¯");
+        assert_eq!(expand_command("/shrug").unwrap(), r"¯\\\_(ツ)\_/¯");
         assert_eq!(expand_command("/spoiler no way").unwrap(), "||no way||");
         assert_eq!(expand_command("/me"), None);
         assert_eq!(expand_command("hello"), None);
+    }
+
+    #[test]
+    fn emoticons_become_emoji_outside_of_code() {
+        assert_eq!(emoticons("hi :) you ;)\n<3"), "hi 🙂 you 😉\n❤️");
+        assert_eq!(emoticons("`a :) b` 12:0 (:)"), "`a :) b` 12:0 (:)");
+        assert_eq!(emoticons(""), "");
+    }
+
+    #[test]
+    fn silent_messages() {
+        assert_eq!(silent("@silent hello"), Some("hello"));
+        assert_eq!(silent("@silent"), Some(""));
+        assert_eq!(silent("@silently"), None);
+        assert_eq!(silent("hey @silent"), None);
     }
 
     #[test]

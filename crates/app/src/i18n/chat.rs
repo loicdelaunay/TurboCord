@@ -50,8 +50,6 @@ texts! {
     FAILED_FILE = "a file could not be read" | "un fichier n’a pas pu être lu";
     FAILED_LOGGED_OUT = "you are logged out" | "vous êtes déconnecté";
 
-    SAVED_FILE = "File saved" | "Fichier enregistré";
-    DOWNLOAD_FAILED = "The download failed." | "Le téléchargement a échoué.";
 }
 
 pub fn new_messages(lang: Lang, count: u64) -> String {

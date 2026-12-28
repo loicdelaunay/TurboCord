@@ -13,7 +13,7 @@ use turbocord_core::{
     Change, Key, Location, Snowflake, State,
     state::{Instance, MemberRow as Line},
 };
-use turbocord_model::{ChannelKind, User};
+use turbocord_model::{ChannelKind, Status, User};
 use turbocord_ui::{
     UiExt,
     avatar::Presence,
@@ -60,7 +60,12 @@ fn person(state: &State, instance: &Instance, channel: Key, user: &User, side: f
         name: state.display_name(channel, user).to_owned().into(),
         avatar: images::member_avatar(instance, guild.map(|g| g.info.id), user, side),
         color: state.name_color(channel, user.id),
-        presence: presence(known.map(|p| p.status)),
+        // The gateway does not always tell our own.
+        presence: presence(if user.id == instance.me.id {
+            instance.account.status.or(Some(Status::Online))
+        } else {
+            known.map(|p| p.status)
+        }),
         status: known.and_then(status_text).map(SharedString::from),
         bot: user.bot,
         owner: match guild {

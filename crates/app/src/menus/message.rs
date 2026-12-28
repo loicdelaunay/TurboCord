@@ -20,7 +20,54 @@ use turbocord_ui::{
     theme::{ColorRole, color, tint},
 };
 
+/// What the keyboard can do with a message, as in Discord.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Quick {
+    Edit,
+    Reply,
+    React,
+    Delete,
+    Pin,
+    Forward,
+    Thread,
+    Copy,
+    MarkUnread,
+    Menu,
+}
+
+/// Does nothing when the account may not, as if the entry of the menu was absent.
+pub fn quick(channel: Key, id: Snowflake, what: Quick, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    if what == Quick::Menu {
+        return open(channel, id, at, window, cx);
+    }
+    let Some(k) = known(channel, id, cx) else { return };
+    if what == Quick::Copy {
+        if !k.text.is_empty() {
+            copy(k.text, cx);
+        }
+        return;
+    }
+    if k.deleted || k.ephemeral {
+        return;
+    }
+    let can = |permission| k.permissions.contains(permission);
+    match what {
+        Quick::Edit if k.mine && k.written => with_composer(window, cx, |c, window, cx| c.edit(id, window, cx)),
+        Quick::Reply if can(Permissions::SEND_MESSAGES) => {
+            with_composer(window, cx, |c, window, cx| c.reply(id, window, cx));
+        }
+        Quick::React if can(Permissions::ADD_REACTIONS) => popups::emoji::react(channel, id, at, window, cx),
+        Quick::Delete if k.mine || can(Permissions::MANAGE_MESSAGES) => ask_delete(channel, id, window, cx),
+        Quick::Pin if k.can_pin() => pin(channel, id, k.pinned, window, cx),
+        Quick::Forward if k.written => dialogs::forward::open(channel, id, window, cx),
+        Quick::Thread if k.can_start_thread() => dialogs::thread::open(channel, Some(id), window, cx),
+        Quick::MarkUnread => act(cx, |core| async move { core.mark_unread(channel, id).await }),
+        _ => {}
+    }
+}
+
 pub fn open(channel: Key, message: Snowflake, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    super::apps::prepare(channel, cx);
     let entries = move |_: &mut Window, cx: &mut App| entries(channel, message, at, cx);
     let can_react = cx.core().read(|s| {
         let live = s.message(channel, message).is_some_and(|i| i.deleted_at.is_none());
@@ -100,8 +147,18 @@ struct Known {
     permissions: Permissions,
 }
 
-fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
-    let known = cx.core().read(|s| {
+impl Known {
+    fn can_pin(&self) -> bool {
+        self.private || self.permissions.contains(Permissions::MANAGE_MESSAGES)
+    }
+
+    fn can_start_thread(&self) -> bool {
+        self.can_thread && !self.has_thread && self.permissions.contains(Permissions::CREATE_PUBLIC_THREADS)
+    }
+}
+
+fn known(channel: Key, id: Snowflake, cx: &App) -> Option<Known> {
+    cx.core().read(|s| {
         let item = s.message(channel, id)?;
         let instance = s.instance(channel.instance)?;
         let m = &item.message;
@@ -118,8 +175,11 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
             can_thread: matches!(kind, ChannelKind::Text | ChannelKind::Announcement),
             permissions: s.permissions(channel),
         })
-    });
-    let Some(k) = known else { return Vec::new() };
+    })
+}
+
+fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
+    let Some(k) = known(channel, id, cx) else { return Vec::new() };
     let copy_text = (!k.text.is_empty()).then(|| {
         let text = k.text.clone();
         MenuEntry::new(cx.t(t::COPY_TEXT), move |_, cx| copy(text.clone(), cx)).icon(Glyph::Copy)
@@ -162,7 +222,7 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
                 .icon(Glyph::Forward),
         );
     }
-    if k.can_thread && !k.has_thread && can(Permissions::CREATE_PUBLIC_THREADS) {
+    if k.can_start_thread() {
         group.push(
             MenuEntry::new(cx.t(t::CREATE_THREAD), move |window, cx| {
                 dialogs::thread::open(channel, Some(id), window, cx);
@@ -173,7 +233,7 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
     add(&mut entries, group);
 
     let mut group: Vec<_> = copy_text.into_iter().collect();
-    if k.private || can(Permissions::MANAGE_MESSAGES) {
+    if k.can_pin() {
         let label = if k.pinned { t::UNPIN } else { t::PIN };
         group.push(
             MenuEntry::new(cx.t(label), move |window, cx| pin(channel, id, k.pinned, window, cx)).icon(Glyph::Pin),
@@ -189,6 +249,7 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
         group.push(MenuEntry::new(cx.t(t::COPY_LINK), move |_, cx| copy(link.clone(), cx)).icon(Glyph::Link));
     }
     add(&mut entries, group);
+    entries.extend(super::apps::entry(channel, super::apps::MESSAGE, id, cx));
 
     if k.mine || can(Permissions::MANAGE_MESSAGES) {
         let delete = MenuEntry::new(cx.t(t::DELETE_MESSAGE), move |window, cx| {

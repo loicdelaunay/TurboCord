@@ -15,6 +15,7 @@ pub mod devtools;
 pub mod emoji;
 pub mod highlight;
 pub mod icons;
+pub mod interact;
 pub mod markdown;
 pub mod media;
 pub mod message;

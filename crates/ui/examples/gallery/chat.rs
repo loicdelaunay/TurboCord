@@ -435,12 +435,10 @@ impl Gallery {
             preview: None,
             progress: None,
             failed: false,
+            spoiler: false,
         };
-        let suggestion = |icon, title: &str, detail: &str| CompletionItem {
-            icon,
-            title: shared(title),
-            detail: Some(shared(detail)),
-        };
+        let suggestion =
+            |icon, title: &str, detail: &str| CompletionItem::new(icon, shared(title), Some(shared(detail)));
         composer
             .mode(Some(ComposerMode::Reply("Amélie Dubois".into())))
             .on_cancel(|_, _, _| {})

@@ -62,6 +62,37 @@ async fn two_servers_with_the_same_identifiers_never_mix() {
 }
 
 #[tokio::test]
+async fn forwarding_elsewhere_carries_names_and_calls_nobody() {
+    let (red, blue) = (Server::start("red").await, Server::start("blue").await);
+    red.write(GENERAL, 100, ANA, "@everyone see <#11>, <@2> <:wave:123>");
+    let app = App::plain().await;
+    let (r, b) = (app.join(&red).await, app.join(&blue).await);
+    app.show(key(r, GENERAL)).await;
+    app.core.forward(key(r, GENERAL), Snowflake(100), key(b, GENERAL)).await.unwrap();
+    let sent = blue.body("POST /channels/11/messages");
+    let text = sent["content"].as_str().unwrap();
+    assert!(text.starts_with("@everyone see #general-red, @"), "{text}");
+    assert!(text.ends_with(" :wave:") && !text.contains('<'), "{text}");
+    assert_eq!(sent["allowed_mentions"], json!({ "parse": [], "replied_user": false }));
+    // On the same server, the message itself is forwarded.
+    app.core.forward(key(r, GENERAL), Snowflake(100), key(r, OTHER)).await.unwrap();
+    assert_eq!(red.body("POST /channels/12/messages")["message_reference"]["message_id"], "100");
+}
+
+#[tokio::test]
+async fn a_tab_finds_its_archived_thread_again() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let id = app.join(&server).await;
+    app.core.go(Location::Channel(key(id, 77)));
+    app.until(|core| core.read(|s| s.messages(key(id, 77)).is_some_and(|w| w.ready))).await;
+    app.core.read(|s| assert_eq!((s.tabs().active().title.as_str(), s.is_gone(key(id, 77))), ("old", false)));
+    app.core.go(Location::Channel(key(id, 78)));
+    app.until(|core| core.read(|s| s.is_gone(key(id, 78)))).await;
+    assert_eq!(server.count("GET /channels/78"), 1, "asked once");
+}
+
+#[tokio::test]
 async fn accounts_tabs_and_settings_survive_a_restart() {
     let server = Server::start("home").await;
     let app = App::plain().await;

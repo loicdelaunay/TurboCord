@@ -1,6 +1,7 @@
 //! Context menus, with the entries and the order of Discord. One file each: a
 //! function `open` that takes what the menu is about and where it appears.
 
+pub mod apps;
 pub mod category;
 pub mod channel;
 pub mod conversation;

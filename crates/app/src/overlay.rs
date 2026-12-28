@@ -21,6 +21,8 @@ type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 enum Overlay {
     Menu {
         at: Point<Pixels>,
+        /// The corner of the menu that goes there.
+        anchor: Anchor,
         entries: Entries,
         header: Option<Header>,
     },
@@ -60,8 +62,12 @@ fn open(overlay: Overlay, window: &mut Window, cx: &mut App) {
         this.layers.push(Layer { id: this.next, overlay, focus });
         cx.notify();
     });
-    // A tooltip only looks at the pointer when it moves, and would come over what
-    // was just opened.
+    hide_tooltip(window);
+}
+
+/// A tooltip only looks at the pointer when it moves, and would come over what was
+/// just opened.
+pub fn hide_tooltip(window: &mut Window) {
     window.on_next_frame(|window, _| {
         window.on_next_frame(|window, cx| {
             let still = MouseMoveEvent {
@@ -81,7 +87,17 @@ pub fn menu(
     cx: &mut App,
     entries: impl Fn(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
 ) {
-    open(Overlay::Menu { at, entries: Rc::new(entries), header: None }, window, cx);
+    open(Overlay::Menu { at, anchor: Anchor::TopLeft, entries: Rc::new(entries), header: None }, window, cx);
+}
+
+/// A menu that opens upwards, for the buttons at the bottom.
+pub fn menu_above(
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    entries: impl Fn(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
+) {
+    open(Overlay::Menu { at, anchor: Anchor::BottomLeft, entries: Rc::new(entries), header: None }, window, cx);
 }
 
 /// A context menu with something above its entries.
@@ -92,7 +108,8 @@ pub fn menu_with(
     header: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     entries: impl Fn(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
 ) {
-    open(Overlay::Menu { at, entries: Rc::new(entries), header: Some(Rc::new(header)) }, window, cx);
+    let (entries, header) = (Rc::new(entries), Some(Rc::new(header) as Header));
+    open(Overlay::Menu { at, anchor: Anchor::TopLeft, entries, header }, window, cx);
 }
 
 /// A view next to `at`, closed by a press outside or Escape.
@@ -109,9 +126,11 @@ pub fn dialog(view: impl Into<AnyView>, window: &mut Window, cx: &mut App) {
 /// for itself when it is first drawn: this comes after.
 pub fn focus_field(field: &Entity<InputState>, window: &mut Window) {
     let field = field.clone();
-    window.on_next_frame(move |window, _| {
-        window.on_next_frame(move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
-    });
+    after_dialog(window, move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+}
+
+fn after_dialog(window: &mut Window, run: impl FnOnce(&mut Window, &mut App) + 'static) {
+    window.on_next_frame(move |window, _| window.on_next_frame(run));
 }
 
 /// Closes what is on top. Returns whether there was anything.
@@ -162,6 +181,8 @@ pub struct Confirm {
 struct ConfirmView {
     question: Confirm,
     run: Run,
+    /// Of the button that confirms, for Enter.
+    focus: FocusHandle,
 }
 
 impl Render for ConfirmView {
@@ -171,7 +192,7 @@ impl Render for ConfirmView {
             "confirm",
             q.title.clone(),
             q.text.clone(),
-            (q.action.clone(), q.danger),
+            (q.action.clone(), q.danger, &self.focus),
             move |window, cx| {
                 close(window, cx);
                 run(window, cx);
@@ -183,8 +204,10 @@ impl Render for ConfirmView {
 }
 
 pub fn confirm(question: Confirm, window: &mut Window, cx: &mut App, run: impl Fn(&mut Window, &mut App) + 'static) {
-    let view = cx.new(|_| ConfirmView { question, run: Rc::new(run) });
+    let focus = cx.focus_handle();
+    let view = cx.new(|_| ConfirmView { question, run: Rc::new(run), focus: focus.clone() });
     dialog(view, window, cx);
+    after_dialog(window, move |window, cx| window.focus(&focus, cx));
 }
 
 impl Render for Overlays {
@@ -193,18 +216,24 @@ impl Render for Overlays {
         let layers: Vec<_> = self
             .layers
             .iter()
-            .map(|layer| match &layer.overlay {
-                Overlay::Menu { at, entries, header } => {
+            .enumerate()
+            // Each one over the former. Material dialogs draw themselves at 1000 for the
+            // first one, 2000 for the second...
+            .map(|(i, layer)| (1000 * i + 500, layer))
+            .map(|(priority, layer)| match &layer.overlay {
+                Overlay::Menu { at, anchor, entries, header } => {
                     let menu = Menu::new(("menu", layer.id), entries(window, cx), dismiss);
                     let menu = match header {
                         Some(header) => menu.header(header(window, cx)),
                         None => menu,
                     };
-                    menu.at(*at).into_any_element()
+                    menu.at_corner(*at, *anchor).with_priority(priority).into_any_element()
                 }
-                Overlay::Popup { at, anchor, view } => popup_at(*at, *anchor, view.clone(), dismiss).into_any_element(),
+                Overlay::Popup { at, anchor, view } => {
+                    popup_at(*at, *anchor, view.clone(), dismiss).with_priority(priority).into_any_element()
+                }
                 Overlay::Dialog(view) => {
-                    deferred(div().absolute().inset_0().child(view.clone())).with_priority(1).into_any_element()
+                    deferred(div().absolute().inset_0().child(view.clone())).with_priority(priority).into_any_element()
                 }
             })
             .collect();
@@ -218,7 +247,7 @@ impl Render for Overlays {
                     }
                 });
             }))
-            .with_priority(2)
+            .with_priority(usize::MAX / 4)
         });
         // Nothing below reacts any more: no tooltip comes over a menu.
         let shield = (!self.layers.is_empty()).then(|| div().absolute().inset_0().occlude());

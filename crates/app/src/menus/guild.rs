@@ -11,10 +11,7 @@ use turbocord_model::Permissions;
 use turbocord_ui::{icons::Glyph, overlay::MenuEntry};
 
 pub fn is_muted(state: &State, guild: Key) -> bool {
-    let instance = state.instance(guild.instance);
-    // Read from any of its channels: they inherit it.
-    let channel = state.guild(guild).and_then(|g| g.channels.keys().next());
-    instance.zip(channel).is_some_and(|(i, c)| i.channel_settings(*c).guild_muted)
+    state.instance(guild.instance).is_some_and(|i| i.is_guild_muted(guild.id))
 }
 
 pub fn mark_read(guild: Key, cx: &App) {
@@ -68,6 +65,10 @@ fn entries(guild: Key, cx: &App) -> Vec<MenuEntry> {
         entries.push(invite.icon(Glyph::PersonAdd).separated());
     }
     entries.push(notifications::mute(guild, k.muted, cx).separated());
+    entries.push(
+        MenuEntry::new(cx.t(t::NOTIFICATIONS), move |window, cx| dialogs::notifications::guild(guild, window, cx))
+            .icon(Glyph::Tune),
+    );
     entries.push(
         MenuEntry::new(cx.t(t::HIDE_MUTED), move |_, cx| cx.core().set_hide_muted(guild, !k.hides_muted))
             .checked(k.hides_muted),

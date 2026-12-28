@@ -74,6 +74,8 @@ pub struct Picture {
     id: ElementId,
     source: Source,
     size: Size<Pixels>,
+    /// What it is decoded for, when not the size it is drawn at.
+    decoded: Option<Size<Pixels>>,
     fit: Fit,
     radius: Pixels,
     animate: Option<Animate>,
@@ -88,6 +90,7 @@ impl Picture {
             id: id.into(),
             source: source.into(),
             size,
+            decoded: None,
             fit: Fit::Cover,
             radius: px(0.0),
             animate: None,
@@ -102,6 +105,13 @@ impl Picture {
 
     pub fn fit(mut self, fit: Fit) -> Self {
         self.fit = fit;
+        self
+    }
+
+    /// Decodes it once at this size, whatever the size it is drawn at: for
+    /// pictures that are enlarged little by little.
+    pub fn decoded_at(mut self, size: Size<Pixels>) -> Self {
+        self.decoded = Some(size);
         self
     }
 
@@ -134,9 +144,10 @@ impl RenderOnce for Picture {
         let animate = self.animate.unwrap_or(cx.global::<Media>().animate);
         let scale = window.scale_factor();
         let side = |s: Pixels| ((f32::from(s) * scale).ceil() as u32).max(1);
+        let decoded = self.decoded.unwrap_or(self.size);
         let key = Key {
             source: self.source,
-            size: (side(self.size.width), side(self.size.height)),
+            size: (side(decoded.width), side(decoded.height)),
             fit: self.fit,
             animated: animate != Animate::Never,
         };

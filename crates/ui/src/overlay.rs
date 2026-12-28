@@ -139,8 +139,13 @@ impl Menu {
 
     /// The menu in a popup at `position`: a context menu.
     pub fn at(self, position: Point<Pixels>) -> Deferred {
+        self.at_corner(position, Anchor::TopLeft)
+    }
+
+    /// The same, `corner` being the one of the menu that goes at `position`.
+    pub fn at_corner(self, position: Point<Pixels>, corner: Anchor) -> Deferred {
         let dismiss = self.on_dismiss.clone();
-        popup_at(position, Anchor::TopLeft, self, move |window, cx| dismiss(window, cx))
+        popup_at(position, corner, self, move |window, cx| dismiss(window, cx))
     }
 }
 
@@ -360,7 +365,7 @@ pub fn confirm_dialog(
     id: impl Into<ElementId>,
     headline: impl Into<SharedString>,
     text: impl Into<SharedString>,
-    (action, danger): (SharedString, bool),
+    (action, danger, focus): (SharedString, bool, &FocusHandle),
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
@@ -374,7 +379,11 @@ pub fn confirm_dialog(
             button("cancel", cx.tr(Label::Cancel), Emphasis::Text, cx)
                 .on_click(move |_, window, cx| cancel(window, cx)),
         )
-        .action(button("confirm", action, emphasis, cx).on_click(move |_, window, cx| on_confirm(window, cx)))
+        .action(
+            button("confirm", action, emphasis, cx)
+                .track_focus(focus)
+                .on_click(move |_, window, cx| on_confirm(window, cx)),
+        )
 }
 
 /// A sheet rising from the bottom of the window. Add children to it.

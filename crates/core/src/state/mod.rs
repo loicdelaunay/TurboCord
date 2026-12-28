@@ -312,6 +312,9 @@ pub struct State {
     pub(crate) typing_everywhere: bool,
     ghosts: Ghosts,
     recent: Recent,
+    /// Channels of a tab that the server did not mention, such as an archived
+    /// thread, and whether asking for them failed.
+    pub(crate) sought: HashMap<Key, bool>,
     uses: u64,
 }
 
@@ -525,8 +528,14 @@ impl State {
         self.settings.notifications.muted_instances.remove(&id);
     }
 
+    /// Whether the server says that this channel does not exist, or not for us.
+    pub fn is_gone(&self, channel: Key) -> bool {
+        self.channel(channel).is_none() && self.sought.get(&channel) == Some(&true)
+    }
+
     /// After a connection came back.
     pub(crate) fn forget_failures(&mut self, id: InstanceId) {
+        self.sought.retain(|k, _| k.instance != id);
         if let Some(instance) = self.instance_mut(id) {
             instance.windows.values_mut().for_each(|w| w.failure = None);
         }

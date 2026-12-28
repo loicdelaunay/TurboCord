@@ -23,7 +23,7 @@ use crate::{
     accounts::Accounts,
     bridge::follow,
     chat::{Composer, Messages},
-    keys, look, menus,
+    dialogs, keys, look, menus,
     overlay::{self, Overlays},
     pages::{Forum, Friends},
     popups, settings,
@@ -47,6 +47,8 @@ enum Center {
     Voice(Key),
     /// A guild without channels, or a place that is gone.
     Nothing,
+    /// For an instant, before a page that needs the window.
+    Opening,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,10 +68,13 @@ pub struct Shell {
     messages: Entity<Messages>,
     composer: Entity<Composer>,
     overlays: Entity<Overlays>,
+    downloads: Entity<crate::files::Transfers>,
     center: Center,
     location: Location,
     panels: Option<Panels>,
     drawer: Option<Drawer>,
+    /// In place of the members, about a guild or a conversation: the search.
+    aside: Option<(Key, AnyView)>,
     /// Covers everything: settings, accounts.
     page: Option<AnyView>,
     focus: FocusHandle,
@@ -121,7 +126,7 @@ impl Shell {
         ];
         let focused = window.is_window_active();
         cx.core().view(|v| (v.visible, v.focused) = (true, focused));
-        let messages = cx.new(Messages::new);
+        let messages = cx.new(|cx| Messages::new(window, cx));
         let composer = cx.new(|cx| Composer::new(messages.clone(), window, cx));
         let mut this = Self {
             rail: cx.new(rail::Rail::new),
@@ -134,10 +139,12 @@ impl Shell {
             messages,
             composer,
             overlays,
+            downloads: crate::files::transfers(cx),
             center: Center::Nothing,
             location: Location::default(),
             panels: None,
             drawer: None,
+            aside: None,
             page: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -169,6 +176,7 @@ impl Shell {
 
     /// Covers the window with a page, until [`Self::close_page`].
     pub fn open_page(&mut self, page: impl Into<AnyView>, window: &mut Window, cx: &mut Context<Self>) {
+        overlay::hide_tooltip(window);
         self.page = Some(page.into());
         self.drawer = None;
         window.focus(&self.focus, cx);
@@ -181,6 +189,20 @@ impl Shell {
         cx.notify();
         // Still no account: back to the welcome page.
         self.welcome(cx);
+    }
+
+    /// Shows something on the right of the messages, about `place`.
+    pub fn open_aside(&mut self, place: Key, view: impl Into<AnyView>, cx: &mut Context<Self>) {
+        self.aside = Some((place, view.into()));
+        self.drawer = None;
+        cx.notify();
+    }
+
+    pub fn close_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.aside.take().is_some() {
+            self.focus_content(window, cx);
+            cx.notify();
+        }
     }
 
     /// After an overlay: back to writing, or to where a page was.
@@ -198,7 +220,10 @@ impl Shell {
         let combined = keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform;
         let letter =
             keys.key_char.as_deref().filter(|c| !combined && !c.chars().any(|c| c.is_whitespace() || c.is_control()));
-        let elsewhere = window.context_stack().iter().any(|c| c.contains("Input"));
+        let elsewhere = window
+            .context_stack()
+            .iter()
+            .any(|c| c.contains("Input") || c.contains(keys::MESSAGES) || c.contains(keys::COMPOSER));
         if let Some(letter) = letter
             && !elsewhere
             && self.page.is_none()
@@ -234,6 +259,7 @@ impl Shell {
                 Location::Channel(key) => match s.channel(*key).map(|c| c.kind) {
                     Some(kind) if kind.is_forum() => Kind::Forum,
                     Some(kind) if kind.is_voice() => Kind::Voice,
+                    None if s.is_gone(*key) => Kind::Nothing,
                     // Not received yet: most are text channels.
                     None => Kind::Chat,
                     Some(kind) if kind.has_messages() => Kind::Chat,
@@ -244,16 +270,44 @@ impl Shell {
             (location, kind, key)
         });
         let moved = self.location != location;
+        // A search is about the place where it was asked.
+        self.aside.take_if(|(place, _)| {
+            let here = key.is_some_and(|k| k == *place || cx.core().read(|s| s.guild_of(k)) == Some(*place));
+            !here
+        });
         self.location = location;
         self.center = match (kind, key) {
             (Kind::Friends, _) => match &self.center {
                 Center::Friends(page) => Center::Friends(page.clone()),
-                _ => Center::Friends(cx.new(Friends::new)),
+                _ => {
+                    let this = cx.weak_entity();
+                    crate::shared::with_window(cx, move |window, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.location == Location::Friends && matches!(this.center, Center::Opening) {
+                                this.center = Center::Friends(cx.new(|cx| Friends::new(window, cx)));
+                                cx.notify();
+                            }
+                        });
+                    });
+                    Center::Opening
+                }
             },
             (Kind::Chat, _) => Center::Chat,
             (Kind::Forum, Some(key)) => match &self.center {
                 Center::Forum(page) if page.read(cx).channel() == key => Center::Forum(page.clone()),
-                _ => Center::Forum(cx.new(|cx| Forum::new(key, cx))),
+                _ => {
+                    // Its search field needs the window, which is not at hand here.
+                    let this = cx.weak_entity();
+                    crate::shared::with_window(cx, move |window, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.location.channel() == Some(key) && matches!(this.center, Center::Opening) {
+                                this.center = Center::Forum(cx.new(|cx| Forum::new(key, window, cx)));
+                                cx.notify();
+                            }
+                        });
+                    });
+                    Center::Opening
+                }
             },
             (Kind::Voice, Some(key)) => Center::Voice(key),
             _ => Center::Nothing,
@@ -312,6 +366,8 @@ impl Shell {
             self.close_page(window, cx);
         } else if self.drawer.take().is_some() {
             cx.notify();
+        } else if self.aside.is_some() {
+            self.close_aside(window, cx);
         } else if let Some(channel) = self.location.channel() {
             cx.core().mark_read(channel);
             self.messages.update(cx, |m, cx| m.show_present(cx));
@@ -338,6 +394,7 @@ impl Shell {
             Center::Forum(page) => page.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
             Center::Voice(channel) => crate::pages::voice(*channel, cx).into_any_element(),
             Center::Nothing => crate::pages::nothing(cx).into_any_element(),
+            Center::Opening => div().into_any_element(),
             Center::Chat => {
                 // Views are only cached with a known size: the field tells its own.
                 let height = self.composer.read(cx).height();
@@ -395,10 +452,27 @@ impl Render for Shell {
                 Some(OverlayPanel::new("drawer", px(m.members_width), false, close_drawer).child(list))
             }
         });
+        const ASIDE: f32 = 420.0;
+        let docked = |place, width| if place == Placement::Docked { width } else { 0.0 };
+        let left = docked(panels.rail, m.rail_width) + docked(panels.sidebar, m.sidebar_width);
+        let room = f32::from(window.bounds().size.width) - left;
+        // Next to the messages when both have room, else over them.
+        let beside = room >= ASIDE * 2.0;
+        let mut aside = self.aside.as_ref().map(|(_, view)| view.clone());
+        let aside_over = aside.take_if(|_| !beside).map(|view| {
+            let this = cx.weak_entity();
+            let close = move |window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.close_aside(window, cx));
+            };
+            OverlayPanel::new("aside", px(ASIDE.min(room + left - 40.0)), false, close)
+                .child(div().size_full().child(view))
+        });
         let window_content = match &self.page {
             Some(page) => div().size_full().child(page.clone()),
             None => {
-                let docked_members = (panels.members == Placement::Docked).then(|| members(cx)).flatten();
+                let docked_members =
+                    (panels.members == Placement::Docked && aside.is_none()).then(|| members(cx)).flatten();
+                let aside = aside.map(|view| div().flex_none().w(px(ASIDE)).h_full().child(view));
                 div()
                     .flex()
                     .size_full()
@@ -431,7 +505,8 @@ impl Render for Shell {
                                     .flex_1()
                                     .min_h_0()
                                     .child(div().flex_1().min_w_0().h_full().child(self.content(cx)))
-                                    .children(docked_members),
+                                    .children(docked_members)
+                                    .children(aside),
                             ),
                     )
             }
@@ -439,7 +514,7 @@ impl Render for Shell {
         let lists_members = self.page.is_none()
             && match self.drawer {
                 Some(Drawer::Members) => true,
-                _ => panels.members == Placement::Docked,
+                _ => panels.members == Placement::Docked && self.aside.is_none(),
             };
         if !lists_members && cx.core().read(|s| s.view.members.is_some()) {
             // Nobody looks: the server can stop sending it.
@@ -453,12 +528,28 @@ impl Render for Shell {
             .size_full()
             .child(window_content)
             .children(drawer.filter(|_| self.page.is_none()))
+            .children(aside_over.filter(|_| self.page.is_none()))
+            .children(self.page.is_none().then(|| self.downloads.clone()))
             .child(self.overlays.clone());
         turbocord_ui::root(self.shortcuts(content, cx), cx)
     }
 }
 
 impl Shell {
+    /// A shortcut about the conversation: it does nothing when a page or a dialog
+    /// covers it.
+    fn here<A: 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        f: impl Fn(&mut Self, &A, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, action, window, cx| {
+            if this.page.is_none() && !overlay::is_open(cx) {
+                f(this, action, window, cx);
+            }
+        })
+    }
+
     fn shortcuts(&self, content: Div, cx: &mut Context<Self>) -> Div {
         use keys::*;
         let tabs = navigate::tabs_shortcuts(content);
@@ -466,16 +557,28 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
             .on_action(cx.listener(|this, _: &ScrollUp, _, cx| this.messages.update(cx, |m, cx| m.scroll(-0.9, cx))))
             .on_action(cx.listener(|this, _: &ScrollDown, _, cx| this.messages.update(cx, |m, cx| m.scroll(0.9, cx))))
-            .on_action(cx.listener(|this, _: &AttachFiles, window, cx| {
+            .on_action(self.here(cx, |this, _: &AttachFiles, window, cx| {
                 this.composer.update(cx, |c, cx| c.browse(window, cx));
             }))
-            .on_action(cx.listener(|this, _: &OpenEmoji, window, cx| {
-                this.composer.update(cx, |c, cx| c.pick_emoji(None, window, cx));
+            .on_action(self.here(cx, |this, _: &OpenEmoji, window, cx| {
+                this.composer.update(cx, |c, cx| c.pick_emoji(window, cx));
             }))
+            .on_action(self.here(cx, |this, _: &OpenGifs, window, cx| {
+                this.composer.update(cx, |c, cx| c.express(popups::expressions::Page::Gifs, None, window, cx));
+            }))
+            .on_action(self.here(cx, |this, _: &OpenStickers, window, cx| {
+                this.composer.update(cx, |c, cx| c.express(popups::expressions::Page::Stickers, None, window, cx));
+            }))
+            .on_action(self.here(cx, |_, _: &QuickSwitch, window, cx| dialogs::switcher::open(window, cx)))
+            .on_action(self.here(cx, |_, _: &OpenPins, window, cx| popups::pins::open(None, window, cx)))
+            .on_action(self.here(cx, |_, _: &OpenSearch, window, cx| popups::search::open(window, cx)))
+            .on_action(self.here(cx, |_, _: &ToggleInbox, window, cx| popups::inbox::open(None, window, cx)))
+            .on_action(|_: &ShowShortcuts, window, cx| {
+                if !overlay::is_open(cx) {
+                    dialogs::shortcuts::open(window, cx);
+                }
+            })
             .on_action(|_: &OpenSettings, window, cx| settings::open(settings::Page::default(), window, cx))
-            .on_action(|_: &OpenPins, window, cx| popups::pins::open(None, window, cx))
-            .on_action(|_: &OpenSearch, window, cx| popups::search::open(None, window, cx))
-            .on_action(|_: &ToggleInbox, window, cx| popups::inbox::open(None, window, cx))
             .on_action(|_: &MarkGuildRead, _, cx| menus::guild::mark_shown_read(cx))
     }
 }

@@ -8,10 +8,16 @@ mod accounts;
 mod advanced;
 mod appearance;
 mod chat;
+mod gifs;
 mod language;
+mod notifications;
+mod shortcuts;
+
+pub use notifications::level_name;
+pub use shortcuts::list as shortcuts;
 
 use crate::{
-    i18n::{Text, Translate, settings as t},
+    i18n::{Text, Translate, preferences, settings as t},
     shell::with_shell,
 };
 use gpui_kit::{prelude::*, *};
@@ -26,6 +32,9 @@ pub enum Page {
     #[default]
     Appearance,
     Chat,
+    Gifs,
+    Notifications,
+    Shortcuts,
     Language,
     Advanced,
     About,
@@ -34,7 +43,19 @@ pub enum Page {
 /// In the order of the navigation.
 const SECTIONS: &[(Text, &[Page])] = &[
     (t::ACCOUNT_SECTION, &[Page::Accounts]),
-    (t::APP_SECTION, &[Page::Appearance, Page::Chat, Page::Language, Page::Advanced, Page::About]),
+    (
+        t::APP_SECTION,
+        &[
+            Page::Appearance,
+            Page::Chat,
+            Page::Gifs,
+            Page::Notifications,
+            Page::Shortcuts,
+            Page::Language,
+            Page::Advanced,
+            Page::About,
+        ],
+    ),
 ];
 
 impl Page {
@@ -44,6 +65,9 @@ impl Page {
             Self::Accounts => "accounts",
             Self::Appearance => "appearance",
             Self::Chat => "chat",
+            Self::Gifs => "gifs",
+            Self::Notifications => "notifications",
+            Self::Shortcuts => "shortcuts",
             Self::Language => "language",
             Self::Advanced => "advanced",
             Self::About => "about",
@@ -55,17 +79,23 @@ impl Page {
             Self::Accounts => (t::ACCOUNTS, Glyph::Dns),
             Self::Appearance => (t::APPEARANCE, Glyph::Palette),
             Self::Chat => (t::CHAT, Glyph::Direct),
+            Self::Gifs => (preferences::GIFS, Glyph::Gif),
+            Self::Notifications => (preferences::NOTIFICATIONS, Glyph::Bell),
+            Self::Shortcuts => (preferences::SHORTCUTS, Glyph::Keyboard),
             Self::Language => (t::LANGUAGE, Glyph::Language),
             Self::Advanced => (t::ADVANCED, Glyph::Terminal),
             Self::About => (t::ABOUT, Glyph::Info),
         }
     }
 
-    fn view(self, cx: &mut App) -> AnyView {
+    fn view(self, window: &mut Window, cx: &mut App) -> AnyView {
         match self {
             Self::Accounts => cx.new(accounts::Accounts::new).into(),
             Self::Appearance => cx.new(appearance::Appearance::new).into(),
             Self::Chat => cx.new(chat::Chat::new).into(),
+            Self::Gifs => cx.new(gifs::Gifs::new).into(),
+            Self::Notifications => cx.new(|cx| notifications::Notifications::new(window, cx)).into(),
+            Self::Shortcuts => cx.new(|_| shortcuts::Shortcuts).into(),
             Self::Language => cx.new(language::Language::new).into(),
             Self::Advanced => cx.new(advanced::Advanced::new).into(),
             Self::About => cx.new(|_| about::About).into(),
@@ -75,7 +105,7 @@ impl Page {
 
 /// Covers the window with the settings.
 pub fn open(page: Page, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| Settings::new(page, cx));
+    let view = cx.new(|cx| Settings::new(page, window, cx));
     with_shell(window, cx, |shell, window, cx| shell.open_page(view, window, cx));
 }
 
@@ -88,15 +118,15 @@ struct Settings {
 }
 
 impl Settings {
-    fn new(page: Page, cx: &mut Context<Self>) -> Self {
-        Self { page, content: page.view(cx), scroll: ScrollHandle::new(), reading: true }
+    fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self { page, content: page.view(window, cx), scroll: ScrollHandle::new(), reading: true }
     }
 
-    fn select(&mut self, page: Page, cx: &mut Context<Self>) {
+    fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.reading = true;
         if self.page != page {
             self.page = page;
-            self.content = page.view(cx);
+            self.content = page.view(window, cx);
             self.scroll.set_offset(Point::default());
         }
         cx.notify();
@@ -106,10 +136,10 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
-        let select = move |key: &SharedString, _: &mut Window, cx: &mut App| {
+        let select = move |key: &SharedString, window: &mut Window, cx: &mut App| {
             let pages = SECTIONS.iter().flat_map(|(_, pages)| *pages);
             if let Some(page) = pages.copied().find(|p| p.key() == key.as_ref()) {
-                let _ = this.update(cx, |this, cx| this.select(page, cx));
+                let _ = this.update(cx, |this, cx| this.select(page, window, cx));
             }
         };
         let mut view = SettingsPage::new(

@@ -380,7 +380,7 @@ impl RenderOnce for SearchPanel {
     }
 }
 
-/// A result: the channel it is in, above the message given as a child.
+/// A result: the channel it is in, if not empty, above the message given as a child.
 pub fn search_result(
     id: impl Into<ElementId>,
     place: impl Into<SharedString>,
@@ -401,14 +401,16 @@ pub fn search_result(
         .pt(px(8.0))
         .pb(px(8.0))
         .states(Some(ColorRole::SURFACE_CONTAINER), ColorRole::ON_SURFACE)
-        .child(
-            div()
-                .px(px(cx.ui().metrics().padding))
-                .truncate()
-                .type_scale(Type::Small)
-                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .child(place),
-        )
+        .when(!place.is_empty(), |d| {
+            d.child(
+                div()
+                    .px(px(cx.ui().metrics().padding))
+                    .truncate()
+                    .type_scale(Type::Small)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(place),
+            )
+        })
         .child(message)
         .on_click(on_click)
 }

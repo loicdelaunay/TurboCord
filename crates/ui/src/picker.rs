@@ -502,6 +502,7 @@ pub struct TileGrid {
     scroll: UniformListScrollHandle,
     on_pick: OnIndex,
     on_favourite: Option<OnIndex>,
+    on_end: Option<crate::base::OnAction>,
 }
 
 impl TileGrid {
@@ -522,7 +523,14 @@ impl TileGrid {
             scroll: scroll.clone(),
             on_pick: Rc::new(on_pick),
             on_favourite: None,
+            on_end: None,
         }
+    }
+
+    /// Called when the last row is about to be seen, to add more.
+    pub fn on_end(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_end = Some(Rc::new(f));
+        self
     }
 
     /// Shows a star on hover, and on favourites.
@@ -539,8 +547,11 @@ impl RenderOnce for TileGrid {
             return no_results(cx).into_any_element();
         }
         let rows = self.items.len().div_ceil(self.columns);
-        uniform_list(self.id, rows, move |range, _, cx| {
+        uniform_list(self.id, rows, move |range, window, cx| {
             let radius = cx.ui().radius(10.0);
+            if let Some(more) = self.on_end.clone().filter(|_| range.end + 1 >= rows) {
+                window.defer(cx, move |window, cx| more(window, cx));
+            }
             range
                 .map(|row| {
                     let start = row * self.columns;

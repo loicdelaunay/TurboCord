@@ -8806,6 +8806,8 @@ name = "turbocord"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
+ "base64 0.22.1",
  "chrono",
  "dirs 6.0.0",
  "futures",
@@ -8818,6 +8820,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sys-locale",
  "tempfile",
  "tokio",

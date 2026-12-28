@@ -1,4 +1,4 @@
-use super::{Lang, Text, plural, texts};
+use super::texts;
 
 texts! {
     PINS = "Pinned messages" | "Messages épinglés";
@@ -15,11 +15,7 @@ texts! {
     NOTHING_NEW = "You are all caught up" | "Vous êtes à jour";
     NOTHING_NEW_DETAIL = "Unread channels and mentions show up here." | "Les salons non lus et les mentions apparaissent ici.";
 
-    SEARCH = "Search messages" | "Rechercher des messages";
-    SEARCH_IDLE = "Type some words, then Enter" | "Écrivez quelques mots, puis Entrée";
 
-    member_since(date) = "Member since {date}" | "Membre depuis le {date}";
-    account_since(date) = "Account created on {date}" | "Compte créé le {date}";
     ABOUT = "About me" | "À propos";
     ROLES = "Roles" | "Rôles";
     MESSAGE = "Message" | "Message";
@@ -29,10 +25,4 @@ texts! {
     OPEN_ORIGINAL = "Open in the browser" | "Ouvrir dans le navigateur";
     PREVIOUS = "Previous" | "Précédente";
     NEXT = "Next" | "Suivante";
-}
-
-pub fn unread(lang: Lang, count: u64) -> String {
-    const ONE: Text = Text { en: "{} unread channel", fr: "{} salon non lu" };
-    const MANY: Text = Text { en: "{} unread channels", fr: "{} salons non lus" };
-    plural(lang, count, ONE, MANY)
 }

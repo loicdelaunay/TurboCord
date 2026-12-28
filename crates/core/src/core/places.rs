@@ -342,10 +342,14 @@ impl crate::State {
 impl Inner {
     /// Brings subscriptions, windows and read states in line with what is displayed.
     pub(super) fn sync(self: &Arc<Self>) {
-        let (load, read, subscriptions) = self.update(|state, fx| {
-            let (mut load, mut read) = (None, None);
+        let (load, read, unknown, subscriptions) = self.update(|state, fx| {
+            let (mut load, mut read, mut unknown) = (None, None, None);
             if let Some(channel) = state.shown_channel() {
-                let online = state.instance(channel.instance).is_some_and(|i| i.connection == Connection::Online);
+                let instance = state.instance(channel.instance);
+                let online = instance.is_some_and(|i| i.connection == Connection::Online);
+                if online && instance.is_some_and(|i| i.ready && i.channel(channel.id).is_none()) {
+                    unknown = Some(channel).filter(|c| state.sought.insert(*c, false).is_none());
+                }
                 if state.open_window(channel) && online {
                     load = Some(channel);
                 }
@@ -368,7 +372,7 @@ impl Inner {
             }
             let ids: Vec<_> = state.instances.iter().map(|i| i.id()).collect();
             let subscriptions: Vec<_> = ids.into_iter().map(|id| (id, state.subscriptions(id))).collect();
-            (load, read, subscriptions)
+            (load, read, unknown, subscriptions)
         });
         for (instance, wanted) in subscriptions {
             self.subscribe(instance, wanted);
@@ -378,6 +382,21 @@ impl Inner {
         }
         if let Some((channel, message)) = read {
             self.queue_ack(channel, message);
+        }
+        if let Some(channel) = unknown {
+            let inner = self.clone();
+            self.rt.spawn(async move {
+                let found = inner.fetch_channel(channel).await.is_ok();
+                inner.update(|state, fx| {
+                    if !found {
+                        state.sought.insert(channel, true);
+                    }
+                    fx.changes.extend(state.all_changes());
+                });
+                if found {
+                    inner.sync();
+                }
+            });
         }
     }
 

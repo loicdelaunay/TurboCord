@@ -195,6 +195,13 @@ impl Render for Header {
                         .on_click(move |e, window, cx| menus::notifications::open(channel, e.position(), window, cx)),
                 );
             }
+            if !shown.guild {
+                let label = crate::i18n::social::ADD_PEOPLE;
+                actions.push(
+                    IconBtn::new("add-people", Glyph::GroupAdd, cx.t(label))
+                        .on_click(move |_, window, cx| dialogs::group::add(channel, window, cx)),
+                );
+            }
             if shown.messages {
                 actions.push(
                     IconBtn::new("pins", Glyph::Pin, cx.t(t::PINS))
@@ -213,7 +220,7 @@ impl Render for Header {
         let search = shown.messages.then(|| {
             if small {
                 return IconBtn::new("search", Glyph::Search, cx.t(t::SEARCH))
-                    .on_click(|e, window, cx| popups::search::open(Some(e.position()), window, cx))
+                    .on_click(|_, window, cx| popups::search::open(window, cx))
                     .into_any_element();
             }
             // Looks like the field it opens: the text is typed in the panel of results.
@@ -238,7 +245,7 @@ impl Render for Header {
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .child(cx.t(t::SEARCH))
                 .child(icon(Glyph::Search, px(m.icon_small)))
-                .on_click(|e, window, cx| popups::search::open(Some(e.position()), window, cx))
+                .on_click(|_, window, cx| popups::search::open(window, cx))
                 .into_any_element()
         });
         let inbox = IconBtn::new("inbox", Glyph::Inbox, cx.t(t::INBOX))

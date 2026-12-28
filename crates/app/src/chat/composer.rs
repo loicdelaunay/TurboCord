@@ -2,16 +2,20 @@
 
 use super::{
     Messages,
+    command::{Closed, CommandLine},
+    complete::{Insert, Suggestions, suggest},
+    slash::Slash,
     uploads::{MAX_FILES, Pending},
 };
 use crate::{
     bridge::{Batch, follow},
-    format,
-    i18n::{Lang, Translate, chat as t},
+    dialogs, errors, format,
+    i18n::{Lang, Translate, chat as t, compose},
     images,
-    keys::{self, CancelMode, EditLast, PasteFiles},
-    menus, popups,
-    shared::{AppExt, act},
+    keys::{self, CancelMode, Complete, EditLast, FocusMessages, MoveDown, PasteFiles},
+    menus, overlay,
+    popups::expressions,
+    shared::{AppExt, act_and_say},
 };
 use gpui_kit::{
     base::input::{InputEvent, TextareaState},
@@ -19,12 +23,22 @@ use gpui_kit::{
     *,
 };
 use std::{path::PathBuf, time::Duration};
-use turbocord_core::{Change, Key, Outgoing, Snowflake, State, clock, composer::to_wire, state::Connection};
+use turbocord_core::{
+    Change, Key, Outgoing, Snowflake, State, clock,
+    composer::{emoticons, silent, to_wire},
+    gif::GifItem,
+    markup,
+    state::Connection,
+};
 use turbocord_model::{ChannelKind, Permissions};
 use turbocord_ui::{
     UiExt,
     channels::Typist,
     composer::{Composer as Field, ComposerButton, ComposerMode},
+    controls::{Emphasis, button},
+    icons::{Glyph, icon},
+    overlay::MenuEntry,
+    theme::{ColorRole, Type, TypeExt, color, tint},
 };
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -47,8 +61,15 @@ pub struct Composer {
     channel: Option<Key>,
     input: Entity<TextareaState>,
     mode: Mode,
+    /// Whether the person answered is notified.
+    ping: bool,
     files: Vec<Pending>,
     parked: Vec<Parked>,
+    suggestions: Option<Suggestions>,
+    /// A command being filled, instead of the text.
+    command: Option<(Entity<CommandLine>, [Subscription; 2])>,
+    /// Commands are being asked, for a channel.
+    asking: Option<Key>,
     /// Names written in the text, with what stands for them in the message.
     names: Vec<(String, String)>,
     placeholder: SharedString,
@@ -144,7 +165,11 @@ impl Composer {
         let subscriptions = vec![
             follow(cx, Self::changed),
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
+                InputEvent::PressEnter { shift: false, .. } => {
+                    if !this.pick(None, window, cx) {
+                        this.send(window, cx);
+                    }
+                }
                 InputEvent::Change => this.written(cx),
                 _ => {}
             }),
@@ -156,8 +181,12 @@ impl Composer {
             channel: None,
             input,
             mode: Mode::Write,
+            ping: true,
             files: Vec::new(),
             parked: Vec::new(),
+            suggestions: None,
+            command: None,
+            asking: None,
             names: Vec::new(),
             placeholder: SharedString::default(),
             height,
@@ -172,6 +201,9 @@ impl Composer {
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((command, _)) = &self.command {
+            return command.clone().update(cx, |command, cx| command.focus(window, cx));
+        }
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
@@ -184,6 +216,16 @@ impl Composer {
         });
         if mine || batch.has(Change::Tabs) || batch.has(Change::Relationships) {
             cx.notify();
+        }
+        // People asked for while completing a name.
+        let guild = self.channel.and_then(|c| cx.core().read(|s| s.guild_of(c)));
+        if guild.is_some_and(|g| batch.has(Change::Members(g))) {
+            if self.suggestions.as_ref().is_some_and(|s| s.people.is_some()) {
+                self.complete(false, cx);
+            }
+            if let Some((command, _)) = &self.command {
+                command.update(cx, |command, cx| command.members_changed(cx));
+            }
         }
     }
 
@@ -201,6 +243,7 @@ impl Composer {
         }
         self.channel = channel;
         (self.mode, self.names, self.countdown) = (Mode::Write, Vec::new(), None);
+        (self.suggestions, self.command) = (None, None);
         if let Some(i) = self.parked.iter().position(|p| Some(p.channel) == channel) {
             let parked = self.parked.remove(i);
             self.files = parked.files;
@@ -210,8 +253,10 @@ impl Composer {
     }
 
     fn restore_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let draft = self.channel.and_then(|c| cx.core().read(|s| s.draft(c).map(str::to_owned))).unwrap_or_default();
-        self.set_text(draft, window, cx);
+        let draft = self.channel.and_then(|c| cx.core().read(|s| Some(markup::editable(s, c, s.draft(c)?))));
+        let (text, names) = draft.unwrap_or_default();
+        self.names = names;
+        self.set_text(text, window, cx);
     }
 
     fn set_text(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -226,18 +271,128 @@ impl Composer {
         let Some(channel) = self.channel else { return };
         let text = self.input.read(cx).value();
         if !matches!(self.mode, Mode::Edit(_)) {
-            cx.core().set_draft(channel, text.to_string());
-            if !text.trim().is_empty() {
+            // As it is sent: the names would mean nothing without their identifiers.
+            cx.core().set_draft(channel, to_wire(&text, &self.names));
+            if !text.trim().is_empty() && !text.starts_with('/') {
                 cx.core().typing(channel);
             }
         }
+        self.complete(true, cx);
         cx.notify();
+    }
+
+    // ---- Suggestions ----
+
+    /// Looks for what could finish the word under the cursor.
+    fn complete(&mut self, ask: bool, cx: &mut Context<Self>) {
+        let Some(channel) = self.channel else { return };
+        let input = self.input.read(cx);
+        let (text, cursor) = (input.value(), input.cursor());
+        let mut found = suggest(channel, &text, cursor, cx);
+        if let Some(found) = &mut found {
+            if let Some(former) = &self.suggestions {
+                found.keep_selection(former);
+            }
+            if let Some(people) = found.people.as_ref().filter(|_| ask) {
+                crate::lookup::ask(channel, people, cx);
+            }
+            if found.commands && self.asking != Some(channel) {
+                self.ask_commands(channel, cx);
+            }
+        }
+        self.suggestions = found.filter(|f| !f.items.is_empty());
+    }
+
+    fn ask_commands(&mut self, channel: Key, cx: &mut Context<Self>) {
+        self.asking = Some(channel);
+        let core = cx.core().clone();
+        cx.spawn(async move |this, cx| {
+            // A server without applications answers with an error: there is nothing to say.
+            let known = core.commands(channel).await.is_ok();
+            let _ = this.update(cx, |this, cx| {
+                if known {
+                    this.asking = None;
+                    if this.suggestions.is_some() || this.input.read(cx).value().starts_with('/') {
+                        this.complete(false, cx);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Takes a suggestion, the selected one by default. Returns whether there was one.
+    fn pick(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(suggestions) = self.suggestions.take() else { return false };
+        // A command written in full is sent, with what follows it.
+        let Some(insert) = suggestions.chosen(index) else { return false };
+        match insert {
+            Insert::Command(slash) => self.start_command(slash, window, cx),
+            Insert::Word(label, wire) => {
+                if index.is_none() && self.input.read(cx).value().trim() == label && wire.is_none() {
+                    return false;
+                }
+                let label = self.name(label, wire);
+                self.input.update(cx, |input, cx| {
+                    input.set_selected_range(suggestions.range, cx);
+                    input.replace(format!("{label} "), window, cx);
+                    input.focus(window, cx);
+                });
+                self.written(cx);
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// Remembers what a name stands for, and returns how to write it.
+    fn name(&mut self, label: String, wire: Option<String>) -> String {
+        let Some(wire) = wire else { return label };
+        match self.names.iter().find(|(known, _)| *known == label) {
+            Some((_, known)) if *known == wire => label,
+            // Someone else has the same name: better exact than ambiguous.
+            Some(_) => wire,
+            None => {
+                self.names.push((label.clone(), wire));
+                label
+            }
+        }
+    }
+
+    fn start_command(&mut self, slash: Slash, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel) = self.channel else { return };
+        self.set_text(String::new(), window, cx);
+        cx.core().set_draft(channel, "");
+        let command = cx.new(|cx| CommandLine::new(channel, slash, window, cx));
+        let subscriptions = [
+            cx.subscribe_in(&command, window, |this, _, _: &Closed, window, cx| {
+                this.command = None;
+                this.focus(window, cx);
+                cx.notify();
+            }),
+            cx.observe(&command, |_, _, cx| cx.notify()),
+        ];
+        self.command = Some((command, subscriptions));
+        self.focus(window, cx);
+    }
+
+    /// Suggestions of an application, for the command that asked.
+    pub fn offered(
+        &mut self,
+        nonce: Option<&str>,
+        choices: Vec<turbocord_model::gateway::Choice>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((command, _)) = &self.command {
+            command.update(cx, |command, cx| command.offered(nonce, choices, cx));
+        }
     }
 
     /// Writes a name that stands for someone or something, such as a mention.
     pub fn insert_name(&mut self, label: String, wire: String, window: &mut Window, cx: &mut Context<Self>) {
+        let label = self.name(label, Some(wire));
         self.insert(&format!("{label} "), window, cx);
-        self.names.push((label, wire));
     }
 
     /// Writes at the cursor.
@@ -256,16 +411,26 @@ impl Composer {
             self.restore_draft(window, cx);
         }
         self.mode = Mode::Reply(message);
+        // Answering oneself never notifies.
+        self.ping = self.channel.is_some_and(|channel| {
+            cx.core().read(|s| {
+                let author = s.message(channel, message).map(|i| i.message.author.id);
+                s.settings.chat.reply_ping && author != s.instance(channel.instance).map(|i| i.me.id)
+            })
+        });
         self.focus(window, cx);
         cx.notify();
     }
 
     pub fn edit(&mut self, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         let Some(channel) = self.channel else { return };
-        let Some(text) = cx.core().read(|s| s.message(channel, message).map(|i| i.message.content.clone())) else {
-            return;
-        };
-        self.mode = Mode::Edit(message);
+        let written = cx.core().read(|s| {
+            let content = s.message(channel, message)?.message.content.clone();
+            Some(markup::editable(s, channel, &content))
+        });
+        let Some((text, names)) = written else { return };
+        (self.mode, self.names) = (Mode::Edit(message), names);
+        (self.suggestions, self.command) = (None, None);
         self.set_text(text, window, cx);
         self.focus(window, cx);
         cx.notify();
@@ -296,7 +461,10 @@ impl Composer {
         self.add(paths.iter().filter_map(|p| Pending::file(p)), cx);
     }
 
-    fn add(&mut self, files: impl Iterator<Item = Pending>, cx: &mut Context<Self>) {
+    fn add(&mut self, mut files: impl Iterator<Item = Pending>, cx: &mut Context<Self>) {
+        if let Some((command, _)) = &self.command {
+            return command.update(cx, |command, cx| command.attach(None, files.next(), cx));
+        }
         let allowed =
             self.channel.is_some_and(|c| cx.core().read(|s| s.permissions(c).contains(Permissions::ATTACH_FILES)));
         if allowed && !matches!(self.mode, Mode::Edit(_)) {
@@ -330,37 +498,126 @@ impl Composer {
 
     // ---- Sending ----
 
+    /// The text as it leaves.
+    fn wire(&self, cx: &App) -> String {
+        to_wire(self.input.read(cx).value().trim(), &self.names)
+    }
+
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(command) = self.command.as_ref().map(|(c, _)| c.clone()) {
+            return command.update(cx, |command, cx| command.run(window, cx));
+        }
         let Some(channel) = self.channel else { return };
-        let text = to_wire(self.input.read(cx).value().trim(), &self.names);
+        let text = self.wire(cx);
         let lang = cx.lang();
         let now = cx.core().read(|s| situation(s, channel, lang));
         if let Mode::Edit(message) = self.mode {
             if text.is_empty() {
                 menus::message::ask_delete(channel, message, window, cx);
             } else if text.chars().count() <= now.message_limit {
-                act(cx, |core| async move { core.edit_message(channel, message, &text).await });
+                let typed = self.input.read(cx).value();
+                let core = cx.core().clone();
                 self.cancel(window, cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    let Err(e) = core.edit_message(channel, message, &text).await else { return };
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        overlay::toast(errors::describe(&e, cx.lang()), cx);
+                        // What was written comes back, unless something else was begun.
+                        if this.channel == Some(channel) && this.input.read(cx).value().is_empty() {
+                            this.edit(message, window, cx);
+                            this.set_text(typed.to_string(), window, cx);
+                        }
+                    });
+                })
+                .detach();
             }
+            return;
+        }
+        if let Some(name) = text.strip_prefix("/nick").filter(|n| n.is_empty() || n.starts_with(' ')) {
+            self.rename(channel, name.trim().to_owned(), window, cx);
             return;
         }
         if !self.can_send(&now, &text) {
             return;
         }
+        let quiet = silent(&text).map(str::to_owned);
+        let (is_silent, text) = (quiet.is_some(), quiet.unwrap_or(text));
+        let text = if cx.core().read(|s| s.settings.chat.emoticons) { emoticons(&text) } else { text };
         let outgoing = Outgoing {
             content: text,
-            reply_to: if let Mode::Reply(id) = self.mode { Some((id, true)) } else { None },
             files: std::mem::take(&mut self.files).into_iter().map(|f| f.upload).collect(),
+            silent: is_silent,
             ..Default::default()
         };
-        self.mode = Mode::Write;
         self.names.clear();
+        self.suggestions = None;
         self.set_text(String::new(), window, cx);
+        self.post(channel, outgoing, cx);
+    }
+
+    /// Sends something, as an answer if one was being written.
+    fn post(&mut self, channel: Key, outgoing: Outgoing, cx: &mut Context<Self>) {
+        let reply_to = if let Mode::Reply(id) = self.mode { Some((id, self.ping)) } else { None };
+        self.mode = Mode::Write;
+        let outgoing = Outgoing { reply_to, ..outgoing };
+        let draft = cx.core().read(|s| s.draft(channel).map(str::to_owned));
+        let has_text = !self.input.read(cx).value().is_empty();
         let core = cx.core().clone();
         // What becomes of it shows on the message itself.
-        cx.spawn(async move |_, _| _ = core.send(channel, outgoing).await).detach();
+        cx.spawn(async move |_, _| {
+            let sent = core.send(channel, outgoing);
+            // Sending forgets the draft, which a GIF or a sticker leaves alone.
+            if let Some(draft) = draft.filter(|_| has_text) {
+                let (_, ()) = futures::join!(sent, async { core.set_draft(channel, draft) });
+            } else {
+                let _ = sent.await;
+            }
+        })
+        .detach();
         self.messages.update(cx, |m, cx| m.show_present(cx));
         cx.notify();
+    }
+
+    /// `/nick`: an empty name goes back to the one of the account.
+    fn rename(&mut self, channel: Key, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(guild) = cx.core().read(|s| s.guild_of(channel)) else { return };
+        self.set_text(String::new(), window, cx);
+        cx.core().set_draft(channel, "");
+        self.suggestions = None;
+        let said = cx.t(compose::RENAMED);
+        act_and_say(
+            cx,
+            said,
+            |core| async move { core.set_own_nick(guild, Some(name).filter(|n| !n.is_empty())).await },
+        );
+        cx.notify();
+    }
+
+    fn may_post(&self, cx: &App) -> Option<Key> {
+        let (channel, lang) = (self.channel?, cx.lang());
+        let now = cx.core().read(|s| situation(s, channel, lang));
+        (now.blocked.is_none() && now.wait == 0).then_some(channel)
+    }
+
+    pub fn send_gif(&mut self, gif: &GifItem, cx: &mut Context<Self>) {
+        if let Some(channel) = self.may_post(cx) {
+            self.post(channel, Outgoing::gif(gif), cx);
+        }
+    }
+
+    pub fn send_sticker(&mut self, sticker: Snowflake, cx: &mut Context<Self>) {
+        if let Some(channel) = self.may_post(cx) {
+            self.post(channel, Outgoing { stickers: vec![sticker], ..Default::default() }, cx);
+        }
+    }
+
+    /// Turns a text that is too long for a message into a file.
+    fn text_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value();
+        self.add(std::iter::once(Pending::text(&text)), cx);
+        self.names.clear();
+        self.set_text(String::new(), window, cx);
+        self.written(cx);
     }
 
     fn can_send(&self, now: &Situation, text: &str) -> bool {
@@ -371,16 +628,101 @@ impl Composer {
             && !self.files.iter().any(|f| f.is_too_big(now.upload_limit))
     }
 
-    pub fn pick_emoji(&mut self, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
+    /// GIFs, stickers and emoji, in one pop-up.
+    pub fn express(
+        &mut self,
+        page: expressions::Page,
+        at: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(channel) = self.channel else { return };
         let at = at.unwrap_or_else(|| {
             let size = window.bounds().size;
             point(size.width - px(24.0), size.height - self.height)
         });
         let this = cx.weak_entity();
-        popups::emoji::pick(channel, at, window, cx, move |text, window, cx| {
-            let _ = this.update(cx, |this, cx| this.insert(&text, window, cx));
+        expressions::open(channel, page, at, window, cx, move |chosen, window, cx| {
+            let _ = this.update(cx, |this, cx| match chosen {
+                expressions::Chosen::Emoji { text, wire } => {
+                    let text = this.name(text, wire);
+                    this.insert(&text, window, cx);
+                }
+                expressions::Chosen::Gif(gif) => this.send_gif(&gif, cx),
+                expressions::Chosen::Sticker(id) => this.send_sticker(id, cx),
+            });
         });
+    }
+
+    pub fn pick_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.express(expressions::Page::Emoji, None, window, cx);
+    }
+
+    /// The (+): files first, as in Discord, then what else a message can hold.
+    fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel) = self.channel else { return };
+        let (can, threads) = cx.core().read(|s| {
+            let kind = s.channel(channel).map(|c| c.kind);
+            (s.permissions(channel), matches!(kind, Some(ChannelKind::Text | ChannelKind::Announcement)))
+        });
+        let this = cx.weak_entity();
+        let at = at - point(px(0.0), px(16.0));
+        overlay::menu_above(at, window, cx, move |_, cx| {
+            let mut entries = Vec::new();
+            if can.contains(Permissions::ATTACH_FILES) {
+                let this = this.clone();
+                let files = MenuEntry::new(cx.t(compose::UPLOAD), move |window, cx| {
+                    let _ = this.update(cx, |this, cx| this.browse(window, cx));
+                });
+                entries.push(files.icon(Glyph::Upload));
+            }
+            if threads && can.contains(Permissions::CREATE_PUBLIC_THREADS) {
+                let thread = MenuEntry::new(cx.t(compose::THREAD), move |window, cx| {
+                    dialogs::thread::open(channel, None, window, cx);
+                });
+                entries.push(thread.icon(Glyph::Thread));
+            }
+            if can.contains(Permissions::SEND_POLLS) {
+                let poll =
+                    MenuEntry::new(cx.t(compose::POLL), move |window, cx| dialogs::poll::open(channel, window, cx));
+                entries.push(poll.icon(Glyph::Poll));
+            }
+            if can.contains(Permissions::USE_APPLICATION_COMMANDS) {
+                let this = this.clone();
+                let command = MenuEntry::new(cx.t(compose::USE_COMMAND), move |window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.set_text(String::new(), window, cx);
+                        this.insert("/", window, cx);
+                    });
+                });
+                entries.push(command.icon(Glyph::Terminal));
+            }
+            entries
+        });
+    }
+
+    /// Posts a poll made in its dialog.
+    pub fn send_poll(&mut self, poll: turbocord_core::client::NewPoll, cx: &mut Context<Self>) {
+        if let Some(channel) = self.may_post(cx) {
+            self.post(channel, Outgoing { poll: Some(poll), ..Default::default() }, cx);
+        }
+    }
+
+    pub fn change_file(&mut self, index: usize, f: impl FnOnce(&mut Pending), cx: &mut Context<Self>) {
+        if let Some(file) = self.files.get_mut(index) {
+            f(file);
+            cx.notify();
+        }
+    }
+
+    fn move_in_list(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
+        if let Some((command, _)) = &self.command {
+            return command.update(cx, |c, cx| c.move_by(step, cx));
+        }
+        let Some(suggestions) = &mut self.suggestions else { return false };
+        suggestions.move_by(step);
+        cx.notify();
+        true
     }
 
     /// Draws again when a second of the slow mode has passed.
@@ -404,7 +746,7 @@ impl Composer {
         let lang = cx.lang();
         let now = cx.core().read(|s| situation(s, channel, lang));
         self.count_down(now.wait, cx);
-        let text = self.input.read(cx).value();
+        let text = self.wire(cx);
         let editing = matches!(self.mode, Mode::Edit(_));
         let mode = match self.mode {
             Mode::Write => None,
@@ -419,13 +761,46 @@ impl Composer {
         };
         let left = now.message_limit as i64 - text.chars().count() as i64;
         // The length matters only near the limit, as in Discord.
-        let notice = if left < 200 { Some(left.to_string().into()) } else { now.slow.clone() };
-        // GIFs and stickers join these once there is something to choose them with.
+        let mut notice = if left < 200 { Some(left.to_string().into()) } else { now.slow.clone() };
         let mut buttons = vec![ComposerButton::Emoji];
-        if now.can_attach && !editing {
-            buttons.insert(0, ComposerButton::Attach);
+        if !editing {
+            buttons.splice(0..0, [ComposerButton::Attach, ComposerButton::Gif, ComposerButton::Sticker]);
         }
-        let can_send = if editing { left >= 0 } else { self.can_send(&now, &text) };
+        let mut can_send = if editing { left >= 0 } else { self.can_send(&now, &text) };
+        let mut completion = self.suggestions.as_ref().map(Suggestions::view).map(|c| {
+            let this = cx.weak_entity();
+            c.on_pick(move |i, window, cx| {
+                let _ = this.update(cx, |this, cx| this.pick(Some(i), window, cx));
+            })
+        });
+        let command = self.command.as_ref().map(|(c, _)| c.clone());
+        if let Some(command) = &command {
+            let (list, problem, ready) = command.update(cx, |c, cx| (c.completion(cx), c.notice(), c.can_send(cx)));
+            (completion, notice, can_send) = (list, problem, ready);
+            buttons.clear();
+        }
+        let too_long = (left < 0 && !editing && now.can_attach && command.is_none()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(cx.ui().metrics().gap))
+                .px(px(cx.ui().metrics().padding))
+                .py(px(4.0))
+                .bg(tint(ColorRole::PRIMARY, 0.1))
+                .type_scale(Type::Small)
+                .child(icon(Glyph::File, px(16.0)).text_color(color(ColorRole::PRIMARY)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(compose::too_long(lang, crate::i18n::grouped(lang, left.unsigned_abs()))),
+                )
+                .child(
+                    button("as-file", cx.t(compose::AS_FILE), Emphasis::Text, cx)
+                        .on_click(cx.listener(|this, _, window, cx| this.text_to_file(window, cx))),
+                )
+        });
+        let replying = matches!(self.mode, Mode::Reply(_));
         Field::new("composer", &self.input)
             .buttons(buttons)
             .mode(mode)
@@ -433,7 +808,19 @@ impl Composer {
             .blocked(now.blocked)
             .can_send(can_send)
             .notice(notice)
+            .above(too_long)
+            .body(command)
+            .completion(completion)
             .typing(now.typists, now.sentence)
+            .when(replying, |field| {
+                field.ping(
+                    self.ping,
+                    cx.listener(|this, _, _, cx| {
+                        this.ping = !this.ping;
+                        cx.notify();
+                    }),
+                )
+            })
             .on_send(cx.listener(|this, _, window, cx| this.send(window, cx)))
             .on_cancel(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
             .on_remove_upload({
@@ -447,14 +834,38 @@ impl Composer {
                     });
                 }
             })
+            .on_spoiler({
+                let this = cx.weak_entity();
+                move |i, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.change_file(i, Pending::toggle_spoiler, cx));
+                }
+            })
+            .on_edit_upload({
+                let this = cx.weak_entity();
+                move |i, window, cx| {
+                    let file = this.upgrade().and_then(|t| {
+                        let file = t.read(cx).files.get(i)?;
+                        Some((file.name().to_owned(), file.upload.description.clone(), file.is_spoiler()))
+                    });
+                    if let Some(file) = file {
+                        dialogs::attachment::open(i, file, window, cx);
+                    }
+                }
+            })
             .on_button({
                 let this = cx.weak_entity();
                 move |button, e, window, cx| {
                     let at = e.position();
                     let _ = this.update(cx, |this, cx| match button {
-                        ComposerButton::Attach => this.browse(window, cx),
-                        ComposerButton::Emoji => this.pick_emoji(Some(at), window, cx),
-                        ComposerButton::Gif | ComposerButton::Sticker => {}
+                        // Twice is the quick way to the files, as in Discord.
+                        ComposerButton::Attach if e.click_count() > 1 => {
+                            overlay::close(window, cx);
+                            this.browse(window, cx);
+                        }
+                        ComposerButton::Attach => this.open_menu(at, window, cx),
+                        ComposerButton::Emoji => this.express(expressions::Page::Emoji, Some(at), window, cx),
+                        ComposerButton::Gif => this.express(expressions::Page::Gifs, Some(at), window, cx),
+                        ComposerButton::Sticker => this.express(expressions::Page::Stickers, Some(at), window, cx),
                     });
                 }
             })
@@ -511,11 +922,30 @@ impl Render for Composer {
                 .left_0()
                 .w_full()
                 .on_action(cx.listener(|this, _: &EditLast, window, cx| {
+                    if this.move_in_list(-1, cx) {
+                        return;
+                    }
                     let empty = this.mode == Mode::Write && this.input.read(cx).value().is_empty();
-                    match this.messages.read(cx).last_own(cx).filter(|_| empty) {
+                    match this.messages.read(cx).last_own(cx).filter(|_| empty && this.command.is_none()) {
                         Some(message) => this.edit(message, window, cx),
                         None => cx.propagate(),
                     }
+                }))
+                .on_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                    if !this.move_in_list(1, cx) {
+                        cx.propagate();
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &Complete, window, cx| {
+                    if let Some((command, _)) = &this.command {
+                        command.clone().update(cx, |c, cx| c.tab(window, cx));
+                    } else if !this.pick(None, window, cx) {
+                        cx.propagate();
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &FocusMessages, window, cx| match &this.command {
+                    Some((command, _)) => command.clone().update(cx, |c, cx| c.next(-1, window, cx)),
+                    None => this.messages.update(cx, |m, cx| m.take_keyboard(window, cx)),
                 }))
                 .on_action(cx.listener(|this, _: &PasteFiles, _, cx| {
                     if !this.paste(cx) {
@@ -523,7 +953,11 @@ impl Render for Composer {
                     }
                 }))
                 .on_action(cx.listener(|this, _: &CancelMode, window, cx| {
-                    if this.mode == Mode::Write {
+                    if let Some((command, _)) = &this.command {
+                        command.clone().update(cx, |c, cx| c.escape(cx));
+                    } else if this.suggestions.take().is_some() {
+                        cx.notify();
+                    } else if this.mode == Mode::Write {
                         // On to the window: a pop-up to close, a channel to mark as read.
                         window.dispatch_action(Box::new(keys::Escape), cx);
                     } else {

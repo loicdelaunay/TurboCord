@@ -18,6 +18,9 @@ pub struct Pending {
     _file: Option<NamedTempFile>,
 }
 
+/// How servers know that a file is hidden until asked for.
+const SPOILER: &str = "SPOILER_";
+
 /// What a message may hold at most.
 pub const MAX_FILES: usize = 10;
 
@@ -52,6 +55,36 @@ impl Pending {
         Some(Self { upload, size, preview, _file: file })
     }
 
+    /// A message too long to be one.
+    pub fn text(text: &str) -> Self {
+        let bytes = text.as_bytes().to_vec();
+        let size = bytes.len() as u64;
+        let source = turbocord_core::client::UploadSource::Memory(bytes.into());
+        let upload = Upload { source, filename: "message.txt".into(), description: None };
+        Self { upload, size, preview: None, _file: None }
+    }
+
+    pub fn is_spoiler(&self) -> bool {
+        self.upload.filename.starts_with(SPOILER)
+    }
+
+    pub fn toggle_spoiler(&mut self) {
+        let name = self.name().to_owned();
+        self.rename(&name, !self.is_spoiler());
+    }
+
+    /// Without what marks it as a spoiler.
+    pub fn name(&self) -> &str {
+        self.upload.filename.strip_prefix(SPOILER).unwrap_or(&self.upload.filename)
+    }
+
+    pub fn rename(&mut self, name: &str, spoiler: bool) {
+        // Only a name, never a path, and never nothing.
+        let name = name.rsplit(['/', '\\']).next().map(str::trim).filter(|n| !n.is_empty());
+        let name = name.unwrap_or(self.name()).to_owned();
+        self.upload.filename = if spoiler { format!("{SPOILER}{name}") } else { name };
+    }
+
     pub fn is_too_big(&self, limit: Option<u64>) -> bool {
         limit.is_some_and(|limit| self.size > limit)
     }
@@ -59,11 +92,12 @@ impl Pending {
     pub fn card(&self, limit: Option<u64>, lang: Lang) -> Card {
         let failed = self.is_too_big(limit);
         Card {
-            name: self.upload.filename.clone().into(),
+            name: self.name().to_owned().into(),
             detail: if failed { t::TOO_BIG.get(lang).into() } else { format::bytes(lang, self.size).into() },
             preview: self.preview.clone(),
             progress: None,
             failed,
+            spoiler: self.is_spoiler(),
         }
     }
 }
@@ -91,5 +125,17 @@ mod tests {
         assert!(preview.exists());
         drop(pasted);
         assert!(!preview.exists(), "nothing stays on the disk");
+    }
+
+    #[test]
+    fn names_and_spoilers() {
+        let mut file = Pending::text("é");
+        assert_eq!((file.name(), file.size, file.is_spoiler()), ("message.txt", 2, false));
+        file.toggle_spoiler();
+        assert_eq!((file.upload.filename.as_str(), file.name()), ("SPOILER_message.txt", "message.txt"));
+        file.rename("../a b.txt", true);
+        assert_eq!(file.upload.filename, "SPOILER_a b.txt");
+        file.rename(" ", false);
+        assert_eq!(file.upload.filename, "a b.txt", "a name is needed");
     }
 }

@@ -213,6 +213,11 @@ async fn handle(State(shared): State<Arc<Shared>>, request: Request) -> Response
             let _ = shared.push.send(Some(json!({ "op": 0, "s": 6, "t": "MESSAGE_CREATE", "d": sent.clone() })));
             answer(200, sent)
         }
+        // An archived thread, which no event mentions.
+        ("GET", ["channels", "77"]) => {
+            let (guild, parent) = (GUILD.to_string(), GENERAL.to_string());
+            answer(200, json!({ "id": "77", "type": 11, "name": "old", "guild_id": guild, "parent_id": parent }))
+        }
         ("PATCH", ["users", "@me", "guilds", guild, "settings"]) => {
             let mut overrides = Vec::new();
             for (channel, o) in body["channel_overrides"].as_object().into_iter().flatten() {

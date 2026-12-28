@@ -2,8 +2,8 @@
 
 use crate::avatar::Avatar;
 use crate::base::{
-    Buttons, IconBtn, InputExt, OnClick, OnIndex, OnMenu, SharedClick, StatesExt, emoji_glyph, floating, focus_ring,
-    tag, tip,
+    Buttons, IconBtn, InputExt, OnClick, OnIndex, OnMenu, SharedClick, SharedMenu, StatesExt, emoji_glyph, floating,
+    focus_ring, tag, tip,
 };
 use crate::icons::{Glyph, icon};
 use crate::media::{Picture, Source};
@@ -55,6 +55,7 @@ pub struct MessageRow {
     own: bool,
     /// The message just jumped to.
     marked: bool,
+    focused: bool,
     state: MessageState,
     reply: Option<ReplyPreview>,
     children: Vec<AnyElement>,
@@ -63,6 +64,7 @@ pub struct MessageRow {
     on_reply: Option<OnClick>,
     on_retry: Option<OnClick>,
     on_menu: Option<OnMenu>,
+    on_author_menu: Option<SharedMenu>,
 }
 
 impl MessageRow {
@@ -86,6 +88,7 @@ impl MessageRow {
             mentioned: false,
             own: false,
             marked: false,
+            focused: false,
             state: MessageState::Normal,
             reply: None,
             children: Vec::new(),
@@ -94,6 +97,7 @@ impl MessageRow {
             on_reply: None,
             on_retry: None,
             on_menu: None,
+            on_author_menu: None,
         }
     }
 
@@ -131,6 +135,12 @@ impl MessageRow {
 
     pub fn marked(mut self, marked: bool) -> Self {
         self.marked = marked;
+        self
+    }
+
+    /// Chosen with the keyboard, whose list has the focus.
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
         self
     }
 
@@ -173,6 +183,12 @@ impl MessageRow {
         self.on_menu = Some(Box::new(f));
         self
     }
+
+    /// The same on the avatar or on the name.
+    pub fn on_author_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.on_author_menu = Some(Rc::new(f));
+        self
+    }
 }
 
 impl ParentElement for MessageRow {
@@ -199,7 +215,7 @@ impl RenderOnce for MessageRow {
             (row.hovered, row.focus.clone())
         };
         // A click leaves the focus on the row, but the pointer says enough then.
-        let active = hovered || window.last_input_was_keyboard() && focus.contains_focused(window, cx);
+        let active = hovered || self.focused || window.last_input_was_keyboard() && focus.contains_focused(window, cx);
 
         let muted = color(ColorRole::ON_SURFACE_VARIANT);
         let ink = match self.state {
@@ -229,6 +245,10 @@ impl RenderOnce for MessageRow {
                 .child(text)
         };
         let author_ink = self.author_color.map_or_else(|| color(ColorRole::ON_SURFACE).into(), readable);
+        let author_menu = || {
+            let f = self.on_author_menu.clone()?;
+            Some(Box::new(move |at: Point<Pixels>, window: &mut Window, cx: &mut App| f(at, window, cx)) as OnMenu)
+        };
         let author = |id: &'static str| {
             div()
                 .id(id)
@@ -241,6 +261,7 @@ impl RenderOnce for MessageRow {
                 .hover(|s| s.underline())
                 .child(self.author.clone())
                 .when_some(self.on_author.clone(), |d, f| d.on_click(move |e, window, cx| f(e, window, cx)))
+                .context_menu(author_menu())
         };
         let status = match &self.state {
             // Without a line of its own: the height must not change once it is confirmed.
@@ -311,6 +332,7 @@ impl RenderOnce for MessageRow {
                             .cursor_pointer()
                             .child(Avatar::new("avatar", self.author.clone(), avatar).image(self.avatar))
                             .when_some(self.on_author.clone(), |d, f| d.on_click(move |e, window, cx| f(e, window, cx)))
+                            .context_menu(author_menu())
                     }
                 });
                 let header = (!self.grouped).then(|| {
@@ -396,6 +418,7 @@ impl RenderOnce for MessageRow {
                     ))
                 })
                 .focus_visible(|s| s.shadow(focus_ring()))
+                .when(self.focused, |d| d.shadow(focus_ring()))
                 .on_hover(move |hovered, _, cx| {
                     row_state.update(cx, |row, cx| {
                         row.hovered = *hovered;

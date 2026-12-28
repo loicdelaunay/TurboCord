@@ -45,6 +45,8 @@ pub struct Around<'a> {
     pub width: f32,
     /// Just jumped to.
     pub marked: bool,
+    /// Chosen with the arrow keys.
+    pub focused: bool,
     /// Answers ticked before voting.
     pub choices: &'a [u32],
     pub on_choice: OnChoice,
@@ -249,6 +251,7 @@ impl Row {
             .mentioned(known.mentioned)
             .own(known.mine)
             .marked(around.marked)
+            .focused(around.focused)
             .state(state)
             .reply(known.reply)
             .children(parts);
@@ -256,6 +259,7 @@ impl Row {
             row = row.on_author(move |e, window, cx| {
                 popups::profile::open(channel, author_id, e.position(), window, cx);
             });
+            row = row.on_author_menu(move |at, window, cx| menus::user::open(channel, author_id, at, window, cx));
         }
         if let Some((channel, message)) = known.replied {
             row = row.on_reply(move |_, window, cx| crate::shell::jump(channel, message, window, cx));
@@ -499,7 +503,7 @@ pub struct Preview {
 
 /// Reads a message to show it with [`Preview::render`].
 pub fn preview(channel: Key, message: Message, cx: &App) -> Option<Preview> {
-    let content = cx.core().read(|s| Some(Content::new(s.instance(channel.instance)?, &message)))?;
+    let content = cx.core().read(|s| Some(Content::new(s.instance(channel.instance)?, &message, &s.settings.chat)))?;
     Some(Preview {
         channel,
         message: Rc::new(message),

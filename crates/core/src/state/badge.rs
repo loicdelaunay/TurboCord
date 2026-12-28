@@ -3,8 +3,8 @@
 use super::{Fx, GuildState, Instance, Item, State};
 use crate::{clock, markup};
 use turbocord_model::{
-    Channel, GuildNotificationSettings, InstanceId, Key, Message, MessageFlags, MessageKind, MuteEnd,
-    NotificationLevel, Permissions, RelationshipKind, Snowflake, Status,
+    Channel, ChannelNotificationSettings, GuildNotificationSettings, InstanceId, Key, Message, MessageFlags,
+    MessageKind, MuteEnd, NotificationLevel, Permissions, RelationshipKind, Snowflake, Status,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -83,13 +83,43 @@ fn until(end: &MuteEnd) -> Option<u64> {
 }
 
 impl Instance {
-    pub(crate) fn guild_settings(&self, guild: Option<Snowflake>) -> Option<&GuildNotificationSettings> {
+    /// What was chosen for a guild, or for private conversations with `None`.
+    pub fn guild_settings(&self, guild: Option<Snowflake>) -> Option<&GuildNotificationSettings> {
         self.notifications.get(&guild.unwrap_or(PRIVATE))
     }
 
     pub(crate) fn set_guild_settings(&mut self, mut settings: GuildNotificationSettings) {
         lapse(&mut settings, clock::now_ms());
         self.notifications.insert(settings.guild_id.unwrap_or(PRIVATE), settings);
+    }
+
+    /// What was chosen for this very channel or category, `Inherit` by default.
+    pub fn own_level(&self, channel: Snowflake) -> NotificationLevel {
+        self.own_settings(channel).map_or(NotificationLevel::Inherit, |o| o.message_notifications)
+    }
+
+    /// Whether this very channel or category was muted: turning that off has no
+    /// effect on a channel whose category is.
+    pub fn is_own_muted(&self, channel: Snowflake) -> bool {
+        self.own_settings(channel).is_some_and(|o| o.muted)
+    }
+
+    fn own_settings(&self, channel: Snowflake) -> Option<&ChannelNotificationSettings> {
+        let settings = self.guild_settings(self.homes.get(&channel).copied())?;
+        settings.channel_overrides.iter().find(|o| o.channel_id == channel)
+    }
+
+    /// The level of a guild, its own default included.
+    pub fn guild_level(&self, guild: Snowflake) -> NotificationLevel {
+        let chosen = self.guild_settings(Some(guild)).map(|s| s.message_notifications);
+        chosen.filter(|l| *l != NotificationLevel::Inherit).unwrap_or_else(|| {
+            let default = self.guilds.get(&guild).and_then(|g| g.info.default_message_notifications);
+            default.unwrap_or(NotificationLevel::All)
+        })
+    }
+
+    pub fn is_guild_muted(&self, guild: Snowflake) -> bool {
+        self.guild_settings(Some(guild)).is_some_and(|s| s.muted)
     }
 
     pub fn channel_settings(&self, channel: Snowflake) -> ChannelSettings {

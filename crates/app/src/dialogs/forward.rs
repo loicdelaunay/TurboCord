@@ -27,6 +27,12 @@ pub fn open(from: Key, message: Snowflake, window: &mut Window, cx: &mut App) {
     overlay::focus_field(&view.read(cx).query, window);
 }
 
+fn send(from: Key, message: Snowflake, to: Key, window: &mut Window, cx: &mut App) {
+    overlay::close(window, cx);
+    let said = cx.t(t::FORWARDED);
+    act_and_say(cx, said, |core| async move { core.forward(from, message, to).await });
+}
+
 struct Forward {
     from: Key,
     message: Snowflake,
@@ -36,6 +42,7 @@ struct Forward {
 
 struct Place {
     key: Key,
+    name: String,
     private: bool,
     icon: ChannelIcon,
     avatar: Option<Source>,
@@ -45,7 +52,17 @@ impl Forward {
     fn new(from: Key, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = cx.t(t::FORWARD_FIND);
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        let changed = cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify());
+        let changed =
+            cx.subscribe_in(&query, window, |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                // The first one is the best match.
+                InputEvent::PressEnter { .. } => {
+                    if let Some(place) = this.places(cx).into_iter().next() {
+                        let (from, message) = (this.from, this.message);
+                        window.defer(cx, move |window, cx| send(from, message, place.key, window, cx));
+                    }
+                }
+                _ => cx.notify(),
+            });
         Self { from, message, query, _changed: changed }
     }
 
@@ -68,6 +85,7 @@ impl Forward {
                 let private = channel.kind.is_dm();
                 Some(Place {
                     key,
+                    name: s.channel_name(key),
                     private,
                     icon: crate::shell::channel_icon(channel.kind),
                     avatar: private.then(|| images::conversation(instance, channel, 32.0)).flatten(),
@@ -89,19 +107,15 @@ impl Render for Forward {
             let to = place.key;
             let name = panel::place(to, cx);
             let row = if place.private {
-                ChannelRow::conversation(("place", i), name, place.avatar, None)
+                ChannelRow::conversation(("place", i), name, place.avatar, None).called(place.name)
             } else {
                 ChannelRow::new(("place", i), name, place.icon)
             };
-            row.on_click(move |_, window, cx| {
-                overlay::close(window, cx);
-                let said = cx.t(t::FORWARDED);
-                act_and_say(cx, said, |core| async move { core.forward(from, message, to).await });
-            })
+            row.on_click(move |_, window, cx| send(from, message, to, window, cx))
         });
         let rows: Vec<_> = rows.collect();
         let row = cx.ui().metrics().member_row;
-        dialog("forward", cx.t(t::FORWARD_TITLE), |window, cx| _ = overlay::close(window, cx)).content(
+        dialog("forward", cx.t(t::FORWARD_TITLE), |window, cx| _ = overlay::close(window, cx)).width(480.0).content(
             dialog_body()
                 .child(SearchBox::new("query", &self.query))
                 // The dialog keeps its size while the results change.

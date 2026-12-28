@@ -232,6 +232,12 @@ impl Rest {
         self.post(format!("/channels/{channel}/typing")).done().await
     }
 
+    /// The last messages that mention the account, 25 at a time.
+    pub async fn mentions(&self, before: Option<Snowflake>) -> Result<Vec<Message>> {
+        let call = self.get("/users/@me/mentions").query("limit", 25).query("roles", true).query("everyone", true);
+        call.query_some("before", before).receive("mentions").await
+    }
+
     // ---- Pins ----
 
     pub async fn pins(&self, channel: Snowflake) -> Result<Vec<Message>> {
