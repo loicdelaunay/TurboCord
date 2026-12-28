@@ -834,8 +834,10 @@ impl State {
         let alone = ours && (deaf || !shown && instance.homes.contains_key(&channel.id));
         if !ephemeral
             && !known
-            && let Some(window) =
-                instance.windows.get_mut(&channel.id).filter(|w| w.ready && (alone || w.is_behind(last)))
+            && let Some(window) = instance
+                .windows
+                .get_mut(&channel.id)
+                .filter(|w| (w.ready || w.loading.all) && (alone || w.is_behind(last)))
         {
             window.lose_track();
             window.checked = last;

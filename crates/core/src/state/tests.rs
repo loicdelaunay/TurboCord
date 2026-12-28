@@ -696,6 +696,22 @@ fn a_message_sent_while_offline_hides_nothing_missing() {
 }
 
 #[test]
+fn a_channel_left_before_its_first_answer_may_move_on_too() {
+    let mut world = World::new();
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    world.state.open_window(key(GENERAL));
+    let epoch = world.begin(GENERAL, Page::Latest);
+    world.state.saved.tabs.navigate(Location::Friends);
+    moved(&mut world, 159);
+    world.receive("MESSAGE_CREATE", plain(160));
+    world.answered(GENERAL, epoch, Page::Latest, page(100..150));
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    assert!(world.state.open_window(key(GENERAL)), "150 to 159 are missing");
+    world.answer(GENERAL, Page::Latest, page(111..161));
+    assert_eq!(world.ids(GENERAL), ids(100..161));
+}
+
+#[test]
 fn a_message_received_twice_does_not_cut_the_window() {
     let mut world = World::new();
     full(&mut world);
