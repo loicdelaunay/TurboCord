@@ -21,7 +21,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | GIFs | The instance's own search, Klipy, Giphy (user-supplied keys), favourites and a local folder. |
 | Languages | French and English, detected from the system. |
 | Developer mode | Performance overlay, network inspector, raw data, plugin console. |
-| Out of scope for now | Android, voice, video, screen sharing. Never: buying Nitro, Quests; these and Activities link to discord.com. |
+| Out of scope for now | Android. Voice, then video and screen sharing, in the client and in `turbocord-server`, come next: see `docs/ROADMAP.md`. Never: buying Nitro, Quests; these and Activities link to discord.com. |
 | Licence | GPL-3.0-only; the plugin SDK, its WIT files and the example plugins are MIT. |
 
 ## Rules

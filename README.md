@@ -31,7 +31,7 @@ Tes guildes Discord et ton propre serveur, dans la même fenêtre.**
 - Mise en forme complète : code coloré, spoilers, citations, listes, mentions
 - Commandes slash, boutons et menus des bots, recherche rapide avec <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIF de plusieurs sources : Discord, KLIPY et GIPHY (avec ta propre clé gratuite), tes favoris et un dossier de ton ordinateur
-- 🔭 Salons vocaux, puis vidéo et partage d'écran
+- 🔭 Salons vocaux, puis vidéo et partage d'écran, sur Discord et sur ton propre serveur ([ce qui est prévu](docs/ROADMAP.md))
 
 ### 🛠️ Tout pour gérer tes serveurs
 - Rôles, permissions, salons, catégories, emojis, stickers, webhooks, invitations et événements
@@ -152,7 +152,7 @@ It is under heavy development: there is nothing to download yet, and it has only
 - **Extensions in Rust:** fast, isolated, with explicit permissions ([guide](docs/PLUGINS.md))
 - **Also:** slash commands, several GIF sources, server and account settings, moderation, theme editor, background mode, developer tools
 - **Waiting for the first release:** extension catalogue and signed automatic updates
-- **Later:** voice, then video and screen sharing
+- **Later:** voice, then video and screen sharing, on Discord and on your own server ([roadmap](docs/ROADMAP.md), in French)
 
 > [!WARNING]
 > TurboCord is not affiliated with or endorsed by Discord. Discord does not allow third-party clients on user accounts: **your account could be suspended.** Signing in to the real Discord has not been tested yet.

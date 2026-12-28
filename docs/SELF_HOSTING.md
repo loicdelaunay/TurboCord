@@ -15,7 +15,7 @@ invitation.
 groupe, rôles et permissions, fichiers, réactions, emojis, autocollants,
 sondages, recherche, présence, événements, webhooks, annuaire, journal de
 modération, double authentification.
-**Ce qu'il ne fait pas** : voix et vidéo, bots, aperçu des liens.
+**Ce qu'il ne fait pas** : bots, aperçu des liens. La voix et la vidéo sont [prévues](ROADMAP.md), pas encore disponibles.
 
 ### 1. Ce qu'il faut
 
@@ -183,7 +183,7 @@ rent (1 vCPU, 512 MB of memory). Nobody gets in without an invitation.
 messages, roles and permissions, files, reactions, emojis, stickers, polls,
 search, presence, scheduled events, webhooks, directory, audit log, two-factor
 authentication.
-**What it does not**: voice and video, bots, link previews.
+**What it does not**: bots, link previews. Voice and video are [planned](ROADMAP.md), not available yet.
 
 ### 1. What you need
 
