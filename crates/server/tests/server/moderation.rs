@@ -211,12 +211,13 @@ async fn renaming_and_pinning_count_as_messages() {
     let group = id(&bob.post("/users/@me/channels", recipients.clone()).await.ok());
     let path = format!("/channels/{group}");
     // The same name again says nothing, and counts for nothing.
-    for _ in 0..10 {
+    for _ in 0..6 {
         bob.patch(&path, json!({"name": "Trip"})).await.ok();
     }
     assert_eq!(alice.get(&format!("{path}/messages")).await.ok().as_array().unwrap().len(), 1);
     let mut renamed = 0;
-    for i in 0..20 {
+    // Few enough not to meet the limit of the whole account.
+    for i in 0..10 {
         renamed += u32::from(bob.patch(&path, json!({"name": format!("{i}")})).await.status.is_success());
     }
     assert!((1..10).contains(&renamed), "{renamed}");
@@ -225,9 +226,9 @@ async fn renaming_and_pinning_count_as_messages() {
     let said = id(&alice.say(&group, "hello").await);
     let pin = format!("/channels/{group}/pins/{said}");
     let mut pinned = 0;
-    for _ in 0..20 {
-        pinned += u32::from(bob.put(&pin, json!({})).await.status.is_success());
-        bob.delete(&pin).await.ok();
+    for _ in 0..10 {
+        pinned += u32::from(alice.put(&pin, json!({})).await.status.is_success());
+        alice.delete(&pin).await.ok();
     }
     assert!((1..10).contains(&pinned), "{pinned}");
 }
