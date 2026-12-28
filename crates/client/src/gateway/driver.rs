@@ -90,7 +90,7 @@ struct Link {
     next_beat: Instant,
     /// When the last heartbeat left, until it is acknowledged.
     unanswered: Option<Instant>,
-    /// A heartbeat went unread because the application was busy.
+    /// Reading waited for the application: an answer may be there, only unread.
     stalled: bool,
     /// A heartbeat was sent to check the connection and must be answered quickly.
     probing: bool,
@@ -249,6 +249,7 @@ impl Driver {
                     Err(end) => return end,
                 }
             }
+            link.stalled |= !link.pending.is_empty() && events.capacity() == 0;
             let result: Result<(), End> = tokio::select! {
                 biased;
                 permit = events.reserve(), if !link.pending.is_empty() => match permit {
@@ -477,11 +478,10 @@ impl Driver {
     }
 
     async fn beat(&mut self, socket: &mut Socket, link: &mut Link) -> Result<(), End> {
-        // While the application is busy the answer may be there, only unread.
-        if link.unanswered.is_some() && !std::mem::take(&mut link.stalled) {
+        let stalled = std::mem::take(&mut link.stalled);
+        if link.unanswered.is_some() && !stalled {
             return Err(End::Retry(DropReason::Silent));
         }
-        link.stalled = !link.pending.is_empty();
         let now = Instant::now();
         link.unanswered = Some(now);
         link.next_beat = now + if link.probing { PROBE_TIMEOUT } else { link.interval };

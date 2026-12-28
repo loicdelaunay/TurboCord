@@ -108,14 +108,31 @@ impl Peer {
     /// The next frame with this operation, acknowledging heartbeats met on the way.
     async fn expect(&mut self, op: u8) -> Value {
         loop {
-            let message = timeout(Duration::from_secs(10), self.socket.next()).await.expect("nothing received");
-            let Message::Text(text) = message.expect("connection closed").unwrap() else { continue };
-            let frame: Value = serde_json::from_str(&text).unwrap();
+            let frame = self.read().await;
             if frame["op"] == 1 {
                 self.send(json!({ "op": 11 })).await;
             }
             if frame["op"] == op {
                 return frame["d"].clone();
+            }
+        }
+    }
+
+    /// The same, leaving heartbeats without an answer.
+    async fn next(&mut self, op: u8) -> Value {
+        loop {
+            let frame = self.read().await;
+            if frame["op"] == op {
+                return frame["d"].clone();
+            }
+        }
+    }
+
+    async fn read(&mut self) -> Value {
+        loop {
+            let message = timeout(Duration::from_secs(10), self.socket.next()).await.expect("nothing received");
+            if let Message::Text(text) = message.expect("connection closed").unwrap() {
+                return serde_json::from_str(&text).unwrap();
             }
         }
     }
@@ -336,14 +353,34 @@ async fn silent_connections_are_abandoned_and_resumed() {
 async fn a_busy_application_does_not_lose_the_connection() {
     let server = Server::new().await;
     let (_handle, mut events) = server.connect(GatewayOptions::default()).await;
-    let mut peer = server.accept(150).await;
+    let mut peer = server.accept(400).await;
     peer.ready(json!({})).await;
     // More than the queue holds, while nobody reads.
     for i in 0..1000 {
         peer.dispatch(i + 2, "MESSAGE_CREATE", message(9, &i.to_string())).await;
     }
     let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(900) {
+    while start.elapsed() < Duration::from_millis(2000) {
+        peer.expect(1).await;
+    }
+    for i in 0..1000 {
+        assert_eq!(content(&mut events).await, i.to_string());
+    }
+    peer.expect(1).await;
+}
+
+#[tokio::test]
+async fn an_answer_behind_unread_events_is_not_silence() {
+    let server = Server::new().await;
+    let (_handle, mut events) = server.connect(GatewayOptions::default()).await;
+    let mut peer = server.accept(500).await;
+    peer.ready(json!({})).await;
+    // The application gets busy between a heartbeat and its answer.
+    peer.next(1).await;
+    for i in 0..1000 {
+        peer.dispatch(i + 2, "MESSAGE_CREATE", message(9, &i.to_string())).await;
+    }
+    for _ in 0..3 {
         peer.expect(1).await;
     }
     for i in 0..1000 {
