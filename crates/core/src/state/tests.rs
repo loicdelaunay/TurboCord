@@ -712,6 +712,65 @@ fn a_channel_left_before_its_first_answer_may_move_on_too() {
 }
 
 #[test]
+fn what_comes_during_a_load_of_an_empty_channel_stays() {
+    let mut world = World::new();
+    // The answer holds nothing, or only what is deleted when it comes.
+    for answer in [vec![], vec![plain(1)]] {
+        let mut world = World::new();
+        world.open(GENERAL, answer.clone());
+        world.ready(ready());
+        assert!(world.state.open_window(key(GENERAL)));
+        let epoch = world.begin(GENERAL, Page::Latest);
+        world.receive("MESSAGE_DELETE", json!({ "id": nth(1), "channel_id": GENERAL.to_string() }));
+        world.receive("MESSAGE_CREATE", plain(2));
+        assert_eq!(world.answered(GENERAL, epoch, Page::Latest, answer), [], "2 was not deleted");
+        assert_eq!(world.ids(GENERAL), [nth(2)]);
+    }
+    // What was there before and is no longer listed was.
+    world.open(GENERAL, vec![plain(1)]);
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    assert_eq!(world.answer(GENERAL, Page::Latest, vec![]), [nth(1)]);
+}
+
+#[test]
+fn ours_received_before_the_connection_is_lost_hides_nothing_missing() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    // The events of 150 to 152 never come.
+    world.receive("MESSAGE_CREATE", message(153, GENERAL, ME, json!({})));
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, page(153..203));
+    assert_eq!(world.ids(GENERAL), ids(153..203), "149 does not precede 153");
+}
+
+#[test]
+fn whoever_writes_alone_keeps_the_place_too() {
+    let mut world = World::new();
+    let mine = |range: std::ops::Range<u64>| range.rev().map(|n| message(n, GENERAL, ME, json!({}))).collect();
+    world.open(GENERAL, mine(100..150));
+    world.answer(GENERAL, Page::Before(nth(100)), mine(50..100));
+    world.receive("MESSAGE_CREATE", message(150, GENERAL, ME, json!({})));
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, mine(101..151));
+    assert_eq!(world.ids(GENERAL), ids(50..151));
+}
+
+#[test]
+fn a_deletion_during_a_jump_does_not_look_like_the_end() {
+    let mut world = World::new();
+    world.open(GENERAL, page(200..250));
+    let epoch = world.begin(GENERAL, Page::Around(nth(100)));
+    world.receive("MESSAGE_DELETE", json!({ "id": nth(110), "channel_id": GENERAL.to_string() }));
+    world.receive("MESSAGE_CREATE", plain(250));
+    world.answered(GENERAL, epoch, Page::Around(nth(100)), page(75..125));
+    assert_eq!(world.ids(GENERAL), ids(75..125).into_iter().filter(|i| *i != nth(110)).collect::<Vec<_>>());
+    assert!(world.window(GENERAL).has_newer);
+}
+
+#[test]
 fn a_message_received_twice_does_not_cut_the_window() {
     let mut world = World::new();
     full(&mut world);

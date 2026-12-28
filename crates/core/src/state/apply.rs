@@ -260,7 +260,7 @@ impl State {
         }
         // Whatever happened while we were away is unknown.
         for window in instance.windows.values_mut() {
-            window.lose_track();
+            window.lose_track(instance.me.id);
             window.failure = None;
         }
         let (homes, private) = (&instance.homes, &instance.private_channels);
@@ -839,7 +839,7 @@ impl State {
                 .get_mut(&channel.id)
                 .filter(|w| (w.ready || w.loading.all) && (alone || w.is_behind(last)))
         {
-            window.lose_track();
+            window.lose_track(instance.me.id);
             window.checked = last;
             if shown {
                 fx.work.push(Work::Sync);

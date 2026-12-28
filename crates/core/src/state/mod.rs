@@ -472,7 +472,7 @@ impl State {
         }
         // Without a subscription a guild only announces that a channel moved on.
         if window.is_behind(last) {
-            window.lose_track();
+            window.lose_track(instance.me.id);
             window.checked = last;
         }
         let load = !window.ready || window.stale;
