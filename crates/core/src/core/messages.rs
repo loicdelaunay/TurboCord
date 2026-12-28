@@ -4,6 +4,7 @@ use super::{Core, Inner};
 use crate::{
     Change, Error, Key, Result, composer,
     gif::GifItem,
+    markup,
     state::{Delivery, LoadFailure, SendFailure, Transfer},
 };
 use std::{
@@ -13,7 +14,8 @@ use std::{
 };
 use tokio::{task::AbortHandle, time::Instant};
 use turbocord_client::{
-    Error as ClientError, MessageEdit, NewMessage, NewPoll, Page, Progress, Upload, UploadSource, nonce,
+    AllowedMentions, Error as ClientError, MessageEdit, NewMessage, NewPoll, Page, Progress, Upload, UploadSource,
+    nonce,
 };
 use turbocord_model::{
     Attachment, Emoji, Message, MessageFlags, MessageKind, MessageReference, Snowflake, User, gateway::ReactionEvent,
@@ -88,6 +90,28 @@ impl Outgoing {
             ..Default::default()
         }
     }
+}
+
+/// What can be read of a message on another server: its text, the addresses of
+/// its files, and what embeds or a poll said when there was no text.
+fn portable(state: &crate::State, channel: Key, message: &Message) -> String {
+    let message = message.message_snapshots.first().map_or(message, |s| &s.message);
+    let mut parts = vec![markup::portable(state, channel, &message.content)];
+    parts.extend(message.attachments.iter().map(|a| a.url.clone()));
+    parts.extend(message.sticker_items.iter().map(|s| format!(":{}:", s.name)));
+    if message.content.trim().is_empty() {
+        for embed in &message.embeds {
+            let texts = [&embed.title, &embed.description, &embed.url].into_iter().flatten();
+            parts.extend(texts.map(|t| markup::portable(state, channel, t)));
+        }
+    }
+    if let Some(poll) = &message.poll {
+        parts.extend(poll.question.text.clone());
+        let answers = poll.answers.iter().filter_map(|a| a.poll_media.text.as_deref());
+        parts.extend(answers.map(|a| format!("- {a}")));
+    }
+    parts.retain(|p| !p.trim().is_empty());
+    parts.join("\n").trim().to_owned()
 }
 
 /// Kept until the server has it.
@@ -201,14 +225,24 @@ impl Core {
             let sent = self.request(to.instance, move |rest| async move { rest.send_message(to.id, &copy).await });
             return Ok(sent.await?.id);
         }
-        let content = self.read(|state| {
-            let message = &state.message(from, message)?.message;
-            let files = message.attachments.iter().map(|a| a.url.as_str());
-            Some(std::iter::once(message.content.as_str()).chain(files).collect::<Vec<_>>().join("\n"))
-        });
-        let copy = NewMessage::text(content.ok_or(Error::NotFound)?.trim());
-        let sent = self.request(to.instance, move |rest| async move { rest.send_message(to.id, &copy).await });
-        Ok(sent.await?.id)
+        let (text, limit) = self
+            .read(|state| {
+                let text = portable(state, from, &state.message(from, message)?.message);
+                Some((text, state.message_limit(to.instance)))
+            })
+            .filter(|(text, _)| !text.is_empty())
+            .ok_or(Error::NotFound)?;
+        self.request(to.instance, move |rest| async move {
+            let mut last = Snowflake::default();
+            for part in composer::split_message(&text, limit) {
+                let mut copy = NewMessage::text(part);
+                // Whoever wrote it cannot call the people of another server.
+                copy.allowed_mentions = Some(AllowedMentions { parse: Vec::new(), replied_user: false });
+                last = rest.send_message(to.id, &copy).await?.id;
+            }
+            Ok(last)
+        })
+        .await
     }
 
     pub async fn edit_message(&self, channel: Key, message: Snowflake, content: &str) -> Result<()> {

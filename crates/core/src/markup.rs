@@ -77,6 +77,55 @@ pub fn plain(state: &State, channel: Key, content: &str) -> String {
     out.trim().to_owned()
 }
 
+/// Rewrites the tags of a text for which `f` gives something else.
+fn rewrite(content: &str, mut f: impl FnMut(Tag, &str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find('>');
+        match end.and_then(|end| Some((f(tag(&rest[1..end])?, &rest[..=end])?, end))) {
+            Some((name, end)) => {
+                out.push_str(&name);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('<');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The same text for another server, where identifiers mean nothing: styles
+/// stay, mentions and custom emoji become their names.
+pub fn portable(state: &State, channel: Key, content: &str) -> String {
+    rewrite(content, |tag, _| Some(describe(state, channel, tag)))
+}
+
+/// The text to edit, with names instead of identifiers, and what each of them
+/// stands for: see [`crate::composer::to_wire`].
+pub fn editable(state: &State, channel: Key, content: &str) -> (String, Vec<(String, String)>) {
+    let mut names: Vec<(String, String)> = Vec::new();
+    let text = rewrite(content, |tag, raw| {
+        let name = describe(state, channel, tag);
+        let known = names.iter().find(|(label, _)| *label == name);
+        // An unknown name, or that of someone else too, stays as it is.
+        if name.contains('…') || matches!(tag, Tag::Command(_)) || known.is_some_and(|(_, wire)| wire != raw) {
+            return None;
+        }
+        if known.is_none() {
+            names.push((name.clone(), raw.to_owned()));
+        }
+        Some(name)
+    });
+    // The same words may also be there as plain text.
+    if crate::composer::to_wire(&text, &names) == content { (text, names) } else { (content.to_owned(), Vec::new()) }
+}
+
 fn describe(state: &State, channel: Key, tag: Tag) -> String {
     match tag {
         Tag::User(id) => match state.user(channel.with(id)) {
@@ -110,5 +159,27 @@ mod tests {
         assert_eq!(plain("a || b"), "a || b");
         assert_eq!(plain("<:wave:123> <a:run:4> <@99> <3 \\*"), ":wave: :run: @… <3 *");
         assert_eq!(plain("é<é>"), "é<é>");
+    }
+
+    #[test]
+    fn identifiers_do_not_leave_their_server() {
+        let state = State::default();
+        let here = Key::new(InstanceId(1), Snowflake(1));
+        let there = portable(&state, here, "**hi** <@99> <@&3> <#4> <:wave:123>\n<a:run:4> <t:5> <3 `<@!99>` <");
+        assert_eq!(there, "**hi** @… @… #… :wave:\n:run: <t:5> <3 `@…` <");
+    }
+
+    #[test]
+    fn names_to_edit_go_back_to_what_they_stood_for() {
+        let state = State::default();
+        let here = Key::new(InstanceId(1), Snowflake(1));
+        let content = "<:wave:123> <:wave:123> <a:run:7> <@99> ok";
+        let (text, names) = editable(&state, here, content);
+        assert_eq!(text, ":wave: :wave: :run: <@99> ok");
+        assert_eq!(crate::composer::to_wire(&text, &names), content);
+        // Names that would not come back as they were: better leave it all.
+        for content in [":wave: <:wave:123>", "<:wave:123> <:wave:7>"] {
+            assert_eq!(editable(&state, here, content), (content.to_owned(), Vec::new()));
+        }
     }
 }

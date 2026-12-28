@@ -83,13 +83,34 @@ fn until(end: &MuteEnd) -> Option<u64> {
 }
 
 impl Instance {
-    pub(crate) fn guild_settings(&self, guild: Option<Snowflake>) -> Option<&GuildNotificationSettings> {
+    /// What was chosen for a guild, or for private conversations with `None`.
+    pub fn guild_settings(&self, guild: Option<Snowflake>) -> Option<&GuildNotificationSettings> {
         self.notifications.get(&guild.unwrap_or(PRIVATE))
     }
 
     pub(crate) fn set_guild_settings(&mut self, mut settings: GuildNotificationSettings) {
         lapse(&mut settings, clock::now_ms());
         self.notifications.insert(settings.guild_id.unwrap_or(PRIVATE), settings);
+    }
+
+    /// What was chosen for this very channel or category, `Inherit` by default.
+    pub fn own_level(&self, channel: Snowflake) -> NotificationLevel {
+        let settings = self.guild_settings(self.homes.get(&channel).copied());
+        let own = settings.and_then(|s| s.channel_overrides.iter().find(|o| o.channel_id == channel));
+        own.map_or(NotificationLevel::Inherit, |o| o.message_notifications)
+    }
+
+    /// The level of a guild, its own default included.
+    pub fn guild_level(&self, guild: Snowflake) -> NotificationLevel {
+        let chosen = self.guild_settings(Some(guild)).map(|s| s.message_notifications);
+        chosen.filter(|l| *l != NotificationLevel::Inherit).unwrap_or_else(|| {
+            let default = self.guilds.get(&guild).and_then(|g| g.info.default_message_notifications);
+            default.unwrap_or(NotificationLevel::All)
+        })
+    }
+
+    pub fn is_guild_muted(&self, guild: Snowflake) -> bool {
+        self.guild_settings(Some(guild)).is_some_and(|s| s.muted)
     }
 
     pub fn channel_settings(&self, channel: Snowflake) -> ChannelSettings {

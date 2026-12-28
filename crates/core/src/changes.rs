@@ -55,6 +55,8 @@ pub enum Notice {
     Autocomplete { instance: InstanceId, nonce: Option<String>, choices: Vec<Choice> },
     /// An application wants a form filled, see [`crate::Core::submit_form`].
     Form(Box<Form>),
+    /// An application received a press, a choice or a command.
+    InteractionDone { instance: InstanceId, nonce: Option<String> },
     /// An application did not answer.
     InteractionFailed { instance: InstanceId, nonce: Option<String> },
     /// Settings could not be written on the disk.

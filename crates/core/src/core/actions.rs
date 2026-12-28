@@ -261,6 +261,11 @@ impl Core {
         self.request(instance, move |rest| async move { rest.refresh_urls(&urls).await }).await
     }
 
+    /// The last messages that call us, on every guild. Most recent first.
+    pub async fn mentions(&self, instance: InstanceId, before: Option<Snowflake>) -> Result<Vec<Message>> {
+        self.request(instance, move |rest| async move { rest.mentions(before).await }).await
+    }
+
     /// Goes to the conversation with someone, or starts a group with several.
     pub async fn open_private_channel(&self, instance: InstanceId, users: Vec<Snowflake>) -> Result<Key> {
         let channel = self.request(instance, move |rest| async move { rest.open_dm(&users).await }).await?;
@@ -397,6 +402,12 @@ impl Core {
             link.commands.insert(place, index.clone());
         }
         Ok(index)
+    }
+
+    /// Those already received, see [`Self::commands`].
+    pub fn known_commands(&self, channel: Key) -> Option<Arc<AppCommandIndex>> {
+        let place = self.read(|s| s.guild_of(channel)).unwrap_or(channel).id;
+        self.0.links.lock().get(&channel.instance)?.commands.get(&place).cloned()
     }
 
     /// Returns a nonce, repeated in [`crate::Notice::InteractionFailed`]. The answer is

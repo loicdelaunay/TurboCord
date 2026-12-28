@@ -485,7 +485,9 @@ impl Inner {
         };
         let french = self.locale().starts_with("fr");
         let safe = settings.gifs.safe;
-        let base = |url: &str| url::Url::parse(url).map_err(|_| GifError::Unavailable);
+        // A stand-in for the providers, to try the picker without a key of theirs.
+        let stand_in = std::env::var("TURBOCORD_DEV_GIFS").ok().filter(|_| cfg!(debug_assertions));
+        let base = |url: &str| url::Url::parse(stand_in.as_deref().unwrap_or(url)).map_err(|_| GifError::Unavailable);
         Ok(match source {
             GifSource::Instance(instance) => {
                 Box::new(InstanceGifs { instance, rest: self.rest(instance).map_err(|_| GifError::Unavailable)? })

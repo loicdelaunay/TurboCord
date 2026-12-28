@@ -332,6 +332,10 @@ fn muting_hides_unread_but_not_mentions() {
     assert_eq!((world.badge(), world.notified()), ((false, 0), None));
     let instance = world.state.instance(ONE).unwrap();
     assert!(instance.channel_settings(Snowflake(NESTED)).muted && instance.is_unread(Snowflake(NESTED)));
+    // What applies to the channel comes from elsewhere.
+    assert_eq!(instance.own_level(Snowflake(NESTED)), turbocord_model::NotificationLevel::Inherit);
+    assert_eq!(instance.guild_level(Snowflake(GUILD)), turbocord_model::NotificationLevel::All);
+    assert!(!instance.is_guild_muted(Snowflake(GUILD)));
     world.receive("MESSAGE_CREATE", calling(5, NESTED));
     assert_eq!(world.badge(), (false, 1));
     assert!(world.notified().is_some());
