@@ -1044,6 +1044,23 @@ fn a_forum_on_screen_follows_its_posts() {
 }
 
 #[test]
+fn a_tab_of_another_guild_shows_its_own_badge() {
+    let mut world = World::new();
+    world.state.saved.tabs.navigate(Location::Friends);
+    let read = |n: u64| json!({ "channel_id": GENERAL.to_string(), "message_id": nth(n), "mention_count": 0 });
+    world.receive("MESSAGE_ACK", read(3));
+    world.receive("MESSAGE_CREATE", message(20, NESTED, FRIEND, json!({})));
+    assert!(world.badge().0, "the guild is unread already");
+    world.receive("MESSAGE_CREATE", plain(21));
+    assert_eq!(world.fx.changes, [Change::Unread(key(GENERAL))].into());
+    world.receive("MESSAGE_CREATE", plain(22));
+    assert_eq!(world.fx.changes, [].into());
+    // Read on another computer.
+    world.receive("MESSAGE_ACK", read(22));
+    assert_eq!(world.fx.changes, [Change::Unread(key(GENERAL))].into());
+}
+
+#[test]
 fn floods_do_not_wake_for_what_is_not_shown() {
     let mut world = World::new();
     world.open(GENERAL, vec![]);
