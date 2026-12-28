@@ -42,6 +42,7 @@ struct Shared {
     push: broadcast::Sender<Option<Value>>,
     /// Status to answer to the next message sent.
     refuse: Mutex<Option<(u16, Value)>>,
+    slow_settings: Mutex<std::time::Duration>,
 }
 
 #[derive(Clone)]
@@ -63,6 +64,7 @@ impl Server {
             commands: Mutex::default(),
             push: broadcast::channel(64).0,
             refuse: Mutex::default(),
+            slow_settings: Mutex::default(),
         });
         let app = Router::new().fallback(handle).with_state(shared.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
@@ -79,6 +81,11 @@ impl Server {
             "remote_auth": null,
         }))
         .unwrap()
+    }
+
+    /// Takes its time to give the settings of the account.
+    pub fn slow_settings(&self, wait: std::time::Duration) {
+        *self.shared.slow_settings.lock() = wait;
     }
 
     pub fn token(&self) -> &str {
@@ -185,7 +192,11 @@ async fn handle(State(shared): State<Arc<Shared>>, request: Request) -> Response
     let segments: Vec<_> = path.split(['/', '?']).skip(1).collect();
     match (parts.method.as_str(), segments.as_slice()) {
         ("GET", ["users", "@me"]) => answer(200, json!({ "id": ME.to_string(), "username": "loic" })),
-        ("GET", ["users", "@me", "settings"]) => answer(200, json!({ "status": "online" })),
+        ("GET", ["users", "@me", "settings"]) => {
+            let wait = *shared.slow_settings.lock();
+            tokio::time::sleep(wait).await;
+            answer(200, json!({ "status": "online", "locale": "fr" }))
+        }
         ("GET", ["channels", channel, "messages", query]) => {
             let messages = shared.messages.lock();
             let bound = |name: &str| {

@@ -439,6 +439,22 @@ async fn a_timed_mute_ends() {
 }
 
 #[tokio::test]
+async fn settings_that_arrive_late_do_not_undo_a_choice() {
+    let server = Server::start("home").await;
+    server.slow_settings(Duration::from_millis(300));
+    let app = App::plain().await;
+    let id = app.join(&server).await;
+    let custom = CustomStatus { text: Some("Lunch".into()), ..Default::default() };
+    app.core.set_status(id, Status::Idle, Some(custom)).await.unwrap();
+    app.until(|c| c.read(|s| s.instance(id).unwrap().account.locale.is_some())).await;
+    app.core.read(|s| {
+        let account = &s.instance(id).unwrap().account;
+        assert_eq!(account.status, Some(Status::Idle));
+        assert_eq!(account.custom_status.as_ref().and_then(|c| c.text.as_deref()), Some("Lunch"));
+    });
+}
+
+#[tokio::test]
 async fn a_custom_status_ends() {
     let server = Server::start("home").await;
     let app = App::plain().await;

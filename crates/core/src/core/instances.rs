@@ -348,10 +348,13 @@ impl Inner {
 
     pub(super) async fn fetch_account(self: Arc<Self>, id: InstanceId) {
         let Ok(rest) = self.rest(id) else { return };
+        let Some(before) = self.state.read().instance(id).map(|i| i.account.clone()) else { return };
         match rest.settings().await {
-            Ok(settings) => {
+            Ok(mut settings) => {
                 self.update(|state, fx| {
                     if let Some(instance) = state.instance_mut(id) {
+                        // What the user chose while we were asking is more recent.
+                        instance.account.changes_since(&before).apply(&mut settings);
                         instance.account = settings;
                         fx.changes.extend([Change::Guilds, Change::Instances]);
                     }

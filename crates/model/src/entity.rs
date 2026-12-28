@@ -1048,6 +1048,24 @@ pub struct UserSettings {
     pub friend_source_flags: Option<FriendSources>,
 }
 
+impl UserSettings {
+    /// What became different from `before`.
+    pub fn changes_since(&self, before: &Self) -> UserSettingsPatch {
+        fn changed<T: Clone + PartialEq>(now: &T, before: &T) -> Option<T> {
+            (now != before).then(|| now.clone())
+        }
+        UserSettingsPatch {
+            status: changed(&self.status, &before.status).flatten(),
+            custom_status: changed(&self.custom_status, &before.custom_status),
+            locale: changed(&self.locale, &before.locale).flatten(),
+            guild_folders: changed(&self.guild_folders, &before.guild_folders),
+            restricted_guilds: changed(&self.restricted_guilds, &before.restricted_guilds),
+            default_guilds_restricted: changed(&self.default_guilds_restricted, &before.default_guilds_restricted),
+            friend_source_flags: changed(&self.friend_source_flags, &before.friend_source_flags).flatten(),
+        }
+    }
+}
+
 /// `USER_SETTINGS_UPDATE` only carries what changed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
