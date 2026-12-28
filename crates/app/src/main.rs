@@ -70,6 +70,7 @@ const PICTURES: usize = 48 << 20;
 fn main() -> ExitCode {
     // Compiling a plugin happens in a process of its own, which this may be.
     turbocord_plugin_host::run_compiler();
+    background::share_free_memory();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let hidden = match Args::parse(&args) {
         Args::Run => false,

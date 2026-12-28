@@ -21,6 +21,7 @@ use crate::{
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui_kit::{prelude::*, *};
+use std::time::Duration;
 use turbocord_core::{Change, state::Badge};
 use turbocord_ui::Media;
 
@@ -80,6 +81,8 @@ pub struct Background {
     notify: notify::Shown,
     /// The question of [`ask`], while it is on screen.
     question: WeakEntity<Keep>,
+    /// Gives memory back once a connection has settled.
+    tidying: Task<()>,
 }
 
 impl Global for Background {}
@@ -104,6 +107,7 @@ pub fn init(hidden: bool, cx: &mut App) {
         headless: hidden,
         notify: notify::Shown::default(),
         question: WeakEntity::new_invalid(),
+        tidying: Task::ready(()),
     });
     if hidden {
         unseen(cx);
@@ -118,6 +122,9 @@ pub fn init(hidden: bool, cx: &mut App) {
         };
         if batch.any(mine) {
             refresh(cx);
+        }
+        if batch.any(|c| matches!(c, Change::Connection(_))) {
+            tidy(cx);
         }
     })
     .detach();
@@ -260,8 +267,31 @@ fn left(cx: &mut App) {
     .detach();
 }
 
-/// Gives the pages freed with the window back to the system. Allocators keep
-/// them for themselves otherwise.
+/// What a server says first takes several times the room of what is kept of it:
+/// that room is given back, once, when nothing more has happened for a while.
+fn tidy(cx: &mut App) {
+    const SETTLED: Duration = Duration::from_secs(5);
+    let timer = cx.background_executor().timer(SETTLED);
+    let tidying = cx.background_executor().spawn(async move {
+        timer.await;
+        release_memory();
+    });
+    cx.global_mut::<Background>().tidying = tidying;
+}
+
+/// Has a few threads share their free memory. By default each one keeps its own,
+/// and ours only allocate a little, now and then. Call it before starting any.
+pub fn share_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[allow(unsafe_code)]
+    // SAFETY: only changes a number that the allocator reads when a thread first asks for memory.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
+
+/// Gives the pages that are free back to the system. Allocators keep them for
+/// themselves otherwise.
 pub fn release_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     #[allow(unsafe_code)]
