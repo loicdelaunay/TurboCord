@@ -171,6 +171,25 @@ process itself then uses about 0.4 % of a core on X11, where GPUI polls the disp
 and next to nothing on Wayland. Animated images redraw the window at their own pace,
 only while they are visible and the window has the focus.
 
+## Weight
+
+Measured on Linux with the release profile, one account on `turbocord-server`, X11 and
+Mesa's software renderer, which alone maps about 100 MB of shared libraries:
+
+| | Resident | Of its own (`RssAnon`) | Processor |
+|---|---|---|---|
+| Window open, idle | 200 MB | 61 MB | 0.4-0.6 % of a core |
+| Window closed | 123 MB | 23 MB | none measured in 20 s |
+| Started with `--hidden` | 31 MB | 4 MB | 10 ms in 40 s |
+
+The window appears about 0.2 s after the start, or after a click on the icon. The program
+is 42 MB (12 MB once compressed with `xz`), of which about 5 MB are the engine of the
+extensions. A real graphics card was never measured.
+
+The allocator stays the one of the system. Preloaded, mimalloc and jemalloc use as much
+with the window open (64 to 66 MB) and give little back once it is closed (59 to 61 MB
+instead of 23, after `malloc_trim`).
+
 ## Generated files
 
 **Icons.** `crates/ui/assets/icons/*.svg` come from Material Symbols Rounded
