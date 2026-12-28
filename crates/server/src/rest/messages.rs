@@ -203,6 +203,10 @@ async fn create(
         if let Some(sent) = tx.app.sent.find(me.user, id, &nonce)
             && let Ok(message) = tx.message(me.user, id, sent)
         {
+            // Its files came again too, under other names.
+            for blob in draft.attachments.into_iter().filter_map(|a| a.uploaded_filename) {
+                forget_upload(tx, me.user, blob)?;
+            }
             return Ok(Json(Message { nonce: Some(nonce), ..message }));
         }
         let message = send(tx, me.user, &access, draft)?;
@@ -568,14 +572,20 @@ async fn reserve(
 }
 
 async fn cancel_upload(State(app): State<Arc<App>>, me: Login, P(blob): P<String>) -> Result<StatusCode> {
-    app.write(move |tx| {
-        if tx.run("DELETE FROM uploads WHERE blob = ? AND user_id = ?", (&blob, me.user.db()))? == 0 {
-            return Err(Error::UNKNOWN_UPLOAD);
-        }
-        tx.delete_blobs(vec![blob]);
-        Ok(StatusCode::NO_CONTENT)
+    app.write(move |tx| match forget_upload(tx, me.user, blob)? {
+        true => Ok(StatusCode::NO_CONTENT),
+        false => Err(Error::UNKNOWN_UPLOAD),
     })
     .await
+}
+
+/// Deletes a file that waits for its message. Returns false if there is none.
+fn forget_upload(tx: &mut Tx, user: Snowflake, blob: String) -> Result<bool> {
+    let found = tx.run("DELETE FROM uploads WHERE blob = ? AND user_id = ?", (&blob, user.db()))? > 0;
+    if found {
+        tx.delete_blobs(vec![blob]);
+    }
+    Ok(found)
 }
 
 #[derive(Deserialize)]
