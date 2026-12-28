@@ -77,7 +77,9 @@ pub struct Picture {
     /// What it is decoded for, when not the size it is drawn at.
     decoded: Option<Size<Pixels>>,
     fit: Fit,
-    radius: Pixels,
+    radius: Corners<Pixels>,
+    /// Never wider than what holds it.
+    bounded: bool,
     animate: Option<Animate>,
     placeholder: Option<AnyElement>,
     failed: Option<AnyElement>,
@@ -92,7 +94,8 @@ impl Picture {
             size,
             decoded: None,
             fit: Fit::Cover,
-            radius: px(0.0),
+            radius: Corners::default(),
+            bounded: false,
             animate: None,
             placeholder: None,
             failed: None,
@@ -116,7 +119,16 @@ impl Picture {
     }
 
     pub fn radius(mut self, radius: impl Into<Pixels>) -> Self {
-        self.radius = radius.into();
+        self.radius = Corners::all(radius.into());
+        self
+    }
+
+    /// For the top of a card, whose own round corners do not cut what is inside: clipping
+    /// follows rectangles.
+    pub fn heading(mut self, radius: impl Into<Pixels>) -> Self {
+        let radius = radius.into();
+        self.radius = Corners { top_left: radius, top_right: radius, ..Default::default() };
+        self.bounded = true;
         self
     }
 
@@ -169,7 +181,16 @@ impl RenderOnce for Picture {
             }
             (image, failed, player.frame)
         });
-        let area = div().id(self.id).flex_none().w(self.size.width).h(self.size.height).rounded(self.radius);
+        let area = div()
+            .id(self.id)
+            .flex_none()
+            .w(self.size.width)
+            .when(self.bounded, |d| d.max_w_full())
+            .h(self.size.height)
+            .rounded_tl(self.radius.top_left)
+            .rounded_tr(self.radius.top_right)
+            .rounded_bl(self.radius.bottom_left)
+            .rounded_br(self.radius.bottom_right);
         let Some(image) = image else {
             return if failed {
                 let side = (f32::from(self.size.width.min(self.size.height)) * 0.5).min(32.0);
@@ -201,7 +222,7 @@ impl RenderOnce for Picture {
                 move |bounds, (), window, _| {
                     let whole = placed(bounds, image.size(frame).map(|s| px(i32::from(s) as f32)), fit);
                     // Failing to upload a texture leaves a hole, and nothing to tell anyone.
-                    let _ = window.paint_image(bounds, whole, Corners::all(radius), image, frame, false);
+                    let _ = window.paint_image(bounds, whole, radius, image, frame, false);
                 },
             )
             .size_full()

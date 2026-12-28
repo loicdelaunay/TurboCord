@@ -289,7 +289,7 @@ impl Render for Full {
                     .flex_none()
                     .w_full()
                     .h(px(BANNER + AVATAR * 0.5 + 6.0))
-                    .child(banner(&shown, width, BANNER).rounded_t(radius))
+                    .child(banner(&shown, width, BANNER, radius))
                     .child(
                         div()
                             .absolute()

@@ -5,7 +5,7 @@ use crate::{
     dialogs, errors, format,
     i18n::{Translate, popups as t, shell, social},
     images, menus, overlay,
-    people::{presence, status_text},
+    people::{custom_text, presence, status_text},
     settings,
     shared::AppExt,
 };
@@ -89,6 +89,8 @@ pub fn shown(place: Key, person: Key, profile: Option<&Profile>, side: f32, cx: 
             .filter(|r| member.is_some_and(|m| m.roles.contains(&r.id)))
             .collect();
         roles.sort_by_key(|r| std::cmp::Reverse(r.position));
+        // Our own presence only comes with the lists where we appear.
+        let own = instance.account.custom_status.as_ref().filter(|_| me).and_then(custom_text);
         let banner = profile.and_then(|p| p.user_profile.banner.as_ref()).or(user.banner.as_ref());
         Some(Shown {
             name: s.display_name(place, user).to_owned().into(),
@@ -98,7 +100,7 @@ pub fn shown(place: Key, person: Key, profile: Option<&Profile>, side: f32, cx: 
             banner: banner.map(|hash| instance.config.endpoints.cdn().user_banner(user.id, hash, 1024, false).into()),
             avatar: images::member_avatar(instance, guild.map(|g| g.info.id), user, side),
             presence: presence(if me { instance.account.status } else { known.map(|p| p.status) }),
-            status: known.and_then(status_text).map(Into::into),
+            status: own.or_else(|| known.and_then(status_text)).map(Into::into),
             roles: roles.iter().map(|r| (r.name.clone().into(), Some(r.color).filter(|c| *c != 0))).collect(),
             joined: member.and_then(|m| m.joined_at.as_deref()).and_then(clock::parse_iso),
             me,
@@ -253,11 +255,13 @@ pub fn roles(roles: Vec<(SharedString, Option<u32>)>, cx: &App) -> Div {
     div().flex().flex_wrap().gap(px(5.0)).children(chips.collect::<Vec<_>>())
 }
 
-/// The banner, or the colour in its place, `height` tall.
-pub fn banner(shown: &Shown, width: Pixels, height: f32) -> Div {
-    let area = div().relative().flex_none().w_full().h(px(height)).overflow_hidden();
+/// The banner, or the colour in its place, `height` tall. `radius` is the one of the card.
+pub fn banner(shown: &Shown, width: Pixels, height: f32, radius: Pixels) -> Div {
+    let area = div().relative().flex_none().w_full().h(px(height)).rounded_t(radius).overflow_hidden();
     match (&shown.banner, shown.accent) {
-        (Some(source), _) => area.child(Picture::new("banner", source.clone(), size(width, px(height)))),
+        (Some(source), _) => {
+            area.child(Picture::new("banner", source.clone(), size(width, px(height))).heading(radius))
+        }
         (None, Some(accent)) => area.bg(rgb(accent)),
         (None, None) => area.bg(color(ColorRole::PRIMARY_CONTAINER)),
     }
@@ -437,7 +441,7 @@ impl Render for Card {
                 .flex_none()
                 .w_full()
                 .h(px(BANNER + 48.0))
-                .child(banner(&shown, px(WIDTH), BANNER).rounded_t(radius))
+                .child(banner(&shown, px(WIDTH), BANNER, radius))
                 .child(picture)
                 .child(div().absolute().top(px(8.0)).right(px(8.0)).child(more)),
         )

@@ -375,13 +375,12 @@ impl Account {
             ),
             SettingRow::new(cx.t(t::EMAIL)).detail(mail).control(mail_actions),
         ];
+        let radius = cx.ui().radius(16.0);
         let background =
-            div().w_full().h(px(BANNER)).rounded_t(cx.ui().radius(16.0)).overflow_hidden().map(|d| {
-                match (banner, me.accent_color) {
-                    (Some(url), _) => d.child(Picture::new("banner", url, size(px(760.0), px(BANNER)))),
-                    (None, Some(accent)) => d.bg(rgb(accent)),
-                    _ => d.bg(color(ColorRole::PRIMARY_CONTAINER)),
-                }
+            div().w_full().h(px(BANNER)).rounded_t(radius).overflow_hidden().map(|d| match (banner, me.accent_color) {
+                (Some(url), _) => d.child(Picture::new("banner", url, size(px(760.0), px(BANNER))).heading(radius)),
+                (None, Some(accent)) => d.bg(rgb(accent)),
+                _ => d.bg(color(ColorRole::PRIMARY_CONTAINER)),
             });
         let picture = div()
             .absolute()

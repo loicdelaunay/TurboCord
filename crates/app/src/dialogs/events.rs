@@ -167,16 +167,17 @@ impl Events {
                     .collect::<Vec<_>>(),
             )
         });
+        let radius = cx.ui().radius(16.0);
         div()
             .id(("event", id.0))
             .flex()
             .flex_col()
             .flex_none()
             .w_full()
-            .rounded(cx.ui().radius(16.0))
+            .rounded(radius)
             .overflow_hidden()
             .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
-            .children(cover.map(|url| Picture::new(("cover", id.0), url, size(px(512.0), px(150.0)))))
+            .children(cover.map(|url| Picture::new(("cover", id.0), url, size(px(512.0), px(150.0))).heading(radius)))
             .child(
                 div()
                     .flex()
