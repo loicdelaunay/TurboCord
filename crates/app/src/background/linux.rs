@@ -387,7 +387,7 @@ async fn notify(
         hints.insert("category", "im.received".into());
         if can("inline-reply") {
             actions.extend(["inline-reply", t::REPLY.get(bubble.lang)]);
-            hints.insert("x-kde-reply-placeholder-text", t::REPLY_HINT.get(bubble.lang).into());
+            hints.insert("x-kde-reply-placeholder-text", t::REPLY.get(bubble.lang).into());
         }
         if can("actions") {
             let buttons = Answer::BUTTONS.iter().filter(|(id, _)| *id != "reply" || !can("inline-reply"));

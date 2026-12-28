@@ -8,7 +8,6 @@ texts! {
     NEW_ACTIVITY = "Unread messages" | "Messages non lus";
 
     REPLY = "Reply" | "Répondre";
-    REPLY_HINT = "Write a reply" | "Écrire une réponse";
     MARK_READ = "Mark as read" | "Marquer comme lu";
 
     STILL_TITLE = "TurboCord is still connected" | "TurboCord reste connecté";

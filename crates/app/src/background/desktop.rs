@@ -8,7 +8,7 @@ use super::{
 use crate::i18n::background as t;
 use futures::channel::mpsc;
 use gpui_kit::{App, SystemNotification, SystemNotificationAction};
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
@@ -93,11 +93,11 @@ const fn id(command: Command) -> &'static str {
 impl System {
     pub fn new(look: Look, signals: mpsc::UnboundedSender<Signal>, cx: &App) -> Self {
         let pressed = signals.clone();
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             if let Some(command) = Command::ALL.into_iter().find(|c| event.id() == id(*c)) {
                 let _ = pressed.unbounded_send(Signal::Command(command));
             }
-        }));
+        })));
         if !cfg!(target_os = "macos") {
             let clicked = signals.clone();
             TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
@@ -108,6 +108,8 @@ impl System {
                 }
             }));
         }
+        #[cfg(windows)]
+        watch_network(signals.clone());
         let answered = signals.clone();
         cx.on_system_notification_response(move |response, _| {
             let action = Answer::of(response.action_id.as_deref());
@@ -144,6 +146,41 @@ impl System {
 /// Removes a notification that was dealt with.
 pub fn dismiss(tag: &str, cx: &App) {
     cx.dismiss_system_notification(tag).detach();
+}
+
+/// Tells when the computer gets or loses an address: connections of the former
+/// network are dead, and would only be found out at the next heartbeat.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn watch_network(signals: mpsc::UnboundedSender<Signal>) {
+    use std::{ffi::c_void, ptr, sync::OnceLock};
+    use windows_sys::Win32::{
+        NetworkManagement::IpHelper::{
+            MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange,
+        },
+        Networking::WinSock::AF_UNSPEC,
+    };
+    static SIGNALS: OnceLock<mpsc::UnboundedSender<Signal>> = OnceLock::new();
+
+    unsafe extern "system" fn changed(
+        _: *const c_void,
+        _: *const MIB_UNICASTIPADDRESS_ROW,
+        _: MIB_NOTIFICATION_TYPE,
+    ) {
+        if let Some(signals) = SIGNALS.get() {
+            let _ = signals.unbounded_send(Signal::NetworkChanged);
+        }
+    }
+
+    if SIGNALS.set(signals).is_err() {
+        return;
+    }
+    let mut handle = ptr::null_mut();
+    // SAFETY: the callback only uses a static, and stays for as long as the process.
+    let error = unsafe { NotifyUnicastIpAddressChange(AF_UNSPEC, Some(changed), ptr::null(), false, &mut handle) };
+    if error != 0 {
+        tracing::debug!("network changes are not announced: error {error}");
+    }
 }
 
 /// The one the user chose for notifications. GPUI shows them silent.

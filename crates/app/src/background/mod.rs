@@ -35,7 +35,8 @@ pub(crate) enum Signal {
         tag: String,
         action: notify::Answer,
     },
-    /// Another network, or none any more.
+    /// Another network, or none any more. macOS only tells when it wakes up.
+    #[cfg_attr(target_os = "macos", expect(dead_code, reason = "not announced there"))]
     NetworkChanged,
 }
 

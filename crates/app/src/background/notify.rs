@@ -21,6 +21,7 @@ pub(crate) enum Answer {
     /// Asks for the message field: the desktop has none of its own.
     Reply,
     /// Typed in the notification itself.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "GPUI has no such field there"))]
     Send(String),
     MarkRead,
 }
