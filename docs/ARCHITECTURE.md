@@ -16,6 +16,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | Plugins | WebAssembly components (Rust SDK), explicit permissions, no access to tokens. A default catalogue plus any `owner/repo` on GitHub. |
 | First plugins | *Typing everywhere*: who is typing, next to channels and guilds. *Deleted messages*: kept in memory only, gone when the app closes. |
 | Updates | From GitHub Releases, signed, downloaded in the background, applied on restart. A plugin asking for new permissions waits for consent. |
+| Look | Discord's structure with a Material 3 finish: see [DESIGN.md](DESIGN.md). |
 | UI | GPUI Kit + `gpui-kit-material`, dynamic colour from a seed. Density: super compact, compact, normal, large; chosen by hand, optionally automatic by window width. |
 | GIFs | The instance's own search, Klipy, Giphy (user-supplied keys), favourites and a local folder. |
 | Languages | French and English, detected from the system. |
