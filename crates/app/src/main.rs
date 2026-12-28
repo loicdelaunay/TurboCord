@@ -124,6 +124,8 @@ fn run(
     }
     follow_developer_mode(&hub, cx);
     bridge::pump(changes, cx);
+    // The connections died while the computer slept: no need to wait to notice.
+    cx.on_system_wake(|cx| cx.core().network_changed()).detach();
     shell::window::show(cx, move |_| {
         // The new version draws its window: it works.
         if let Err(e) = installation.confirm() {

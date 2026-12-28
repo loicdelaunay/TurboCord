@@ -35,7 +35,7 @@ use turbocord_theme::{Panels, Placement};
 use turbocord_ui::{
     Metrics, UiExt,
     overlay::OverlayPanel,
-    theme::{ColorRole, color},
+    theme::{ColorRole, color, tint},
 };
 
 /// What fills the middle of the window, by kind of place.
@@ -176,6 +176,32 @@ impl Shell {
         self.welcome(cx);
     }
 
+    /// After an overlay: back to writing, or to where a page was.
+    pub fn regain_focus(&self, former: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
+        match former {
+            _ if overlay::is_open(cx) => {}
+            Some(former) if self.page.is_some() => window.focus(&former, cx),
+            _ => self.focus_content(window, cx),
+        }
+    }
+
+    /// Letters typed while a button has the keyboard are the start of a message.
+    fn typed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        let combined = keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform;
+        let letter =
+            keys.key_char.as_deref().filter(|c| !combined && !c.chars().any(|c| c.is_whitespace() || c.is_control()));
+        let elsewhere = window.context_stack().iter().any(|c| c.contains("Input"));
+        if let Some(letter) = letter
+            && !elsewhere
+            && self.page.is_none()
+            && !overlay::is_open(cx)
+            && matches!(self.center, Center::Chat)
+        {
+            self.composer.update(cx, |c, cx| c.insert(letter, window, cx));
+        }
+    }
+
     fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.center, Center::Chat) {
             self.composer.update(cx, |c, cx| c.focus(window, cx));
@@ -245,11 +271,13 @@ impl Shell {
         let open = cx.core().read(|s| s.settings.show_member_list);
         let width = f32::from(window.bounds().size.width);
         let panels = Panels::fit(width, &metrics, open, self.panels);
-        if self.panels != Some(panels) {
-            self.panels = Some(panels);
+        self.panels = Some(panels);
+        let docked = |place, width| if place == Placement::Docked { width } else { 0.0 };
+        let left = docked(panels.rail, metrics.rail_width) + docked(panels.sidebar, metrics.sidebar_width);
+        self.header.update(cx, |h, cx| {
             let narrow = panels.sidebar == Placement::Overlay;
-            self.header.update(cx, |h, cx| h.set_narrow(narrow, cx));
-        }
+            h.set_layout(narrow, panels.members != Placement::Overlay, width - left, cx);
+        });
         if panels.sidebar == Placement::Docked && self.drawer == Some(Drawer::Channels) {
             self.drawer = None;
         }
@@ -306,7 +334,16 @@ impl Shell {
             Center::Chat => {
                 // Views are only cached with a known size: the field tells its own.
                 let height = self.composer.read(cx).height();
+                let composer = self.composer.downgrade();
                 div()
+                    .id("chat")
+                    .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(tint(ColorRole::PRIMARY, 0.12)))
+                    .on_drop(move |files: &ExternalPaths, window, cx| {
+                        let _ = composer.update(cx, |c, cx| {
+                            c.attach(files.paths(), cx);
+                            c.focus(window, cx);
+                        });
+                    })
                     .flex()
                     .flex_col()
                     .size_full()
@@ -392,9 +429,19 @@ impl Render for Shell {
                     )
             }
         };
+        let lists_members = self.page.is_none()
+            && match self.drawer {
+                Some(Drawer::Members) => true,
+                _ => panels.members == Placement::Docked,
+            };
+        if !lists_members && cx.core().read(|s| s.view.members.is_some()) {
+            // Nobody looks: the server can stop sending it.
+            cx.core().view(|v| v.members = None);
+        }
         let content = div()
             .key_context(keys::WINDOW)
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::typed))
             .relative()
             .size_full()
             .child(window_content)

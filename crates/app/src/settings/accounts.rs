@@ -131,7 +131,11 @@ impl Render for Accounts {
                 name: i.config.name.clone().into(),
                 person: i.me.display_name().to_owned().into(),
                 avatar: images::avatar(i, &i.me, side),
-                address: i.config.endpoints.api.host_str().unwrap_or_default().to_owned(),
+                address: {
+                    let api = &i.config.endpoints.api;
+                    let port = api.port().map(|p| format!(":{p}")).unwrap_or_default();
+                    format!("{}{port}", api.host_str().unwrap_or_default())
+                },
                 connection: i.connection,
             };
             s.instances.iter().map(one).collect()
@@ -176,7 +180,7 @@ impl Render for Accounts {
         });
         let cards: Vec<_> = cards.collect();
         div().flex().flex_col().gap(px(m.gap)).children(cards).child(
-            div().pt(px(m.gap)).child(
+            div().flex().pt(px(m.gap)).child(
                 button("add", cx.t(t::ADD_ACCOUNT), Emphasis::Tonal, cx)
                     .on_click(|_, window, cx| login::Accounts::open(window, cx)),
             ),

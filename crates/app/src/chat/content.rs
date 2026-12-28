@@ -106,12 +106,14 @@ impl Content {
         }
     }
 
-    /// The parts of the message, from top to bottom. `suffix` follows the text.
+    /// The parts of the message, from top to bottom. `suffix` follows the text,
+    /// `width` is the room there is.
     pub fn elements(
         &self,
         channel: Key,
         names: &Rc<dyn TextResolver>,
         suffix: Option<SharedString>,
+        width: f32,
         cx: &App,
     ) -> Vec<AnyElement> {
         let mut parts = Vec::new();
@@ -121,7 +123,7 @@ impl Content {
         if !self.media.is_empty() {
             let media = self.media.clone();
             let items = media.iter().map(|m| m.item.clone()).collect();
-            let grid = ImageGrid::new("media", items);
+            let grid = ImageGrid::new("media", items).max_width(width);
             parts.push(grid.on_open(move |i, window, cx| open_medium(&media, i, window, cx)).into_any_element());
         }
         for (i, file) in self.files.iter().enumerate() {

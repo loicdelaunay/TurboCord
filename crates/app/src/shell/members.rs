@@ -34,7 +34,9 @@ pub fn applies(cx: &App) -> bool {
     cx.core().read(|s| {
         let kind = |key: Key| s.channel(key).map(|c| c.kind);
         match s.tabs().active().location {
-            Location::Channel(key) => kind(key).is_some_and(|k| k.has_messages() && k != ChannelKind::Dm),
+            Location::Channel(key) => {
+                kind(key).is_some_and(|k| k.has_messages() && !k.is_voice() && k != ChannelKind::Dm)
+            }
             _ => false,
         }
     })

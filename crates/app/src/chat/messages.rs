@@ -71,6 +71,8 @@ pub struct Messages {
     /// A message to go to, once it is in memory.
     wanted: Option<Snowflake>,
     marked: Option<(Snowflake, Task<()>)>,
+    /// Of the list, measured just before its rows are drawn.
+    width: f32,
     /// First and last rows of the last drawing. The list itself does not tell
     /// which rows it shows when it is held at its end.
     drawn: Option<(usize, usize)>,
@@ -100,6 +102,7 @@ impl Messages {
             opening: true,
             wanted: None,
             marked: None,
+            width: 0.0,
             drawn: None,
             at_end: None,
             unread_seen: false,
@@ -371,6 +374,7 @@ impl Messages {
                     names,
                     content: &parsed.content,
                     forwarded: parsed.forwarded.as_ref(),
+                    width: self.width,
                     marked: self.marked.as_ref().is_some_and(|(m, _)| *m == id),
                     choices: self.choices.get(&id).map_or(&[], Vec::as_slice),
                     on_choice: Rc::new(move |answer, cx| {
@@ -606,6 +610,11 @@ impl Render for Messages {
         let this = cx.entity();
         let watch =
             canvas(move |_, window, cx| this.update(cx, |this, cx| this.laid_out(window, cx)), |_, (), _, _| ());
+        let this = cx.entity();
+        let measure = canvas(
+            move |bounds, _, cx| this.update(cx, |this, _| this.width = bounds.size.width.into()),
+            |_, (), _, _| (),
+        );
         let list = list(self.rows.list.clone(), cx.processor(|this, i: usize, _, cx| this.row(i, cx))).size_full();
         // Older or newer pages failed: the rest can still be read.
         let failed = self.progress.failure.map(|_| {
@@ -624,7 +633,7 @@ impl Render for Messages {
                 )
         });
         area.children(failed)
-            .child(div().flex_1().min_h_0().w_full().child(list))
+            .child(div().relative().flex_1().min_h_0().w_full().child(measure.absolute().size_full()).child(list))
             // After the list, whose layout it reads.
             .child(watch.absolute().size_0())
             .children(self.unread_bar(channel, cx))

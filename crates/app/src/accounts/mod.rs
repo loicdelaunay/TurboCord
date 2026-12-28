@@ -82,17 +82,18 @@ pub struct Accounts {
 
 impl Accounts {
     fn new(step: Step, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = |label: Text, secret: bool, window: &mut Window, cx: &mut Context<Self>| {
-            let label = cx.t(label);
-            cx.new(|cx| InputState::new(window, cx).placeholder(label).masked(secret))
+        // Their labels say what they are; only the address needs an example.
+        let field = |hint: Option<Text>, secret: bool, window: &mut Window, cx: &mut Context<Self>| {
+            let hint = hint.map(|h| cx.t(h)).unwrap_or_default();
+            cx.new(|cx| InputState::new(window, cx).placeholder(hint).masked(secret))
         };
         let fields = Fields {
-            address: field(t::ADDRESS_HINT, false, window, cx),
-            login: field(t::LOGIN, false, window, cx),
-            password: field(t::PASSWORD, true, window, cx),
-            token: field(t::TOKEN, true, window, cx),
-            invite: field(t::INVITE, false, window, cx),
-            code: field(t::MFA_CODE, false, window, cx),
+            address: field(Some(t::ADDRESS_HINT), false, window, cx),
+            login: field(None, false, window, cx),
+            password: field(None, true, window, cx),
+            token: field(None, true, window, cx),
+            invite: field(None, false, window, cx),
+            code: field(None, false, window, cx),
         };
         let all = [&fields.address, &fields.login, &fields.password, &fields.token, &fields.invite, &fields.code];
         let subscriptions = all.map(|f| {

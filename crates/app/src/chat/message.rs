@@ -41,6 +41,8 @@ pub struct Around<'a> {
     pub content: &'a Rc<Content>,
     /// The content of a forwarded message.
     pub forwarded: Option<&'a Rc<Content>>,
+    /// Of the list.
+    pub width: f32,
     /// Just jumped to.
     pub marked: bool,
     /// Answers ticked before voting.
@@ -216,9 +218,13 @@ impl Row {
         let author_id = message.author.id;
         let is_person = message.webhook_id.is_none();
         let edited = message.edited_timestamp.is_some().then(|| cx.t(t::EDITED));
-        let mut parts = around.content.elements(channel, around.names, edited, cx);
+        // What the avatar, or the time and the name, leave to the content.
+        let m = cx.ui().metrics();
+        let gutter = if cx.ui().is_inline() { 160.0 * m.text_scale } else { m.avatar_message + m.gap * 1.5 };
+        let width = around.width - gutter - m.padding * 2.0;
+        let mut parts = around.content.elements(channel, around.names, edited, width, cx);
         if let Some(forwarded) = around.forwarded {
-            parts.push(forward(forwarded.elements(channel, around.names, None, cx), cx));
+            parts.push(forward(forwarded.elements(channel, around.names, None, width - 16.0, cx), cx));
         }
         if let Some(poll) = &message.poll {
             parts.push(self.poll(poll, around, cx));
@@ -479,6 +485,9 @@ fn only_you(channel: Key, id: Snowflake, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Room for the pictures of a [`Preview`], in the panels that show some.
+const PREVIEW: f32 = 320.0;
+
 /// A message out of its conversation, for lists such as pins and results. A
 /// click goes to it.
 pub struct Preview {
@@ -509,6 +518,6 @@ impl Preview {
             .author_color(author.color)
             .avatar(author.avatar)
             .tag(self.message.author.bot.then(|| cx.t(shell::APP_TAG)))
-            .children(self.content.elements(self.channel, &self.names, None, cx))
+            .children(self.content.elements(self.channel, &self.names, None, PREVIEW, cx))
     }
 }

@@ -52,13 +52,25 @@ fn overlays(cx: &App) -> Option<Entity<Overlays>> {
     cx.shared().window.as_ref().map(|w| w.overlays.clone())
 }
 
-fn open(overlay: Overlay, window: &Window, cx: &mut App) {
+fn open(overlay: Overlay, window: &mut Window, cx: &mut App) {
     let Some(overlays) = overlays(cx) else { return };
     let focus = window.focused(cx);
     overlays.update(cx, |this, cx| {
         this.next += 1;
         this.layers.push(Layer { id: this.next, overlay, focus });
         cx.notify();
+    });
+    // A tooltip only looks at the pointer when it moves, and would come over what
+    // was just opened.
+    window.on_next_frame(|window, _| {
+        window.on_next_frame(|window, cx| {
+            let still = MouseMoveEvent {
+                position: window.mouse_position(),
+                modifiers: window.modifiers(),
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::MouseMove(still), cx);
+        });
     });
 }
 
@@ -110,10 +122,18 @@ pub fn close(window: &mut Window, cx: &mut App) -> bool {
             this.layers.pop()
         })
     });
-    if let Some(focus) = layer.as_ref().and_then(|l| l.focus.as_ref()) {
-        window.focus(focus, cx);
+    let Some(layer) = layer else { return false };
+    if is_open(cx) {
+        if let Some(focus) = &layer.focus {
+            window.focus(focus, cx);
+        }
+    } else {
+        // Later: the shell may be what closes it.
+        window.defer(cx, move |window, cx| {
+            crate::shell::with_shell(window, cx, |shell, window, cx| shell.regain_focus(layer.focus, window, cx));
+        });
     }
-    layer.is_some()
+    true
 }
 
 pub fn is_open(cx: &App) -> bool {
@@ -200,6 +220,8 @@ impl Render for Overlays {
             }))
             .with_priority(2)
         });
-        div().absolute().inset_0().children(layers).children(toast)
+        // Nothing below reacts any more: no tooltip comes over a menu.
+        let shield = (!self.layers.is_empty()).then(|| div().absolute().inset_0().occlude());
+        div().absolute().inset_0().children(shield).children(layers).children(toast)
     }
 }

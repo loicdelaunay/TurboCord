@@ -24,6 +24,9 @@ use turbocord_ui::{
 
 pub struct Header {
     narrow: bool,
+    members_docked: bool,
+    /// Wide enough for the topic and the search field.
+    roomy: bool,
     _follow: Subscription,
 }
 
@@ -86,7 +89,8 @@ fn shown(state: &State, side: f32, lang: crate::i18n::Lang) -> Shown {
         topic: topic.map(SharedString::from),
         muted: instance.channel_settings(key.id).muted,
         guild: !channel.kind.is_dm(),
-        messages: channel.kind.has_messages(),
+        // Voice channels have some too, but no list to show them yet.
+        messages: channel.kind.has_messages() && !channel.kind.is_voice(),
         threads: matches!(channel.kind, ChannelKind::Text | ChannelKind::Announcement),
     }
 }
@@ -110,26 +114,30 @@ impl Header {
                 cx.notify();
             }
         });
-        Self { narrow: false, _follow: follow }
+        Self { narrow: false, members_docked: true, roomy: true, _follow: follow }
     }
 
     /// Without a docked sidebar, a button opens it.
-    pub fn set_narrow(&mut self, narrow: bool, cx: &mut Context<Self>) {
-        self.narrow = narrow;
-        cx.notify();
+    pub fn set_layout(&mut self, narrow: bool, members_docked: bool, width: f32, cx: &mut Context<Self>) {
+        const ROOMY: f32 = 560.0;
+        let layout = (narrow, members_docked, width >= ROOMY);
+        if layout != (self.narrow, self.members_docked, self.roomy) {
+            (self.narrow, self.members_docked, self.roomy) = layout;
+            cx.notify();
+        }
     }
 }
 
 impl Render for Header {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *cx.ui().metrics();
         let lang = cx.lang();
         let (shown, members_open, waiting) = cx.core().read(|s| {
             let waiting = s.total_badge().mentions;
-            (shown(s, m.avatar_list, lang), s.settings.show_member_list, waiting)
+            (shown(s, m.avatar_list, lang), s.settings.show_member_list && self.members_docked, waiting)
         });
         let has_members = members::applies(cx);
-        let small = window.bounds().size.width < px(620.0);
+        let small = !self.roomy;
         let menu = self.narrow.then(|| {
             IconBtn::new("drawer", Glyph::Menu, cx.t(t::OPEN_MENU)).on_click(|_, window, cx| {
                 with_shell(window, cx, |shell, _, cx| shell.toggle_drawer(Drawer::Channels, cx));

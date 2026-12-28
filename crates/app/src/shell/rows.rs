@@ -64,6 +64,21 @@ fn changes<K: Eq + Hash>(old: &[K], new: &[K]) -> Vec<(Range<usize>, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{ListAlignment, ListOffset, px};
+
+    #[test]
+    fn what_is_being_read_does_not_move() {
+        let mut rows = Rows::new(ListState::new(0, ListAlignment::Bottom, px(0.0)));
+        rows.update((10..20).collect());
+        rows.list.scroll_to(ListOffset { item_ix: 4, offset_in_item: px(7.0) });
+        // A page of older rows comes in front, the newest leave.
+        rows.update((3..17).collect());
+        let top = rows.list.logical_scroll_top();
+        assert_eq!((rows.position(&14), top.item_ix, top.offset_in_item), (Some(11), 11, px(7.0)));
+        assert_eq!((rows.len(), rows.list.item_count()), (14, 14));
+        rows.reset(vec![1]);
+        assert_eq!(rows.list.logical_scroll_top().item_ix, 1, "held at the end");
+    }
 
     /// Applies the changes to a copy of `old`, keeping what is not replaced.
     fn apply(old: &str, new: &str) -> (String, usize) {
