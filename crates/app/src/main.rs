@@ -122,6 +122,8 @@ fn launch(args: &[OsString], hidden: bool) -> anyhow::Result<()> {
         // The window can close without us: `background` decides when to quit.
         .with_quit_mode(QuitMode::Explicit);
     let application = if hidden { application.with_windowing(WindowingRequest::Headless) } else { application };
+    // On macOS, opening the application again comes here rather than to a second one.
+    application.on_reopen(|cx| shell::window::show(cx, |_| ()));
     application.run(move |cx| {
         if cfg!(target_os = "macos") {
             // The system ends the process there, without coming back from `run`.

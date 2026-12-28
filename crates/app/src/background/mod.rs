@@ -269,6 +269,8 @@ pub fn with_display(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
         Ok(()) => cx.update(|cx| {
             cx.global_mut::<Background>().headless = false;
             then(cx);
+            // macOS puts what just appeared in the Dock behind the rest.
+            cx.activate(true);
         }),
         Err(e) => {
             tracing::error!("no display to open the window on: {e:#}");

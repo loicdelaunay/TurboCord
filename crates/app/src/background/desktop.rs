@@ -155,18 +155,12 @@ pub fn dismiss(tag: &str, cx: &App) {
 fn watch_network(signals: mpsc::UnboundedSender<Signal>) {
     use std::{ffi::c_void, ptr, sync::OnceLock};
     use windows_sys::Win32::{
-        NetworkManagement::IpHelper::{
-            MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange,
-        },
+        NetworkManagement::IpHelper::{MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange},
         Networking::WinSock::AF_UNSPEC,
     };
     static SIGNALS: OnceLock<mpsc::UnboundedSender<Signal>> = OnceLock::new();
 
-    unsafe extern "system" fn changed(
-        _: *const c_void,
-        _: *const MIB_UNICASTIPADDRESS_ROW,
-        _: MIB_NOTIFICATION_TYPE,
-    ) {
+    unsafe extern "system" fn changed(_: *const c_void, _: *const MIB_UNICASTIPADDRESS_ROW, _: MIB_NOTIFICATION_TYPE) {
         if let Some(signals) = SIGNALS.get() {
             let _ = signals.unbounded_send(Signal::NetworkChanged);
         }
@@ -198,10 +192,8 @@ fn sound() {
 }
 
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
 fn sound() {
-    // SAFETY: a function without arguments, called on the main thread.
-    unsafe { objc2_app_kit::NSBeep() }
+    objc2_app_kit::NSBeep();
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

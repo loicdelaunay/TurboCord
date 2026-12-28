@@ -3,10 +3,7 @@
 use crate::{InstanceId, Key, gif::GifItem, tabs::Tabs};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-};
+use std::{collections::BTreeSet, path::PathBuf};
 use turbocord_client::Endpoints;
 use turbocord_model::Snowflake;
 
@@ -71,7 +68,6 @@ settings! {
         notifications: NotificationSettings = NotificationSettings::default(),
         updates: UpdateSettings = UpdateSettings::default(),
         gifs: GifSettings = GifSettings::default(),
-        plugins: BTreeMap<String, PluginSettings> = BTreeMap::new(),
     }
 
     NotificationSettings {
@@ -100,13 +96,6 @@ settings! {
         folder: Option<PathBuf> = None,
         /// Leaves out what the providers find unsuitable for everyone.
         safe: bool = true,
-    }
-
-    PluginSettings {
-        enabled: bool = false,
-        /// Permissions the user agreed to.
-        granted: BTreeSet<String> = BTreeSet::new(),
-        values: BTreeMap<String, Value> = BTreeMap::new(),
     }
 }
 
@@ -281,10 +270,7 @@ mod tests {
     #[test]
     fn config_round_trips_through_toml() {
         let mut config = ConfigFile::default();
-        config.settings.plugins.insert(
-            "typing".into(),
-            PluginSettings { enabled: true, values: [("a".into(), json!(1))].into(), ..Default::default() },
-        );
+        config.settings.gifs.folder = Some("/pictures".into());
         config.instances.push(InstanceConfig {
             id: InstanceId(1),
             name: "Discord".into(),
