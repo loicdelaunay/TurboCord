@@ -414,6 +414,14 @@ description = "Says hello"
         assert!(!sub.allows_host("badexample.org") && !sub.allows_host(".example.org"));
     }
 
+    #[test]
+    fn the_guide_shows_valid_manifests() {
+        let guide = include_str!("../../../docs/CREATE_EXTENSION.md");
+        let shown: Vec<_> = guide.split("```toml\n").skip(1).map(|b| b.split("```").next().unwrap()).collect();
+        let ids = shown.iter().map(|text| Manifest::parse(text).unwrap().id);
+        assert_eq!(ids.collect::<Vec<_>>(), ["mots-reperes", "watched-words"]);
+    }
+
     /// The catalogue repeats what the manifests say.
     #[test]
     fn catalogue_matches_the_extensions() {

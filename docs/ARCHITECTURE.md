@@ -13,7 +13,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | Login | E-mail + password + MFA, pasted token, QR code. The QR gateway only accepts connections whose `Origin` is discord.com; it is the only place that header is sent. |
 | Several servers | One unified guild rail grouped by instance, DMs and friends merged with a filter, tabs may mix instances, and so may the panes that share the window. |
 | Self-hosting | `turbocord-server`, made for a VPS: file configuration, automatic HTTPS (ACME), Docker image, registration by invitation. Starting it locally from the app is secondary. Spacebar servers can be added as remote instances. |
-| Plugins | WebAssembly components (Rust SDK), explicit permissions, no access to tokens. A default catalogue plus any `owner/repo` on GitHub. |
+| Plugins | WebAssembly components (Rust SDK), explicit permissions, no access to tokens. Lists of extensions: ours, and any the user adds (`registry/index.json` of a GitHub repository); also any `owner/repo` directly. |
 | First plugins | *Typing everywhere*: who is typing, next to channels and guilds. *Deleted messages*: kept in memory only, gone when the app closes. |
 | Updates | From GitHub Releases, signed, downloaded in the background, applied on restart. A plugin asking for new permissions waits for consent. |
 | Look | Discord's structure with a Material 3 finish: see [DESIGN.md](DESIGN.md). |

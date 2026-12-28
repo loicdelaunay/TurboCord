@@ -111,6 +111,16 @@ mod tests {
         assert!(Registry::parse("[]").is_err());
     }
 
+    #[test]
+    fn the_guide_shows_valid_lists() {
+        let guide = include_str!("../../../docs/CREATE_EXTENSION.md");
+        let shown: Vec<_> = guide.split("```json\n").skip(1).map(|b| b.split("```").next().unwrap()).collect();
+        assert_eq!(shown.len(), 2);
+        for list in shown {
+            assert_eq!(Registry::parse(list).unwrap().plugins.len(), 1);
+        }
+    }
+
     /// The catalogue shipped with this repository, once it exists.
     #[test]
     fn our_catalogue_is_valid() {

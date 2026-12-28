@@ -24,8 +24,8 @@ mod tabs;
 
 pub use changes::{Change, ChangeReceiver, Changes, Form, Notice};
 pub use config::{
-    Animations, Appearance, ChatSettings, Density, GifSettings, InstanceConfig, Language, NotificationSettings,
-    RailEntry, RailFolder, RailSection, Saved, Settings, UpdateSettings,
+    Animations, Appearance, ChatSettings, Density, ExtensionList, ExtensionSettings, GifSettings, InstanceConfig,
+    Language, NotificationSettings, RailEntry, RailFolder, RailSection, Saved, Settings, UpdateSettings,
 };
 pub use core::{Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, WeakCore};
 pub use error::{Error, Result};

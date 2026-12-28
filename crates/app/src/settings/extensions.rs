@@ -1,5 +1,6 @@
 //! The store of the extensions, and the settings of those that are installed.
 
+use super::extension_lists::ExtensionLists;
 use crate::{
     bridge::follow,
     i18n::{Lang, Translate, extensions as t},
@@ -7,9 +8,11 @@ use crate::{
     plugins::{
         self, Changed, Plugins,
         consent::{code, permissions},
-        store::{Catalogue, Job, Offer, Store},
+        lists::{self, Catalogue, List},
+        store::{Job, Offer, Store},
     },
     shared::{AppExt, copy},
+    updates,
 };
 use gpui_kit::{
     base::input::{InputEvent, InputState},
@@ -31,6 +34,8 @@ use turbocord_ui::{
 use turbocord_update::{RegistryEntry, Repo};
 
 pub struct Extensions {
+    /// Absent like the store, when the folder of the extensions cannot be used.
+    lists: Option<Entity<ExtensionLists>>,
     repository: Entity<InputState>,
     /// What was typed is not the name of a repository.
     invalid: bool,
@@ -78,11 +83,13 @@ impl Extensions {
                 }
             }),
         ];
-        if let Some(store) = store(cx) {
-            subscriptions.push(cx.observe(&store, |_, _, cx| cx.notify()));
+        let store = store(cx);
+        if let Some(store) = &store {
+            subscriptions.push(cx.observe(store, |_, _, cx| cx.notify()));
             store.update(cx, |store, cx| store.opened(cx));
         }
         Self {
+            lists: store.map(|store| cx.new(|cx| ExtensionLists::new(store, window, cx))),
             repository,
             invalid: false,
             asked: None,
@@ -384,13 +391,16 @@ impl Extensions {
         .into_any_element()
     }
 
-    fn offered(&self, entry: &RegistryEntry, job: Option<Job>, cx: &App) -> AnyElement {
+    fn offered(&self, entry: &RegistryEntry, list: &List, job: Option<Job>, cx: &App) -> AnyElement {
         let lang = cx.lang();
         let m = cx.ui().metrics();
         let name = SharedString::from(entry.name.get(language(lang)).to_owned());
         let mut about = String::from(entry.repo.clone());
         if let Some(author) = &entry.author {
             about = format!("{} · {about}", t::by(lang, author));
+        }
+        if !list.own {
+            about = format!("{about} · {}", t::listed_by(lang, &list.repo));
         }
         let failed = if let Some(Job::Failed(text)) = &job { Some(text.clone()) } else { None };
         let label = match job {
@@ -467,25 +477,35 @@ impl Render for Extensions {
             installed.iter().map(|info| self.installed(info, window, cx)).collect()
         };
         let store = store_entity.read(cx);
-        let offered: Vec<AnyElement> = match &store.catalogue {
-            Catalogue::NotAsked | Catalogue::Loading => (0..2)
-                .map(|_| div().py(px(m.gap)).child(skeleton(relative(1.0), px(48.0), cx)).into_any_element())
-                .collect(),
-            Catalogue::Failed => vec![
-                SettingRow::new(cx.t(t::CATALOGUE_FAILED))
-                    .detail(cx.t(t::ERROR_NETWORK))
-                    .control(button("retry", cx.t(crate::i18n::common::RETRY), Emphasis::Tonal, cx).on_click({
-                        let store = store_entity.clone();
-                        move |_, _, cx| store.update(cx, |store, cx| store.load_catalogue(cx))
-                    }))
-                    .into_any_element(),
-            ],
-            Catalogue::Ready(entries) => {
-                let new = entries.iter().filter(|e| !installed.iter().any(|i| i.manifest.id == e.id));
-                let new: Vec<_> = new.map(|e| self.offered(e, store.jobs.get(&e.id).cloned(), cx)).collect();
-                if new.is_empty() { vec![line(cx.t(t::CATALOGUE_EMPTY))] } else { new }
-            }
-        };
+        let waiting = store.lists.iter().any(|l| matches!(l.catalogue, Catalogue::NotAsked | Catalogue::Loading));
+        let all = lists::offered(&store.lists);
+        let new = all.filter(|(e, _)| !installed.iter().any(|i| i.manifest.id == e.id));
+        let mut offered: Vec<_> =
+            new.map(|(e, list)| self.offered(e, list, store.jobs.get(&e.id).cloned(), cx)).collect();
+        for list in &store.lists {
+            let Catalogue::Failed(why) = &list.catalogue else { continue };
+            let retry = button(
+                ElementId::Name(format!("retry-{}", list.repo).into()),
+                cx.t(crate::i18n::common::RETRY),
+                Emphasis::Tonal,
+                cx,
+            )
+            .on_click({
+                let (store, repo) = (store_entity.clone(), list.repo.clone());
+                move |_, _, cx| store.update(cx, |store, cx| store.load_list(repo.clone(), cx))
+            });
+            let row = SettingRow::new(t::list_failed(cx.lang(), &list.repo)).detail(cx.t(*why)).control(retry);
+            offered.push(row.into_any_element());
+        }
+        if waiting {
+            offered.extend(
+                (0..2).map(|_| div().py(px(m.gap)).child(skeleton(relative(1.0), px(48.0), cx)).into_any_element()),
+            );
+        } else if store.lists.is_empty() {
+            offered.push(line(cx.t(t::NO_LIST)));
+        } else if offered.is_empty() {
+            offered.push(line(cx.t(t::CATALOGUE_EMPTY)));
+        }
         let job = self.asked.as_ref().and_then(|a| store.jobs.get(a).cloned());
         let busy = matches!(job, Some(Job::Looking | Job::Installing));
         let said = match (&job, self.invalid) {
@@ -541,9 +561,22 @@ impl Render for Extensions {
             );
             more.extend(folders.into_iter().map(IntoElement::into_any_element));
         }
+        // GitHub shows the branch of its home page for HEAD.
+        let language = if cx.lang() == Lang::French { "" } else { "#english" };
+        let guide = format!("{}/blob/HEAD/docs/CREATE_EXTENSION.md{language}", updates::repository().url());
+        more.push(
+            SettingRow::new(cx.t(t::CREATE))
+                .detail(cx.t(t::CREATE_DETAIL))
+                .control(
+                    button("guide", cx.t(t::OPEN_GUIDE), Emphasis::Text, cx)
+                        .on_click(move |_, _, cx| _ = turbocord_ui::open_link(&guide, cx)),
+                )
+                .into_any_element(),
+        );
         page.child(quiet(cx.t(t::INTRO)))
             .child(setting_group(Some(cx.t(t::INSTALLED)), mine, cx))
             .child(setting_group(Some(cx.t(t::CATALOGUE)), offered, cx))
             .child(setting_group(None, more, cx))
+            .children(self.lists.clone())
     }
 }

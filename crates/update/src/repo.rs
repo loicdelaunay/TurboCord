@@ -25,6 +25,16 @@ impl Repo {
         &self.name
     }
 
+    /// The repository itself, whichever of its plugins this is.
+    pub fn whole(self) -> Self {
+        Self { plugin: None, ..self }
+    }
+
+    /// Whether both are in the same repository: GitHub ignores the case.
+    pub fn is_beside(&self, other: &Self) -> bool {
+        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+    }
+
     /// The page to show to the user.
     pub fn url(&self) -> String {
         format!("https://github.com/{}/{}", self.owner, self.name)
@@ -124,6 +134,14 @@ mod tests {
             (repo.to_string().as_str(), repo.file("json").as_str()),
             ("someone/tools#dice", "dice.turbocord.json")
         );
+    }
+
+    #[test]
+    fn one_repository_has_many_spellings() {
+        let repo = |text: &str| text.parse::<Repo>().unwrap();
+        assert!(repo("Someone/Tools#dice").is_beside(&repo("someone/tools")));
+        assert!(!repo("someone/tools").is_beside(&repo("someone/tools2")));
+        assert_eq!(repo("someone/tools#dice").whole(), repo("someone/tools"));
     }
 
     #[test]

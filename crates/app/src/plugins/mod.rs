@@ -9,6 +9,7 @@
 mod actions;
 pub mod consent;
 mod hooks;
+pub mod lists;
 pub mod shown;
 pub mod store;
 mod web;

@@ -66,6 +66,7 @@ Tes guildes Discord et ton propre serveur, dans la même fenêtre.**
 
 ### 🧩 Extensible
 - Des extensions en Rust, rapides et isolées, qui annoncent les permissions qu'elles demandent
+- Plusieurs listes d'extensions : ajoute celles de la communauté, coupe-les ou publie la tienne sur GitHub
 - Deux déjà écrites : **Saisie partout** (qui est en train d'écrire, dans tous les salons) et **Messages supprimés**
 - Installation, réglages et activation depuis l'application, ou depuis un dossier pour créer la tienne
 - 🚧 Catalogue intégré, et installation depuis n'importe quel dépôt GitHub
@@ -116,7 +117,7 @@ Tout est expliqué dans le [guide d'hébergement](docs/SELF_HOSTING.md).
 
 Une extension est un seul fichier WebAssembly. Elle ne peut lire ni ta session, ni tes fichiers, et ne fait que ce que tu as autorisé.
 
-Pour créer la tienne, pars du modèle et du [guide des extensions](docs/PLUGINS.md).
+Pour créer la tienne, suis le [guide pas à pas](docs/CREATE_EXTENSION.md) : du dossier vide à l'extension publiée. Tout le reste est dans la [référence](docs/PLUGINS.md).
 
 ## 🎨 Thèmes
 
@@ -149,7 +150,7 @@ It is under heavy development: there is nothing to download yet, and it has only
 - **Split view:** drag a tab, a channel or a private message to an edge of the window, as in VS Code. Up to six panes, each on the server of its own conversation
 - **Real tabs**, ten Material Design 3 themes and four display sizes
 - **Your own server:** one small program with SQLite, automatic HTTPS and registration by invitation ([guide](docs/SELF_HOSTING.md))
-- **Extensions in Rust:** fast, isolated, with explicit permissions ([guide](docs/PLUGINS.md))
+- **Extensions in Rust:** fast, isolated, with explicit permissions, from as many lists as you like ([step-by-step guide](docs/CREATE_EXTENSION.md#english), [reference](docs/PLUGINS.md))
 - **Also:** slash commands, several GIF sources, server and account settings, moderation, theme editor, background mode, developer tools
 - **Waiting for the first release:** extension catalogue and signed automatic updates
 - **Later:** voice, then video and screen sharing, on Discord and on your own server ([roadmap](docs/ROADMAP.md), in French)

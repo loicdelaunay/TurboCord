@@ -18,9 +18,11 @@ décrit dans le [README](../README.md).
 
 **App**
 - [ ] Rejoindre un salon vocal sur Discord et sur ton serveur, chacun par le sien
-- [ ] Choix du micro et de la sortie, volume par personne, touche pour parler, réduction
+- [ ] Choix du micro et de la sortie, touche pour parler, réduction
       de bruit
 - [ ] Chiffrement de bout en bout, là où le serveur le demande
+- [ ] Durée de l'appel affichée sous le salon vocal
+- [ ] Volume de chaque personne réglable de 0 à 400 %
 
 ## 2. La vidéo et le partage d'écran
 

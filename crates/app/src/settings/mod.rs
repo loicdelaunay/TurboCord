@@ -10,6 +10,7 @@ mod advanced;
 mod background;
 mod chat;
 mod devices;
+mod extension_lists;
 mod extensions;
 mod gifs;
 mod language;

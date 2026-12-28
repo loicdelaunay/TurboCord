@@ -69,6 +69,7 @@ settings! {
         updates: UpdateSettings = UpdateSettings::default(),
         gifs: GifSettings = GifSettings::default(),
         chat: ChatSettings = ChatSettings::default(),
+        extensions: ExtensionSettings = ExtensionSettings::default(),
     }
 
     NotificationSettings {
@@ -101,6 +102,13 @@ settings! {
         cache_size: u32 = 256,
     }
 
+    ExtensionSettings {
+        /// The list of extensions that comes with TurboCord.
+        own_list: bool = true,
+        /// Those the user added, in that order.
+        lists: Vec<ExtensionList> = Vec::new(),
+    }
+
     GifSettings {
         instance: bool = true,
         klipy: bool = true,
@@ -111,6 +119,15 @@ settings! {
         /// Leaves out what the providers find unsuitable for everyone.
         safe: bool = true,
     }
+}
+
+/// A repository that lists extensions.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct ExtensionList {
+    /// As `owner/repo`.
+    pub repo: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
 }
 
 /// An instance and the account used there. Its token is in the keyring.

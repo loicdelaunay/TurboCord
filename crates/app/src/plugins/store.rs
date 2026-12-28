@@ -2,7 +2,10 @@
 //! user is on the page of the extensions, or lets TurboCord look for updates of
 //! those that are installed.
 
-use super::{Changed, consent};
+use super::{
+    Changed, consent,
+    lists::{self, Catalogue, List},
+};
 use crate::{
     i18n::{Lang, Text, Translate, extensions as t},
     overlay,
@@ -17,16 +20,7 @@ use std::{
     sync::Arc,
 };
 use turbocord_plugin_host::{Error as HostError, Origin, Package, Permission, PluginHost, PluginInfo};
-use turbocord_update::{Consent, Error, Fetcher, Pin, PluginCheck, PluginRelease, PublicKey, RegistryEntry, Repo};
-
-#[derive(Default)]
-pub enum Catalogue {
-    #[default]
-    NotAsked,
-    Loading,
-    Failed,
-    Ready(Vec<RegistryEntry>),
-}
+use turbocord_update::{Consent, Error, Fetcher, Pin, PluginCheck, PluginRelease, PublicKey, Repo};
 
 /// What is going on for an extension, by identifier, or by repository before
 /// its identifier is known.
@@ -56,7 +50,10 @@ pub enum Candidate {
 
 pub struct Store {
     host: Arc<PluginHost>,
-    pub catalogue: Catalogue,
+    /// Those that are used, in order.
+    pub lists: Vec<List>,
+    /// A list being tried before it is kept.
+    pub adding: Option<Job>,
     pub jobs: HashMap<String, Job>,
     pub offers: HashMap<String, Offer>,
 }
@@ -121,7 +118,7 @@ impl Store {
             }
         })
         .detach();
-        Self { host, catalogue: Catalogue::NotAsked, jobs: HashMap::new(), offers: HashMap::new() }
+        Self { host, lists: Vec::new(), adding: None, jobs: HashMap::new(), offers: HashMap::new() }
     }
 
     fn fetcher(&self, cx: &Context<Self>) -> Option<Fetcher> {
@@ -133,33 +130,104 @@ impl Store {
         if let Some(info) = self.host.get(id) {
             return info.manifest.name.get(language).to_owned();
         }
-        let listed = if let Catalogue::Ready(entries) = &self.catalogue { entries.as_slice() } else { &[] };
-        listed.iter().find(|e| e.id == id).map_or_else(|| id.to_owned(), |e| e.name.get(language).to_owned())
+        let listed = lists::offered(&self.lists).find(|(e, _)| e.id == id);
+        listed.map_or_else(|| id.to_owned(), |(e, _)| e.name.get(language).to_owned())
     }
 
     /// The page of the extensions is on screen.
     pub fn opened(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.catalogue, Catalogue::Loading) {
-            self.load_catalogue(cx);
-        }
+        self.adding = None;
+        self.sync_lists(true, cx);
         self.look_for_updates(false, cx);
     }
 
-    pub fn load_catalogue(&mut self, cx: &mut Context<Self>) {
-        let Some(fetcher) = self.fetcher(cx) else { return };
-        // The former one stays on screen meanwhile.
-        if !matches!(self.catalogue, Catalogue::Ready(_)) {
-            self.catalogue = Catalogue::Loading;
+    /// Follows the settings. `again`: also reads those that were read before.
+    pub fn sync_lists(&mut self, again: bool, cx: &mut Context<Self>) {
+        let wanted = cx.core().read(|s| lists::enabled(&s.settings.extensions));
+        let mut former = std::mem::take(&mut self.lists);
+        let mut to_read = Vec::new();
+        for (repo, own) in wanted {
+            let known = former.iter().position(|l| l.repo.is_beside(&repo)).map(|i| former.swap_remove(i));
+            let list = known.unwrap_or(List { repo, own, catalogue: Catalogue::NotAsked });
+            match list.catalogue {
+                Catalogue::Loading => {}
+                Catalogue::NotAsked => to_read.push(list.repo.clone()),
+                _ if again => to_read.push(list.repo.clone()),
+                _ => {}
+            }
+            self.lists.push(list);
         }
-        let work = on_network(cx, async move { fetcher.registry(&updates::repository()).await });
+        for repo in to_read {
+            self.load_list(repo, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn load_list(&mut self, repo: Repo, cx: &mut Context<Self>) {
+        let Some(fetcher) = self.fetcher(cx) else { return };
+        let Some(list) = self.lists.iter_mut().find(|l| l.repo == repo) else { return };
+        // What was read before stays on screen meanwhile.
+        if !matches!(list.catalogue, Catalogue::Ready(_)) {
+            list.catalogue = Catalogue::Loading;
+        }
+        let work = on_network(cx, {
+            let repo = repo.clone();
+            async move { fetcher.registry(&repo).await }
+        });
         cx.spawn(async move |this, cx| {
             let found = work.await;
             let _ = this.update(cx, |this, cx| {
+                // Removed meanwhile.
+                let Some(list) = this.lists.iter_mut().find(|l| l.repo == repo) else { return };
                 match found {
-                    Ok(Ok(registry)) => this.catalogue = Catalogue::Ready(registry.plugins),
-                    _ if matches!(this.catalogue, Catalogue::Ready(_)) => {}
-                    _ => this.catalogue = Catalogue::Failed,
+                    Ok(Ok(registry)) => list.catalogue = Catalogue::Ready(registry.plugins),
+                    _ if matches!(list.catalogue, Catalogue::Ready(_)) => {}
+                    Ok(Err(e)) => list.catalogue = Catalogue::Failed(lists::describe(&e)),
+                    Err(_) => list.catalogue = Catalogue::Failed(t::ERROR_NETWORK),
                 }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Reads a list, and only keeps it if it is one.
+    pub fn add_list(&mut self, repo: Repo, cx: &mut Context<Self>) {
+        if matches!(self.adding, Some(Job::Looking)) {
+            return;
+        }
+        let repo = repo.whole();
+        if let Some(refused) = cx.core().read(|s| lists::refusal(&s.settings.extensions, &repo)) {
+            self.adding = Some(Job::Failed(cx.t(refused)));
+            return cx.notify();
+        }
+        let Some(fetcher) = self.fetcher(cx) else { return };
+        self.adding = Some(Job::Looking);
+        let work = on_network(cx, {
+            let repo = repo.clone();
+            async move { fetcher.registry(&repo).await }
+        });
+        cx.spawn(async move |this, cx| {
+            let found = work.await;
+            let _ = this.update(cx, |this, cx| {
+                let failed = match found {
+                    Ok(Ok(registry)) => {
+                        let lang = cx.lang();
+                        overlay::toast(t::list_added(lang, &repo, lists::size(lang, registry.plugins.len())), cx);
+                        this.lists.push(List {
+                            repo: repo.clone(),
+                            own: false,
+                            catalogue: Catalogue::Ready(registry.plugins),
+                        });
+                        cx.core().update_settings(|s| lists::add(&mut s.extensions, &repo));
+                        this.sync_lists(false, cx);
+                        None
+                    }
+                    Ok(Err(e)) => Some(lists::describe(&e)),
+                    Err(_) => Some(t::ERROR_NETWORK),
+                };
+                this.adding = failed.map(|text| Job::Failed(cx.t(text)));
                 cx.notify();
             });
         })
