@@ -10,7 +10,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-use turbocord_client::{ArchivedThreads, GuildSubscription, Page, ThreadList, ThreadQuery};
+use turbocord_client::{ArchivedThreads, GuildSubscription, Page, SettingsEdit, ThreadList, ThreadQuery};
 use turbocord_model::{ChannelKind, InstanceId, Message, Permissions, Snowflake};
 
 /// Posts of a forum, or threads of a channel, found by the server.
@@ -202,24 +202,10 @@ impl Core {
         let last_read = Snowflake(message.0.saturating_sub(1));
         let mentions = self.0.update(|state, fx| {
             let mentions = state.mentions_since(channel, message);
-            // Otherwise it would be read again at once.
-            state.view.at_bottom = false;
-            if let Some(window) = state.instance_mut(channel.instance).and_then(|i| i.window_mut(channel.id)) {
-                window.divider = Some(last_read);
-            }
-            state.apply(
-                channel.instance,
-                turbocord_model::Event::MessageAck(turbocord_model::gateway::MessageAck {
-                    channel_id: channel.id,
-                    message_id: last_read,
-                    mention_count: Some(mentions),
-                }),
-                fx,
-            );
-            fx.changes.insert(Change::Messages(channel));
+            state.unread_from(channel, last_read, Some(mentions), fx);
             mentions
         });
-        self.0.acks.lock().waiting.remove(&channel);
+        self.0.acks.lock().went_back(channel, last_read);
         self.request(
             channel.instance,
             move |rest| async move { rest.mark_unread(channel.id, last_read, mentions).await },
@@ -255,8 +241,9 @@ impl Core {
         self.0.changes.send([Change::Channels(guild)], []);
     }
 
-    /// Changes the order and the folders of an instance's guilds. From then on
-    /// the order of the account no longer applies here.
+    /// Changes the order and the folders of an instance's guilds. The account
+    /// remembers it, except on official Discord: there it stays on this computer,
+    /// and the order of the account no longer applies here.
     pub fn edit_rail(&self, instance: InstanceId, f: impl FnOnce(&mut Vec<RailEntry>)) {
         let mut state = self.0.state.write();
         let Some(mut entries) = state.instance(instance).map(|i| state.rail_entries(i)) else { return };
@@ -281,9 +268,14 @@ impl Core {
             }
             None => rail.push(RailSection { instance, custom: moved, entries }),
         }
+        let official = state.instance(instance).is_some_and(|i| i.config.endpoints.quirks.official);
         drop(state);
         self.0.disk.changed(File::State);
         self.0.changes.send([Change::Guilds], []);
+        if moved && !official {
+            let inner = self.0.clone();
+            self.0.rt.spawn(async move { inner.send_rail(instance).await });
+        }
     }
 
     pub fn set_draft(&self, channel: Key, text: impl Into<String>) {
@@ -430,6 +422,33 @@ impl Inner {
         });
     }
 
+    /// Hands the order of the guilds over to the account, again if it changed
+    /// meanwhile. Without an answer it stays on this computer.
+    async fn send_rail(self: Arc<Self>, instance: InstanceId) {
+        let Ok(rest) = self.rest(instance) else { return };
+        let folders = |state: &crate::State| state.instance(instance).map(|i| state.folders(i));
+        loop {
+            let current = folders(&self.state.read());
+            let Some(sent) = current else { return };
+            let edit = SettingsEdit { guild_folders: Some(sent.clone()), ..Default::default() };
+            if let Err(e) = rest.edit_settings(&edit).await {
+                return tracing::info!("the order of the guilds was not saved: {e}");
+            }
+            let mut state = self.state.write();
+            if folders(&state).as_ref() != Some(&sent) {
+                continue;
+            }
+            if let Some(instance) = state.instance_mut(instance) {
+                instance.account.guild_folders = sent;
+            }
+            if let Some(section) = state.saved.rail.iter_mut().find(|r| r.instance == instance) {
+                section.custom = false;
+            }
+            drop(state);
+            return self.disk.changed(File::State);
+        }
+    }
+
     pub(super) async fn fetch_channel(self: &Arc<Self>, channel: Key) -> Result<()> {
         let found = self.rest(channel.instance)?.channel(channel.id).await?;
         self.update(|state, fx| {
@@ -452,8 +471,14 @@ impl Inner {
             total: found.total_results,
         };
         let mut state = self.state.write();
+        let joined: HashSet<_> = found.members.iter().filter_map(|m| m.id).collect();
         for thread in found.threads {
+            let (id, guild) = (thread.id, thread.guild_id);
             state.learn_thread(channel.instance, thread);
+            let instance = state.instance_mut(channel.instance).filter(|_| joined.contains(&id));
+            if let Some(guild) = instance.and_then(|i| i.guilds.get_mut(&guild?)) {
+                guild.followed.insert(id);
+            }
         }
         forum
     }

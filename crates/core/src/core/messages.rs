@@ -104,6 +104,15 @@ pub(super) struct Acks {
     told: HashMap<Key, HashSet<Snowflake>>,
 }
 
+impl Acks {
+    /// A channel was marked unread here: forgets that it was read, and expects
+    /// the confirmation.
+    pub fn went_back(&mut self, channel: Key, to: Snowflake) {
+        self.waiting.remove(&channel);
+        self.told.entry(channel).or_default().insert(to);
+    }
+}
+
 /// Reading a busy channel makes one request, not one by message.
 const ACK_DELAY: Duration = Duration::from_millis(1200);
 const TYPING_INTERVAL: Duration = Duration::from_secs(8);

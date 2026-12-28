@@ -1,11 +1,12 @@
-use crate::{Error, Result};
+use crate::{Error, Result, endpoints::is_local};
 use rustls::ClientConfig;
 use rustls_platform_verifier::BuilderVerifierExt;
 use std::sync::{Arc, OnceLock};
+use url::Url;
 
 /// Shared by every connection, because the certificates of the system it holds
 /// weigh more than all the rest.
-pub(crate) fn config() -> Result<Arc<ClientConfig>> {
+fn config() -> Result<Arc<ClientConfig>> {
     static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     if let Some(config) = CONFIG.get() {
         return Ok(config.clone());
@@ -22,9 +23,14 @@ pub(crate) fn config() -> Result<Arc<ClientConfig>> {
     Ok(CONFIG.get_or_init(|| Arc::new(config)).clone())
 }
 
-/// A client for HTTP/2 and HTTP/1.1.
-pub(crate) fn http() -> Result<reqwest::ClientBuilder> {
+pub(crate) const HTTP1: &[&str] = &["http/1.1"];
+pub(crate) const HTTP2: &[&str] = &["h2", "http/1.1"];
+
+/// A client for one server, through the proxy of the system unless that server
+/// is on this computer or its network.
+pub(crate) fn http(server: &Url, protocols: &[&str]) -> Result<reqwest::ClientBuilder> {
     let mut config = ClientConfig::clone(&*config()?);
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Ok(reqwest::Client::builder().user_agent(crate::USER_AGENT).tls_backend_preconfigured(config))
+    config.alpn_protocols = protocols.iter().map(|p| p.as_bytes().to_vec()).collect();
+    let http = reqwest::Client::builder().user_agent(crate::USER_AGENT).tls_backend_preconfigured(config);
+    Ok(if is_local(server) { http.no_proxy() } else { http })
 }

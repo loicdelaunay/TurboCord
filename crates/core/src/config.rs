@@ -169,14 +169,6 @@ pub struct RailSection {
     pub entries: Vec<RailEntry>,
 }
 
-/// A mute to lift, made from this computer.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct TimedMute {
-    /// A channel, a guild, or a private conversation.
-    pub target: Key,
-    pub until: u64,
-}
-
 /// `state.json`: what the user did not decide in the settings.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -195,7 +187,6 @@ pub struct Saved {
     pub gif_favourites: Vec<GifItem>,
     /// Most recent first.
     pub recent_emojis: Vec<String>,
-    pub(crate) timed_mutes: Vec<TimedMute>,
     /// Position of the window or anything else that only the interface understands.
     pub interface: Value,
 }

@@ -34,8 +34,8 @@ use std::{
 };
 use turbocord_client::{CloseReason, DropReason, UserSettings};
 use turbocord_model::{
-    Channel, ChannelKind, ForumTag, Guild, GuildNotificationSettings, InstanceId, Key, Member, NotificationLevel,
-    Permissions, Presence, ReadState, Relationship, RelationshipKind, Snowflake, User, VoiceState,
+    Channel, ChannelKind, ForumTag, Guild, GuildNotificationSettings, InstanceId, Key, Member, Permissions, Presence,
+    ReadState, Relationship, RelationshipKind, Snowflake, User, VoiceState, gateway::Session,
 };
 use window::{Ghosts, Recent};
 
@@ -82,6 +82,8 @@ pub struct Instance {
     pub(crate) notifications: HashMap<Snowflake, GuildNotificationSettings>,
     /// Status and guild order of the account.
     pub account: UserSettings,
+    /// Everywhere the account is connected, where the server says it.
+    pub sessions: Vec<Session>,
     pub(crate) windows: HashMap<Snowflake, Window>,
     pub(crate) typing: HashMap<Snowflake, Vec<Typist>>,
     /// Guilds as `READY` listed them, until its supplement refers to them.
@@ -98,7 +100,8 @@ pub struct Typist {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct GuildState {
-    /// Without its channels, threads, members and presences, which are below.
+    /// Without its channels, threads, members, voice states and presences, which
+    /// are below. Its default level of notifications is always known.
     pub info: Guild,
     pub channels: HashMap<Snowflake, Channel>,
     /// Active threads and posts, and the archived ones that were opened.
@@ -108,8 +111,6 @@ pub struct GuildState {
     /// The part of the member list being displayed.
     pub member_list: Option<MemberList>,
     pub voice: HashMap<Snowflake, VoiceState>,
-    /// What applies when neither the user nor the channel says otherwise.
-    pub(crate) default_level: NotificationLevel,
     /// Threads we take part in.
     pub(crate) followed: HashSet<Snowflake>,
     pub badge: Badge,
@@ -132,6 +133,7 @@ impl Instance {
             read_states: HashMap::new(),
             notifications: HashMap::new(),
             account: UserSettings::default(),
+            sessions: Vec::new(),
             windows: HashMap::new(),
             typing: HashMap::new(),
             order: Vec::new(),
@@ -520,7 +522,6 @@ impl State {
         saved.hide_muted.retain(|k| k.instance != id);
         saved.last_channels.retain(|(k, _)| k.instance != id);
         saved.drafts.retain(|(k, _)| k.instance != id);
-        saved.timed_mutes.retain(|m| m.target.instance != id);
         self.settings.notifications.muted_instances.remove(&id);
     }
 

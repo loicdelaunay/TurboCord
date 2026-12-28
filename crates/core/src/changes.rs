@@ -2,10 +2,15 @@
 
 use crate::{InstanceId, Key, state::Notification};
 use parking_lot::Mutex;
-use std::{collections::HashSet, sync::Arc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use tokio::sync::Notify;
 use turbocord_client::Choice;
-use turbocord_model::Snowflake;
+use turbocord_model::{Component, Snowflake, gateway::Modal};
 
 /// A part of the state that changed. Only sent for what is displayed, except
 /// for what the guild rail, the tray and the notifications need.
@@ -63,8 +68,54 @@ pub struct Form {
     pub application: Snowflake,
     pub custom_id: String,
     pub title: String,
-    /// As described by Discord's documentation of components.
+    /// What to display.
+    pub fields: Vec<Component>,
+    /// The same, as received.
     pub components: serde_json::Value,
+}
+
+impl Form {
+    pub(crate) fn new(instance: InstanceId, modal: Modal) -> Self {
+        Self {
+            channel: Key::new(instance, modal.channel_id),
+            id: modal.id,
+            application: modal.application.id,
+            custom_id: modal.custom_id,
+            title: modal.title,
+            fields: modal.components.iter().filter_map(|c| Component::deserialize(c).ok()).collect(),
+            components: modal.components.into(),
+        }
+    }
+
+    /// The components to give to [`crate::Core::submit_form`], filled with the
+    /// answers by `custom_id`: the text typed, the values chosen, or anything at
+    /// all for a box that is ticked.
+    pub fn answer(&self, answers: &HashMap<String, Vec<String>>) -> serde_json::Value {
+        self.components.as_array().into_iter().flatten().map(|c| fill(c, answers)).collect()
+    }
+}
+
+fn fill(raw: &Value, answers: &HashMap<String, Vec<String>>) -> Value {
+    let mut out = json!({ "type": raw["type"] });
+    if let Some(id) = raw.get("id") {
+        out["id"] = id.clone();
+    }
+    if let Some(Value::Array(inner)) = raw.get("components") {
+        out["components"] = inner.iter().map(|c| fill(c, answers)).collect();
+    }
+    if let Some(inner) = raw.get("component") {
+        out["component"] = fill(inner, answers);
+    }
+    let Some(custom_id) = raw["custom_id"].as_str() else { return out };
+    out["custom_id"] = custom_id.into();
+    let given = answers.get(custom_id).map_or(&[][..], Vec::as_slice);
+    match Component::deserialize(raw) {
+        Ok(Component::TextInput(_)) => out["value"] = given.first().map_or("", String::as_str).into(),
+        Ok(Component::RadioGroup(_)) => out["value"] = given.first().cloned().into(),
+        Ok(Component::Checkbox(_)) => out["value"] = (!given.is_empty()).into(),
+        _ => out["values"] = given.into(),
+    }
+    out
 }
 
 /// Everything that changed since the last one was taken.
@@ -143,6 +194,31 @@ impl ChangeReceiver {
 mod tests {
     use super::*;
     use futures::{FutureExt, future::poll_immediate};
+
+    #[test]
+    fn forms_are_filled_whatever_their_layout() {
+        let modal: Modal = serde_json::from_value(json!({
+            "id": "1", "channel_id": "2", "application": { "id": "3" }, "custom_id": "form", "title": "T",
+            "components": [
+                { "type": 1, "components": [{ "type": 4, "custom_id": "name", "style": 1, "label": "Name" }] },
+                { "type": 10, "id": 4, "content": "text" },
+                { "type": 18, "label": "Pick", "component": { "type": 3, "id": 7, "custom_id": "pick", "options": [] } },
+                { "type": 18, "label": "Agree", "component": { "type": 23, "custom_id": "agree" } },
+            ],
+        }))
+        .unwrap();
+        let form = Form::new(InstanceId(1), modal);
+        assert!(form.fields[2].find("pick").is_some());
+        let answers = [("name", vec!["Ana"]), ("pick", vec!["a", "b"])];
+        let answers = answers.map(|(k, v)| (k.to_owned(), v.into_iter().map(str::to_owned).collect())).into();
+        let expected = json!([
+            { "type": 1, "components": [{ "type": 4, "custom_id": "name", "value": "Ana" }] },
+            { "type": 10, "id": 4 },
+            { "type": 18, "component": { "type": 3, "id": 7, "custom_id": "pick", "values": ["a", "b"] } },
+            { "type": 18, "component": { "type": 23, "custom_id": "agree", "value": false } },
+        ]);
+        assert_eq!(form.answer(&answers), expected);
+    }
 
     #[tokio::test]
     async fn a_flood_makes_one_batch() {

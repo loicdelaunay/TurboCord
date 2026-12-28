@@ -1,11 +1,9 @@
 //! Lists of the sidebar and the guild rail, in display order.
 
 use super::{Badge, Instance, State};
-use crate::{
-    clock,
-    config::{RailEntry, RailFolder},
-};
+use crate::config::{RailEntry, RailFolder};
 use std::cmp::Reverse;
+use turbocord_client::GuildFolder;
 use turbocord_model::{Channel, ChannelKind, InstanceId, Key, Permissions, RelationshipKind, Snowflake, Status};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -295,6 +293,19 @@ impl State {
         entries
     }
 
+    /// The same order, as the account keeps it.
+    pub(crate) fn folders(&self, instance: &Instance) -> Vec<GuildFolder> {
+        let entries = self.rail_entries(instance).into_iter();
+        entries
+            .map(|entry| match entry {
+                RailEntry::Guild(id) => GuildFolder { guild_ids: vec![id], ..Default::default() },
+                RailEntry::Folder(f) => {
+                    GuildFolder { id: Some(f.id.into()), name: f.name, color: f.color, guild_ids: f.guilds }
+                }
+            })
+            .collect()
+    }
+
     /// `None` where we may write at will.
     pub fn slow_mode(&self, channel: Key) -> Option<SlowMode> {
         let instance = self.instance(channel.instance)?;
@@ -330,11 +341,5 @@ impl State {
     pub fn message_limit(&self, instance: InstanceId) -> usize {
         let nitro = self.instance(instance).is_some_and(|i| i.me.premium_type == Some(2));
         if nitro { 4000 } else { 2000 }
-    }
-
-    /// When a mute made here ends, in Unix milliseconds.
-    pub fn muted_until(&self, target: Key) -> Option<u64> {
-        let now = clock::now_ms();
-        self.saved.timed_mutes.iter().find(|m| m.target == target && m.until > now).map(|m| m.until)
     }
 }

@@ -190,7 +190,7 @@ async fn identifies_honestly_and_hands_over_events() {
     let GatewayEvent::TokenRotated(token) = next(&mut events).await else { panic!() };
     assert_eq!(token.expose(), "rotated");
     assert!(matches!(next(&mut events).await, GatewayEvent::Status(Status::Online { resumed: false })));
-    let GatewayEvent::Ready(ready, _) = next(&mut events).await else { panic!() };
+    let GatewayEvent::Event(Event::Ready(ready)) = next(&mut events).await else { panic!() };
     assert_eq!((ready.user.username.as_str(), ready.auth_token), ("loic", None));
     assert_eq!(handle.session_id().as_deref(), Some("the-session"));
 
@@ -475,41 +475,4 @@ async fn poking_reconnects_at_once() {
     // And checks a connection believed to be fine.
     handle.poke();
     peer.expect(1).await;
-}
-
-#[tokio::test]
-async fn events_unknown_to_the_model() {
-    let server = Server::new().await;
-    let (_handle, mut events) = server.connect(GatewayOptions::default()).await;
-    let mut peer = server.accept(30_000).await;
-    peer.ready(json!({})).await;
-    online(&mut events).await;
-    next(&mut events).await;
-    peer.dispatch(
-        2,
-        "PASSIVE_UPDATE_V2",
-        json!({ "guild_id": "1", "updated_channels": [{ "id": "2", "last_message_id": "3" }], "removed_voice_states": ["4"] }),
-    )
-    .await;
-    let GatewayEvent::Event(Event::VoiceStateUpdate(voice)) = next(&mut events).await else { panic!() };
-    assert_eq!((voice.user_id, voice.guild_id, voice.channel_id), (Snowflake(4), Some(Snowflake(1)), None));
-    let GatewayEvent::Extra(Extra::ChannelUnreads { channels, .. }) = next(&mut events).await else { panic!() };
-    assert_eq!(channels, [ChannelUnread { id: Snowflake(2), last_message_id: Some(Snowflake(3)) }]);
-
-    let reactions = json!([{ "users": ["7", "8"], "emoji": { "name": "👍", "id": null } }]);
-    peer.dispatch(
-        3,
-        "MESSAGE_REACTION_ADD_MANY",
-        json!({ "channel_id": "1", "message_id": "2", "reactions": reactions }),
-    )
-    .await;
-    for user in [7, 8] {
-        let GatewayEvent::Event(Event::MessageReactionAdd(reaction)) = next(&mut events).await else { panic!() };
-        assert_eq!(reaction.user_id, Snowflake(user));
-    }
-
-    let choices = json!([{ "name": "One", "value": 1 }]);
-    peer.dispatch(4, "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE", json!({ "nonce": "n", "choices": choices })).await;
-    let GatewayEvent::Extra(Extra::Autocomplete { nonce, choices }) = next(&mut events).await else { panic!() };
-    assert_eq!((nonce.as_deref(), choices[0].value.clone()), (Some("n"), json!(1)));
 }

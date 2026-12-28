@@ -3,9 +3,12 @@
 use super::{ImageData, Rest, answer, edit};
 use crate::{Error, Password, Result, Token};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::BTreeMap;
-use turbocord_model::{GuildNotificationSettings, NotificationLevel, Relationship, Snowflake, Status, User};
+use turbocord_model::{
+    CustomStatus, GuildFolder, GuildNotificationSettings, NotificationLevel, Relationship, Snowflake, Status, User,
+    UserSettings,
+};
 
 edit! {
     /// Changing `username`, `email` or `new_password` needs `password`.
@@ -31,6 +34,7 @@ edit! {
         status: Status,
         custom_status: Option<CustomStatus>,
         locale: String,
+        guild_folders: Vec<GuildFolder>,
     }
 
     NotificationEdit {
@@ -51,7 +55,7 @@ edit! {
     }
 }
 
-/// When to stop muting.
+/// When to stop muting. Read back as [`turbocord_model::MuteEnd`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MuteConfig {
     /// ISO 8601 date.
@@ -60,34 +64,7 @@ pub struct MuteConfig {
     pub selected_time_window: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CustomStatus {
-    pub text: Option<String>,
-    pub emoji_id: Option<Snowflake>,
-    /// Name of the custom emoji, or the Unicode one itself.
-    pub emoji_name: Option<String>,
-    /// ISO 8601 date.
-    pub expires_at: Option<String>,
-}
-
 answer! {
-    GuildFolder {
-        /// Absent for a guild that is not in a folder.
-        id: Option<Value>,
-        name: Option<String>,
-        color: Option<u32>,
-        guild_ids: Vec<Snowflake>,
-    }
-
-    UserSettings {
-        status: Option<Status>,
-        custom_status: Option<CustomStatus>,
-        locale: Option<String>,
-        /// The order of the guilds, chosen by the user.
-        guild_folders: Vec<GuildFolder>,
-    }
-
     MutualGuild {
         id: Snowflake,
         nick: Option<String>,

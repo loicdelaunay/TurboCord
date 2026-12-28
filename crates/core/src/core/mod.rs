@@ -13,7 +13,7 @@ use crate::{
     Change, ChangeReceiver, Error, Hooks, InstanceId, Key, Language, Notice, Result, SecretStore, Settings, State,
     SystemKeyring, changes,
     clock::now_ms,
-    config::{ConfigFile, TimedMute},
+    config::ConfigFile,
     devtools::{DevTools, Stats},
     disk::{self, Disk, File},
     gif::{Favourites, Folder, GifError, GifItem, GifPage, GifProvider, GifSource, Giphy, InstanceGifs, Klipy},
@@ -71,6 +71,7 @@ pub(crate) struct Inner {
     disk: Arc<Disk>,
     tools: Arc<DevTools>,
     typing: Arc<Notify>,
+    mutes: Arc<Notify>,
     acks: Mutex<messages::Acks>,
     unsent: Mutex<HashMap<(Key, String), messages::Unsent>>,
     /// Where and when we last told that we are typing.
@@ -82,6 +83,7 @@ impl Drop for Inner {
     fn drop(&mut self) {
         // Stops the tasks waiting for these, and leaves nothing unsaved.
         self.typing.notify_one();
+        self.mutes.notify_one();
         self.disk.wake.notify_one();
         self.save();
         self.links.lock().clear();
@@ -127,6 +129,7 @@ impl Core {
             disk: Arc::new(disk),
             tools,
             typing: Arc::default(),
+            mutes: Arc::default(),
             acks: Mutex::default(),
             unsent: Mutex::default(),
             typed: Mutex::default(),
@@ -322,9 +325,6 @@ impl Inner {
         for id in ids {
             self.rt.spawn(Self::connect(self.clone(), id));
         }
-        let mutes = self.state.read().saved.timed_mutes.clone();
-        mutes.into_iter().for_each(|mute| self.lift_later(mute));
-
         let (inner, disk) = (Arc::downgrade(self), self.disk.clone());
         self.rt.spawn(async move {
             loop {
@@ -345,6 +345,24 @@ impl Inner {
                     let Some(at) = next else { break };
                     tokio::time::sleep_until(at.into()).await;
                 }
+            }
+        });
+
+        let (inner, mutes) = (Arc::downgrade(self), self.mutes.clone());
+        self.rt.spawn(async move {
+            // Sleeps until a mute is set, then until it ends.
+            loop {
+                let next = match inner.upgrade() {
+                    Some(inner) => inner.update(|state, fx| state.expire_mutes(fx)),
+                    None => return,
+                };
+                let Some(until) = next else {
+                    mutes.notified().await;
+                    continue;
+                };
+                // Computers sleep: look at the clock rather than trust a single long wait.
+                let left = Duration::from_millis(until.saturating_sub(now_ms()).min(3_600_000));
+                let _ = tokio::time::timeout(left, mutes.notified()).await;
             }
         });
 
@@ -398,6 +416,9 @@ impl Inner {
 
     fn finish(self: &Arc<Self>, fx: Fx) {
         self.changes.send(fx.changes, fx.notices);
+        for (channel, user) in fx.stopped {
+            self.hooks.on_typing_stop(channel, user);
+        }
         let mut sync = false;
         for work in fx.work {
             match work {
@@ -407,6 +428,7 @@ impl Inner {
                     self.rt.spawn(async move { inner.fetch_channel(channel).await });
                 }
                 Work::Typing => self.typing.notify_one(),
+                Work::Mutes => self.mutes.notify_one(),
                 Work::Sync => sync = true,
                 Work::Account(id) => {
                     let inner = self.clone();
@@ -428,27 +450,6 @@ impl Inner {
             drop(state);
             self.changes.send([Change::Secrets], []);
         }
-    }
-
-    /// Ends a mute made here when its time comes.
-    fn lift_later(self: &Arc<Self>, mute: TimedMute) {
-        let inner = Arc::downgrade(self);
-        self.rt.spawn(async move {
-            // Computers sleep: look at the clock rather than trust a single long wait.
-            loop {
-                let left = mute.until.saturating_sub(now_ms());
-                if left == 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(left.min(3_600_000))).await;
-            }
-            let Some(inner) = inner.upgrade() else { return };
-            let current = inner.state.read().saved.timed_mutes.contains(&mute);
-            if current {
-                // Kept when offline, to be tried again at the next start.
-                let _ = Core(inner).unmute(mute.target).await;
-            }
-        });
     }
 
     /// The language to ask servers for. Connections keep the one they started with.

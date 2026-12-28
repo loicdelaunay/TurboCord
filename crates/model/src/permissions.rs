@@ -49,6 +49,7 @@ bitflags! {
         const USE_EMBEDDED_ACTIVITIES = 1 << 39;
         const MODERATE_MEMBERS = 1 << 40;
         const USE_SOUNDBOARD = 1 << 42;
+        const CREATE_EVENTS = 1 << 44;
         const SEND_VOICE_MESSAGES = 1 << 46;
         const SEND_POLLS = 1 << 49;
         /// Bits this version does not name survive a round trip.

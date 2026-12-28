@@ -216,7 +216,7 @@ async fn handle(State(shared): State<Arc<Shared>>, request: Request) -> Response
         ("PATCH", ["users", "@me", "guilds", guild, "settings"]) => {
             let mut overrides = Vec::new();
             for (channel, o) in body["channel_overrides"].as_object().into_iter().flatten() {
-                overrides.push(json!({ "channel_id": channel, "muted": o["muted"] }));
+                overrides.push(json!({ "channel_id": channel, "muted": o["muted"], "mute_config": o["mute_config"] }));
             }
             answer(200, json!({ "guild_id": guild, "muted": body["muted"], "channel_overrides": overrides }))
         }

@@ -1,10 +1,10 @@
 //! Unread messages, mentions and notifications, by Discord's rules.
 
-use super::{GuildState, Instance, Item, State};
+use super::{Fx, GuildState, Instance, Item, State};
 use crate::{clock, markup};
 use turbocord_model::{
-    Channel, GuildNotificationSettings, InstanceId, Key, Message, MessageFlags, MessageKind, NotificationLevel,
-    Permissions, RelationshipKind, Snowflake, Status,
+    Channel, GuildNotificationSettings, InstanceId, Key, Message, MessageFlags, MessageKind, MuteEnd,
+    NotificationLevel, Permissions, RelationshipKind, Snowflake, Status,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -60,12 +60,35 @@ pub struct ChannelSettings {
     pub level: NotificationLevel,
 }
 
+/// Lifts the mutes whose end has passed: servers leave it to clients to notice.
+/// Returns whether there was one, and when the next one ends.
+fn lapse(settings: &mut GuildNotificationSettings, now: u64) -> (bool, Option<u64>) {
+    let (mut lifted, mut next) = (false, None);
+    let channels = settings.channel_overrides.iter_mut().map(|o| (&mut o.muted, &mut o.mute_config));
+    for (muted, end) in std::iter::once((&mut settings.muted, &mut settings.mute_config)).chain(channels) {
+        match end.as_ref().filter(|_| *muted).and_then(until) {
+            Some(until) if until <= now => {
+                (*muted, *end) = (false, None);
+                lifted = true;
+            }
+            Some(until) => next = Some(next.map_or(until, |n: u64| n.min(until))),
+            None => {}
+        }
+    }
+    (lifted, next)
+}
+
+fn until(end: &MuteEnd) -> Option<u64> {
+    clock::parse_iso(end.end_time.as_deref()?)
+}
+
 impl Instance {
     pub(crate) fn guild_settings(&self, guild: Option<Snowflake>) -> Option<&GuildNotificationSettings> {
         self.notifications.get(&guild.unwrap_or(PRIVATE))
     }
 
-    pub(crate) fn set_guild_settings(&mut self, settings: GuildNotificationSettings) {
+    pub(crate) fn set_guild_settings(&mut self, mut settings: GuildNotificationSettings) {
+        lapse(&mut settings, clock::now_ms());
         self.notifications.insert(settings.guild_id.unwrap_or(PRIVATE), settings);
     }
 
@@ -91,7 +114,7 @@ impl Instance {
         }
         for level in [
             settings.map(|s| s.message_notifications),
-            guild.and_then(|g| self.guilds.get(&g)).map(|g| g.default_level),
+            guild.and_then(|g| self.guilds.get(&g)).and_then(|g| g.info.default_message_notifications),
         ] {
             if found.level == NotificationLevel::Inherit {
                 found.level = level.unwrap_or(NotificationLevel::Inherit);
@@ -215,6 +238,35 @@ impl State {
             total.add(instance.private_badge());
         }
         total
+    }
+
+    /// When a mute ends, in Unix milliseconds.
+    pub fn muted_until(&self, target: Key) -> Option<u64> {
+        let instance = self.instance(target.instance)?;
+        if instance.guilds.contains_key(&target.id) {
+            return until(instance.guild_settings(Some(target.id))?.mute_config.as_ref()?);
+        }
+        let settings = instance.guild_settings(instance.homes.get(&target.id).copied())?;
+        until(settings.channel_overrides.iter().find(|o| o.channel_id == target.id)?.mute_config.as_ref()?)
+    }
+
+    /// Ends the mutes whose time has come. Returns when to look again.
+    pub(crate) fn expire_mutes(&mut self, fx: &mut Fx) -> Option<u64> {
+        let now = clock::now_ms();
+        let (mut ended, mut next) = (Vec::new(), None::<u64>);
+        for instance in &mut self.instances {
+            for (guild, settings) in &mut instance.notifications {
+                let (lifted, end) = lapse(settings, now);
+                next = next.into_iter().chain(end).min();
+                if lifted {
+                    ended.push((instance.config.id, settings.guild_id.filter(|_| *guild != PRIVATE)));
+                }
+            }
+        }
+        for (instance, guild) in ended {
+            self.recount(instance, guild, fx);
+        }
+        next
     }
 
     /// Whether messages of this channel are read as they arrive.

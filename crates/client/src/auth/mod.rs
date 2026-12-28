@@ -4,7 +4,7 @@ mod qr;
 
 pub use qr::{QrState, QrUser, qr};
 
-use crate::{Error, MfaMethod, Password, Rest, Result, Token};
+use crate::{Error, MfaMethod, Password, Rest, Result, Token, rest::encode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fmt;
@@ -84,7 +84,7 @@ pub async fn verify(rest: &Rest, pending: &MfaLogin, method: MfaMethod, code: &s
     if let Some(instance) = &pending.instance {
         body["login_instance_id"] = instance.as_str().into();
     }
-    // Self-hosted servers take backup codes at the same place as the others.
+    // Spacebar takes backup codes at the same place as the others.
     let method = if rest.endpoints().quirks.official { method } else { MfaMethod::Totp };
     let path = format!("/auth/mfa/{}", method.wire());
     Ok(rest.post(path).json(&body).anonymous().receive::<Granted>("login").await?.token)
@@ -126,6 +126,20 @@ pub async fn logout(rest: &Rest) -> Result<()> {
         }
         Err(e) => Err(e),
     }
+}
+
+/// A new secret for an authenticator application, in base32.
+pub fn totp_secret() -> Result<String> {
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut bytes = [0; 32];
+    aws_lc_rs::rand::fill(&mut bytes).map_err(|_| Error::Protocol("no source of randomness"))?;
+    Ok(bytes.iter().map(|b| char::from(ALPHABET[usize::from(b & 31)])).collect())
+}
+
+/// What to show as a QR code to an authenticator application.
+pub fn totp_address(instance: &str, username: &str, secret: &str) -> String {
+    let (instance, username) = (encode(instance), encode(username));
+    format!("otpauth://totp/{instance}:{username}?secret={secret}&issuer={instance}")
 }
 
 /// Exchanges what the QR code login gave for the token, still encrypted.

@@ -4,11 +4,13 @@
 //! compatible servers omit some, so everything that is not an identifier has a
 //! default and unknown fields are ignored.
 
+pub mod component;
 pub mod entity;
 pub mod gateway;
 pub mod id;
 pub mod permissions;
 
+pub use component::Component;
 pub use entity::*;
 pub use gateway::{Event, Opcode};
 pub use id::{InstanceId, Key, Snowflake};

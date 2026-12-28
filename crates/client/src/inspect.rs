@@ -79,7 +79,7 @@ pub(crate) fn redact(json: &[u8]) -> Option<String> {
 
 /// Requests whose whole body is made of secrets.
 pub(crate) fn is_secret_path(path: &str) -> bool {
-    path.starts_with("/auth/") || path.starts_with("/mfa/") || path.contains("/remote-auth/")
+    path.starts_with("/auth/") || path.contains("/mfa/") || path.contains("/remote-auth/")
 }
 
 fn is_secret_key(key: &str) -> bool {

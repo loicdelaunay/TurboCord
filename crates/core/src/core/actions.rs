@@ -2,7 +2,8 @@
 //! [`Key`], and to no other: identifiers next to it are on the same server.
 
 use super::Core;
-use crate::{Change, Error, Form, InstanceId, Key, Location, Result, clock, config::TimedMute, disk::File};
+use crate::state::Work;
+use crate::{Change, Error, Form, InstanceId, Key, Location, Result, clock};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use turbocord_client::*;
 use turbocord_model::*;
@@ -34,6 +35,8 @@ forward! {
         let attachments = Some(kept.into_iter().map(|id| KeptAttachment { id }).collect());
         async move { rest.edit_message(id, message, &MessageEdit { attachments, ..Default::default() }).await }
     };
+    /// For moderators, on self-hosted servers only.
+    delete_messages(channel, messages: Vec<Snowflake>) -> () = |rest, id| rest.delete_messages(id, &messages);
     pins(channel) -> Vec<Message> = |rest, id| rest.pins(id);
     pin(channel, message: Snowflake) -> () = |rest, id| rest.pin(id, message);
     unpin(channel, message: Snowflake) -> () = |rest, id| rest.unpin(id, message);
@@ -64,6 +67,12 @@ forward! {
     delete_overwrite(channel, target: Snowflake) -> () = |rest, id| rest.delete_overwrite(id, target);
     add_recipient(channel, user: Snowflake) -> () = |rest, id| rest.add_recipient(id, user);
     remove_recipient(channel, user: Snowflake) -> () = |rest, id| rest.remove_recipient(id, user);
+    /// Names someone within a group, on self-hosted servers only.
+    set_group_nick(channel, user: Snowflake, nick: Option<String>) -> () =
+        |rest, id| rest.set_group_nick(id, user, nick.as_deref());
+    thread_members(thread) -> Vec<ThreadMember> = |rest, id| rest.thread_members(id);
+    add_thread_member(thread, user: Snowflake) -> () = |rest, id| rest.add_thread_member(id, user);
+    remove_thread_member(thread, user: Snowflake) -> () = |rest, id| rest.remove_thread_member(id, user);
     create_thread(channel, thread: NewThread) -> Channel = |rest, id| rest.create_thread(id, &thread);
     create_thread_from(channel, message: Snowflake, name: String, auto_archive: Option<u32>) -> Channel =
         |rest, id| rest.create_thread_from(id, message, &name, auto_archive);
@@ -76,6 +85,19 @@ forward! {
     delete_guild(guild) -> () = |rest, id| rest.delete_guild(id);
     audit_log(guild, query: AuditQuery) -> AuditLog = |rest, id| rest.audit_log(id, &query);
     scheduled_events(guild) -> Vec<ScheduledEvent> = |rest, id| rest.scheduled_events(id);
+    create_scheduled_event(guild, event: ScheduledEventEdit) -> ScheduledEvent =
+        |rest, id| rest.create_scheduled_event(id, &event);
+    /// Also starts it, ends it or cancels it, with `status`.
+    edit_scheduled_event(guild, event: Snowflake, edit: ScheduledEventEdit) -> ScheduledEvent =
+        |rest, id| rest.edit_scheduled_event(id, event, &edit);
+    delete_scheduled_event(guild, event: Snowflake) -> () = |rest, id| rest.delete_scheduled_event(id, event);
+    /// Tells whether we are interested.
+    follow_scheduled_event(guild, event: Snowflake, interested: bool) -> () =
+        |rest, id| rest.follow_scheduled_event(id, event, interested);
+    scheduled_event_users(guild, event: Snowflake, after: Option<Snowflake>) -> Vec<User> =
+        |rest, id| rest.scheduled_event_users(id, event, after);
+    /// The events we are interested in.
+    followed_scheduled_events(guild) -> Vec<Snowflake> = |rest, id| rest.followed_scheduled_events(id);
     create_role(guild, role: RoleEdit) -> Role = |rest, id| rest.create_role(id, &role);
     edit_role(guild, role: Snowflake, edit: RoleEdit) -> Role = |rest, id| rest.edit_role(id, role, &edit);
     move_roles(guild, positions: Vec<(Snowflake, i32)>) -> () = |rest, id| rest.move_roles(id, &positions);
@@ -96,6 +118,7 @@ forward! {
     channel_webhooks(channel) -> Vec<Webhook> = |rest, id| rest.channel_webhooks(id);
     create_webhook(channel, name: String, avatar: Option<ImageData>) -> Webhook =
         |rest, id| rest.create_webhook(id, &name, avatar);
+    edit_webhook(webhook, edit: WebhookEdit) -> Webhook = |rest, id| rest.edit_webhook(id, &edit);
     delete_webhook(webhook) -> () = |rest, id| rest.delete_webhook(id);
 
     // ---- Members. `reason` goes to the audit log, and may be empty ----
@@ -103,7 +126,12 @@ forward! {
     edit_member(guild, user: Snowflake, edit: MemberEdit, reason: String) -> Member =
         |rest, id| rest.because(&reason).edit_member(id, user, &edit);
     /// `None` goes back to the name of the account.
-    set_own_nick(guild, nick: Option<String>) -> () = |rest, id| rest.set_own_nick(id, nick.as_deref());
+    set_own_nick(guild, nick: Option<String>) -> () = |rest, id| {
+        let edit = OwnMemberEdit { nick: Some(nick), ..Default::default() };
+        async move { rest.edit_own_member(id, &edit).await.map(drop) }
+    };
+    /// Our nickname and avatar in one guild.
+    edit_own_member(guild, edit: OwnMemberEdit) -> Member = |rest, id| rest.edit_own_member(id, &edit);
     add_role(guild, user: Snowflake, role: Snowflake) -> () = |rest, id| rest.add_role(id, user, role);
     remove_role(guild, user: Snowflake, role: Snowflake) -> () = |rest, id| rest.remove_role(id, user, role);
     kick(guild, user: Snowflake, reason: String) -> () = |rest, id| rest.because(&reason).kick(id, user);
@@ -152,20 +180,23 @@ impl Core {
         self.request(instance, move |rest| async move { rest.request_friend(&name).await }).await
     }
 
+    /// Keeps the token that replaces the current one, already in use for requests.
+    async fn renew_token(&self, instance: InstanceId, token: Token) -> Result<()> {
+        let Some(name) = self.read(|s| s.instance(instance).map(|i| i.config.secret_name())) else { return Ok(()) };
+        let inner = self.0.clone();
+        self.run(async move {
+            let secrets = inner.secrets.clone();
+            let _ = tokio::task::spawn_blocking(move || secrets.set(&name, &token)).await;
+            inner.check_secrets();
+        })
+        .await
+    }
+
     pub async fn edit_account(&self, instance: InstanceId, edit: AccountEdit) -> Result<User> {
         let (user, token) = self.request(instance, move |rest| async move { rest.edit_account(&edit).await }).await?;
         if let Some(token) = token {
             // Changing the password ends every session but this one.
-            let name = self.read(|s| s.instance(instance).map(|i| i.config.secret_name()));
-            let inner = self.0.clone();
-            if let Some(name) = name {
-                self.run(async move {
-                    let secrets = inner.secrets.clone();
-                    let _ = tokio::task::spawn_blocking(move || secrets.set(&name, &token)).await;
-                    inner.check_secrets();
-                })
-                .await?;
-            }
+            self.renew_token(instance, token).await?;
         }
         self.0.update(|state, fx| {
             state.apply(instance, Event::UserUpdate(Box::new(user.clone())), fx);
@@ -186,6 +217,37 @@ impl Core {
         code: String,
     ) -> Result<()> {
         self.request(instance, move |rest| async move { rest.verify_mfa(&challenge, method, &code).await }).await
+    }
+
+    /// Asks for a second factor at each login from now on, see
+    /// [`turbocord_client::auth::totp_secret`]. Not for official Discord.
+    pub async fn enable_totp(
+        &self,
+        instance: InstanceId,
+        password: Password,
+        secret: String,
+        code: String,
+    ) -> Result<Vec<BackupCode>> {
+        let work = move |rest: Rest| async move { rest.enable_totp(&password, &secret, &code).await };
+        let (token, codes) = self.request(instance, work).await?;
+        self.renew_token(instance, token).await?;
+        Ok(codes)
+    }
+
+    /// Answers [`turbocord_client::Error::MfaRequired`] first, as the two following ones.
+    pub async fn disable_totp(&self, instance: InstanceId) -> Result<()> {
+        let token = self.request(instance, |rest| async move { rest.disable_totp().await }).await?;
+        self.renew_token(instance, token).await
+    }
+
+    pub async fn renew_backup_codes(&self, instance: InstanceId, password: Password) -> Result<Vec<BackupCode>> {
+        self.request(instance, move |rest| async move { rest.renew_backup_codes(&password).await }).await
+    }
+
+    /// Deletes the account from its server for good, then forgets it here.
+    pub async fn delete_account(&self, instance: InstanceId, password: Password) -> Result<()> {
+        self.request(instance, move |rest| async move { rest.delete_account(&password).await }).await?;
+        self.remove_instance(instance).await
     }
 
     /// Renews expired addresses of attachments.
@@ -233,11 +295,11 @@ impl Core {
     fn follow(&self, thread: Key, follow: bool) {
         self.0.update(|state, fx| {
             let Some(guild) = state.guild_of(thread) else { return };
-            let instance = state.instance_mut(thread.instance);
-            if let Some(state) = instance.and_then(|i| i.guilds.get_mut(&guild.id)) {
-                if follow { _ = state.followed.insert(thread.id) } else { _ = state.followed.remove(&thread.id) }
+            let shown = state.shown_guild().filter(|g| *g == guild).map(|g| g.id);
+            if let Some(instance) = state.instance_mut(thread.instance) {
+                instance.membership_changed(guild.id, thread.id, follow.then(ThreadMember::default), shown, fx);
             }
-            state.recount(thread.instance, Some(guild.id), fx);
+            state.settle(thread.instance, fx);
         });
     }
 
@@ -251,26 +313,11 @@ impl Core {
             end_time: clock::to_iso(until),
             selected_time_window: duration.as_secs() as u32,
         });
-        self.set_muted(target, true, config).await?;
-        // The answers of servers do not say when a mute ends: remember it here.
-        let mute = until.map(|until| TimedMute { target, until });
-        {
-            let mutes = &mut self.0.state.write().saved.timed_mutes;
-            mutes.retain(|m| m.target != target);
-            mutes.extend(mute);
-        }
-        self.0.disk.changed(File::State);
-        if let Some(mute) = mute {
-            self.0.lift_later(mute);
-        }
-        Ok(())
+        self.set_muted(target, true, config).await
     }
 
     pub async fn unmute(&self, target: Key) -> Result<()> {
-        self.set_muted(target, false, None).await?;
-        self.0.state.write().saved.timed_mutes.retain(|m| m.target != target);
-        self.0.disk.changed(File::State);
-        Ok(())
+        self.set_muted(target, false, None).await
     }
 
     async fn set_muted(&self, target: Key, muted: bool, config: Option<MuteConfig>) -> Result<()> {
@@ -295,6 +342,7 @@ impl Core {
             if let Some(instance) = state.instance_mut(instance) {
                 instance.set_guild_settings(GuildNotificationSettings { guild_id: guild, ..answer });
             }
+            fx.work.push(Work::Mutes);
             state.recount(instance, guild, fx);
         });
         Ok(())
@@ -373,6 +421,43 @@ impl Core {
         )
         .await?;
         Ok(nonce)
+    }
+
+    /// The same with files, to which the options of kind 11 refer by position,
+    /// their value being 0 for the first one.
+    pub async fn run_command_with_files(
+        &self,
+        channel: Key,
+        command: AppCommand,
+        options: Vec<OptionValue>,
+        files: Vec<Upload>,
+        progress: Option<Progress>,
+    ) -> Result<String> {
+        let context = self.context(channel, command.application_id)?;
+        let nonce = context.nonce.clone();
+        self.request(channel.instance, move |rest| async move {
+            rest.run_command_with_files(&context, &command, &options, &files, progress).await
+        })
+        .await?;
+        Ok(nonce)
+    }
+
+    /// Presses the button or chooses in the menu named `custom_id` of a message in memory.
+    pub async fn interact(
+        &self,
+        channel: Key,
+        message: Snowflake,
+        custom_id: String,
+        values: Vec<String>,
+    ) -> Result<String> {
+        let found = self.read(|state| {
+            let message = &state.message(channel, message)?.message;
+            let kind = message.components.iter().find_map(|c| c.find(&custom_id))?.kind();
+            // A bot and its application share their identifier.
+            Some((message.application_id.unwrap_or(message.author.id), message.flags, kind))
+        });
+        let (application, flags, kind) = found.ok_or(Error::NotFound)?;
+        self.use_component(channel, application, (message, flags), kind, custom_id, values).await
     }
 
     /// Presses a button (`kind` 2) or chooses in a menu of a message.

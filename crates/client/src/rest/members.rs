@@ -1,6 +1,6 @@
 //! Members of a guild and moderation. Combine with [`Rest::because`] to give a reason.
 
-use super::{Rest, edit};
+use super::{ImageData, Rest, edit};
 use crate::Result;
 use serde_json::json;
 use turbocord_model::{Ban, Member, Snowflake};
@@ -12,6 +12,13 @@ edit! {
         roles: Vec<Snowflake>,
         /// ISO 8601 date, 28 days ahead at most. `Some(None)` ends the timeout.
         communication_disabled_until: Option<String>,
+    }
+
+    /// Ourselves, in one guild.
+    OwnMemberEdit {
+        nick: Option<String>,
+        /// Official Discord wants a subscription for this one.
+        avatar: Option<ImageData>,
     }
 }
 
@@ -32,9 +39,9 @@ impl Rest {
         self.patch(format!("/guilds/{guild}/members/{user}")).json(edit).receive("member").await
     }
 
-    /// `None` goes back to the account's name.
-    pub async fn set_own_nick(&self, guild: Snowflake, nick: Option<&str>) -> Result<()> {
-        self.patch(format!("/guilds/{guild}/members/@me")).json(&json!({ "nick": nick })).done().await
+    /// What is cleared goes back to that of the account.
+    pub async fn edit_own_member(&self, guild: Snowflake, edit: &OwnMemberEdit) -> Result<Member> {
+        self.patch(format!("/guilds/{guild}/members/@me")).json(edit).receive("member").await
     }
 
     pub async fn add_role(&self, guild: Snowflake, user: Snowflake, role: Snowflake) -> Result<()> {

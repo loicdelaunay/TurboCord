@@ -1,10 +1,12 @@
 //! Guilds and what administers them: roles, invites, emojis, stickers, webhooks.
 
-use super::{ImageData, Rest, Upload, answer, edit, encode, upload::Form};
+use super::{ImageData, Rest, Upload, edit, encode, upload::Form};
 use crate::Result;
-use serde::Serialize;
-use serde_json::{Value, json};
-use turbocord_model::{Emoji, Guild, Invite, Permissions, Role, Snowflake, Sticker, User};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use turbocord_model::{
+    AuditLog, Emoji, Guild, Invite, Permissions, Role, ScheduledEvent, Snowflake, Sticker, User, Webhook,
+};
 
 edit! {
     GuildEdit {
@@ -57,58 +59,37 @@ edit! {
         /// Do not reuse a similar invite.
         unique: bool,
     }
-}
 
-answer! {
-    AuditEntry {
-        id: Snowflake,
-        /// See Discord's list of audit log events.
-        action_type: u32,
-        user_id: Option<Snowflake>,
-        target_id: Option<String>,
-        reason: Option<String>,
-        /// Objects with `key`, `old_value` and `new_value`.
-        changes: Vec<Value>,
-        options: Option<Value>,
+    WebhookEdit {
+        name: String,
+        avatar: Option<ImageData>,
+        /// Moves it.
+        channel_id: Snowflake,
     }
 
-    AuditLog {
-        audit_log_entries: Vec<AuditEntry>,
-        /// The people the entries refer to.
-        users: Vec<User>,
-    }
-
-    Webhook {
-        id: Snowflake,
-        /// 1 for an ordinary one, 2 for a followed channel, 3 for an application.
-        #[serde(rename = "type")]
-        kind: u8,
-        channel_id: Option<Snowflake>,
-        guild_id: Option<Snowflake>,
-        name: Option<String>,
-        avatar: Option<String>,
-        user: Option<User>,
-        /// Whoever knows it can write in the channel.
-        url: Option<String>,
-    }
-
-    ScheduledEvent {
-        id: Snowflake,
-        guild_id: Snowflake,
-        channel_id: Option<Snowflake>,
+    /// Creates or changes an event.
+    ScheduledEventEdit {
         name: String,
         description: Option<String>,
+        /// ISO 8601 date.
         scheduled_start_time: String,
+        /// Needed by an event somewhere else.
         scheduled_end_time: Option<String>,
-        /// 1 scheduled, 2 active, 3 completed, 4 canceled.
-        status: u8,
         /// 1 stage, 2 voice, 3 somewhere else.
         entity_type: u8,
-        entity_metadata: Option<Value>,
-        creator: Option<User>,
-        user_count: u32,
-        image: Option<String>,
+        /// For the first two kinds.
+        channel_id: Option<Snowflake>,
+        /// For the last one.
+        #[serde(rename = "entity_metadata", serialize_with = "location")]
+        location: String,
+        image: Option<ImageData>,
+        /// 2 starts it, 3 ends it, 4 cancels it.
+        status: u8,
     }
+}
+
+fn location<S: serde::Serializer>(place: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
+    json!({ "location": place }).serialize(s)
 }
 
 /// Filters of the audit log.
@@ -155,6 +136,61 @@ impl Rest {
 
     pub async fn scheduled_events(&self, guild: Snowflake) -> Result<Vec<ScheduledEvent>> {
         self.get(format!("/guilds/{guild}/scheduled-events")).query("with_user_count", true).receive("events").await
+    }
+
+    pub async fn create_scheduled_event(&self, guild: Snowflake, event: &ScheduledEventEdit) -> Result<ScheduledEvent> {
+        let mut body = json!(event);
+        // Visible to the members of the guild, the only level there is.
+        body["privacy_level"] = 2.into();
+        self.post(format!("/guilds/{guild}/scheduled-events")).json(&body).receive("event").await
+    }
+
+    /// Also starts, ends or cancels it, with `status`.
+    pub async fn edit_scheduled_event(
+        &self,
+        guild: Snowflake,
+        event: Snowflake,
+        edit: &ScheduledEventEdit,
+    ) -> Result<ScheduledEvent> {
+        self.patch(format!("/guilds/{guild}/scheduled-events/{event}")).json(edit).receive("event").await
+    }
+
+    /// Removes it without a trace, where `status` 4 tells that it was cancelled.
+    pub async fn delete_scheduled_event(&self, guild: Snowflake, event: Snowflake) -> Result<()> {
+        self.delete(format!("/guilds/{guild}/scheduled-events/{event}")).done().await
+    }
+
+    /// Tells whether we are interested in an event.
+    pub async fn follow_scheduled_event(&self, guild: Snowflake, event: Snowflake, interested: bool) -> Result<()> {
+        let path = format!("/guilds/{guild}/scheduled-events/{event}/users/@me");
+        if interested { self.put(path).json(&json!({})).done().await } else { self.delete(path).done().await }
+    }
+
+    /// Interested people, 100 at a time.
+    pub async fn scheduled_event_users(
+        &self,
+        guild: Snowflake,
+        event: Snowflake,
+        after: Option<Snowflake>,
+    ) -> Result<Vec<User>> {
+        #[derive(Deserialize)]
+        struct Interested {
+            user: User,
+        }
+        let call = self.get(format!("/guilds/{guild}/scheduled-events/{event}/users"));
+        let users: Vec<Interested> = call.query("limit", 100).query_some("after", after).receive("event").await?;
+        Ok(users.into_iter().map(|i| i.user).collect())
+    }
+
+    /// The events of a guild that we said we are interested in.
+    pub async fn followed_scheduled_events(&self, guild: Snowflake) -> Result<Vec<Snowflake>> {
+        #[derive(Deserialize)]
+        struct Followed {
+            guild_scheduled_event_id: Snowflake,
+        }
+        let call = self.get("/users/@me/scheduled-events").query("guild_ids", guild);
+        let followed: Vec<Followed> = call.receive("events").await?;
+        Ok(followed.into_iter().map(|f| f.guild_scheduled_event_id).collect())
     }
 
     // ---- Roles ----
@@ -274,6 +310,10 @@ impl Rest {
     pub async fn create_webhook(&self, channel: Snowflake, name: &str, avatar: Option<ImageData>) -> Result<Webhook> {
         let body = json!({ "name": name, "avatar": avatar });
         self.post(format!("/channels/{channel}/webhooks")).json(&body).receive("webhook").await
+    }
+
+    pub async fn edit_webhook(&self, webhook: Snowflake, edit: &WebhookEdit) -> Result<Webhook> {
+        self.patch(format!("/webhooks/{webhook}")).json(edit).receive("webhook").await
     }
 
     pub async fn delete_webhook(&self, webhook: Snowflake) -> Result<()> {
