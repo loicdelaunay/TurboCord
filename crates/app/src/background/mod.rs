@@ -102,6 +102,7 @@ pub fn init(hidden: bool, cx: &mut App) {
         }
     })
     .detach();
+    cx.on_window_closed(|cx, _| left(cx)).detach();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(signal) = received.next().await {
             cx.update(|cx| receive(signal, cx));
@@ -204,16 +205,20 @@ impl Render for Keep {
     }
 }
 
-/// The window is about to go: gives back all that was only there to draw it.
+/// The window is about to go.
 fn leave(cx: &mut App) {
     cx.global_mut::<Shared>().window = None;
     cx.core().view(|v| (v.visible, v.focused, v.members) = (false, false, None));
+}
+
+/// The window is gone, and the display with it.
+fn left(cx: &mut App) {
+    if cx.shared().window.is_some() {
+        return;
+    }
+    Media::clear(cx);
+    let headless = cx.request_windowing(WindowingRequest::Headless);
     cx.spawn(async move |cx: &mut AsyncApp| {
-        // The window is removed once the current update is over.
-        let headless = cx.update(|cx| {
-            Media::clear(cx);
-            cx.request_windowing(WindowingRequest::Headless)
-        });
         // Windows has no such mode: the window is gone all the same.
         let headless = headless.await.inspect_err(|e| tracing::debug!("the display stays open: {e:#}")).is_ok();
         let reopened = cx.update(|cx| {
