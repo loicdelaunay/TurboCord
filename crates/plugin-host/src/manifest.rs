@@ -416,10 +416,14 @@ description = "Says hello"
 
     #[test]
     fn the_guide_shows_valid_manifests() {
-        let guide = include_str!("../../../docs/CREATE_EXTENSION.md");
-        let shown: Vec<_> = guide.split("```toml\n").skip(1).map(|b| b.split("```").next().unwrap()).collect();
-        let ids = shown.iter().map(|text| Manifest::parse(text).unwrap().id);
-        assert_eq!(ids.collect::<Vec<_>>(), ["mots-reperes", "watched-words"]);
+        let guides = [
+            (include_str!("../../../docs/CREATE_EXTENSION.md"), "watched-words"),
+            (include_str!("../../../docs/fr/CREATE_EXTENSION.md"), "mots-reperes"),
+        ];
+        for (guide, id) in guides {
+            let shown = guide.split("```toml\n").nth(1).and_then(|b| b.split("```").next()).unwrap();
+            assert_eq!(Manifest::parse(shown).unwrap().id, id);
+        }
     }
 
     /// The catalogue repeats what the manifests say.

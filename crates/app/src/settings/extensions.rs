@@ -562,8 +562,8 @@ impl Render for Extensions {
             more.extend(folders.into_iter().map(IntoElement::into_any_element));
         }
         // GitHub shows the branch of its home page for HEAD.
-        let language = if cx.lang() == Lang::French { "" } else { "#english" };
-        let guide = format!("{}/blob/HEAD/docs/CREATE_EXTENSION.md{language}", updates::repository().url());
+        let folder = if cx.lang() == Lang::French { "docs/fr" } else { "docs" };
+        let guide = format!("{}/blob/HEAD/{folder}/CREATE_EXTENSION.md", updates::repository().url());
         more.push(
             SettingRow::new(cx.t(t::CREATE))
                 .detail(cx.t(t::CREATE_DETAIL))

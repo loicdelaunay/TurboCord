@@ -1,5 +1,7 @@
 # Development
 
+[Français](fr/DEVELOPMENT.md)
+
 Rust 1.100 or later (`rust-version` in `Cargo.toml`). Everything builds with
 `cargo`; there is no other build tool.
 
@@ -90,8 +92,9 @@ trying installations and updates from end to end, with keys made for the occasio
 | `TURBOCORD_UPDATE_KEY` | public key to trust for the application, which then replaces the program running |
 | `SSL_CERT_FILE` | the authorities to trust, including the one of that server |
 
-The server answers over HTTPS under both names, with the files of `docs/RELEASING.md` at
-the same paths as GitHub. Release builds ignore these variables.
+The server answers over HTTPS under both names, with the files listed in
+[the page on releases](RELEASING.md#what-it-publishes), at the same paths as GitHub.
+Release builds ignore these variables.
 
 An extension under development needs none of this: turn the developer mode on and load its
 folder from **Settings › Extensions** or from the console (Ctrl+Shift+I).

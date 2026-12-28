@@ -1,0 +1,265 @@
+# Architecture
+
+[English](../ARCHITECTURE.md)
+
+TurboCord est un client de bureau compatible avec Discord (Linux, Windows, macOS)
+écrit en Rust, un petit serveur à héberger soi-même qui parle le même protocole, et un
+système d'extensions exécutées dans un bac à sable. Ce document consigne les décisions
+prises et les contrats entre crates. Quand le code et ce document se contredisent,
+corrigez l'un des deux dans la même modification.
+
+## Décisions
+
+| Sujet | Décision |
+|---|---|
+| Discord officiel | Pris en charge avec le compte de l'utilisateur, après un avertissement affiché une seule fois : les clients tiers ne sont pas autorisés et le compte peut être suspendu. Le client se présente sous son vrai nom (`browser: "TurboCord"`), n'agit qu'à la demande de l'utilisateur, ne résout et ne contourne jamais un CAPTCHA (il renvoie l'utilisateur vers le client officiel) et n'envoie aucune télémétrie. |
+| Connexion | E-mail + mot de passe + MFA, token collé, QR code. La gateway du QR code n'accepte que les connexions dont l'`Origin` est discord.com ; c'est le seul endroit où cet en-tête est envoyé. |
+| Plusieurs serveurs | Une seule barre de guildes, regroupées par instance ; messages privés et amis réunis, avec un filtre ; les onglets peuvent mélanger les instances, tout comme les volets qui se partagent la fenêtre. |
+| Auto-hébergement | `turbocord-server`, conçu pour un VPS : configuration par fichier, HTTPS automatique (ACME), image Docker, inscription sur invitation. Le démarrer localement depuis l'application est secondaire. Les serveurs Spacebar peuvent être ajoutés comme instances distantes. |
+| Extensions | Composants WebAssembly (SDK Rust), permissions explicites, aucun accès aux tokens. Listes d'extensions : la nôtre, et toutes celles que l'utilisateur ajoute (`registry/index.json` d'un dépôt GitHub) ; ou directement n'importe quel `owner/repo`. |
+| Premières extensions | *Saisie partout* : qui est en train d'écrire, à côté des salons et des guildes. *Messages supprimés* : gardés en mémoire seulement, perdus à la fermeture de l'application. |
+| Mises à jour | Depuis les Releases GitHub, signées, téléchargées en arrière-plan, appliquées au redémarrage. Une extension qui demande de nouvelles permissions attend l'accord de l'utilisateur. |
+| Apparence | La structure de Discord avec les finitions de Material 3 : voir [DESIGN.md](DESIGN.md). |
+| Interface | GPUI Kit + `gpui-kit-material`, couleurs dynamiques tirées d'une graine. Densité : super compact, compact, normal, large ; choisie à la main, ou au besoin automatiquement selon la largeur de la fenêtre. |
+| GIF | La recherche propre à l'instance, Klipy, Giphy (clés fournies par l'utilisateur), les favoris et un dossier local. |
+| Langues | Français et anglais, d'après la langue du système. |
+| Mode développeur | Performances en surimpression, inspecteur réseau, données brutes, console des extensions. |
+| Hors périmètre pour l'instant | Android. La voix, puis la vidéo et le partage d'écran, dans le client et dans `turbocord-server`, viennent ensuite : voir [ROADMAP.md](ROADMAP.md). Jamais : l'achat de Nitro, les Quêtes ; pour ceux-ci comme pour les Activités, un lien mène à discord.com. |
+| Licence | GPL-3.0-only ; le SDK des extensions, ses fichiers WIT et les extensions d'exemple sont sous licence MIT. |
+
+## Règles
+
+1. **Routage.** Tout objet d'un serveur est désigné par `Key { instance, id }`. Un
+   `Snowflake` seul ne décide jamais de la destination d'une requête. Un token n'est
+   envoyé qu'aux hôtes de sa propre instance (REST, gateway), et jamais à un CDN.
+2. **Au repos, rien ne tourne.** Aucun minuteur ne se déclenche tant que rien n'est
+   affiché ni en attente. Les changements d'état arrivent à l'interface par lots. La
+   fenêtre peut se fermer en laissant l'application en arrière-plan, où seuls subsistent
+   les heartbeats de la gateway.
+3. **Mémoire bornée.** L'historique des messages de chaque salon, les salons ouverts, les
+   images, les journaux de l'inspecteur et les messages supprimés ont tous un plafond.
+4. **L'interface ne bloque jamais.** Le réseau et le disque passent par un seul petit
+   runtime tokio.
+5. **Les secrets** sont dans le trousseau du système ; s'il n'y en a pas, l'utilisateur en
+   est averti et le token ne dure que le temps de la session. Ils n'atteignent jamais les
+   journaux, l'inspecteur ni les extensions.
+6. **Aucune télémétrie.** Les requêtes ne vont que vers : les instances ajoutées par
+   l'utilisateur, les fournisseurs de GIF activés, les médias des messages, et GitHub pour
+   les mises à jour (désactivable) : `github.com` pour les versions publiées,
+   `raw.githubusercontent.com` pour le catalogue d'extensions et pour les thèmes importés
+   depuis un lien.
+7. **Discord officiel a droit à moins.** Ce qu'il réserve aux bots, ou demande de faire sur
+   son propre site (suppression en masse, second facteur, suppression du compte), reçoit
+   `Error::Unsupported` sans qu'aucune requête ne parte.
+8. **Les messages viennent d'inconnus.** Une carte d'invitation ne demande rien à un
+   serveur où l'utilisateur n'a pas de compte tant qu'il n'a pas cliqué dessus : le
+   propriétaire de ce serveur saurait sinon qui la lit.
+
+## Crates
+
+```
+model ──┬── client ── core ──┬── app
+        ├── plugin-host ─────┤
+        └── server           │
+theme ───── ui ──────────────┤
+update ──────────────────────┘      plugin-sdk ── extensions/*
+```
+
+`model`, `client`, `core`, `theme`, `plugin-host`, `update` et `server` ne dépendent pas
+de GPUI et se testent sans affichage. `core` est aussi testé face au vrai `server`
+(`crates/core/tests/interop.rs`). `plugin-host` ne prend que `Key` dans `model`.
+
+### model : le protocole
+
+Les types communs aux deux côtés, tolérants à la lecture : les champs absents ou `null`
+prennent leur valeur par défaut, les genres et champs inconnus sont acceptés. `Event` a une
+variante pour chaque évènement auquel l'un des deux côtés réagit. `Ready.guilds` est un
+`Vec<Option<Guild>>`, lu une guilde à la fois (d'un seul bloc, il coûterait dix fois sa
+taille) ; `None` marque une guilde illisible, car d'autres listes suivent le même ordre. La
+lecture d'un `Component` n'échoue jamais : ce qui n'est pas compris devient `Unknown`, avec
+son contenu brut.
+
+### client : une instance
+
+```rust
+pub struct Endpoints { pub name: String, pub api: Url, pub gateway: Url, pub cdn: Url, pub quirks: Quirks,
+                       pub remote_auth: Option<Url> /* connexion par QR code : Discord seulement */ }   // serde : enregistré par core
+impl Endpoints { pub fn discord() -> Self; pub async fn discover(host_or_url: &str) -> Result<Self>; pub fn cdn(&self) -> Cdn; }
+pub struct Quirks { pub official: bool, pub bulk_subscriptions: bool, pub cdn_resize: bool, pub gif_search: bool }
+
+pub struct Rest { .. }            // Clone ; détient le token, les limites de débit, l'URL de base
+pub enum Error { Unauthorized, Captcha, MfaRequired(MfaChallenge), RateLimited{..}, Api{status, error}, Unsupported, .. }
+pub mod auth;                     // connexion, MFA, inscription (serveur auto-hébergé), QR code (remote auth v2), secrets d'authentificateur
+pub struct GatewayHandle { .. }   // spawn(rt, endpoints, token, options) -> (handle, mpsc::Receiver<GatewayEvent>)
+pub enum GatewayEvent { Status(Status), Event(model::Event), TokenRotated(Token) /* à enregistrer, puis Rest::set_token */ }
+pub struct Cdn;                   // construit les URL : avatar, icône, emoji, autocollant, bannière, pièce jointe
+/// Échanges REST et trames de la gateway confondus, secrets masqués. Ne coûte rien tant que `enabled()` vaut false.
+pub trait Inspector: Send + Sync { fn record(&self, entry: Record); fn enabled(&self) -> bool; }
+```
+
+- Un serveur se décrit lui-même : son nom est affiché avec son adresse, son API et sa
+  gateway doivent aller ensemble, et aucune des deux ne peut être celle de Discord.
+- Les WebSockets sont ouverts par le même client HTTP que REST : le proxy du système (HTTP,
+  HTTPS, SOCKS5) et ses certificats valent pour les deux, jamais pour les adresses locales.
+- Les requêtes attendent jusqu'à 30 s la fin d'une limite de débit. Les messages d'un même
+  salon partent dans l'ordre.
+- Les fichiers sont envoyés avant leur message, et supprimés s'il est refusé ou abandonné.
+- Un token renouvelé (`edit_account`, `enable_totp`...) sert aussitôt dans `Rest` ;
+  l'appelant l'enregistre et le transmet à `GatewayHandle::set_token`.
+
+### core : l'application sans sa fenêtre
+
+```rust
+pub struct Core { .. }  // Clone ; se ferme avec son dernier clone
+impl Core {
+    pub async fn start(config: CoreConfig, hooks: Arc<dyn Hooks>) -> Result<(Core, ChangeReceiver)>;
+    pub fn read<R>(&self, f: impl FnOnce(&State) -> R) -> R;   // l'état est verrouillé : n'appeler aucune autre méthode à l'intérieur
+    pub fn view(&self, f: impl FnOnce(&mut View));             // ce qui est à l'écran : commande le chargement, la lecture, les abonnements
+    // Une méthode async par action de l'utilisateur ; chacune prend une Key (ou un InstanceId) et s'adresse à cette instance.
+}
+/// `recv().await -> Option<Changes { set: HashSet<Change>, notices: Vec<Notice> }>`, depuis n'importe quel exécuteur. Ce
+/// n'est pas un canal : tout ce qui se passe s'accumule dans un seul lot jusqu'à ce qu'il soit pris.
+pub struct ChangeReceiver;
+/// Une partie de l'état à regarder de nouveau ; envoyé seulement pour ce qui est affiché, sauf les pastilles.
+pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), Presence, Relationships, Settings, Tabs, Secrets }
+/// Ce qui n'arrive qu'une fois : une notification, une connexion expirée, un formulaire à remplir...
+pub enum Notice { Notify(Notification), LoginExpired(InstanceId), Form(Box<Form>), .. }
+
+/// Appelés de façon synchrone côté réseau, sans aucun verrou ; doivent répondre vite. Tous ont une implémentation par défaut.
+pub trait Hooks: Send + Sync {
+    fn before_send(&self, channel: Key, content: String) -> String;           // pour l'application elle-même : les extensions n'y ont pas droit
+    fn on_event(&self, instance: InstanceId, event: &Event);                   // avant que l'état change
+    fn on_edited(&self, before: &Message, after: &Message, channel: Key);      // avant que le texte soit remplacé
+    fn on_edit(&self, before: &Message, channel: Key) -> bool;                 // faut-il garder l'ancien texte
+    fn on_delete(&self, message: &Message, channel: Key) -> DeleteDecision;    // Remove | Keep
+    fn on_typing_stop(&self, channel: Key, user: Snowflake);                   // message envoyé, abandon ou connexion perdue
+    fn wants_recent_messages(&self) -> bool;                                   // en retenir 1000 pour les salons fermés
+}
+```
+
+`State` contient les instances, les guildes, les salons, des fenêtres de messages bornées,
+les membres vus, les présences, les états de lecture, les relations, les réglages de
+notification, les saisies en cours, les onglets et leurs volets. Il en déduit les pastilles
+de non-lus, les permissions, les arborescences de salons triées et les notifications à
+envoyer ou non. Il ne contient jamais de token.
+
+Une fenêtre de messages est une suite continue. Tout ce qui a pu être manqué après sa fin
+(une nouvelle session, une guilde qui a seulement annoncé qu'un salon avait avancé) est
+rechargé, et les messages reçus entre-temps ne passent jamais pour ceux qui suivent. Ce dont
+le raccord n'est pas certain est abandonné, et revient en faisant défiler. Un salon compte
+comme lu une fois que l'interface a signalé que sa fin est à l'écran et que rien ne la
+recouvre (`View`).
+
+`Tabs` contient les volets (`PaneId`, six au plus), les onglets de chacun, et l'arbre qui
+dit comment ils se partagent la fenêtre (`Layout` : des lignes et des colonnes de parties
+avec leur proportion, jamais deux du même axe l'une dans l'autre). C'est du code pur :
+partager, déplacer, copier, fermer et restaurer depuis `state.json`, tout se passe là. Un
+seul volet est actif. Les méthodes qui ne nomment aucun volet portent sur lui, tout comme
+`shown_channel` et `shown_guild` : la barre latérale, les membres, les extensions. Ce qui est
+chargé, suivi par abonnement et lu, c'est ce que montre *n'importe quel* volet,
+`shown_channels` : une action qui se termine plus tard va au volet d'où elle vient, pas au
+volet actif, et laisse le focus du clavier où il est. `View::alone` indique qu'il n'y a de
+place que pour le volet actif, `View::at_bottom` quels volets montrent la fin de leur
+conversation. Les onglets enregistrés restent une seule liste, avec la disposition à côté :
+ainsi, une version sans volets, ou une disposition abîmée, les montre tous dans un seul
+volet.
+
+Un salon ouvert dans deux volets a une seule fenêtre de messages, qui suit le dernier volet
+utilisé, ou celui qu'on a fait défiler en dernier, quand il faut en charger davantage, et un
+seul brouillon, le texte d'un seul volet.
+
+Ce que sait le compte l'emporte sur cet ordinateur. Une mise en sourdine prend fin à la date
+prévue, où qu'elle ait été réglée, et un statut personnalisé aussi. Un statut choisi ailleurs
+s'applique ici. L'ordre des guildes est envoyé au compte, sauf sur Discord officiel, où il
+reste local : son format de réglages actuel n'est pas implémenté, et une erreur déferait les
+dossiers de l'utilisateur. Les résultats des fournisseurs de GIF ne sont jamais mélangés : les
+règles de KLIPY exigent une section à part, sans mise en cache.
+
+Les identifiants d'une instance ne veulent rien dire sur une autre. Un message transféré
+ailleurs passe par `markup::portable`, qui écrit les mentions, les salons, les rôles et les
+emojis personnalisés par leur nom, et il part sans le droit de notifier qui que ce soit.
+
+Dossier de données : `config.toml` (réglages, instances, aucun secret), `state.json`
+(onglets et volets, derniers salons, brouillons, GIF favoris), `plugins/`, `themes/`,
+`cache/` (images déjà vues, les plus anciennes partent d'abord, dans la limite de taille
+choisie dans les réglages).
+
+### plugin-host et plugin-sdk
+
+Le modèle de composants de wasmtime ; le « world » WIT se trouve dans
+`wit/turbocord-plugin.wit`. Une extension est un unique `plugin.wasm` qui embarque son
+manifeste, si bien qu'une seule empreinte couvre le code et ses permissions. Les extensions
+réagissent à des évènements et sont déclaratives : elles ne reçoivent que les évènements
+couverts par leurs permissions, et répondent par des actions et des décorations que
+l'application dessine ; elles ne modifient jamais un message sortant. Pas de WASI, des
+limites de mémoire et de temps par appel, rien ne tourne au repos. La compilation se fait
+dans un processus enfant (`run_compiler()` en tout premier dans `main`).
+
+### update
+
+`turbocord.json` (version, url + taille + sha256 par cible, version minimale de l'hôte) et
+`turbocord.json.minisig`, récupérés depuis
+`github.com/<owner>/<repo>/releases/latest/download/`, jamais depuis l'API au débit limité.
+Le même module sert à l'application et à ses extensions. Un dépôt peut contenir plusieurs
+extensions : `owner/repo#name` lit `name.turbocord.json`. La clé publique d'une extension est
+publiée sous le nom `turbocord.pub` ou `name.turbocord.pub`, et retenue définitivement à la
+première installation. L'application se remplace elle-même par renommage, garde la version
+précédente, et y revient si la nouvelle ne démarre pas.
+
+### theme et ui
+
+Un thème est un seul fichier TOML : couleur de la graine, variante, contraste, rôles à
+remplacer au besoin en clair et en sombre, formes, polices. `theme` le lit et contient les
+mesures de chaque densité ; `ui` en fait des composants Material 3.
+
+### app : la fenêtre, et ce qui continue sans elle
+
+- `shell` dessine les volets de core, chacun étant un `shell::pane::Pane` avec ses onglets,
+  son en-tête, sa liste de messages et son champ de message. Un raccourci les déplace
+  aussitôt (`Shell::catch_up`), avant que core ne l'annonce : ce qui est tapé ensuite est
+  pour le volet qu'on vient d'atteindre. Ce qu'un volet laisse derrière lui (une réponse, des
+  fichiers, une position de défilement) attend dans `chat::Desk` le prochain volet qui
+  montrera la conversation. Ce qui concerne un message passe par
+  `with_composer_of(channel)`, jamais par le volet actif.
+- `plugins::Bridge` est l'implémentation de `Hooks` donnée à core : il convertit les
+  évènements en ceux de `plugin-host`, seulement quand une extension en marche les veut. Ce
+  que demandent les extensions revient en un seul lot, de leur thread vers l'interface.
+- Les requêtes des extensions ont leur propre client : HTTPS seulement, ni redirection ni
+  proxy, aucune adresse non publique une fois le nom résolu, 1 Mo, 20 s.
+- `net::Fetcher` récupère les images et les fichiers des messages : en HTTPS, depuis des
+  adresses publiques, sauf pour les serveurs ajoutés par l'utilisateur.
+- `background` garde core en marche quand la fenêtre est fermée, l'affichage étant rendu au
+  système. L'icône et les notifications de Linux lui sont propres (D-Bus) ; ailleurs,
+  `tray-icon` et GPUI s'en chargent.
+- `updates` dort entre deux vérifications, espacées d'un jour environ. Sans clé dans
+  `crates/update/keys/app.pub`, rien n'est demandé.
+- `dev` ne mesure et n'écoute que pour ce qui est à l'écran.
+
+### server
+
+axum et SQLite (WAL, un écrivain, trois lecteurs) dans un seul binaire ; le schéma est dans
+`src/db/NNN.sql`, appliqué dans l'ordre au démarrage et jamais modifié ensuite.
+
+- Les évènements sont publiés pendant que l'écrivain est retenu : chaque client voit les
+  changements dans l'ordre où ils ont été faits, et READY est cohérent avec ce qui suit.
+- Les permissions viennent d'un instantané en mémoire de chaque guilde, remplacé après chaque
+  changement. Un salon caché répond comme un salon qui n'existe pas.
+- Aucun minuteur : la fin des mises en sourdine, des archives et des évènements se calcule à
+  la lecture.
+- Toute action sur une guilde passe par `Tx::audit` ou `Tx::audit_change`, conservée 90 jours.
+- Une action sensible appelle `Ctx::require_mfa`. Les tickets et les preuves sont signés, pas
+  stockés.
+- Il n'interroge jamais une adresse trouvée dans un message : pas d'aperçu des liens, et les
+  embeds des webhooks perdent leurs images.
+- L'annuaire ne liste que les guildes dont le propriétaire l'a demandé (fonctionnalité
+  `DISCOVERABLE`) ; on les rejoint comme celles de Discord, avec
+  `PUT /guilds/{id}/members/@me`.
+- Un compte supprimé devient une ligne sans nom, pour que ses messages restent.
+
+## Conventions
+
+- Erreurs : `thiserror` dans les bibliothèques dont les appelants distinguent les cas,
+  `anyhow` ailleurs.
+- Les commentaires expliquent pourquoi, en anglais. Le texte destiné à l'utilisateur passe
+  par les traductions.
+- Mise en forme : `cargo fmt` (voir `rustfmt.toml`). `cargo clippy` ne doit rien signaler.

@@ -1,43 +1,43 @@
-# À faire
+# To do
 
-Ce qui est décidé et pas encore commencé, dans l'ordre prévu. Ce qui existe déjà est
-décrit dans le [README](../README.md).
+[Français](fr/ROADMAP.md)
 
-## 1. La voix
+What is decided and not started yet, in the order planned. What exists already is described
+in the [README](../README.md).
 
-**Serveur (`turbocord-server`)**
-- [ ] Salons vocaux : entrer, sortir, voir qui est là, déplacer et déconnecter quelqu'un
-- [ ] Connexion vocale compatible avec le protocole de Discord : la même app doit marcher
-      des deux côtés
-- [ ] Relais du son sans le décoder ni le mélanger, pour qu'un petit VPS suffise
-- [ ] Appels en message privé et en groupe
-- [ ] Permissions : se connecter, parler, couper le micro ou le son des autres, priorité
-- [ ] Limites réglables : débit, nombre de personnes par salon et pour tout le serveur
-- [ ] Port UDP à ouvrir : Docker, systemd, pare-feu, et le guide d'hébergement dans les
-      deux langues
+## 1. Voice
 
-**App**
-- [ ] Rejoindre un salon vocal sur Discord et sur ton serveur, chacun par le sien
-- [ ] Choix du micro et de la sortie, touche pour parler, réduction
-      de bruit
-- [ ] Chiffrement de bout en bout, là où le serveur le demande
-- [ ] Durée de l'appel affichée sous le salon vocal
-- [ ] Volume de chaque personne réglable de 0 à 400 %
+**Server (`turbocord-server`)**
+- [ ] Voice channels: joining, leaving, seeing who is there, moving and disconnecting people
+- [ ] A voice connection compatible with the protocol of Discord: the same application must
+      work on both sides
+- [ ] Sound relayed without decoding nor mixing it, so that a small VPS is enough
+- [ ] Calls in private messages and groups
+- [ ] Permissions: connecting, speaking, muting and deafening others, priority
+- [ ] Limits to set: bitrate, number of people in a channel and on the whole server
+- [ ] A UDP port to open: Docker, systemd, firewall, and the hosting guide
 
-## 2. La vidéo et le partage d'écran
+**Application**
+- [ ] Joining a voice channel on Discord and on your own server, each over its own
+      connection
+- [ ] Choice of the microphone and of the output, push to talk, noise reduction
+- [ ] End-to-end encryption, where the server asks for it
+- [ ] Duration of the call under the voice channel
+- [ ] Volume of each person, from 0 to 400 %
 
-**Serveur (`turbocord-server`)**
-- [ ] Relais de la caméra et du partage d'écran, sans les réencoder
-- [ ] N'envoyer à chacun que ce qu'il regarde, dans la qualité que sa connexion supporte
-- [ ] Permission « Vidéo », et limites de qualité et de débit réglables
+## 2. Video and screen sharing
 
-**App**
-- [ ] Caméra, partage d'une fenêtre ou de l'écran, avec le son
-- [ ] Décodage par la carte graphique quand elle le permet
-- [ ] Une vidéo dans un panneau de la vue partagée
+**Server (`turbocord-server`)**
+- [ ] Camera and shared screen relayed, without encoding them again
+- [ ] Sending each person only what they look at, in the quality their connection can take
+- [ ] The "Video" permission, and limits of quality and bitrate to set
 
-## À vérifier avant de commencer
+**Application**
+- [ ] Camera, sharing a window or the screen, with its sound
+- [ ] Decoding on the graphics card when it can
+- [ ] A video in a pane of the split view
 
-- Ce que le protocole vocal de Discord exige aujourd'hui, notamment son chiffrement de
-  bout en bout.
-- La mémoire et le réseau utilisés par le relais à 10, 25 et 50 personnes.
+## To check before starting
+
+- What the voice protocol of Discord asks for today, its end-to-end encryption above all.
+- The memory and the network the relay uses with 10, 25 and 50 people.

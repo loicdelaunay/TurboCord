@@ -1,0 +1,122 @@
+# Interface
+
+[English](../DESIGN.md)
+
+Demandé par le propriétaire du projet : **la structure de Discord, les finitions de
+Material Design 3**. Quelqu'un qui connaît Discord doit tout trouver là où il
+l'attend, sans rien apprendre. Ce qui change, c'est la matière : rôles de couleur,
+formes, couches d'état, échelle typographique et animations viennent de Material 3.
+
+## Structure (densité normale, fenêtre large)
+
+```
+┌──────┬──────────────┬───────────────────────────────────────┬───────────────┐
+│      │              │ barre d'onglets (ajout de TurboCord)  │               │
+│ MP   │ Guilde     ⌄ ├───────────────────────────────────────┴───────────────┤
+│ ──── │──────────────│ # salon   │ sujet       🧵 🔔 📌 👥 [ chercher ] 📥 ❔│
+│ (G)  │ Évènements   ├───────────────────────────────────────┬───────────────┤
+│ (G)  │ ⌄ TEXTE    + │ (av) Nom  12:03                       │ EN LIGNE — 4  │
+│ (G)  │   # général  │      message                          │ (av) Nom      │
+│ ──── │   # divers   │      message       [barre au survol]  │      statut   │
+│ (S)  │ ⌄ VOCAL    + │ ──────────── Nouveau ───────────────  │ (av) Nom      │
+│ (S)  │   🔊 Détente │ (av) Nom  12:05                       │               │
+│  +   │              │      message   (👍 3) (🎉 1)          │ HORS LIGNE — 9│
+│  ◎   ├──────────────┤───────────────────────────────────────┤ (av) Nom      │
+│      │ (av) Moi ⚙   │ (+) Message #général      GIF ☺ ⟡     │               │
+└──────┴──────────────┴───────────────────────────────────────┴───────────────┘
+```
+
+- **Barre de guildes**, tout à gauche : d'abord le bouton des messages privés, un séparateur,
+  les guildes et les dossiers, puis ajouter (+) et découvrir. Icône ronde qui devient un carré
+  arrondi au survol et à la sélection, pastille blanche allongée sur le bord gauche (petite :
+  non lu, moyenne : survol, haute : sélectionnée), pastille rouge des mentions en bas à droite.
+  Les instances auto-hébergées suivent dans la même barre après un séparateur, avec un petit
+  badge d'origine.
+- **Barre latérale** : en-tête avec le nom de la guilde, qui ouvre son menu ; catégories
+  repliables, dans le style majuscules, avec un (+) au survol ; lignes de salons avec l'icône
+  de leur genre à gauche, et les icônes d'invitation et de réglages au survol. Dans les
+  messages privés : champ de recherche, Amis, demandes de message, puis les conversations avec
+  avatar, point de statut et fermeture (x) au survol.
+- **Panneau de l'utilisateur**, en bas de la barre latérale : avatar avec statut, nom, texte de
+  statut, roue dentée des réglages. Les boutons du micro et du casque n'apparaîtront qu'une fois
+  la voix disponible.
+- **En-tête du salon** : icône du genre, nom, sujet ; à droite, dans l'ordre de Discord :
+  fils, notifications, messages épinglés, liste des membres, champ de recherche, boîte de
+  réception.
+- **Messages** : disposition « cozy » avec un avatar de 40 px, le nom en couleur et l'heure à
+  côté ; messages consécutifs regroupés, avec l'heure au survol ; barre d'outils flottante en
+  haut à droite au survol (réagir, modifier ou répondre, transférer, plus) ; réponses surmontées
+  d'une ligne courbe ; réactions en pastilles au-dessous ; séparateur rouge « nouveaux
+  messages » ; indicateur de saisie sous le champ de message.
+- **Champ de message** : un seul champ arrondi, (+) à gauche, pas de bouton cadeau, puis GIF,
+  autocollant et emoji à droite.
+- **Liste des membres**, à droite : regroupée par rôle affiché séparément, avec le nombre de
+  membres ; ceux qui sont hors ligne sont estompés.
+- **Carte de profil** en cliquant sur un nom ou un avatar ; **menus du clic droit** avec les
+  mêmes entrées que Discord, dans le même ordre.
+- **Volets** (ajout de TurboCord, d'après les groupes d'éditeurs de VS Code) : des
+  conversations côte à côte ou l'une au-dessus de l'autre, jusqu'à six. Voir plus bas.
+- **Réglages** : toute la fenêtre, catégories à gauche, contenu au milieu, fermeture (Échap) à
+  droite.
+- **Raccourcis** : ceux de Discord (Ctrl+K, Alt+Haut/Bas, Ctrl+Alt+Haut/Bas, Échap, Ctrl+I,
+  Ctrl+U, Ctrl+E, Ctrl+G, Maj+Entrée...). Les onglets utilisent Ctrl+T, Ctrl+W, Ctrl+Tab.
+  Les volets utilisent Ctrl+\, Ctrl+Maj+\, Ctrl+Maj+W, et Alt+Maj avec les flèches gauche et
+  droite, Page précédente et Page suivante.
+
+## Volets
+
+- Chaque volet a sa propre barre d'onglets, son en-tête, son contenu et son champ de message. La
+  barre de guildes, la barre latérale, le panneau de l'utilisateur et la liste des membres
+  restent uniques et suivent le volet actif.
+- Faire glisser un onglet, un salon, un fil ou une conversation au-dessus d'un volet teinte
+  l'endroit où il se poserait : la moitié contre le bord le plus proche, ou le volet entier
+  depuis son milieu. Sur une barre d'onglets, un trait montre entre quels onglets. Ctrl copie un
+  onglet au lieu de le déplacer, Échap abandonne.
+- Le volet actif a un mince trait `primary` en haut et son onglet courant en
+  `secondary-container` ; dans les autres, l'onglet courant est en `surface-container-high`. Avec
+  un seul volet, il n'y a aucune marque, et la fenêtre se présente comme si les volets
+  n'existaient pas.
+- Les volets sont séparés par une bande du ton de la barre latérale, `primary` sous le pointeur,
+  que l'on peut faire glisser ; un double clic partage à parts égales. Aucun volet ne devient
+  plus petit que `pane_min_width` et `pane_min_height`.
+- À côté d'autres volets, un en-tête indique la guilde et le serveur. Quand il devient étroit,
+  ses boutons passent dans un seul menu, et le champ de message garde les fichiers, les emojis
+  et l'envoi.
+- Avec plusieurs volets, la liste des membres reste tant que l'un d'eux a des membres : les
+  volets ne doivent pas bouger sous le pointeur quand on clique sur un autre.
+
+## Finitions Material
+
+- Les surfaces se distinguent par le ton, pas par des lignes : barre de guildes en
+  `surface-container-lowest`, barre latérale en `surface-container-low`, conversation en
+  `surface`, menus et fenêtres surgissantes en `surface-container-high`.
+- Couches d'état au survol, au focus et à l'appui ; onde à l'appui ; les lignes sélectionnées
+  utilisent `secondary-container`. Les mentions sont teintées avec `tertiary-container`, les
+  erreurs utilisent `error`. Les compteurs et les boutons qui suppriment sont pleins et rouges :
+  `turbocord_ui::theme::danger`.
+- Échelle de formes de Material : lignes et champ de message entièrement ou largement arrondis,
+  cartes 12-16 px, boîtes de dialogue 28 px. De l'élévation seulement pour ce qui flotte.
+- Échelle typographique de Material ; graisse plus forte pour les salons non lus.
+- Les icônes sont des Material Symbols Rounded, choisies pour avoir le même sens et placées là où
+  Discord met les siennes (tag pour le texte, volume_up pour la voix, campaign pour les annonces,
+  forum pour les forums, ...). Les icônes, le logo et les illustrations de Discord lui
+  appartiennent et ne sont pas copiés.
+- Le thème sombre `blurple` est le plus proche de l'aspect de Discord et c'est celui par défaut ;
+  tous les autres thèmes gardent la même structure.
+
+## Densités
+
+La structure est la même à toutes les densités ; seules changent les tailles et la disposition
+des messages.
+
+| | Super compact | Compact | Normal | Large |
+|---|---|---|---|---|
+| Messages | une ligne, sans avatar (façon IRC) | heure, petit avatar, une ligne | « cozy » de Discord | « cozy », texte plus grand |
+| Panneaux | barre de guildes étroite | lignes plus serrées | tailles de Discord | lignes à la taille du doigt |
+
+Dans une fenêtre étroite, la liste des membres disparaît d'abord, puis la barre de guildes et la
+barre latérale deviennent un tiroir. À ce moment-là, ou quand les volets ne tiennent plus, seul
+le volet actif est affiché ; les autres reviennent avec la place. Quand un en-tête manque de
+place pour le nom de la conversation, celui de la guilde part en premier, puis ses boutons
+passent dans un menu : les membres après les autres, la recherche et la boîte de réception en
+dernier.

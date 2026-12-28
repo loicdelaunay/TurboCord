@@ -1,16 +1,14 @@
-# Themes / Thèmes
+# Themes
 
-[English](#english) · [Français](#français)
-
-## English
+[Français](fr/THEMES.md)
 
 A theme is one text file. One colour, the *seed*, is enough: TurboCord derives the
 whole palette from it, light and dark, with the rules of Material You.
 
-### Make yours in four steps
+## Make yours in four steps
 
 1. In TurboCord, open **Settings › Appearance**, choose the theme you like best and
-   click **Duplicate**. Or copy a file of the [`themes`](../themes) folder into your
+   click **Duplicate and edit**. Or copy a file of the [`themes`](../themes) folder into your
    own themes folder:
 
    | System | Themes folder |
@@ -34,9 +32,10 @@ whole palette from it, light and dark, with the rules of Material You.
 
 To share a theme, send its file, or put it on GitHub: people import `owner/repo` when the
 file is called `theme.toml` at the root of the repository, else the address of the file. To
-use one you received: **Import**, or put it in the folder above. A theme only contains colours and sizes: it cannot run anything.
+use one you received: **Import**, or put it in the folder above. A theme only contains
+colours and sizes: it cannot run anything.
 
-### All options
+## All options
 
 Only `name` and `seed` are required. An unknown option is ignored, with a warning.
 
@@ -60,7 +59,7 @@ size = 14                  # 8 to 32
 
 [chat]                     # one colour, or { light = "..", dark = ".." }
 mention = "#E8A33D"        # messages that mention you
-deleted = { light = "#B3261E", dark = "#F2777A" }
+deleted = { light = "#B3261E", dark = "#F2777A" }   # text of deleted messages
 own_message = "#22301D"    # behind your own messages
 
 [overrides.dark]           # exact colours instead of the derived ones
@@ -81,7 +80,7 @@ surface = "#FFFFFF"
 | `monochrome` | Grey only |
 | `rainbow`, `fruit_salad` | Several hues |
 
-### Colours that can be overridden
+## Colours that can be overridden
 
 A name starting with `on_` is the text or icon drawn on the colour of the same name:
 change both together, and keep them readable.
@@ -102,98 +101,8 @@ change both together, and keep them readable.
   `tertiary`
 - **Others**: `shadow`, `scrim`
 
-### Suggest a theme for TurboCord
+## Suggest a theme for TurboCord
 
 Add the file to `themes/` and its name to `BUILT_IN` in
 `crates/theme/src/library.rs`, then run `cargo test -p turbocord-theme`: the tests
 check, among other things, that text is readable on every background.
-
-## Français
-
-Un thème est un simple fichier texte. Une seule couleur, la *graine* (`seed`),
-suffit : TurboCord en déduit toute la palette, claire et sombre, avec les règles de
-Material You.
-
-### Créer le vôtre en quatre étapes
-
-1. Dans TurboCord, ouvrez **Paramètres › Apparence**, choisissez le thème qui vous
-   plaît le plus et cliquez sur **Dupliquer**. Ou copiez un fichier du dossier
-   [`themes`](../themes) dans votre dossier de thèmes :
-
-   | Système | Dossier des thèmes |
-   |---|---|
-   | Linux | `~/.local/share/turbocord/themes` |
-   | Windows | `%APPDATA%\TurboCord\themes` |
-   | macOS | `~/Library/Application Support/TurboCord/themes` |
-
-2. Ouvrez le fichier dans n'importe quel éditeur de texte. Changez `id`, `name` (le
-   nom affiché) et `seed` (la couleur) :
-
-   ```toml
-   id = "mon-theme"
-   name = "Mon thème"
-   seed = "#C4552D"
-   ```
-
-3. Enregistrez.
-4. Tant que l'éditeur de thème (ou le mode développeur) est ouvert, la fenêtre suit
-   chaque enregistrement. En cas d'erreur, la ligne et la raison s'affichent et les
-   couleurs précédentes restent.
-
-Pour partager un thème, envoyez son fichier, ou mettez-le sur GitHub : on importe
-`proprietaire/depot` si le fichier s'appelle `theme.toml` à la racine du dépôt, sinon
-l'adresse du fichier. Pour en utiliser un reçu : **Importer**, ou déposez-le dans le
-dossier ci-dessus. Un thème ne contient que des couleurs et des tailles : il ne peut rien
-exécuter.
-
-### Toutes les options
-
-Seuls `name` et `seed` sont obligatoires. Une option inconnue est ignorée, avec un
-avertissement.
-
-| Option | Valeur |
-|---|---|
-| `id` | lettres minuscules, chiffres, `-` et `_` ; le nom du fichier par défaut |
-| `name`, `author` | nom affiché, auteur |
-| `seed` | couleur `#RRGGBB` ou `#RGB` |
-| `variant` | `tonal_spot` (calme, par défaut), `vibrant` (très coloré), `expressive` (ludique), `fidelity` et `content` (proches de la graine), `neutral` (presque gris), `monochrome` (gris), `rainbow` et `fruit_salad` (plusieurs teintes) |
-| `contrast` | de `-1` (doux) à `1` (fort) |
-| `mode` | `auto` (suit le système), `light` (clair), `dark` (sombre) |
-| `density` | `super_compact`, `compact`, `normal`, `large` ; votre propre réglage passe avant |
-| `[shape]` `scale` | arrondi : `0` carré, `1` normal, `2` très rond |
-| `[font]` `family`, `mono`, `size` | police (installée), police du code, taille de `8` à `32` |
-| `[chat]` `mention` | messages qui vous mentionnent |
-| `[chat]` `deleted` | texte des messages supprimés |
-| `[chat]` `own_message` | fond de vos propres messages |
-| `[overrides.light]`, `[overrides.dark]` | couleurs exactes à la place des couleurs déduites |
-
-Une couleur de `[chat]` peut valoir pour les deux modes (`"#E8A33D"`) ou différer :
-`{ light = "#B3261E", dark = "#F2777A" }`. Un exemple complet se trouve
-[plus haut](#all-options).
-
-### Couleurs remplaçables
-
-Un nom qui commence par `on_` est le texte ou l'icône dessiné sur la couleur du même
-nom : changez les deux ensemble, et gardez-les lisibles.
-
-- **Fonds** : `surface` (discussion), `surface_container_lowest`,
-  `surface_container_low`, `surface_container`, `surface_container_high`,
-  `surface_container_highest` (panneaux, du plus lointain au plus proche),
-  `surface_dim`, `surface_bright`, `surface_variant`
-- **Texte** : `on_surface`, `on_surface_variant` (secondaire)
-- **Traits** : `outline`, `outline_variant` (séparateurs)
-- **Accents** : `primary`, `secondary`, `tertiary`, `error`, chacun avec `on_…`,
-  `…_container` et `on_…_container`
-- **États** : `success`, `warning`, `info`, chacun avec `on_…`
-- **Inversées** (messages temporaires) : `inverse_surface`, `inverse_on_surface`,
-  `inverse_primary`
-- **Identiques en clair et en sombre** : `primary_fixed`, `primary_fixed_dim`,
-  `on_primary_fixed`, `on_primary_fixed_variant`, et de même pour `secondary` et
-  `tertiary`
-- **Autres** : `shadow`, `scrim`
-
-### Proposer un thème à TurboCord
-
-Ajoutez le fichier à `themes/` et son nom à `BUILT_IN` dans
-`crates/theme/src/library.rs`, puis lancez `cargo test -p turbocord-theme` : les
-tests vérifient notamment que le texte est lisible sur chaque fond.

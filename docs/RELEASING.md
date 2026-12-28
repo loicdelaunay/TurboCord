@@ -1,5 +1,7 @@
 # Releasing
 
+[Français](fr/RELEASING.md)
+
 A release is made by `.github/workflows/release.yml` when a tag `vX.Y.Z` is pushed.
 Installed copies of the app find it on their own, if it is signed.
 
@@ -51,7 +53,7 @@ Never commit the `.key` file, and never paste it in an issue or a chat.
    `Cargo.lock`, and commit. Raise `version` in `extensions/*/plugin.toml` for the
    plugins that changed.
 2. Tag and push. The message of the tag becomes the release notes, which the app also
-   shows; without a message, GitHub's list of changes is used.
+   shows. For GitHub's list of changes instead, make a tag without a message: `git tag v0.2.0`.
 
    ```sh
    git tag -a v0.2.0 && git push origin v0.2.0
@@ -96,7 +98,8 @@ Two keys may be trusted at once, which allows a change without losing anybody:
 
 1. Create the new pair elsewhere and append its public line to `app.pub`, which then
    holds two keys. Release, signed with the **old** key.
-2. Once most people have that version, replace the secret with the new key. Later,
+2. Once most people have that version, replace the secret with the new key, and `key` in
+   `registry/index.json` for the plugins signed with it. Later,
    remove the old line from `app.pub`.
 
 People who skipped the release of step 1 cannot update by themselves any more: keep
@@ -106,7 +109,10 @@ avoids that situation: list it in `app.pub` from the first release.
 
 ## Trying it locally
 
+With a key made for the occasion, never the real one:
+
 ```sh
+cargo run -p turbocord-update --example sign -- keygen --public test.pub --secret test.key
 cargo build --release -p turbocord
 packaging/linux/package.sh target/release/turbocord 0.2.0 dist
 TURBOCORD_SIGNING_KEY="$(cat test.key)" cargo run -p turbocord-update --example sign -- app \

@@ -16,7 +16,7 @@ use turbocord_ui::{
     theme::{ColorRole, Type, TypeExt, color},
 };
 
-const GUIDE: &str = "https://github.com/loicdelaunay/TurboCord/blob/main/docs/SELF_HOSTING.md";
+const DOCS: &str = "https://github.com/loicdelaunay/TurboCord/blob/main/docs";
 
 /// The same as in docs/SELF_HOSTING.md.
 fn commands(lang: Lang) -> String {
@@ -31,8 +31,8 @@ fn commands(lang: Lang) -> String {
 }
 
 fn guide(lang: Lang) -> String {
-    let language = if lang == Lang::French { "français" } else { "english" };
-    format!("{GUIDE}#{language}")
+    let folder = if lang == Lang::French { "/fr" } else { "" };
+    format!("{DOCS}{folder}/SELF_HOSTING.md")
 }
 
 struct Host;

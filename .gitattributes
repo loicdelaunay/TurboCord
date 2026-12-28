@@ -1,0 +1,2 @@
+# The program embeds some of these files, and tests read them.
+*.md text eol=lf

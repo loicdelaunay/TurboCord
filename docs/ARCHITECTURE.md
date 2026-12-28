@@ -1,5 +1,7 @@
 # Architecture
 
+[Français](fr/ARCHITECTURE.md)
+
 TurboCord is a Discord-compatible desktop client (Linux, Windows, macOS) in
 Rust, a small self-hosted server speaking the same protocol, and a sandboxed
 plugin system. This document records what was decided and the contracts between
@@ -21,7 +23,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | GIFs | The instance's own search, Klipy, Giphy (user-supplied keys), favourites and a local folder. |
 | Languages | French and English, detected from the system. |
 | Developer mode | Performance overlay, network inspector, raw data, plugin console. |
-| Out of scope for now | Android. Voice, then video and screen sharing, in the client and in `turbocord-server`, come next: see `docs/ROADMAP.md`. Never: buying Nitro, Quests; these and Activities link to discord.com. |
+| Out of scope for now | Android. Voice, then video and screen sharing, in the client and in `turbocord-server`, come next: see [ROADMAP.md](ROADMAP.md). Never: buying Nitro, Quests; these and Activities link to discord.com. |
 | Licence | GPL-3.0-only; the plugin SDK, its WIT files and the example plugins are MIT. |
 
 ## Rules

@@ -1,5 +1,7 @@
 # Interface
 
+[Français](fr/DESIGN.md)
+
 Requested by the project owner: **the structure of Discord, the finish of
 Material Design 3**. Someone who knows Discord must find everything where they
 expect it, without learning anything. What changes is the material: colour roles,

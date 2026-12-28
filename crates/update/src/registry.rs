@@ -113,11 +113,11 @@ mod tests {
 
     #[test]
     fn the_guide_shows_valid_lists() {
-        let guide = include_str!("../../../docs/CREATE_EXTENSION.md");
-        let shown: Vec<_> = guide.split("```json\n").skip(1).map(|b| b.split("```").next().unwrap()).collect();
-        assert_eq!(shown.len(), 2);
-        for list in shown {
-            assert_eq!(Registry::parse(list).unwrap().plugins.len(), 1);
+        let guides =
+            [include_str!("../../../docs/CREATE_EXTENSION.md"), include_str!("../../../docs/fr/CREATE_EXTENSION.md")];
+        for guide in guides {
+            let shown = guide.split("```json\n").nth(1).and_then(|b| b.split("```").next()).unwrap();
+            assert_eq!(Registry::parse(shown).unwrap().plugins.len(), 1);
         }
     }
 
