@@ -239,9 +239,11 @@ impl Inspector {
         let instance = cx.core().read(|s| s.instance(entry.instance).map(|i| i.config.name.clone()));
         let heading = |text: String| div().type_scale(Type::Label).text_color(color(ColorRole::PRIMARY)).child(text);
         let code = |id: &'static str, text: &Option<String>| match text {
-            None => {
-                div().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(cx.t(t::NO_CONTENT)).into_any_element()
-            }
+            None => div()
+                .type_scale(Type::Small)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(cx.t(t::NO_CONTENT))
+                .into_any_element(),
             Some(text) => turbocord_ui::code::CodeBlock::new(id, Some("json".into()), pretty(text)).into_any_element(),
         };
         let mut parts = vec![heading(instance.unwrap_or_default()).into_any_element()];

@@ -895,7 +895,10 @@ fn permissions_are_explained_as_they_are_decided() {
     let (view, write) = (bits(Permissions::VIEW_CHANNEL), bits(Permissions::SEND_MESSAGES));
     let mut world = World::new();
     let secret = |overwrites: Value| json!({ "id": SECRET.to_string(), "guild_id": GUILD.to_string(), "type": 0, "name": "secret", "permission_overwrites": overwrites });
-    world.receive("CHANNEL_UPDATE", secret(json!([send(GUILD, "0", &view, 0), send(21, &view, "0", 0), send(ME, "0", &write, 1)])));
+    world.receive(
+        "CHANNEL_UPDATE",
+        secret(json!([send(GUILD, "0", &view, 0), send(21, &view, "0", 0), send(ME, "0", &write, 1)])),
+    );
     let explain = |world: &World, channel: u64| explain_permissions(&world.state, key(channel), Snowflake(ME));
     let find = |all: &[crate::devtools::Explained], name: &str| {
         let found = all.iter().find(|e| e.name == name).unwrap();

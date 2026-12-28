@@ -102,6 +102,13 @@ impl Render for Banners {
                 cx.notify();
             }))
         });
-        div().flex().flex_col().flex_none().w_full().children(banners).children(keyring).children(crate::updates::banner(cx))
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w_full()
+            .children(banners)
+            .children(keyring)
+            .children(crate::updates::banner(cx))
     }
 }

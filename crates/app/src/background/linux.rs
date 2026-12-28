@@ -14,11 +14,7 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
 };
-use zbus::{
-    Connection, ObjectPath, OwnedVariant, Variant, fdo,
-    object_server::SignalEmitter,
-    proxy,
-};
+use zbus::{Connection, ObjectPath, OwnedVariant, Variant, fdo, object_server::SignalEmitter, proxy};
 
 const ITEM: &str = "/StatusNotifierItem";
 const MENU: &str = "/StatusNotifierItem/Menu";

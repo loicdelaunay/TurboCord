@@ -57,7 +57,8 @@ impl Render for Overlay {
             }
             lines.push((cx.t(t::CPU), format!("{:.1} %", self.cpu).into()));
         }
-        let sum = |f: fn(&turbocord_core::devtools::InstanceStats) -> usize| stats.instances.iter().map(f).sum::<usize>();
+        let sum =
+            |f: fn(&turbocord_core::devtools::InstanceStats) -> usize| stats.instances.iter().map(f).sum::<usize>();
         lines.push((cx.t(t::CHANNELS), sum(|i| i.channels).to_string().into()));
         lines.push((cx.t(t::PEOPLE), sum(|i| i.users).to_string().into()));
         lines.push((cx.t(t::MESSAGES), format!("{} + {}", sum(|i| i.messages), stats.recent_messages).into()));

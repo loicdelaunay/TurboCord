@@ -198,7 +198,8 @@ mod tests {
         let limiter = Limiter::default();
         let mut headers = HeaderMap::new();
         for (k, v) in [("limit", "5"), ("remaining", "3"), ("reset-after", "10"), ("bucket", "abc")] {
-            headers.insert(format!("x-ratelimit-{k}").parse::<reqwest::header::HeaderName>().unwrap(), v.parse().unwrap());
+            headers
+                .insert(format!("x-ratelimit-{k}").parse::<reqwest::header::HeaderName>().unwrap(), v.parse().unwrap());
         }
         let route = "GET/channels/1/messages";
         limiter.learn(route, &limiter.bucket(route), &headers);

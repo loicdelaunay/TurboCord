@@ -3,13 +3,13 @@
 
 pub mod autostart;
 mod icon;
+pub mod notify;
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod system;
 #[cfg(not(target_os = "linux"))]
 #[path = "desktop.rs"]
 mod system;
-pub mod notify;
 
 use crate::{
     bridge::Batch,
@@ -31,7 +31,10 @@ pub(crate) enum Signal {
     Tray(bool),
     Command(Command),
     /// A notification was used, known by its tag.
-    Notification { tag: String, action: notify::Answer },
+    Notification {
+        tag: String,
+        action: notify::Answer,
+    },
     /// Another network, or none any more.
     NetworkChanged,
 }
@@ -92,10 +95,16 @@ pub fn init(hidden: bool, cx: &mut App) {
     let look = look(cx);
     let system = system::System::new(look, signals.clone(), cx);
     cx.set_global(Background { system, look, tray: false, headless: hidden, notify: notify::Shown::default() });
+    if hidden {
+        unseen(cx);
+    }
     let hub = cx.hub();
     cx.subscribe(&hub, |_, batch: &Batch, cx| {
         let mine = |c: &Change| {
-            matches!(c, Change::Unread(_) | Change::Guilds | Change::PrivateChannels | Change::Settings | Change::Instances)
+            matches!(
+                c,
+                Change::Unread(_) | Change::Guilds | Change::PrivateChannels | Change::Settings | Change::Instances
+            )
         };
         if batch.any(mine) {
             refresh(cx);
@@ -208,6 +217,11 @@ impl Render for Keep {
 /// The window is about to go.
 fn leave(cx: &mut App) {
     cx.global_mut::<Shared>().window = None;
+    unseen(cx);
+}
+
+/// Nothing is read any more, and what arrives is worth a notification.
+fn unseen(cx: &App) {
     cx.core().view(|v| (v.visible, v.focused, v.members) = (false, false, None));
 }
 
@@ -250,16 +264,14 @@ pub fn with_display(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
         return then(cx);
     }
     let windowed = cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()));
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        match windowed.await {
-            Ok(()) => cx.update(|cx| {
-                cx.global_mut::<Background>().headless = false;
-                then(cx);
-            }),
-            Err(e) => {
-                tracing::error!("no display to open the window on: {e:#}");
-                eprintln!("TurboCord cannot reach the display: {e:#}");
-            }
+    cx.spawn(async move |cx: &mut AsyncApp| match windowed.await {
+        Ok(()) => cx.update(|cx| {
+            cx.global_mut::<Background>().headless = false;
+            then(cx);
+        }),
+        Err(e) => {
+            tracing::error!("no display to open the window on: {e:#}");
+            eprintln!("TurboCord cannot reach the display: {e:#}");
         }
     })
     .detach();

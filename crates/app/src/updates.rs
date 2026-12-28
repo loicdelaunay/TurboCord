@@ -49,9 +49,17 @@ pub enum State {
     Checking,
     UpToDate,
     Available(Update),
-    Downloading { version: semver::Version, done: Arc<AtomicU64>, total: u64 },
+    Downloading {
+        version: semver::Version,
+        done: Arc<AtomicU64>,
+        total: u64,
+    },
     Ready(semver::Version),
-    Manual { version: semver::Version, reason: Manual, url: String },
+    Manual {
+        version: semver::Version,
+        reason: Manual,
+        url: String,
+    },
     Rejected(semver::Version),
     Failed,
 }
@@ -194,9 +202,11 @@ impl Updater {
         self.state = State::Downloading { version: version.clone(), done: done.clone(), total: update.size };
         let (updater, count) = (self.updater.clone(), done);
         let again = State::Available(update.clone());
-        let work = on_network(cx, async move {
-            updater.download(&update, |bytes| count.store(bytes, Ordering::Relaxed)).await
-        });
+        let work =
+            on_network(
+                cx,
+                async move { updater.download(&update, |bytes| count.store(bytes, Ordering::Relaxed)).await },
+            );
         let ended = cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -267,7 +277,10 @@ pub fn banner(cx: &App) -> Option<Banner> {
     let (act, close) = (entity.clone(), entity.clone());
     let banner = Banner::new("update", BannerKind::Info, text)
         .action(action, move |_, _, cx| {
-            act.update(cx, |this, cx| if let State::Ready(_) = this.state { this.restart(cx) } else { this.download(cx) });
+            act.update(
+                cx,
+                |this, cx| if let State::Ready(_) = this.state { this.restart(cx) } else { this.download(cx) },
+            );
         })
         .on_dismiss(move |_, _, cx| {
             close.update(cx, |this, cx| {

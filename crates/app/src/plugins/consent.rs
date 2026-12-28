@@ -50,14 +50,15 @@ fn explain(permission: &Permission, lang: Lang) -> (Glyph, SharedString, SharedS
 pub fn permissions<'a>(list: impl IntoIterator<Item = &'a Permission>, cx: &App) -> Div {
     let m = cx.ui().metrics();
     let lang = cx.lang();
-    let lines = list.into_iter().map(|permission| {
-        let (glyph, title, detail) = explain(permission, lang);
-        div().flex().gap(px(12.0)).child(icon(glyph, px(20.0)).text_color(color(ColorRole::PRIMARY))).child(
-            div().flex().flex_col().flex_1().min_w_0().child(div().type_scale(Type::Label).child(title)).child(
-                div().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(detail),
-            ),
-        )
-    });
+    let lines =
+        list.into_iter().map(|permission| {
+            let (glyph, title, detail) = explain(permission, lang);
+            div().flex().gap(px(12.0)).child(icon(glyph, px(20.0)).text_color(color(ColorRole::PRIMARY))).child(
+                div().flex().flex_col().flex_1().min_w_0().child(div().type_scale(Type::Label).child(title)).child(
+                    div().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(detail),
+                ),
+            )
+        });
     div().flex().flex_col().gap(px(m.gap.max(6.0) * 1.25)).children(lines.collect::<Vec<_>>())
 }
 
@@ -143,9 +144,8 @@ impl Render for Question {
                 }
                 if first && !reasons.iter().any(|r| matches!(r, Consent::KeyChanged { .. })) {
                     let about_key = if *announced { t::KNOWN_KEY } else { t::FIRST_KEY };
-                    body = body
-                        .child(quiet(cx.t(about_key)).type_scale(Type::Small))
-                        .child(code(pin.key.to_string(), cx));
+                    body =
+                        body.child(quiet(cx.t(about_key)).type_scale(Type::Small)).child(code(pin.key.to_string(), cx));
                 }
             }
             Candidate::Local { package, folder, missing } => {
@@ -158,12 +158,7 @@ impl Render for Question {
             }
         }
         let height = (window.bounds().size.height - px(220.0)).max(px(160.0));
-        let body = div()
-            .id("consent-body")
-            .max_h(height)
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(body);
+        let body = div().id("consent-body").max_h(height).overflow_y_scroll().track_scroll(&self.scroll).child(body);
         dialog("consent", title, close)
             .width(480.0)
             .content(body)

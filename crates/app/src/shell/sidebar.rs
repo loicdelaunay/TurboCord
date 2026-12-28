@@ -100,7 +100,10 @@ impl Sidebar {
         let find = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscriptions = vec![
             follow(cx, Self::changed),
-            shown::follow(cx, |this, t| matches!(t, Target::Channel(c) if this.guild.is_none_or(|g| g.instance == c.instance))),
+            shown::follow(
+                cx,
+                |this, t| matches!(t, Target::Channel(c) if this.guild.is_none_or(|g| g.instance == c.instance)),
+            ),
             cx.subscribe(&find, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();

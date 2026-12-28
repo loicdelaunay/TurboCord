@@ -119,14 +119,13 @@ fn is_dark(appearance: WindowAppearance) -> bool {
 
 /// Starts the components with what the settings say.
 pub fn init(library: Library, cx: &mut App) {
-    let mut look =
-        Look {
-            library,
-            preview: None,
-            locale: i18n::system_locale(),
-            density: theme::Density::Normal,
-            animate: Animate::default(),
-        };
+    let mut look = Look {
+        library,
+        preview: None,
+        locale: i18n::system_locale(),
+        density: theme::Density::Normal,
+        animate: Animate::default(),
+    };
     let settings = cx.core().read(|s| s.settings.clone());
     let wanted = look.wanted(&settings, is_dark(cx.window_appearance()), None);
     (look.density, look.animate) = (wanted.density, wanted.animate);

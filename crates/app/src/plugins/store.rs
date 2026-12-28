@@ -41,7 +41,10 @@ pub enum Job {
 #[derive(Clone)]
 pub enum Offer {
     /// `reasons` is empty when nothing new has to be accepted.
-    Version { release: Box<PluginRelease>, reasons: Vec<Consent> },
+    Version {
+        release: Box<PluginRelease>,
+        reasons: Vec<Consent>,
+    },
     NeedsApp(semver::Version),
 }
 
@@ -216,13 +219,7 @@ impl Store {
         cx.notify();
     }
 
-    fn ask(
-        job: String,
-        release: PluginRelease,
-        reasons: Vec<Consent>,
-        announced: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn ask(job: String, release: PluginRelease, reasons: Vec<Consent>, announced: bool, cx: &mut Context<Self>) {
         let candidate = Candidate::Release { release: Box::new(release), reasons, announced };
         with_window(cx, move |window, cx| consent::open(job, candidate, window, cx));
     }
@@ -303,8 +300,7 @@ impl Store {
         let Some(fetcher) = self.fetcher(cx) else { return };
         for (id, pin) in self.host.list().iter().filter_map(|i| Some((i.manifest.id.clone(), pin(i)?))) {
             let (fetcher, version) = (fetcher.clone(), updates::current());
-            let work =
-                on_network(cx, async move { fetcher.check_plugin(&pin.repo, Some(&pin), None, &version).await });
+            let work = on_network(cx, async move { fetcher.check_plugin(&pin.repo, Some(&pin), None, &version).await });
             cx.spawn(async move |this, cx| {
                 let found = match work.await {
                     Ok(Ok(found)) => found,

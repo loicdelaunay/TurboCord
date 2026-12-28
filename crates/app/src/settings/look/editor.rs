@@ -320,7 +320,14 @@ impl Editor {
         cx.notify();
     }
 
-    fn row(&self, target: Target, label: SharedString, shown: Option<u32>, chosen: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        target: Target,
+        label: SharedString,
+        shown: Option<u32>,
+        chosen: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let m = *cx.ui().metrics();
         let open = self.open.as_ref().filter(|(open, ..)| *open == target).map(|(_, picker, _)| picker.clone());
         let key = format!("{target:?}");
@@ -374,9 +381,11 @@ impl Editor {
                                     .when(chosen, |d| d.font_weight(FontWeight::SEMIBOLD))
                                     .child(label),
                             )
-                            .children(warning.map(|w| {
-                                div().type_scale(Type::Small).text_color(color(ColorRole::ERROR)).child(w)
-                            })),
+                            .children(
+                                warning.map(|w| {
+                                    div().type_scale(Type::Small).text_color(color(ColorRole::ERROR)).child(w)
+                                }),
+                            ),
                     )
                     .children(reset)
                     .child(
@@ -415,7 +424,13 @@ impl Editor {
         let more: Vec<_> = more.filter(|p| self.every_role || chosen.contains_key(p)).copied().collect();
         for paint in more {
             // Their names are those of Material and of the file.
-            rows.push(self.row(Target::Paint(paint), paint.name().into(), shown(paint), chosen.contains_key(&paint), cx));
+            rows.push(self.row(
+                Target::Paint(paint),
+                paint.name().into(),
+                shown(paint),
+                chosen.contains_key(&paint),
+                cx,
+            ));
         }
         rows
     }
@@ -429,7 +444,10 @@ impl Render for Editor {
             .flex_wrap()
             .items_center()
             .gap(px(m.gap))
-            .child(IconBtn::new("back", Glyph::ArrowBack, cx.t(t::CLOSE)).on_click(cx.listener(|this, _, window, cx| this.leave(window, cx))))
+            .child(
+                IconBtn::new("back", Glyph::ArrowBack, cx.t(t::CLOSE))
+                    .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx))),
+            )
             .child(
                 div()
                     .flex()
@@ -465,7 +483,8 @@ impl Render for Editor {
                 let _ = this.update(cx, |this, cx| this.change(|theme| theme.variant = variant, cx));
             })
         });
-        let modes = [("auto", t::BOTH, Mode::Auto), ("light", t::ONLY_LIGHT, Mode::Light), ("dark", t::ONLY_DARK, Mode::Dark)];
+        let modes =
+            [("auto", t::BOTH, Mode::Auto), ("light", t::ONLY_LIGHT, Mode::Light), ("dark", t::ONLY_DARK, Mode::Dark)];
         let this = cx.weak_entity();
         let works = segmented(
             "works",
@@ -491,7 +510,11 @@ impl Render for Editor {
         };
         let main = vec![
             pair(field("name", &self.name, t::NAME, cx), field("author", &self.author, t::AUTHOR, cx)),
-            SettingRow::new(cx.t(t::SEED)).detail(cx.t(t::SEED_DETAIL)).below().control(self.seed.clone()).into_any_element(),
+            SettingRow::new(cx.t(t::SEED))
+                .detail(cx.t(t::SEED_DETAIL))
+                .below()
+                .control(self.seed.clone())
+                .into_any_element(),
             SettingRow::new(cx.t(t::STYLE))
                 .below()
                 .control(div().flex().flex_wrap().gap(px(8.0)).children(variants))

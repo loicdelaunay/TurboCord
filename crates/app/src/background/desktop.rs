@@ -101,7 +101,8 @@ impl System {
         if !cfg!(target_os = "macos") {
             let clicked = signals.clone();
             TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-                if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event
+                if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } =
+                    event
                 {
                     let _ = clicked.unbounded_send(Signal::Command(Command::Open));
                 }

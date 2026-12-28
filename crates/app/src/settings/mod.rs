@@ -40,7 +40,9 @@ pub enum Page {
 /// In the order of the navigation.
 const SECTIONS: &[(Text, &[Page])] = &[
     (t::ACCOUNT_SECTION, &[Page::Accounts]),
-    (t::APP_SECTION, &[
+    (
+        t::APP_SECTION,
+        &[
             Page::Appearance,
             Page::Chat,
             Page::Background,

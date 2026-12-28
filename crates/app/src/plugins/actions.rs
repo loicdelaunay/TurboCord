@@ -1,10 +1,7 @@
 //! What plugins ask for, handed from their thread to the interface.
 
 use super::{Changed, host, web};
-use crate::{
-    overlay,
-    shared::AppExt,
-};
+use crate::{overlay, shared::AppExt};
 use gpui_kit::{App, AsyncApp, Global, SharedString};
 use parking_lot::Mutex;
 use std::{
@@ -86,7 +83,10 @@ fn act(plugin: &str, action: Action, cx: &mut App) {
     // Whatever it says is said in its name, never in ours.
     let name = || {
         let info = host(cx).and_then(|h| h.get(plugin));
-        info.map_or_else(|| plugin.to_owned(), |i| i.manifest.name.get(super::code(crate::i18n::Translate::lang(cx))).into())
+        info.map_or_else(
+            || plugin.to_owned(),
+            |i| i.manifest.name.get(super::code(crate::i18n::Translate::lang(cx))).into(),
+        )
     };
     match action {
         Action::ForgetMessage { message, channel } => cx.core().dismiss_message(channel, message.id),

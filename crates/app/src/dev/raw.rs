@@ -26,11 +26,17 @@ use turbocord_ui::{
 /// What a menu is about.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Object {
-    Message { channel: Key, id: Snowflake },
+    Message {
+        channel: Key,
+        id: Snowflake,
+    },
     Channel(Key),
     Guild(Key),
     /// Someone, as seen from a channel.
-    User { channel: Key, id: Snowflake },
+    User {
+        channel: Key,
+        id: Snowflake,
+    },
 }
 
 fn json(object: Object, cx: &App) -> Option<String> {

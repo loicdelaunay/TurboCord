@@ -79,11 +79,20 @@ fn picture(s: Swatches, theme: &Theme) -> Div {
         .overflow_hidden()
         .bg(s.chat)
         .child(
-            div().flex().flex_col().flex_none().items_center().gap(px(4.0)).w(px(18.0)).pt(px(6.0)).bg(s.rail).children([
-                div().size(px(10.0)).rounded(corner(8.0)).bg(s.accent),
-                div().size(px(10.0)).rounded_full().bg(s.selected),
-                div().size(px(10.0)).rounded_full().bg(s.danger),
-            ]),
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .items_center()
+                .gap(px(4.0))
+                .w(px(18.0))
+                .pt(px(6.0))
+                .bg(s.rail)
+                .children([
+                    div().size(px(10.0)).rounded(corner(8.0)).bg(s.accent),
+                    div().size(px(10.0)).rounded_full().bg(s.selected),
+                    div().size(px(10.0)).rounded_full().bg(s.danger),
+                ]),
         )
         .child(
             div()
@@ -166,12 +175,13 @@ pub fn theme_card(theme: &Theme, card: Card, previews: &mut Previews, cx: &App) 
                 .children(selected.then(|| icon(Glyph::Check, px(16.0)).text_color(color(ColorRole::PRIMARY))))
                 .child(div().flex_1().min_w_0().truncate().type_scale(Type::Label).child(theme.name.clone()))
                 .child(
-                    turbocord_ui::base::IconBtn::new("more", Glyph::More, menu_label).size(28.0).icon_size(16.0).on_click(
-                        move |e, window, cx| {
+                    turbocord_ui::base::IconBtn::new("more", Glyph::More, menu_label)
+                        .size(28.0)
+                        .icon_size(16.0)
+                        .on_click(move |e, window, cx| {
                             cx.stop_propagation();
                             on_menu(e.position(), window, cx);
-                        },
-                    ),
+                        }),
                 ),
         )
         .on_click(move |_, _, cx| choose(&id, cx))
@@ -215,7 +225,8 @@ pub fn density_card(
     };
     let rows = widths.iter().take(count).enumerate().map(|(i, w)| {
         // Automatic: from tight to airy.
-        let (avatar, height) = if density.is_none() { (4.0 + 3.0 * i as f32, 2.0 + i as f32) } else { (avatar, height) };
+        let (avatar, height) =
+            if density.is_none() { (4.0 + 3.0 * i as f32, 2.0 + i as f32) } else { (avatar, height) };
         let w = if lines == 1 { [w[1], w[0]] } else { *w };
         row(avatar, height, lines, w)
     });

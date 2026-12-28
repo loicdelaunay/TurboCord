@@ -150,7 +150,12 @@ impl Appearance {
         cx.notify();
     }
 
-    fn menu(&self, theme: &Theme, mine: bool, cx: &Context<Self>) -> impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static + use<> {
+    fn menu(
+        &self,
+        theme: &Theme,
+        mine: bool,
+        cx: &Context<Self>,
+    ) -> impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static + use<> {
         let (this, theme) = (cx.weak_entity(), theme.clone());
         move |at, window, cx| {
             let (this, theme) = (this.clone(), theme.clone());
@@ -178,8 +183,8 @@ impl Appearance {
             let seed = turbocord_theme::Rgb::from_u32(cx.ui().theme().seed);
             this.edit(Theme::new(id, name, seed), false, window, cx);
         }));
-        let import = button("import", cx.t(th::IMPORT), Emphasis::Tonal, cx)
-            .on_click(|_, window, cx| import::open(window, cx));
+        let import =
+            button("import", cx.t(th::IMPORT), Emphasis::Tonal, cx).on_click(|_, window, cx| import::open(window, cx));
         div()
             .flex()
             .flex_col()

@@ -21,7 +21,14 @@ pub struct Background {
     _follow: Subscription,
 }
 
-fn toggle(id: &'static str, title: Text, detail: Option<Text>, on: bool, set: fn(&mut Settings, bool), cx: &App) -> AnyElement {
+fn toggle(
+    id: &'static str,
+    title: Text,
+    detail: Option<Text>,
+    on: bool,
+    set: fn(&mut Settings, bool),
+    cx: &App,
+) -> AnyElement {
     let row = SettingRow::new(cx.t(title)).control(switch(id, cx.t(title), on, move |on, _, cx| {
         let on = *on;
         cx.core().update_settings(|s| set(s, on));
@@ -90,8 +97,16 @@ impl Render for Background {
             ));
             window.push(row.into_any_element());
         }
-        let mut shown =
-            vec![toggle("notify", t::NOTIFY, Some(t::NOTIFY_DETAIL), n.enabled, |s, on| s.notifications.enabled = on, cx)];
+        let quit = button("quit", cx.t(t::STOP), Emphasis::Tonal, cx).on_click(|_, _, cx| cx.quit());
+        window.push(SettingRow::new(cx.t(t::QUIT)).detail(cx.t(t::QUIT_DETAIL)).control(quit).into_any_element());
+        let mut shown = vec![toggle(
+            "notify",
+            t::NOTIFY,
+            Some(t::NOTIFY_DETAIL),
+            n.enabled,
+            |s, on| s.notifications.enabled = on,
+            cx,
+        )];
         if n.enabled {
             shown.extend([
                 toggle("sound", t::SOUND, None, n.sound, |s, on| s.notifications.sound = on, cx),

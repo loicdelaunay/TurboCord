@@ -117,9 +117,8 @@ impl Extensions {
                 (store.jobs.get(&id).cloned(), store.offers.get(&id).cloned())
             })
             .unwrap_or_default();
-        let quiet = |text: String| {
-            div().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(text)
-        };
+        let quiet =
+            |text: String| div().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(text);
         let mut about = t::version(lang, &manifest.version);
         if !manifest.authors.is_empty() {
             about = format!("{} · {about}", t::by(lang, manifest.authors.join(", ")));
@@ -140,9 +139,7 @@ impl Extensions {
                 Offer::Version { release, reasons } if reasons.is_empty() => {
                     (t::available(lang, &release.manifest.version), Some(t::UPDATE))
                 }
-                Offer::Version { release, .. } => {
-                    (t::needs_consent(lang, &release.manifest.version), Some(t::REVIEW))
-                }
+                Offer::Version { release, .. } => (t::needs_consent(lang, &release.manifest.version), Some(t::REVIEW)),
             };
             let id = id.clone();
             let button = action.map(|label| {
@@ -157,26 +154,24 @@ impl Extensions {
                 .flex()
                 .items_center()
                 .gap(px(m.gap))
-                .child(div().flex_1().min_w_0().type_scale(Type::Small).text_color(color(ColorRole::PRIMARY)).child(text))
+                .child(
+                    div().flex_1().min_w_0().type_scale(Type::Small).text_color(color(ColorRole::PRIMARY)).child(text),
+                )
                 .children(button)
         });
-        let toggle = switch(
-            ElementId::Name(format!("enabled-{id}").into()),
-            cx.t(t::ENABLED),
-            info.enabled,
-            {
-                let id = id.clone();
-                move |on, _, cx| {
-                    if let Some(host) = plugins::host(cx)
-                        && let Err(e) = host.set_enabled(&id, *on)
-                    {
-                        overlay::toast(t::error(cx.lang(), e), cx);
-                    }
+        let toggle = switch(ElementId::Name(format!("enabled-{id}").into()), cx.t(t::ENABLED), info.enabled, {
+            let id = id.clone();
+            move |on, _, cx| {
+                if let Some(host) = plugins::host(cx)
+                    && let Err(e) = host.set_enabled(&id, *on)
+                {
+                    overlay::toast(t::error(cx.lang(), e), cx);
                 }
-            },
-        );
+            }
+        });
         let expand = {
-            let (glyph, label) = if open { (Glyph::ChevronUp, t::HIDE_DETAILS) } else { (Glyph::ChevronDown, t::DETAILS) };
+            let (glyph, label) =
+                if open { (Glyph::ChevronUp, t::HIDE_DETAILS) } else { (Glyph::ChevronDown, t::DETAILS) };
             let id = id.clone();
             IconBtn::new("details", glyph, cx.t(label)).on_click(cx.listener(move |this, _, _, cx| {
                 this.open = if open { None } else { Some(id.clone()) };
@@ -304,7 +299,13 @@ impl Extensions {
     }
 
     /// Drawn from the manifest: extensions have no page of their own.
-    fn setting(&mut self, info: &PluginInfo, setting: &Setting, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn setting(
+        &mut self,
+        info: &PluginInfo,
+        setting: &Setting,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let code = language(cx.lang());
         let (id, key) = (info.manifest.id.clone(), setting.key.clone());
         let label = SharedString::from(setting.label.get(code).to_owned());
@@ -467,9 +468,9 @@ impl Render for Extensions {
         };
         let store = store_entity.read(cx);
         let offered: Vec<AnyElement> = match &store.catalogue {
-            Catalogue::NotAsked | Catalogue::Loading => {
-                (0..2).map(|_| div().py(px(m.gap)).child(skeleton(relative(1.0), px(48.0), cx)).into_any_element()).collect()
-            }
+            Catalogue::NotAsked | Catalogue::Loading => (0..2)
+                .map(|_| div().py(px(m.gap)).child(skeleton(relative(1.0), px(48.0), cx)).into_any_element())
+                .collect(),
             Catalogue::Failed => vec![
                 SettingRow::new(cx.t(t::CATALOGUE_FAILED))
                     .detail(cx.t(t::ERROR_NETWORK))
@@ -499,9 +500,8 @@ impl Render for Extensions {
             Job::Failed(text) if std::path::Path::new(job).is_absolute() => Some(format!("{job}: {text}")),
             _ => None,
         });
-        let folders: Vec<_> = folders
-            .map(|text| div().type_scale(Type::Small).text_color(color(ColorRole::ERROR)).child(text))
-            .collect();
+        let folders: Vec<_> =
+            folders.map(|text| div().type_scale(Type::Small).text_color(color(ColorRole::ERROR)).child(text)).collect();
         let find = button("find", cx.t(t::FIND), Emphasis::Tonal, cx)
             .disabled(busy)
             .on_click(cx.listener(|this, _, _, cx| this.find(cx)));
@@ -531,10 +531,13 @@ impl Render for Extensions {
                 .into_any_element(),
         ];
         if cx.core().read(|s| s.settings.developer_mode) {
-            let choose = button("folder", cx.t(t::CHOOSE), Emphasis::Tonal, cx)
-                .on_click(|_, _, cx| plugins::choose_folder(cx));
+            let choose =
+                button("folder", cx.t(t::CHOOSE), Emphasis::Tonal, cx).on_click(|_, _, cx| plugins::choose_folder(cx));
             more.push(
-                SettingRow::new(cx.t(t::FROM_FOLDER)).detail(cx.t(t::FROM_FOLDER_DETAIL)).control(choose).into_any_element(),
+                SettingRow::new(cx.t(t::FROM_FOLDER))
+                    .detail(cx.t(t::FROM_FOLDER_DETAIL))
+                    .control(choose)
+                    .into_any_element(),
             );
             more.extend(folders.into_iter().map(IntoElement::into_any_element));
         }

@@ -23,12 +23,10 @@ use crate::{
     accounts::Accounts,
     bridge::follow,
     chat::{Composer, Messages},
-    dev,
-    keys, look, menus,
+    dev, keys, look, menus,
     overlay::{self, Overlays},
     pages::{Forum, Friends},
-    plugins,
-    popups, settings,
+    plugins, popups, settings,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
@@ -97,7 +95,10 @@ impl Shell {
                 }
                 title::refresh(cx);
             }),
-            plugins::shown::follow(cx, |this, t| matches!(t, Target::Composer(c) if this.location.channel() == Some(*c))),
+            plugins::shown::follow(
+                cx,
+                |this, t| matches!(t, Target::Composer(c) if this.location.channel() == Some(*c)),
+            ),
             cx.observe_window_bounds(window, |this, window, cx| {
                 look::apply(window, cx);
                 window::remember(window, cx);
@@ -487,6 +488,7 @@ impl Shell {
             .on_action(|_: &OpenSearch, window, cx| popups::search::open(None, window, cx))
             .on_action(|_: &ToggleInbox, window, cx| popups::inbox::open(None, window, cx))
             .on_action(|_: &MarkGuildRead, _, cx| menus::guild::mark_shown_read(cx))
+            .on_action(|_: &Quit, _, cx| cx.quit())
             .on_action(|_: &ToggleTools, _, cx| {
                 if dev::is_on(cx) {
                     dev::change(cx, |open| open.panel = !open.panel);

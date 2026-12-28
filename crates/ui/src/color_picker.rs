@@ -190,11 +190,7 @@ impl Render for ColorPicker {
         let radius = cx.ui().radius(10.0);
         let layer = |angle: f32, from: Hsla| {
             let end = linear_color_stop(clear(from), 1.0);
-            div().absolute().size_full().rounded(radius).bg(linear_gradient(
-                angle,
-                linear_color_stop(from, 0.0),
-                end,
-            ))
+            div().absolute().size_full().rounded(radius).bg(linear_gradient(angle, linear_color_stop(from, 0.0), end))
         };
         let shade = self
             .area(Area::Shade, cx)

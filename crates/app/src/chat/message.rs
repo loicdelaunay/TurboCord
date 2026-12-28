@@ -203,11 +203,8 @@ impl Row {
             return div().into_any_element();
         };
         let time = format::local(self.at);
-        let full_time = if crate::dev::is_on(cx) {
-            crate::dev::raw::precise(self.at)
-        } else {
-            format::full(lang, &time)
-        };
+        let full_time =
+            if crate::dev::is_on(cx) { crate::dev::raw::precise(self.at) } else { format::full(lang, &time) };
         // Grouped messages and the one-line layout only have room for the hour.
         let short = self.grouped || cx.ui().is_inline();
         let when = if short {
