@@ -43,6 +43,8 @@ mod shared;
 mod shell;
 mod signals;
 mod start;
+#[cfg(test)]
+mod testing;
 mod themes;
 mod updates;
 

@@ -249,3 +249,29 @@ impl Render for FormView {
             )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::*;
+    use crate::testing;
+    use core::prelude::v1::test;
+    use std::cell::RefCell;
+
+    #[gpui_kit::test]
+    fn typing_replaces_what_the_field_held(cx: &mut TestAppContext) {
+        let cx = testing::window(cx);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let kept = sent.clone();
+        cx.update(|window, cx| {
+            Form::new("Duplicate", "Create").field("Name", "rules").open(window, cx, move |values, _| {
+                kept.borrow_mut().push(values);
+                std::future::ready(Ok(()))
+            });
+        });
+        testing::frames(cx);
+        cx.simulate_input("copy");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(*sent.borrow(), [["copy"]]);
+    }
+}

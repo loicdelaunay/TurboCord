@@ -167,23 +167,28 @@ struct Editor {
 
 impl Editor {
     fn open(guild: Key, sticker: New, window: &mut Window, cx: &mut App) {
-        let view = cx.new(|cx| {
-            let (name, description, emoji) = match &sticker {
-                New::File(picture) => (picture.name.chars().take(30).collect(), String::new(), None),
-                New::Known(s) => (
-                    s.name.clone(),
-                    s.description.clone().unwrap_or_default(),
-                    s.tags.clone().filter(|t| !t.is_ascii()),
-                ),
-            };
-            let mut field =
-                |value: String, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).default_value(value));
-            let (name, description) = (field(name, cx), field(description, cx));
-            let typed = [&name, &description].map(|f| cx.subscribe(f, |_, _, _: &InputEvent, cx| cx.notify())).into();
-            Self { guild, sticker, name, description, emoji, error: None, busy: false, _typed: typed }
-        });
+        let view = cx.new(|cx| Self::new(guild, sticker, window, cx));
         overlay::dialog(view.clone(), window, cx);
         overlay::focus_field(&view.read(cx).name, window);
+    }
+
+    fn new(guild: Key, sticker: New, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (name, description, emoji) = match &sticker {
+            New::File(picture) => (picture.name.chars().take(30).collect(), String::new(), None),
+            New::Known(s) => {
+                (s.name.clone(), s.description.clone().unwrap_or_default(), s.tags.clone().filter(|t| !t.is_ascii()))
+            }
+        };
+        let mut field =
+            |value: String, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).default_value(value));
+        let (name, description) = (field(name, cx), field(description, cx));
+        let typed = [&name, &description].map(|f| {
+            cx.subscribe_in(f, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.save(window, cx),
+                _ => cx.notify(),
+            })
+        });
+        Self { guild, sticker, name, description, emoji, error: None, busy: false, _typed: typed.into() }
     }
 
     fn is_ready(&self, cx: &App) -> bool {
@@ -285,5 +290,34 @@ impl Render for Editor {
                     .disabled(!ready)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::*;
+    use crate::testing;
+    use core::prelude::v1::test;
+    use turbocord_core::{InstanceId, Snowflake};
+
+    #[gpui_kit::test]
+    fn enter_saves_from_any_field(cx: &mut TestAppContext) {
+        let cx = testing::window(cx);
+        let guild = Key::new(InstanceId(1), Snowflake(2));
+        for description in [false, true] {
+            let sticker = Sticker { name: "cat".into(), tags: Some("🐱".into()), ..Default::default() };
+            let editor = cx.update(|window, cx| cx.new(|cx| Editor::new(guild, New::Known(sticker), window, cx)));
+            cx.update(|window, cx| {
+                overlay::dialog(editor.clone(), window, cx);
+                let editor = editor.read(cx);
+                overlay::focus_field(if description { &editor.description } else { &editor.name }, window);
+            });
+            testing::frames(cx);
+            cx.simulate_keystrokes("enter");
+            // Nobody answers for this account: having asked is enough.
+            let asked = editor.read_with(cx, |e, _| e.busy || e.error.is_some());
+            assert!(asked, "from the description: {description}");
+        }
     }
 }

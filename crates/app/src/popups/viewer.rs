@@ -25,7 +25,7 @@ pub fn open(pictures: Vec<Medium>, index: usize, window: &mut Window, cx: &mut A
         moved: false,
         focus: cx.focus_handle(),
     });
-    overlay::dialog(view.clone(), window, cx);
+    overlay::cover(view.clone(), window, cx);
     view.read(cx).focus.clone().focus(window, cx);
 }
 

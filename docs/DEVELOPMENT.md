@@ -117,6 +117,7 @@ try them on; `dunst` shows notifications without any desktop.
 | A context menu | a file in `menus` with a function `open` |
 | A question with a few fields | `dialogs::form::Form`, in a file of `dialogs` |
 | A pop-up next to a button | a view in a file of `popups`, given to `overlay::popup` |
+| A view over the whole window | `overlay::dialog` when it draws a Material dialog, else `overlay::cover` |
 | A view that follows the state | `bridge::follow`, and test the batch before `cx.notify()` |
 | An action on the server | `shared::act`, which tells the user when it fails |
 | A text | `i18n`, in the file of its area, in both languages side by side |
@@ -125,6 +126,9 @@ try them on; `dunst` shows notifications without any desktop.
 | Something extensions show | `plugins/shown.rs`, drawn with `turbocord_ui::ornament` |
 | A developer tool | a file in `dev`, a variant of its `Tab` |
 | A colour or a size of themes | `turbocord-theme`, then `look.rs` and `settings/look/editor.rs` |
+
+What needs a window can be tested without a screen: `testing::window` opens one, with an
+empty core and the overlays, for a `#[gpui_kit::test]`.
 
 Two rules avoid most surprises: never call the core again from inside `core.read`, and
 never use `with_shell` or `with_composer` from a listener of that same view.
