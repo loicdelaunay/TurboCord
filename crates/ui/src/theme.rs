@@ -1,6 +1,7 @@
 //! Colours, sizes and strings shared by every component, as one GPUI global.
 
 use crate::strings::{Label, Strings};
+use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::Theme as KitTheme;
 use gpui_kit::{App, Global, Hsla, Pixels, Rems, SharedString, Styled, Window, WindowId, px, rgb};
 use gpui_kit_material::color::dynamic::SeedScheme;
@@ -8,6 +9,7 @@ pub use gpui_kit_material::color::dynamic::Variant;
 use gpui_kit_material::color::{Color, Scheme};
 pub use gpui_kit_material::prelude::{ColorRole, color};
 use gpui_kit_material::theme as material;
+use std::time::Duration;
 
 /// Body text size at which the Material type scale has its nominal sizes.
 const BASE_FONT_SIZE: f32 = 14.0;
@@ -234,6 +236,9 @@ pub fn init(theme: UiTheme, metrics: Metrics, strings: Strings, cx: &mut App) {
     };
     material::init_component_theme(ui.scheme, ui.text_scale(), cx);
     cx.set_global(ui);
+    // A field left alone must not redraw the window twice a second forever.
+    let blink = CursorBlink::default().with_idle_timeout(Duration::from_secs(10));
+    KitTheme::update(cx, |theme| theme.cursor_blink = blink);
     sync_fonts(cx);
 }
 

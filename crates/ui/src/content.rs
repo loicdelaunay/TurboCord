@@ -46,12 +46,19 @@ impl MediaItem {
 pub struct ImageGrid {
     id: ElementId,
     items: Vec<MediaItem>,
+    width: f32,
     on_open: Option<OnIndex>,
 }
 
 impl ImageGrid {
     pub fn new(id: impl Into<ElementId>, items: Vec<MediaItem>) -> Self {
-        Self { id: id.into(), items, on_open: None }
+        Self { id: id.into(), items, width: GRID_WIDTH, on_open: None }
+    }
+
+    /// Where there is less room than usual.
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.width = width.clamp(80.0, GRID_WIDTH);
+        self
     }
 
     pub fn on_open(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -87,13 +94,13 @@ impl RenderOnce for ImageGrid {
         let grid = div().id(self.id).flex().flex_col().gap(px(GRID_GAP));
         if shown == 1 {
             return grid.children(items.next().map(|(i, item)| {
-                let area = fitted(item.dimensions, MAX_IMAGE);
+                let area = fitted(item.dimensions, (MAX_IMAGE.0.min(self.width), MAX_IMAGE.1));
                 Tile { index: i, item, area, more: 0, on_open: self.on_open }
             }));
         }
         let rows = grid_rows(shown).into_iter().map(|columns| {
-            let side = (GRID_WIDTH - GRID_GAP * (columns - 1) as f32) / columns as f32;
-            let height = if shown == 2 { side } else { (side * 0.75).max(120.0) };
+            let side = (self.width - GRID_GAP * (columns - 1) as f32) / columns as f32;
+            let height = if shown == 2 { side } else { (side * 0.75).max(self.width * 0.25) };
             let tiles: Vec<_> = items
                 .by_ref()
                 .take(columns)
