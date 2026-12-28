@@ -15,6 +15,21 @@ async fn setup(server: &TestServer) -> (Client, String) {
     (alice, channel)
 }
 
+/// Books a place for a file; its content is still to be sent.
+pub async fn book(client: &Client, channel: &str, name: &str, size: usize) -> Value {
+    let files = json!({"files": [{"id": "0", "filename": name, "file_size": size}]});
+    client.post(&format!("/channels/{channel}/attachments"), files).await.ok()["attachments"][0].clone()
+}
+
+/// Posts a message with one file and returns it.
+pub async fn send_file(client: &Client, channel: &str, name: &str, content: Vec<u8>) -> Value {
+    let slot = book(client, channel, name, content.len()).await;
+    let put = client.http().put(slot["upload_url"].as_str().unwrap()).body(content).send().await.unwrap();
+    assert_eq!(put.status(), 200);
+    let message = json!({"attachments": [{"uploaded_filename": slot["upload_filename"]}]});
+    client.post(&format!("/channels/{channel}/messages"), message).await.ok()
+}
+
 #[tokio::test]
 async fn upload_then_download() {
     let server = TestServer::start();
@@ -108,6 +123,36 @@ async fn files_disappear_with_their_last_message() {
     assert_eq!(r.text().await.unwrap(), "ok");
     alice.delete(&format!("{messages}/{}", copy["id"].as_str().unwrap())).await.ok();
     assert_eq!(stored_files(&server), 0);
+}
+
+#[tokio::test]
+async fn backups_are_whole_and_never_replace_the_data() {
+    let server = TestServer::start();
+    let (alice, channel) = setup(&server).await;
+    send_file(&alice, &channel, "a.txt", b"precious".to_vec()).await;
+    let data = server.dir.path().join("data");
+    for bad in ["", ".", "files", "files/backup", "cache"] {
+        assert!(server.admin.backup(&data.join(bad)).is_err(), "{bad:?}");
+    }
+    assert!(!data.join("files/backup").exists() && !data.join("files/files").exists());
+
+    // As documented: a directory of its own beside the data.
+    let backup = data.join("backup");
+    server.admin.backup(&backup).unwrap();
+    let copies = || {
+        let dirs = std::fs::read_dir(backup.join("files")).unwrap().flatten();
+        dirs.flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten()).map(|f| f.path()).collect::<Vec<_>>()
+    };
+    let [copy] = &copies()[..] else { panic!("{:?}", copies()) };
+    // What a full disk and an interruption left before.
+    std::fs::write(copy, b"prec").unwrap();
+    std::fs::write(copy.with_extension("partial"), b"p").unwrap();
+    std::fs::write(backup.join("turbocord.db.1700000000000"), b"p").unwrap();
+    server.admin.backup(&backup).unwrap();
+    assert_eq!(copies(), [copy.clone()]);
+    assert_eq!(std::fs::read(copy).unwrap(), b"precious");
+    let names = std::fs::read_dir(&backup).unwrap().flatten().map(|f| f.file_name());
+    assert_eq!(names.filter(|n| n != "files" && n != "turbocord.db").count(), 0);
 }
 
 #[tokio::test]
