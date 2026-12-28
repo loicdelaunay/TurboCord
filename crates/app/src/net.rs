@@ -44,10 +44,11 @@ impl Given {
     /// at an address of this computer or of its network.
     fn accepts(&self, url: &Url) -> bool {
         let named = match url.host() {
-            Some(Host::Domain(name)) => {
+            Some(Host::Domain(name)) if is_global(name) => {
                 self.0.lock().insert(name.to_owned());
                 true
             }
+            Some(Host::Domain(_)) => false,
             Some(Host::Ipv4(ip)) => is_public(ip.into()),
             Some(Host::Ipv6(ip)) => is_public(ip.into()),
             None => false,
@@ -112,6 +113,14 @@ impl Fetcher {
     }
 }
 
+/// Whether a name can be known outside of this network. One that cannot, such as
+/// `localhost`, may be the one of the proxy: it must not be taken for the one of a
+/// stranger, or no picture would come any more.
+fn is_global(name: &str) -> bool {
+    let name = name.trim_end_matches('.');
+    name.contains('.') && !name.ends_with(".localhost")
+}
+
 fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_v4(ip),
@@ -139,6 +148,11 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
 
 fn is_public_v6(ip: Ipv6Addr) -> bool {
     let s = ip.segments();
+    if s[..6] == [0x64, 0xFF9B, 0, 0, 0, 0] {
+        // How networks without IPv4 reach the rest: their resolver writes these addresses.
+        let [.., a, b, c, d] = ip.octets();
+        return is_public_v4(Ipv4Addr::new(a, b, c, d));
+    }
     // Only this part of the space is handed out for the public network.
     let global = s[0] & 0xE000 == 0x2000;
     let documentation = s[0] == 0x2001 && s[1] == 0x0DB8 || s[0] & 0xFFF0 == 0x3FF0;
@@ -154,7 +168,9 @@ mod tests {
 
     #[test]
     fn only_public_addresses() {
-        for public in ["1.1.1.1", "100.63.0.1", "100.128.0.1", "198.20.0.1", "172.32.0.1", "2606:4700::1111"] {
+        for public in
+            ["1.1.1.1", "100.63.0.1", "100.128.0.1", "198.20.0.1", "172.32.0.1", "2606:4700::1111", "64:ff9b::1.1.1.1"]
+        {
             assert!(is_public(public.parse().unwrap()), "{public}");
         }
         for private in [
@@ -174,6 +190,8 @@ mod tests {
             "::ffff:127.0.0.1",
             "::ffff:1.1.1.1",
             "64:ff9b::7f00:1",
+            "64:ff9b::192.168.1.1",
+            "64:ff9b:1::1.1.1.1",
             "2001:db8::1",
             "2002:7f00:1::",
             "fc00::1",
@@ -182,6 +200,16 @@ mod tests {
         ] {
             assert!(!is_public(private.parse().unwrap()), "{private}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_message_does_not_cut_the_way_to_the_proxy() {
+        let given = Given::default();
+        assert!(!given.accepts(&Url::parse("https://localhost/a.png").unwrap()));
+        assert!(!given.accepts(&Url::parse("https://proxy:3128/a.png").unwrap()));
+        assert!(given.accepts(&Url::parse("https://example.com/a.png").unwrap()));
+        // The proxy of the system is often there.
+        assert!(given.resolve("localhost".parse().unwrap()).await.is_ok());
     }
 
     /// Answers each connection with `answer`, and counts them.
