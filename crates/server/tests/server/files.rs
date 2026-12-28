@@ -148,6 +148,7 @@ async fn backups_are_whole_and_never_replace_the_data() {
     std::fs::write(copy, b"prec").unwrap();
     std::fs::write(copy.with_extension("partial"), b"p").unwrap();
     std::fs::write(backup.join("turbocord.db.1700000000000"), b"p").unwrap();
+    std::fs::write(backup.join("turbocord.db.1700000000000-journal"), b"p").unwrap();
     server.admin.backup(&backup).unwrap();
     assert_eq!(copies(), std::slice::from_ref(copy));
     assert_eq!(std::fs::read(copy).unwrap(), b"precious");
@@ -317,4 +318,12 @@ async fn sending_a_file_again_leaves_nothing_behind() {
     assert_eq!(stored_files(&server), 2);
     let file = alice.http().get(sent["attachments"][0]["url"].as_str().unwrap()).send().await.unwrap();
     assert_eq!(file.bytes().await.unwrap(), vec![7; 1000]);
+    // Refused: nothing waits for a message that will not come.
+    alice.patch(&format!("/channels/{channel}"), json!({"rate_limit_per_user": 600})).await.ok();
+    let bob = server.user("bob").await;
+    alice.invite(&channel, &bob).await;
+    bob.reply(form(&bob, &channel, "n3")).await.ok();
+    assert_eq!(stored_files(&server), 3);
+    bob.reply(form(&bob, &channel, "n4")).await.denied(429, 20016);
+    assert_eq!(stored_files(&server), 3);
 }

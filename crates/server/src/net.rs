@@ -179,7 +179,7 @@ fn hurried(listener: TcpListener, handle: &Handle<SocketAddr>) -> io::Result<Ser
     let mut server = axum_server::from_tcp(listener)?.handle(handle.clone());
     let http = server.http_builder();
     http.http1().header_read_timeout(IDLE_WITHIN);
-    http.http2().keep_alive_interval(IDLE_WITHIN).keep_alive_timeout(HANDSHAKE_WITHIN);
+    http.http2().keep_alive_interval(IDLE_WITHIN).keep_alive_timeout(IDLE_WITHIN);
     Ok(server.first_request_timeout(FIRST_REQUEST_WITHIN))
 }
 

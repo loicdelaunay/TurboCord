@@ -158,7 +158,9 @@ fn forget_interrupted(dest: &Path) -> Result<()> {
     let old = now_ms().saturating_sub(24 * 3_600_000);
     for file in fs::read_dir(dest)?.flatten() {
         let name = file.file_name();
-        let date = name.to_str().and_then(|n| n.strip_prefix(PARTIAL_DB)).and_then(|d| d.parse::<u64>().ok());
+        let date = name.to_str().and_then(|n| n.strip_prefix(PARTIAL_DB));
+        // SQLite keeps a journal beside the copy.
+        let date = date.and_then(|d| d.strip_suffix("-journal").unwrap_or(d).parse::<u64>().ok());
         if date.is_some_and(|d| d < old) {
             fs::remove_file(file.path())?;
         }

@@ -189,11 +189,15 @@ async fn create(
     request: Request,
 ) -> Result<Json<Message>> {
     app.limits.check(limit::MESSAGE, (me.user, id))?;
-    if is_form(&request) {
+    let form = is_form(&request);
+    if form {
         app.read(move |cx| cx.access_with(me.user, id, Permissions::ATTACH_FILES).map(|_| ())).await?;
     }
     let new = read_message(&app, me.user, request).await?;
-    app.write(move |tx| {
+    // Those of a form are known to nobody else, and sent again with the message.
+    let files = new.attachments.iter().flatten().filter(|_| form).filter_map(|a| a.uploaded_filename.clone());
+    let files: Vec<_> = files.collect();
+    let sent = app.write(move |tx| {
         let access = tx.access(me.user, id)?;
         let once = new.enforce_nonce == Some(true);
         let draft = new.into_draft()?;
@@ -212,8 +216,13 @@ async fn create(
         let message = send(tx, me.user, &access, draft)?;
         tx.app.sent.remember(me.user, id, nonce, message.id);
         Ok(Json(message))
-    })
-    .await
+    });
+    let sent = sent.await;
+    if sent.is_err() && !files.is_empty() {
+        app.write(move |tx| files.into_iter().try_for_each(|blob| forget_upload(tx, me.user, blob).map(|_| ())))
+            .await?;
+    }
+    sent
 }
 
 fn is_form(request: &Request) -> bool {
