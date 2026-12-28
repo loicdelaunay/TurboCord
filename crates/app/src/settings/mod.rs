@@ -12,6 +12,7 @@ mod chat;
 mod devices;
 mod extension_lists;
 mod extensions;
+mod features;
 mod gifs;
 mod language;
 mod notifications;
@@ -52,6 +53,7 @@ pub enum Page {
     Notifications,
     Shortcuts,
     Background,
+    Features,
     Extensions,
     Language,
     Updates,
@@ -73,6 +75,7 @@ const SECTIONS: &[(Text, &[Page])] = &[
             Page::Gifs,
             Page::Notifications,
             Page::Background,
+            Page::Features,
             Page::Extensions,
             Page::Shortcuts,
             Page::Language,
@@ -99,6 +102,7 @@ impl Page {
             Self::Notifications => "notifications",
             Self::Shortcuts => "shortcuts",
             Self::Background => "background",
+            Self::Features => "features",
             Self::Extensions => "extensions",
             Self::Updates => "updates",
             Self::Language => "language",
@@ -121,6 +125,7 @@ impl Page {
             Self::Notifications => (preferences::NOTIFICATIONS, Glyph::Bell),
             Self::Shortcuts => (preferences::SHORTCUTS, Glyph::Keyboard),
             Self::Background => (crate::i18n::background::PAGE, Glyph::Tab),
+            Self::Features => (crate::i18n::features::TITLE, Glyph::Star),
             Self::Extensions => (crate::i18n::extensions::TITLE, Glyph::Extension),
             Self::Updates => (crate::i18n::updates::TITLE, Glyph::Update),
             Self::Language => (t::LANGUAGE, Glyph::Language),
@@ -148,6 +153,7 @@ impl Page {
             Self::Notifications => cx.new(|cx| notifications::Notifications::new(window, cx)).into(),
             Self::Shortcuts => cx.new(|_| shortcuts::Shortcuts).into(),
             Self::Background => cx.new(background::Background::new).into(),
+            Self::Features => cx.new(features::Features::new).into(),
             Self::Extensions => cx.new(|cx| extensions::Extensions::new(window, cx)).into(),
             Self::Updates => cx.new(updates::Updates::new).into(),
             Self::Language => cx.new(language::Language::new).into(),

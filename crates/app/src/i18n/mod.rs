@@ -23,6 +23,7 @@ pub mod dialogs;
 pub mod errors;
 pub mod events;
 pub mod extensions;
+pub mod features;
 pub mod find;
 pub mod host;
 pub mod invites;
@@ -159,6 +160,7 @@ mod tests {
         ("dialogs", dialogs::TEXTS),
         ("errors", errors::TEXTS),
         ("extensions", extensions::TEXTS),
+        ("features", features::TEXTS),
         ("events", events::TEXTS),
         ("host", host::TEXTS),
         ("invites", invites::TEXTS),

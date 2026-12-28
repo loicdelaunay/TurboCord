@@ -59,7 +59,7 @@ impl Chat {
 }
 
 /// A setting that is on or off.
-fn toggle(
+pub fn toggle(
     id: &'static str,
     title: Text,
     detail: Option<Text>,

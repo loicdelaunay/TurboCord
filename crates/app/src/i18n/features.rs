@@ -1,0 +1,28 @@
+use super::texts;
+
+texts! {
+    TITLE = "Features" | "Fonctionnalités";
+    INTRO = "What TurboCord adds to a classic client. Everything is built in, and what is off costs nothing." | "Ce que TurboCord ajoute à un client classique. Tout est intégré, et ce qui est désactivé ne consomme rien.";
+
+    WRITING = "Writing" | "Écrire";
+    TYPING_BUTTON = "Invisible typing" | "Saisie invisible";
+    TYPING_BUTTON_DETAIL = "A button in the message field decides whether others see that you are typing." | "Un bouton dans la zone de saisie choisit si les autres voient que vous écrivez.";
+    SPLIT = "Split long texts" | "Découper les textes trop longs";
+    SPLIT_DETAIL = "A text over the limit can leave as several messages, in order. How many is shown first." | "Un texte trop long peut partir en plusieurs messages, dans l’ordre. Leur nombre est affiché avant.";
+    LOCKED_EMOJIS = "Hide the emoji you cannot use" | "Masquer les émojis inutilisables";
+    LOCKED_EMOJIS_DETAIL = "Those that need Nitro, or a permission you do not have here." | "Ceux qui demandent Nitro, ou une permission que vous n’avez pas ici.";
+
+    READING = "Reading" | "Lire";
+    READ_ALL = "Read everything at once" | "Tout lire d’un coup";
+    READ_ALL_DETAIL = "A button above the servers, when something is unread." | "Un bouton au-dessus des serveurs, quand il y a du non-lu.";
+    TRANSLATOR = "Translator" | "Traducteur";
+    TRANSLATOR_DETAIL = "Translates messages on this computer: no text leaves it. Each language is downloaded once." | "Traduit les messages sur cet ordinateur : aucun texte n’en sort. Chaque langue se télécharge une fois.";
+
+    MEDIA = "Pictures and sound" | "Images et son";
+    GALLERY = "Gallery and zoom" | "Galerie et zoom";
+    GALLERY_DETAIL = "Goes through the pictures of the conversation, and zooms with the wheel." | "Fait défiler les images de la conversation, et zoome avec la molette.";
+    REVERSE = "Reverse image search" | "Recherche inversée";
+    REVERSE_DETAIL = "Opens the search in your browser. The service chosen then sees the picture." | "Ouvre la recherche dans votre navigateur. Le service choisi voit alors l’image.";
+    PLAYER = "Media controls" | "Contrôle du lecteur";
+    PLAYER_DETAIL = "Shows what plays on this computer above your name, with play, pause and next." | "Affiche ce que joue cet ordinateur au-dessus de votre nom, avec lecture, pause et suivant.";
+}
