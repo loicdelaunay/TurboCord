@@ -224,7 +224,7 @@ fn divider(divider: Divider, axis: Axis, gap: f32, held: bool, cx: &App) -> AnyE
     let Divider { path, index } = divider.clone();
     let name = path.iter().chain([&index]).map(usize::to_string).collect::<Vec<_>>().join("-");
     let group = SharedString::from(format!("divider-{name}"));
-    let (thick, wide) = (px(gap), px(-2.0));
+    let (thick, wide) = (px(gap), px(-3.0));
     let line = div().absolute().inset_0().when(held, |d| d.bg(color(ColorRole::PRIMARY)));
     // Easier to take than it looks.
     let handle = div()

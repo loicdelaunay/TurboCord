@@ -114,7 +114,8 @@ texts! {
     PANES = "Split view" | "Vue partagée";
     SPLIT_RIGHT = "Split to the right" | "Partager à droite";
     SPLIT_DOWN = "Split downwards" | "Partager vers le bas";
-    PANE_BESIDE = "Pane on the left, on the right, above or below" | "Volet à gauche, à droite, au-dessus ou au-dessous";
+    PANE_BESIDE = "Pane on the left or on the right" | "Volet de gauche ou de droite";
+    PANE_ABOVE = "Pane above or below" | "Volet du dessus ou du dessous";
     CLOSE_PANE = "Close the pane" | "Fermer le volet";
     SETTINGS = "Settings" | "Paramètres";
     ZOOM = "Zoom in, out or back" | "Agrandir, réduire ou rétablir";

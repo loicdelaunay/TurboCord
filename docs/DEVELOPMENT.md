@@ -127,7 +127,7 @@ try them on; `dunst` shows notifications without any desktop.
 | A colour or a size of themes | `turbocord-theme`, then `look.rs` and `settings/look/editor.rs` |
 
 Two rules avoid most surprises: never call the core again from inside `core.read`, and
-never use `with_shell` or `with_composer` from a listener of that same view.
+never use `with_shell` or `with_composer_of` from a listener of that same view.
 
 ## The component gallery
 

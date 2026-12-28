@@ -274,7 +274,8 @@ impl RenderOnce for TabStrip {
         let height = tab_height(cx);
         let button = height - 6.0;
         let tabs: Vec<_> = (0..self.tabs.len()).map(|i| self.tab(i, cx)).collect();
-        let rest = self.zone(self.tabs.len(), false).flex_1().h_full();
+        // All the way to the end of the strip, the button of a new tab included.
+        let rest = self.zone(self.tabs.len(), false).flex().flex_1().items_center().h_full();
         let new = self.on_new.map(|f| IconBtn::new("new", Glyph::Add, cx.tr(Label::NewTab)).size(button).on_click(f));
         let overflow = self
             .on_overflow
@@ -301,8 +302,7 @@ impl RenderOnce for TabStrip {
                     .track_scroll(&self.scroll)
                     .children(tabs),
             )
-            .children(new)
-            .child(rest)
+            .child(rest.children(new))
             .children(overflow)
     }
 }

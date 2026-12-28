@@ -11,7 +11,7 @@ crates. When code and this document disagree, fix one of them in the same change
 |---|---|
 | Official Discord | Supported with the user's own account, after a warning shown once: third-party clients are not sanctioned and the account may be suspended. The client names itself honestly (`browser: "TurboCord"`), only acts on user input, never solves or bypasses a CAPTCHA (it sends the user to the official client), and sends no telemetry. |
 | Login | E-mail + password + MFA, pasted token, QR code. The QR gateway only accepts connections whose `Origin` is discord.com; it is the only place that header is sent. |
-| Several servers | One unified guild rail grouped by instance, DMs and friends merged with a filter, tabs may mix instances. |
+| Several servers | One unified guild rail grouped by instance, DMs and friends merged with a filter, tabs may mix instances, and so may the panes that share the window. |
 | Self-hosting | `turbocord-server`, made for a VPS: file configuration, automatic HTTPS (ACME), Docker image, registration by invitation. Starting it locally from the app is secondary. Spacebar servers can be added as remote instances. |
 | Plugins | WebAssembly components (Rust SDK), explicit permissions, no access to tokens. A default catalogue plus any `owner/repo` on GitHub. |
 | First plugins | *Typing everywhere*: who is typing, next to channels and guilds. *Deleted messages*: kept in memory only, gone when the app closes. |
@@ -128,7 +128,7 @@ pub trait Hooks: Send + Sync {
 ```
 
 `State` holds instances, guilds, channels, bounded message windows, members seen,
-presences, read states, relationships, notification settings, typing, tabs, and
+presences, read states, relationships, notification settings, typing, tabs and their panes, and
 derives unread badges, permissions, sorted channel trees and notification
 decisions. It never holds a token.
 
@@ -137,6 +137,20 @@ A window of messages is one contiguous run. Whatever may have been missed after 
 messages received meanwhile never pass for the ones that follow. What is not certain to
 join is dropped, and comes back by scrolling. A channel counts as read once the interface
 said that its end is on screen, and nothing covers it (`View`).
+
+`Tabs` holds the panes (`PaneId`, six at most), the tabs of each, and the tree that says how
+they share the window (`Layout`: rows and columns of parts with their share, never two of the
+same axis in one another). It is pure: splitting, moving, copying, closing and coming back from
+`state.json` all happen there. One pane is active. Methods that name no pane are about it, and
+so are `shown_channel` and `shown_guild`: the sidebar, the members, the plugins. What is loaded,
+subscribed to and read is what *any* pane shows, `shown_channels`: an action that ends later
+goes to the pane it came from, not to the active one. `View::alone` says that there is only
+room for the active pane, `View::at_bottom` which panes show the end of their conversation.
+The saved tabs stay one list with the layout beside it, so that a version without panes, or a
+damaged layout, shows them all in one pane.
+
+A channel open in two panes has one window of messages, which follows the pane in use when it
+has to be loaded further, and one draft, the text of one pane.
 
 What the account knows wins over this computer. A mute ends when its date passes,
 wherever it was set, and so does a custom status. A status chosen elsewhere applies here. The order of the
@@ -149,7 +163,7 @@ through `markup::portable`, which writes mentions, channels, roles and custom em
 by their name, and it leaves without the right to notify anyone.
 
 Data directory: `config.toml` (settings, instances, no secrets), `state.json`
-(tabs, last channels, drafts, GIF favourites), `plugins/`, `themes/`, `cache/`
+(tabs and panes, last channels, drafts, GIF favourites), `plugins/`, `themes/`, `cache/`
 (pictures already seen, oldest out first, within the size chosen in the settings).
 
 ### plugin-host and plugin-sdk
@@ -181,6 +195,10 @@ metrics of each density; `ui` turns it into Material 3 components.
 
 ### app: the window, and what goes on without it
 
+- `shell` draws the panes of the core, each a `shell::pane::Pane` with its tabs, header, list of
+  messages and message field. What one leaves (a reply, files, a scroll position) waits in
+  `chat::Desk` for the next pane that shows the conversation. What is about a message goes
+  through `with_composer_of(channel)`, never through the active pane.
 - `plugins::Bridge` is the `Hooks` of the core: it turns events into those of
   `plugin-host`, only when a running plugin wants them. What plugins ask for comes back
   as one batch, from their thread to the interface.

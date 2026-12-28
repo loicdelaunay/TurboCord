@@ -284,7 +284,8 @@ impl Shell {
                 }
             }
         }
-        for (_, pane) in &self.panes {
+        let active = self.active(cx).clone();
+        for pane in std::iter::once(&active).chain(self.panes.iter().map(|(_, pane)| pane)) {
             let composer = pane.read(cx).composer().clone();
             composer.update(cx, |c, cx| c.adopt_draft(cx));
         }

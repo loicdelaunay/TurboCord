@@ -137,9 +137,10 @@ impl Header {
 
     /// Without a docked sidebar, a button opens it.
     pub fn set_layout(&mut self, narrow: bool, members_docked: bool, width: f32, cx: &mut Context<Self>) {
-        const ROOMY: f32 = 560.0;
-        const TIGHT: f32 = 380.0;
-        let layout = (narrow, members_docked, width >= ROOMY, width < TIGHT);
+        // Buttons grow with the density, and the name needs what they leave.
+        let m = cx.ui().metrics();
+        let (roomy, tight) = (560.0 * m.text_scale.max(1.0), m.header_height * 8.0);
+        let layout = (narrow, members_docked, width >= roomy, width < tight);
         if layout != (self.narrow, self.members_docked, self.roomy, self.tight) {
             (self.narrow, self.members_docked, self.roomy, self.tight) = layout;
             cx.notify();
@@ -207,6 +208,7 @@ impl Render for Header {
                     .into_any_element(),
             ]
         });
+        let described = topic.is_some();
         // In the order of Discord: threads, notifications, pins, members, search, inbox.
         let mut actions = Vec::new();
         if let Some(channel) = channel {
@@ -300,7 +302,9 @@ impl Render for Header {
                     .child(shown.name),
             )
             .children(shown.origin.map(|origin| {
-                let line = div().min_w_0().flex_shrink_1().truncate().type_scale(Type::Small);
+                let line = div().min_w_0().truncate().type_scale(Type::Small);
+                // The topic gives way first.
+                let line = line.when(described, |d| d.flex_none().max_w(relative(0.3)));
                 line.text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(origin)
             }))
             .children(ornaments)

@@ -193,7 +193,7 @@ impl Pane {
         }
         let Setting { narrow, members_docked, width, several, active, .. } = setting;
         self.header.update(cx, |h, cx| h.set_layout(narrow, members_docked, width, cx));
-        self.tabs.update(cx, |t, cx| t.set_quiet(several && !active, cx));
+        self.tabs.update(cx, |t, cx| t.arrange(several && !active, cx));
         self.setting = setting;
         cx.notify();
     }
@@ -276,7 +276,9 @@ impl Pane {
                 div()
                     .id("chat")
                     .on_drag_move(cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
-                        let landing = event.bounds.contains(&event.event.position).then_some(Zone::Whole);
+                        // A menu or a dialog is in front of the field.
+                        let here = event.bounds.contains(&event.event.position) && !crate::overlay::is_open(cx);
+                        let landing = here.then_some(Zone::Whole);
                         if this.landing != landing {
                             this.landing = landing;
                             cx.notify();

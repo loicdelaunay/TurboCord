@@ -47,6 +47,11 @@ Tes guildes Discord et ton propre serveur, dans la même fenêtre.**
 - Ouvre un salon dans un nouvel onglet avec un clic du milieu
 - Épingle, déplace, rouvre un onglet fermé, reviens en arrière : comme dans un navigateur
 
+### 🪟 Une vue partagée
+- Glisse un onglet, un salon ou un message privé vers un bord de la fenêtre : la vue se partage, comme dans VS Code
+- Jusqu'à six volets côte à côte ou l'un au-dessus de l'autre, chacun avec ses onglets et son message en cours
+- Des conversations de serveurs différents sous les yeux en même temps, retrouvées au redémarrage
+
 ### 🎨 À ton goût
 - La structure de Discord que tu connais déjà, avec les finitions de Material Design 3
 - 10 thèmes fournis, en clair et en sombre
@@ -139,6 +144,7 @@ It is under heavy development: there is nothing to download yet, and it has only
 
 - **Chat:** guilds, channels, threads, forums, private messages, reactions, polls, files and search
 - **Several servers at once:** Discord and independent servers in one guild bar; every action goes to the right one
+- **Split view:** drag a tab, a channel or a private message to an edge of the window, as in VS Code. Up to six panes, each on the server of its own conversation
 - **Real tabs**, ten Material Design 3 themes and four display sizes
 - **Your own server:** one small program with SQLite, automatic HTTPS and registration by invitation ([guide](docs/SELF_HOSTING.md))
 - **Extensions in Rust:** fast, isolated, with explicit permissions ([guide](docs/PLUGINS.md))

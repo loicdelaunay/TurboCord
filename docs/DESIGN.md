@@ -47,10 +47,32 @@ shapes, state layers, type scale and motion come from Material 3.
 - **Member list**, right: grouped by hoisted role with counts, offline dimmed.
 - **Profile card** on clicking a name or an avatar; **right-click menus** with the
   same entries and order as Discord.
+- **Panes** (TurboCord addition, after the editor groups of VS Code): conversations side by side
+  or above one another, up to six. See below.
 - **Settings**: full window, categories on the left, content in the middle, close
   (Esc) on the right.
 - **Shortcuts**: Discord's own (Ctrl+K, Alt+Up/Down, Ctrl+Alt+Up/Down, Esc, Ctrl+I,
   Ctrl+U, Ctrl+E, Ctrl+G, Shift+Enter...). Tabs use Ctrl+T, Ctrl+W, Ctrl+Tab.
+  Panes use Ctrl+\, Ctrl+Shift+\, Ctrl+Shift+W, and Alt+Shift with the left and right arrows,
+  Page Up and Page Down.
+
+## Panes
+
+- Each pane has its own tab strip, header, content and message field. The rail, the sidebar,
+  the user panel and the member list stay single and follow the active pane.
+- Dragging a tab, a channel, a thread or a conversation over a pane tints where it would land:
+  the half against the nearest edge, or the whole pane from its middle. On a tab strip, a line
+  shows between which tabs. Control copies a tab instead of moving it, Escape gives up.
+- The active pane has a thin `primary` line on top and its current tab in
+  `secondary-container`; in the others the current tab is in `surface-container-high`. With a
+  single pane there is no mark, and the window looks as if panes did not exist.
+- Panes are separated by a band in the tone of the sidebar, `primary` under the pointer, that
+  can be dragged; a double click shares equally. No pane gets smaller than `pane_min_width` and
+  `pane_min_height`.
+- Next to others, a header says the guild and the server. When it gets narrow its buttons go
+  into one menu, and the message field keeps files, emoji and sending.
+- With several panes the member list stays as long as one of them has members: the panes must
+  not move under the pointer when another one is clicked.
 
 ## Material finish
 
@@ -78,4 +100,6 @@ Same structure at every density; only sizes and the message layout change.
 | Messages | one line, no avatar (IRC-like) | time, small avatar, one line | Discord cozy | cozy, larger text |
 | Panels | thin rail | tighter rows | Discord sizes | touch-sized rows |
 
-In narrow windows the member list hides first, then rail and sidebar become a drawer.
+In narrow windows the member list hides first, then rail and sidebar become a drawer. When
+they do, or when the panes no longer fit, only the active one is shown; the others return with
+the room.

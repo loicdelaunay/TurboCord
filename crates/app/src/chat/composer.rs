@@ -267,9 +267,13 @@ impl Composer {
     /// Takes over a draft that no pane has on screen any more.
     pub fn adopt_draft(&mut self, cx: &mut Context<Self>) {
         let Some(channel) = self.channel.filter(|_| self.mode == Mode::Write && self.command.is_none()) else { return };
-        let empty = self.input.read(cx).value().trim().is_empty();
-        if empty && self.desk.elsewhere(self.pane, channel).is_none() && cx.core().read(|s| s.draft(channel).is_some())
-        {
+        let written = !self.input.read(cx).value().trim().is_empty();
+        if written || self.desk.elsewhere(self.pane, channel).is_some() {
+            return;
+        }
+        if let Some(draft) = cx.core().read(|s| s.draft(channel).map(str::to_owned)) {
+            // Shown when this is drawn; from now on no other pane takes it.
+            self.desk.write(self.pane, channel, draft);
             self.stale = true;
             cx.notify();
         }
@@ -299,14 +303,14 @@ impl Composer {
     /// Back to what was written here. The draft of a channel open twice stays in the
     /// pane where it is written.
     fn restore_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let draft = self.channel.and_then(|channel| {
+        let draft = self.channel.map(|channel| {
             let own = self.desk.written(self.pane, channel);
             let taken = own.is_none() && self.desk.elsewhere(self.pane, channel).is_some();
             let draft = own.or_else(|| cx.core().read(|s| s.draft(channel).map(str::to_owned)).filter(|_| !taken));
             let draft = draft.unwrap_or_default();
             let editable = cx.core().read(|s| markup::editable(s, channel, &draft));
             self.desk.write(self.pane, channel, draft);
-            Some(editable)
+            editable
         });
         let (text, names) = draft.unwrap_or_default();
         self.names = names;

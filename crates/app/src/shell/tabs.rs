@@ -89,11 +89,10 @@ impl TabBar {
         Self { pane, quiet: false, scroll: ScrollHandle::new(), active: None, _follow: follow }
     }
 
-    pub fn set_quiet(&mut self, quiet: bool, cx: &mut Context<Self>) {
-        if self.quiet != quiet {
-            self.quiet = quiet;
-            cx.notify();
-        }
+    /// The strip changed size or stands out otherwise: its current tab stays in view.
+    pub fn arrange(&mut self, quiet: bool, cx: &mut Context<Self>) {
+        (self.quiet, self.active) = (quiet, None);
+        cx.notify();
     }
 }
 
