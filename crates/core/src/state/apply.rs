@@ -1161,7 +1161,7 @@ impl Instance {
             _ = guild.followed.remove(&thread)
         }
         if let Some(thread) = guild.threads.get_mut(&thread) {
-            thread.member = member;
+            thread.member = member.map(Box::new);
         }
         fx.dirty.insert(guild_id);
         if shown == Some(guild_id) {

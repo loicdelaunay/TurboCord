@@ -428,9 +428,10 @@ pub struct Channel {
     pub owner_id: Option<Snowflake>,
     #[serde(skip_serializing_if = "ChannelFlags::is_empty")]
     pub flags: ChannelFlags,
-    /// Ours in a thread, when we joined it. Not every event says so.
+    /// Ours in a thread, when we joined it. Not every event says so. Boxed
+    /// because an account can have tens of thousands of channels and few threads.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub member: Option<ThreadMember>,
+    pub member: Option<Box<ThreadMember>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_metadata: Option<ThreadMetadata>,
     #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]

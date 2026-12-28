@@ -111,7 +111,7 @@ impl App {
             for revealed in self.hub.replace_guild(id, state)? {
                 let Some(guild) = self.hub.guild(id) else { continue };
                 let threads = cx.active_threads(&guild, revealed.user, Some(&revealed.channels))?;
-                let members = Some(threads.iter().filter_map(|t| t.member.clone()).collect());
+                let members = Some(threads.iter().filter_map(|t| t.member.as_deref().cloned()).collect());
                 let sync =
                     gateway::ThreadListSync { guild_id: id, channel_ids: Some(revealed.channels), threads, members };
                 self.hub.publish(&Audience::user(revealed.user), &Packet::new("THREAD_LIST_SYNC", &sync)?);
@@ -300,11 +300,13 @@ impl Ctx<'_> {
         let joined: HashMap<Snowflake, Option<String>> =
             self.all(sql, [user.db(), guild.id.db()], |r| Ok((r.id(0)?, r.date(1)?)))?.into_iter().collect();
         for thread in &mut threads {
-            thread.member = joined.get(&thread.id).map(|since| ThreadMember {
-                id: Some(thread.id),
-                user_id: Some(user),
-                join_timestamp: since.clone(),
-                ..Default::default()
+            thread.member = joined.get(&thread.id).map(|since| {
+                Box::new(ThreadMember {
+                    id: Some(thread.id),
+                    user_id: Some(user),
+                    join_timestamp: since.clone(),
+                    ..Default::default()
+                })
             });
         }
         threads.retain(|t| {
