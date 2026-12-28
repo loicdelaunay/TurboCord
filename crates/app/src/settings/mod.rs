@@ -4,10 +4,12 @@
 //! and its three lines below.
 
 mod about;
+mod account;
 mod accounts;
 mod advanced;
 mod background;
 mod chat;
+mod devices;
 mod extensions;
 mod gifs;
 mod language;
@@ -17,10 +19,15 @@ mod shortcuts;
 pub use notifications::level_name;
 pub use shortcuts::list as shortcuts;
 mod look;
+pub mod privacy;
+pub mod profile;
+mod server_invites;
 mod updates;
+mod whose;
 
 use crate::{
-    i18n::{Text, Translate, preferences, settings as t},
+    i18n::{Text, Translate, account as a, preferences, settings as t},
+    manage::draft,
     shell::with_shell,
 };
 use gpui_kit::{prelude::*, *};
@@ -31,6 +38,11 @@ use turbocord_ui::{
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Page {
+    Account,
+    Profile,
+    Privacy,
+    Devices,
+    ServerInvites,
     Accounts,
     #[default]
     Appearance,
@@ -48,7 +60,10 @@ pub enum Page {
 
 /// In the order of the navigation.
 const SECTIONS: &[(Text, &[Page])] = &[
-    (t::ACCOUNT_SECTION, &[Page::Accounts]),
+    (
+        t::ACCOUNT_SECTION,
+        &[Page::Account, Page::Profile, Page::Privacy, Page::Devices, Page::Accounts, Page::ServerInvites],
+    ),
     (
         t::APP_SECTION,
         &[
@@ -71,6 +86,11 @@ impl Page {
     /// Its name in the interface's own identifiers.
     const fn key(self) -> &'static str {
         match self {
+            Self::Account => "account",
+            Self::Profile => "profile",
+            Self::Privacy => "privacy",
+            Self::Devices => "devices",
+            Self::ServerInvites => "server-invites",
             Self::Accounts => "accounts",
             Self::Appearance => "appearance",
             Self::Chat => "chat",
@@ -88,6 +108,11 @@ impl Page {
 
     const fn label(self) -> (Text, Glyph) {
         match self {
+            Self::Account => (a::MY_ACCOUNT, Glyph::Person),
+            Self::Profile => (a::PROFILES, Glyph::Badge),
+            Self::Privacy => (a::PRIVACY, Glyph::Shield),
+            Self::Devices => (a::DEVICES, Glyph::Devices),
+            Self::ServerInvites => (a::SERVER_INVITES, Glyph::Mail),
             Self::Accounts => (t::ACCOUNTS, Glyph::Dns),
             Self::Appearance => (t::APPEARANCE, Glyph::Palette),
             Self::Chat => (t::CHAT, Glyph::Direct),
@@ -103,8 +128,18 @@ impl Page {
         }
     }
 
+    /// Whether there is anything to see there.
+    fn applies(self, cx: &App) -> bool {
+        self != Self::ServerInvites || server_invites::applies(cx)
+    }
+
     fn view(self, scroll: &ScrollHandle, window: &mut Window, cx: &mut App) -> AnyView {
         match self {
+            Self::Account => cx.new(account::Account::new).into(),
+            Self::Profile => cx.new(|cx| profile::Profile::new(window, cx)).into(),
+            Self::Privacy => cx.new(privacy::Privacy::new).into(),
+            Self::Devices => cx.new(devices::Devices::new).into(),
+            Self::ServerInvites => cx.new(server_invites::ServerInvites::new).into(),
             Self::Accounts => cx.new(accounts::Accounts::new).into(),
             Self::Appearance => cx.new(|cx| look::Appearance::new(scroll.clone(), window, cx)).into(),
             Self::Chat => cx.new(chat::Chat::new).into(),
@@ -143,6 +178,9 @@ impl Settings {
     }
 
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != page && draft::keeps(window, cx) {
+            return;
+        }
         self.reading = true;
         // The entry pressed may be gone: Escape and the shortcuts need someone.
         window.focus(&self.focus, cx);
@@ -170,10 +208,14 @@ impl Render for Settings {
             self.page.key(),
             &self.scroll,
             select,
-            |window, cx| with_shell(window, cx, |shell, window, cx| shell.close_page(window, cx)),
+            |window, cx| {
+                if !draft::keeps(window, cx) {
+                    with_shell(window, cx, |shell, window, cx| shell.close_page(window, cx));
+                }
+            },
         );
         for (title, pages) in SECTIONS {
-            let entries = pages.iter().map(|page| {
+            let entries = pages.iter().filter(|p| p.applies(cx)).map(|page| {
                 let (label, glyph) = page.label();
                 NavEntry::new(page.key(), cx.t(label), glyph)
             });

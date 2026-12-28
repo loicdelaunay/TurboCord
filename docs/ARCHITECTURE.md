@@ -44,6 +44,8 @@ crates. When code and this document disagree, fix one of them in the same change
 7. **Official Discord gets less.** What it keeps for bots, or asks people to do on
    its own site (bulk deletion, second factor, account deletion), is answered with
    `Error::Unsupported` without a request.
+8. **Messages come from strangers.** An invitation card asks nothing of a server where
+   the user has no account until they press it: its owner would learn who reads.
 
 ## Crates
 
@@ -129,7 +131,7 @@ derives unread badges, permissions, sorted channel trees and notification
 decisions. It never holds a token.
 
 What the account knows wins over this computer. A mute ends when its date passes,
-wherever it was set. A status chosen elsewhere applies here. The order of the
+wherever it was set, and so does a custom status. A status chosen elsewhere applies here. The order of the
 guilds goes to the account, except on official Discord, where it stays local: its
 current settings format is not implemented, and a mistake would undo the user's folders.
 Results of GIF providers are never merged: KLIPY's rules want its own section, uncached.
@@ -197,6 +199,8 @@ axum and SQLite (WAL, one writer, three readers) in one binary; schema in
 - A sensitive action calls `Ctx::require_mfa`. Tickets and proofs are signed, not stored.
 - It never requests an address found in a message: no link previews, and embeds of
   webhooks lose their pictures.
+- The directory only lists guilds whose owners asked for it (feature `DISCOVERABLE`);
+  they are joined like Discord's, with `PUT /guilds/{id}/members/@me`.
 - A deleted account becomes a nameless row, for its messages to remain.
 
 ## Conventions

@@ -1,15 +1,20 @@
 use super::copy_id;
 use crate::{
-    dialogs::group,
-    i18n::{Translate, dialogs as d, menus as t, social},
+    dialogs::{
+        group,
+        moderate::{self, Action, Moderated},
+    },
+    i18n::{Translate, dialogs as d, menus as t, moderation as mt, social},
+    manage,
     overlay::{self, Confirm},
     popups,
-    shared::{AppExt, act},
+    shared::{AppExt, act, act_then},
     shell::with_shell,
+    signals,
 };
-use gpui_kit::{App, Pixels, Point, Window};
-use turbocord_core::{Key, Location, Snowflake};
-use turbocord_model::{ChannelKind, RelationshipKind};
+use gpui_kit::{App, Pixels, Point, SharedString, Window};
+use turbocord_core::{Key, Location, Snowflake, clock};
+use turbocord_model::{ChannelKind, Member, Permissions, RelationshipKind, User};
 use turbocord_ui::{icons::Glyph, overlay::MenuEntry};
 
 /// What a group conversation allows.
@@ -21,7 +26,12 @@ struct Group {
 /// `place` is the channel, or the guild, where the person was clicked.
 pub fn open(place: Key, user: Snowflake, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     super::apps::prepare(place, cx);
-    overlay::menu(at, window, cx, move |_, cx| entries(place, user, at, cx));
+    overlay::menu(at, window, cx, move |_, cx| entries(place, user, None, at, cx));
+}
+
+/// For someone the core may not have met, from a list that says who they are.
+pub fn open_known(guild: Key, user: User, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    overlay::menu(at, window, cx, move |_, cx| entries(guild, user.id, Some(&user), at, cx));
 }
 
 /// Opens the private conversation with someone.
@@ -33,11 +43,11 @@ pub fn message(user: Key, cx: &mut App) {
     });
 }
 
-fn entries(place: Key, user: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
+fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
     let person = place.with(user);
     let known = cx.core().read(|s| {
         let instance = s.instance(place.instance)?;
-        let known = s.user(person)?;
+        let known = s.user(person).or(met)?;
         let name = s.display_name(place, known).to_owned();
         let info = instance.channel(place.id);
         let private = info.is_some_and(|c| c.kind == ChannelKind::Dm);
@@ -53,16 +63,19 @@ fn entries(place: Key, user: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
             .icon(Glyph::Person),
     ];
     let Some((name, relationship, me, bot, private, in_group)) = known else { return entries };
-    let mentioned = name.clone();
-    entries.push(
-        MenuEntry::new(cx.t(t::MENTION), move |window, cx| {
-            let (label, wire) = (format!("@{mentioned}"), format!("<@{user}>"));
-            with_shell(window, cx, |shell, window, cx| {
-                shell.composer().update(cx, |c, cx| c.insert_name(label, wire, window, cx));
-            });
-        })
-        .icon(Glyph::At),
-    );
+    // The settings hide the message being written.
+    if met.is_none() {
+        let mentioned = name.clone();
+        entries.push(
+            MenuEntry::new(cx.t(t::MENTION), move |window, cx| {
+                let (label, wire) = (format!("@{mentioned}"), format!("<@{user}>"));
+                with_shell(window, cx, |shell, window, cx| {
+                    shell.composer().update(cx, |c, cx| c.insert_name(label, wire, window, cx));
+                });
+            })
+            .icon(Glyph::At),
+        );
+    }
     if !me && !private {
         entries.push(MenuEntry::new(cx.t(t::MESSAGE), move |_, cx| message(person, cx)).icon(Glyph::Direct));
     }
@@ -135,9 +148,113 @@ fn entries(place: Key, user: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
                 .danger()
         });
     }
+    super::add_group(&mut entries, moderation(place, user, me, cx));
     entries.extend(copy_id(t::COPY_USER_ID, user, cx));
     entries.extend(crate::dev::raw::entry(crate::dev::raw::Object::User { channel: place, id: user }, cx));
     entries
+}
+
+/// What we may change of a member: name, roles, and whether they stay.
+fn moderation(place: Key, user: Snowflake, me: bool, cx: &App) -> Vec<MenuEntry> {
+    struct Known {
+        guild: Key,
+        name: SharedString,
+        permissions: Permissions,
+        above: bool,
+        member: Option<Member>,
+        owned: bool,
+    }
+    let known = cx.core().read(|s| {
+        let guild = s.guild(place).map(|_| place).or_else(|| s.guild_of(place))?;
+        let (state, instance) = (s.guild(guild)?, s.instance(guild.instance)?);
+        let known = s.user(place.with(user));
+        Some(Known {
+            guild,
+            name: known.map_or_else(|| user.to_string(), |u| s.display_name(guild, u).to_owned()).into(),
+            permissions: state.base_permissions(instance.me.id),
+            above: instance.outranks(guild.id, user),
+            member: state.members.get(&user).cloned(),
+            owned: state.info.owner_id == Some(instance.me.id),
+        })
+    });
+    let Some(Known { guild, name, permissions, above, member, owned }) = known else { return Vec::new() };
+    let can = |p| permissions.contains(p);
+    let mut entries = Vec::new();
+    if me && can(Permissions::CHANGE_NICKNAME) || !me && above && can(Permissions::MANAGE_NICKNAMES) {
+        entries.push(
+            MenuEntry::new(cx.t(mt::CHANGE_NICKNAME), move |window, cx| moderate::nickname(guild, user, window, cx))
+                .icon(Glyph::Edit),
+        );
+    }
+    if can(Permissions::MANAGE_ROLES) && (me || above) {
+        let roles = roles(guild, user, member.as_ref(), cx);
+        if !roles.is_empty() {
+            entries.push(MenuEntry::submenu(cx.t(mt::ROLES), roles).icon(Glyph::Badge));
+        }
+    }
+    if me || !above {
+        return entries;
+    }
+    let lang = cx.lang();
+    let silenced = member
+        .as_ref()
+        .and_then(|m| clock::parse_iso(m.communication_disabled_until.as_deref()?))
+        .is_some_and(|until| until > clock::now_ms());
+    let action = |label: String, glyph, action: Action| {
+        let person = (user, name.clone());
+        MenuEntry::new(label, move |window, cx| moderate::open(action, guild, vec![person.clone()], window, cx))
+            .icon(glyph)
+            .danger()
+    };
+    let mut last = Vec::new();
+    if can(Permissions::MODERATE_MEMBERS) {
+        last.push(if silenced {
+            MenuEntry::new(mt::remove_timeout(lang, &name), move |_, cx| moderate::end_timeout(guild, user, cx))
+                .icon(Glyph::Timer)
+        } else {
+            action(mt::timeout(lang, &name), Glyph::Timer, Action::Timeout)
+        });
+    }
+    if can(Permissions::KICK_MEMBERS) {
+        last.push(action(mt::kick(lang, &name), Glyph::PersonRemove, Action::Kick));
+    }
+    if can(Permissions::BAN_MEMBERS) {
+        last.push(action(mt::ban(lang, &name), Glyph::Gavel, Action::Ban));
+    }
+    if owned {
+        let name = name.clone();
+        last.push(
+            MenuEntry::new(cx.t(mt::TRANSFER), move |window, cx| manage::guild::give(guild, user, &name, window, cx))
+                .icon(Glyph::Crown),
+        );
+    }
+    super::add_group(&mut entries, last);
+    entries
+}
+
+/// The roles we may hand out, ticked when the member has them.
+fn roles(guild: Key, user: Snowflake, member: Option<&Member>, cx: &App) -> Vec<MenuEntry> {
+    let Some(member) = member else { return Vec::new() };
+    let all = manage::choose::sorted_roles(guild, cx).into_iter();
+    let given = all.filter(|r| r.id != guild.id && !r.managed && manage::guild::is_editable_role(guild, r, cx));
+    given
+        .map(|role| {
+            let (id, has) = (role.id, member.roles.contains(&role.id));
+            MenuEntry::new(role.name, move |_, cx| {
+                act_then(
+                    cx,
+                    |core| async move {
+                        if has { core.remove_role(guild, user, id).await } else { core.add_role(guild, user, id).await }
+                    },
+                    move |(), cx| {
+                        signals::tell(Moderated { guild, users: vec![user], gone: false }, cx);
+                    },
+                );
+            })
+            .checked(has)
+            .stays()
+        })
+        .collect()
 }
 
 fn remove(person: Key, name: &str, window: &mut Window, cx: &mut App) {

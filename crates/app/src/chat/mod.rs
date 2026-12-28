@@ -5,6 +5,7 @@ mod complete;
 mod components;
 mod composer;
 mod content;
+mod invitation;
 mod message;
 mod messages;
 mod names;

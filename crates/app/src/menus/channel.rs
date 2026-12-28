@@ -1,30 +1,36 @@
 use super::{copy_id, copy_link, notifications, open_in_tab};
 use crate::{
-    dialogs,
+    dialogs::{self, form::Form},
     i18n::{Translate, dialogs as d, menus as t},
+    manage,
     overlay::{self, Confirm},
     shared::{AppExt, act},
 };
 use gpui_kit::{App, Pixels, Point, Window};
-use turbocord_core::{Key, Location};
-use turbocord_model::Permissions;
+use turbocord_core::{Key, Location, Snowflake, client::ChannelEdit};
+use turbocord_model::{ChannelKind, ForumTag, Permissions};
 use turbocord_ui::{icons::Glyph, overlay::MenuEntry};
 
 pub fn open(channel: Key, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     overlay::menu(at, window, cx, move |_, cx| entries(channel, cx));
 }
 
+struct Known {
+    name: String,
+    unread: bool,
+    muted: bool,
+    thread: bool,
+    follows: bool,
+    /// For threads.
+    mine: bool,
+    archived: bool,
+    locked: bool,
+    category: Option<Key>,
+    guild: Option<Key>,
+    permissions: Permissions,
+}
+
 fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
-    struct Known {
-        name: String,
-        unread: bool,
-        muted: bool,
-        thread: bool,
-        follows: bool,
-        category: Option<Key>,
-        guild: Option<Key>,
-        permissions: Permissions,
-    }
     let known = cx.core().read(|s| {
         let instance = s.instance(channel.instance)?;
         let info = instance.channel(channel.id)?;
@@ -35,6 +41,9 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
             muted: instance.is_own_muted(channel.id),
             thread: info.kind.is_thread(),
             follows: instance.follows(channel.id),
+            mine: info.owner_id == Some(instance.me.id),
+            archived: info.thread_metadata.as_ref().is_some_and(|m| m.archived),
+            locked: info.thread_metadata.as_ref().is_some_and(|m| m.locked),
             category: info.parent_id.map(|id| channel.with(id)),
             guild: s.guild_of(channel),
             permissions: s.permissions(channel),
@@ -58,32 +67,46 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
     levels.push(notifications::options(channel, cx).separated());
     entries.push(MenuEntry::submenu(cx.t(t::NOTIFICATIONS), levels).icon(Glyph::Tune));
     if k.thread {
-        let (label, glyph) = if k.follows { (t::LEAVE_THREAD, Glyph::Logout) } else { (t::JOIN_THREAD, Glyph::Add) };
-        let follow = MenuEntry::new(cx.t(label), move |_, cx| {
-            act(cx, |core| async move {
-                if k.follows { core.leave_thread(channel).await } else { core.join_thread(channel).await }
-            });
-        });
-        entries.push(follow.icon(glyph).separated());
-    } else if manages {
-        entries.push(
-            MenuEntry::new(cx.t(t::EDIT_CHANNEL), move |window, cx| dialogs::edit_channel::open(channel, window, cx))
-                .icon(Glyph::Edit)
-                .separated(),
+        super::add_group(&mut entries, thread(channel, &k, cx));
+        entries.extend(copy_id(t::COPY_CHANNEL_ID, channel.id, cx));
+        return entries;
+    }
+    let mut group = Vec::new();
+    if manage::channel::applies(channel, cx) {
+        group.push(
+            MenuEntry::new(cx.t(t::EDIT_CHANNEL), move |window, cx| manage::channel::open(channel, None, window, cx))
+                .icon(Glyph::Settings),
         );
-        if let Some(guild) = k.guild {
-            entries.push(
-                MenuEntry::new(cx.t(t::CREATE_TEXT_CHANNEL), move |window, cx| {
-                    dialogs::create_channel::open_in(guild, k.category, window, cx);
-                })
-                .icon(Glyph::Add),
-            );
-        }
+    }
+    if let Some(guild) = k.guild.filter(|_| manages) {
+        let name = k.name.clone();
+        group.push(
+            MenuEntry::new(cx.t(t::DUPLICATE_CHANNEL), move |window, cx| duplicate(channel, guild, &name, window, cx))
+                .icon(Glyph::Copy),
+        );
+        group.push(
+            MenuEntry::new(cx.t(t::CREATE_TEXT_CHANNEL), move |window, cx| {
+                dialogs::create_channel::open_in(guild, k.category, window, cx);
+            })
+            .icon(Glyph::Add),
+        );
+    }
+    if dialogs::purge::applies(channel, cx) && cx.core().read(|s| s.messages(channel).is_some()) {
+        group.push(
+            MenuEntry::new(cx.t(crate::i18n::moderation::DELETE_MESSAGES), move |window, cx| {
+                dialogs::purge::open(channel, None, window, cx);
+            })
+            .icon(Glyph::Check),
+        );
+    }
+    super::add_group(&mut entries, group);
+    if manages {
         let name = k.name;
         entries.push(
             MenuEntry::new(cx.t(t::DELETE_CHANNEL), move |window, cx| delete(channel, &name, window, cx))
                 .icon(Glyph::Delete)
-                .danger(),
+                .danger()
+                .separated(),
         );
     }
     entries.extend(copy_id(t::COPY_CHANNEL_ID, channel.id, cx));
@@ -91,12 +114,83 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
     entries
 }
 
+fn thread(channel: Key, k: &Known, cx: &App) -> Vec<MenuEntry> {
+    let (label, glyph) = if k.follows { (t::LEAVE_THREAD, Glyph::Logout) } else { (t::JOIN_THREAD, Glyph::Add) };
+    let follows = k.follows;
+    let mut group = vec![
+        MenuEntry::new(cx.t(label), move |_, cx| {
+            act(cx, |core| async move {
+                if follows { core.leave_thread(channel).await } else { core.join_thread(channel).await }
+            });
+        })
+        .icon(glyph),
+    ];
+    let set = |label, glyph, edit: ChannelEdit| {
+        MenuEntry::new(cx.t(label), move |_, cx| {
+            let edit = edit.clone();
+            act(cx, |core| async move { core.edit_channel(channel, edit).await });
+        })
+        .icon(glyph)
+    };
+    let moderates = k.permissions.contains(Permissions::MANAGE_THREADS);
+    if moderates || k.mine && !k.locked {
+        let (label, glyph) = if k.archived { (t::REOPEN_THREAD, Glyph::Undo) } else { (t::CLOSE_THREAD, Glyph::Close) };
+        group.push(set(label, glyph, ChannelEdit { archived: Some(!k.archived), ..Default::default() }));
+        let name = k.name.clone();
+        group.push(
+            MenuEntry::new(cx.t(t::EDIT_THREAD), move |window, cx| dialogs::thread::rename(channel, &name, window, cx))
+                .icon(Glyph::Edit),
+        );
+    }
+    if moderates {
+        let label = if k.locked { t::UNLOCK_THREAD } else { t::LOCK_THREAD };
+        group.push(set(label, Glyph::Lock, ChannelEdit { locked: Some(!k.locked), ..Default::default() }));
+        let name = k.name.clone();
+        group.push(
+            MenuEntry::new(cx.t(t::DELETE_THREAD), move |window, cx| delete(channel, &name, window, cx))
+                .icon(Glyph::Delete)
+                .danger(),
+        );
+    }
+    group
+}
+
+/// A new channel with the settings of this one, and no messages.
+fn duplicate(channel: Key, guild: Key, name: &str, window: &mut Window, cx: &mut App) {
+    let form = Form::new(cx.t(t::DUPLICATE_CHANNEL), cx.t(d::CREATE)).field(cx.t(d::CHANNEL_NAME), name);
+    form.open(window, cx, move |values, core| async move {
+        let model = core.read(|s| s.channel(channel).cloned()).ok_or(turbocord_core::Error::NotFound)?;
+        // Tags get an identifier of their own.
+        let tags = model.available_tags.into_iter().map(|tag| ForumTag { id: Snowflake(0), ..tag });
+        let edit = ChannelEdit {
+            name: values.into_iter().next().map(|n| n.to_lowercase().replace(' ', "-")),
+            kind: Some(model.kind),
+            topic: model.topic.map(Some),
+            nsfw: Some(model.nsfw),
+            parent_id: Some(model.parent_id),
+            rate_limit_per_user: Some(model.rate_limit_per_user),
+            permission_overwrites: Some(model.permission_overwrites),
+            available_tags: model.kind.is_forum().then(|| tags.collect()),
+            default_auto_archive_duration: model.default_auto_archive_duration,
+            ..Default::default()
+        };
+        let made = core.create_channel(guild, edit).await?;
+        core.go_to_channel(guild.with(made.id)).await
+    });
+}
+
 /// Asks first: nothing brings a channel back. Also for categories.
 pub fn delete(channel: Key, name: &str, window: &mut Window, cx: &mut App) {
+    let kind = cx.core().read(|s| s.channel(channel).map(|c| c.kind)).unwrap_or_default();
+    let (text, action) = match kind {
+        ChannelKind::Category => (d::DELETE_CATEGORY_TEXT, t::DELETE_CATEGORY),
+        kind if kind.is_thread() => (d::DELETE_CHANNEL_TEXT, t::DELETE_THREAD),
+        _ => (d::DELETE_CHANNEL_TEXT, t::DELETE_CHANNEL),
+    };
     let question = Confirm {
         title: d::delete_title(cx.lang(), name).into(),
-        text: cx.t(d::DELETE_CHANNEL_TEXT),
-        action: cx.t(t::DELETE_CHANNEL),
+        text: cx.t(text),
+        action: cx.t(action),
         danger: true,
     };
     overlay::confirm(question, window, cx, move |_, cx| {

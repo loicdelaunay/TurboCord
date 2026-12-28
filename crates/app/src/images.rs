@@ -1,9 +1,9 @@
 //! Where pictures come from. Only the hosts of an instance are asked: a picture
 //! elsewhere would tell a stranger that its message was read.
 
-use turbocord_core::{Snowflake, State, state::Instance};
-use turbocord_model::{Attachment, Channel, EmbedMedia, Emoji, Guild, Sticker, StickerFormat, User};
-use turbocord_ui::media::Source;
+use turbocord_core::{Key, Snowflake, State, state::Instance};
+use turbocord_model::{Attachment, Channel, EmbedMedia, Emoji, Guild, Member, Sticker, StickerFormat, User};
+use turbocord_ui::{avatar::RoleBadge, media::Source};
 
 /// Most screens have at least that many pixels per point; servers only know a few sizes.
 const SCALE: f32 = 2.0;
@@ -21,14 +21,32 @@ pub fn avatar(instance: &Instance, user: &User, side: f32) -> Option<Source> {
 /// The avatar someone has in a guild.
 pub fn member_avatar(instance: &Instance, guild: Option<Snowflake>, user: &User, side: f32) -> Option<Source> {
     let member = guild.and_then(|g| instance.guilds.get(&g)?.members.get(&user.id));
-    let own = member
-        .filter(|m| m.avatar.is_some())
-        .and_then(|m| instance.config.endpoints.cdn().member_avatar(guild?, m, pixels(side), false));
+    let own = member.filter(|m| m.avatar.is_some()).and_then(|m| {
+        // The core files members under their identifier, without repeating it.
+        let known = Member { user_id: Some(user.id), avatar: m.avatar.clone(), ..Default::default() };
+        instance.config.endpoints.cdn().member_avatar(guild?, &known, pixels(side), false)
+    });
     own.map(Source::from).or_else(|| avatar(instance, user, side))
 }
 
 pub fn guild_icon(instance: &Instance, guild: &Guild, side: f32) -> Option<Source> {
     instance.config.endpoints.cdn().guild_icon(guild, pixels(side), false).map(Source::from)
+}
+
+/// The picture of a role. One made of an emoji has none.
+pub fn role_icon(instance: &Instance, role: &turbocord_model::Role, side: f32) -> Option<Source> {
+    instance.config.endpoints.cdn().role_icon(role, pixels(side)).map(Source::from)
+}
+
+/// What shows next to a name: the icon of the highest role that has one.
+pub fn role_badge(state: &State, place: Key, user: Snowflake) -> Option<RoleBadge> {
+    let instance = state.instance(place.instance)?;
+    let guild = instance.guild_of(place.id)?;
+    let member = guild.members.get(&user)?;
+    let own = guild.info.roles.iter().filter(|r| member.roles.contains(&r.id));
+    let role = own.filter(|r| r.icon.is_some() || r.unicode_emoji.is_some()).max_by_key(|r| r.position)?;
+    let emoji = || role.unicode_emoji.clone().map(|e| Source::Emoji(e.into()));
+    Some(RoleBadge { icon: role_icon(instance, role, 20.0).or_else(emoji)?, name: role.name.clone().into() })
 }
 
 /// Of a private conversation: the other person, or the icon of the group.

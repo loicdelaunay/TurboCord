@@ -1,6 +1,6 @@
 //! Rows of the sidebar and of the member list.
 
-use crate::avatar::{Avatar, Presence};
+use crate::avatar::{Avatar, Presence, RoleBadge};
 use crate::base::{Buttons, IconBtn, InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip, tip_with};
 use crate::icons::{Glyph, icon};
 use crate::media::Source;
@@ -21,6 +21,8 @@ pub enum ChannelIcon {
     Thread,
     /// The entry above the private conversations.
     Friends,
+    /// What is planned, above the channels.
+    Events,
 }
 
 impl ChannelIcon {
@@ -34,6 +36,7 @@ impl ChannelIcon {
             Self::Stage => Glyph::Stage,
             Self::Thread => Glyph::Thread,
             Self::Friends => Glyph::Friends,
+            Self::Events => Glyph::Event,
         }
     }
 }
@@ -448,6 +451,7 @@ pub struct MemberRow {
     name_color: Option<u32>,
     status: Option<SharedString>,
     tag: Option<SharedString>,
+    role: Option<RoleBadge>,
     owner: Option<SharedString>,
     typing: bool,
     ornaments: Vec<Ornament>,
@@ -465,6 +469,7 @@ impl MemberRow {
             name_color: None,
             status: None,
             tag: None,
+            role: None,
             owner: None,
             typing: false,
             ornaments: Vec::new(),
@@ -493,6 +498,12 @@ impl MemberRow {
     /// Marks an application.
     pub fn tag(mut self, tag: Option<SharedString>) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// The icon of a role, after the name.
+    pub fn role(mut self, role: Option<RoleBadge>) -> Self {
+        self.role = role;
         self
     }
 
@@ -546,6 +557,7 @@ impl RenderOnce for MemberRow {
                     .child(self.name.clone()),
             )
             .children(self.tag.map(|t| crate::base::tag(t, ColorRole::PRIMARY, ColorRole::ON_PRIMARY)))
+            .children(self.role)
             .children(self.owner.map(|label| {
                 div()
                     .id("owner")

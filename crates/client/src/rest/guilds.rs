@@ -1,9 +1,10 @@
 //! Guilds and what administers them: roles, invites, emojis, stickers, webhooks.
 
-use super::{ImageData, Rest, Upload, edit, encode, upload::Form};
+use super::{ImageData, Rest, Upload, answer, edit, encode, upload::Form};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 use turbocord_model::{
     AuditLog, Emoji, Guild, Invite, Permissions, Role, ScheduledEvent, Snowflake, Sticker, User, Webhook,
 };
@@ -24,6 +25,10 @@ edit! {
         default_message_notifications: u8,
         /// From 0, none, to 4, a verified phone number.
         verification_level: u8,
+        /// 0 nobody, 1 members without a role, 2 everyone. Official Discord only.
+        explicit_content_filter: u8,
+        /// All of them, known or not.
+        features: Vec<String>,
     }
 
     RoleEdit {
@@ -85,6 +90,24 @@ edit! {
         image: Option<ImageData>,
         /// 2 starts it, 3 ends it, 4 cancels it.
         status: u8,
+    }
+}
+
+answer! {
+    /// A guild of the directory.
+    ListedGuild {
+        id: Snowflake,
+        name: String,
+        icon: Option<String>,
+        banner: Option<String>,
+        description: Option<String>,
+        approximate_member_count: u64,
+        approximate_presence_count: u64,
+    }
+
+    Directory {
+        guilds: Vec<ListedGuild>,
+        total: u32,
     }
 }
 
@@ -193,10 +216,26 @@ impl Rest {
         Ok(followed.into_iter().map(|f| f.guild_scheduled_event_id).collect())
     }
 
+    /// The guilds that anyone may join, by 24.
+    pub async fn discover_guilds(&self, query: &str, offset: u32) -> Result<Directory> {
+        let call = self.get("/discoverable-guilds").query("offset", offset).query("limit", 24);
+        call.query_some("query", Some(query).filter(|q| !q.is_empty())).receive("directory").await
+    }
+
+    /// Joins one of them, without an invitation.
+    pub async fn join_guild(&self, guild: Snowflake) -> Result<()> {
+        self.put(format!("/guilds/{guild}/members/@me")).json(&json!({})).done().await
+    }
+
     // ---- Roles ----
 
     pub async fn roles(&self, guild: Snowflake) -> Result<Vec<Role>> {
         self.get(format!("/guilds/{guild}/roles")).receive("roles").await
+    }
+
+    /// How many members have each role.
+    pub async fn role_counts(&self, guild: Snowflake) -> Result<HashMap<Snowflake, u32>> {
+        self.get(format!("/guilds/{guild}/roles/member-counts")).receive("roles").await
     }
 
     pub async fn create_role(&self, guild: Snowflake, role: &RoleEdit) -> Result<Role> {

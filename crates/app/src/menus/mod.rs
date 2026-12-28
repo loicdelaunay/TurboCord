@@ -8,6 +8,7 @@ pub mod conversation;
 pub mod guild;
 pub mod message;
 pub mod notifications;
+pub mod role;
 pub mod status;
 pub mod tab;
 pub mod user;
@@ -20,11 +21,25 @@ use gpui_kit::App;
 use turbocord_core::{Key, Location, Snowflake};
 use turbocord_ui::{icons::Glyph, overlay::MenuEntry};
 
+/// Adds entries that go together, below a line.
+fn add_group(entries: &mut Vec<MenuEntry>, group: Vec<MenuEntry>) {
+    let mut group = group.into_iter();
+    if let Some(first) = group.next() {
+        entries.push(first.separated());
+        entries.extend(group);
+    }
+}
+
 /// Shown in developer mode only, as in Discord.
 fn copy_id(label: Text, id: Snowflake, cx: &App) -> Option<MenuEntry> {
     cx.core()
         .read(|s| s.settings.developer_mode)
         .then(|| MenuEntry::new(cx.t(label), move |_, cx| copy(id.to_string(), cx)).icon(Glyph::Code).separated())
+}
+
+/// For the menu of an event, which is next to its card.
+pub fn copy_event_id(event: Snowflake, cx: &App) -> Option<MenuEntry> {
+    copy_id(t::COPY_EVENT_ID, event, cx)
 }
 
 fn open_in_tab(location: Location, cx: &App) -> MenuEntry {

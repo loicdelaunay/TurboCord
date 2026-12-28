@@ -8,7 +8,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use turbocord_core::{Key, client::NewPoll};
+use turbocord_core::client::NewPoll;
 use turbocord_model::{Emoji, PollMedia};
 use turbocord_ui::{
     Label, UiExt,
@@ -34,8 +34,8 @@ const DURATIONS: [(u32, Text); 7] = [
     (336, t::WEEK_2),
 ];
 
-pub fn open(channel: Key, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| Poll::new(channel, window, cx));
+pub fn open(window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| Poll::new(window, cx));
     overlay::dialog(view.clone(), window, cx);
     overlay::focus_field(&view.read(cx).question, window);
 }
@@ -47,7 +47,6 @@ struct Answer {
 }
 
 struct Poll {
-    channel: Key,
     question: Entity<InputState>,
     answers: Vec<Answer>,
     hours: u32,
@@ -62,11 +61,11 @@ fn answer(window: &mut Window, cx: &mut Context<Poll>) -> Answer {
 }
 
 impl Poll {
-    fn new(channel: Key, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let question = cx.new(|cx| InputState::new(window, cx));
         let changed = cx.subscribe(&question, |_, _, _: &InputEvent, cx| cx.notify());
         let answers = vec![answer(window, cx), answer(window, cx)];
-        Self { channel, question, answers, hours: 24, several: false, _changed: changed }
+        Self { question, answers, hours: 24, several: false, _changed: changed }
     }
 
     /// `None` as long as something is missing or too long.
@@ -92,7 +91,6 @@ impl Poll {
     fn row(&self, index: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
         let m = *cx.ui().metrics();
         let answer = &self.answers[index];
-        let channel = self.channel;
         let side = m.list_row.min(44.0);
         let this = cx.weak_entity();
         let emoji = div()
@@ -115,10 +113,10 @@ impl Poll {
             })
             .on_click(move |e, window, cx| {
                 let this = this.clone();
-                popups::emoji::pick_unicode(channel, e.position(), window, cx, move |emoji, cx| {
+                popups::emoji::pick_standard(e.position(), window, cx, move |emoji, _, cx| {
                     let _ = this.update(cx, |this, cx| {
                         if let Some(answer) = this.answers.get_mut(index) {
-                            answer.emoji = Some(emoji);
+                            answer.emoji = Some(emoji.into());
                         }
                         cx.notify();
                     });

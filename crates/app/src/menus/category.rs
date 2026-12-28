@@ -2,7 +2,7 @@ use super::{channel, copy_id, notifications};
 use crate::{
     dialogs,
     i18n::{Translate, menus as t},
-    overlay,
+    manage, overlay,
     shared::AppExt,
 };
 use gpui_kit::{App, Pixels, Point, Window};
@@ -47,12 +47,16 @@ fn entries(category: Key, cx: &App) -> Vec<MenuEntry> {
         notifications::mute(category, muted, cx).separated(),
         MenuEntry::submenu(cx.t(t::NOTIFICATIONS), notifications::levels(category, cx)).icon(Glyph::Tune),
     ];
-    if manages {
+    if manage::channel::applies(category, cx) {
         entries.push(
-            MenuEntry::new(cx.t(t::EDIT_CATEGORY), move |window, cx| dialogs::edit_channel::open(category, window, cx))
-                .icon(Glyph::Edit)
-                .separated(),
+            MenuEntry::new(cx.t(t::EDIT_CATEGORY), move |window, cx| {
+                manage::channel::open(category, None, window, cx);
+            })
+            .icon(Glyph::Settings)
+            .separated(),
         );
+    }
+    if manages {
         entries.push(
             MenuEntry::new(cx.t(t::CREATE_CHANNEL), move |window, cx| {
                 dialogs::create_channel::open_in(guild, Some(category), window, cx);
@@ -65,7 +69,7 @@ fn entries(category: Key, cx: &App) -> Vec<MenuEntry> {
                 .danger(),
         );
     }
-    entries.extend(copy_id(t::COPY_CHANNEL_ID, category.id, cx));
+    entries.extend(copy_id(t::COPY_CATEGORY_ID, category.id, cx));
     entries.extend(crate::dev::raw::entry(crate::dev::raw::Object::Channel(category), cx));
     entries
 }

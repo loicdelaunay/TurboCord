@@ -26,8 +26,9 @@ use turbocord_core::{
     Snowflake,
     client::{
         AccountEdit, ChannelEdit, Endpoints, ForumPost, GuildEdit, ImageData, MemberEdit, MessageEdit, NewInvite,
-        NewMessage, NewPoll, Rest, RestOptions, RoleEdit, Token, Upload, UploadSource, auth,
+        NewMessage, NewPoll, Rest, RestOptions, RoleEdit, ScheduledEventEdit, Token, Upload, UploadSource, auth,
     },
+    clock,
 };
 use turbocord_model::{ChannelKind, Emoji, ForumTag, Overwrite, OverwriteKind, Permissions, PollMedia};
 use turbocord_server::{Server, config::Config};
@@ -369,8 +370,57 @@ async fn seed(port: &str, server: &str) -> Result<HashMap<String, Snowflake>> {
     }
     loic.edit_guild(
         guild.id,
-        &GuildEdit { description: Some(Some("The French Rust community".into())), ..Default::default() },
+        &GuildEdit {
+            description: Some(Some("The French Rust community".into())),
+            banner: Some(Some(ImageData::new(&picture(21, 960, 540))?)),
+            features: Some(vec!["DISCOVERABLE".into()]),
+            ..Default::default()
+        },
     )
     .await?;
+    administer(loic, &people["amelie"], guild.id, (general, releases), ids["pixel"]).await?;
+    let invite = loic.create_invite(general, &NewInvite { max_age: Some(0), ..Default::default() }).await?.code;
+    let elsewhere = "https://chat.example.org/invite/abcdef";
+    say("kenji", design, &format!("Join us! {}/invite/{invite}\nOr there: {elsewhere}", address(loic))).await?;
     Ok(channels)
+}
+
+fn address(rest: &Rest) -> String {
+    rest.endpoints().api.origin().ascii_serialization()
+}
+
+/// Something in each page of the settings of the guild.
+async fn administer(
+    owner: &Rest,
+    moderator: &Rest,
+    guild: Snowflake,
+    (general, releases): (Snowflake, Snowflake),
+    quiet: Snowflake,
+) -> Result<()> {
+    for (i, name) in ["ferris", "ship_it", "compile_error"].into_iter().enumerate() {
+        owner.create_emoji(guild, name, &ImageData::new(&picture(40 + i as u32, 96, 96))?).await?;
+    }
+    let sticker = file("hills.png", picture(50, 320, 320));
+    owner.create_sticker(guild, "Quiet hills", "Hills under the sun", "🌄", &sticker).await?;
+    for (i, name) in ["Release bot", "Continuous integration"].into_iter().enumerate() {
+        let avatar = ImageData::new(&picture(60 + i as u32, 128, 128))?;
+        owner.create_webhook(if i == 0 { releases } else { general }, name, Some(avatar)).await?;
+    }
+    let (hour, now) = (3_600_000, clock::now_ms());
+    let event = |name: &str, place: &str, start: u64| ScheduledEventEdit {
+        name: Some(name.to_owned()),
+        location: Some(place.to_owned()),
+        entity_type: Some(3),
+        scheduled_start_time: Some(clock::to_iso(now + start)),
+        scheduled_end_time: Some(Some(clock::to_iso(now + start + 3 * hour))),
+        ..Default::default()
+    };
+    let mut meeting = event("Monthly meeting", "12 rue des Lilas, Lyon", 72 * hour);
+    meeting.description = Some(Some("Three short talks, then pizza. Bring a friend!".into()));
+    meeting.image = Some(Some(ImageData::new(&picture(70, 880, 352))?));
+    let meeting = owner.create_scheduled_event(guild, &meeting).await?;
+    moderator.follow_scheduled_event(guild, meeting.id, true).await?;
+    owner.create_scheduled_event(guild, &event("Online workshop", "https://meet.example.org", 200 * hour)).await?;
+    owner.edit_member(guild, quiet, &MemberEdit { nick: Some(Some("px".into())), ..Default::default() }).await?;
+    Ok(())
 }

@@ -184,6 +184,7 @@ const IN_CONVERSATIONS: Permissions = Permissions::VIEW_CHANNEL
     .union(Permissions::EMBED_LINKS)
     .union(Permissions::ADD_REACTIONS)
     .union(Permissions::USE_EXTERNAL_EMOJIS)
+    .union(Permissions::USE_EXTERNAL_STICKERS)
     .union(Permissions::SEND_POLLS);
 
 impl Access {

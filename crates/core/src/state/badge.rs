@@ -1,7 +1,7 @@
 //! Unread messages, mentions and notifications, by Discord's rules.
 
 use super::{Fx, GuildState, Instance, Item, State};
-use crate::{clock, markup};
+use crate::{Change, clock, markup};
 use turbocord_model::{
     Channel, ChannelNotificationSettings, GuildNotificationSettings, InstanceId, Key, Message, MessageFlags,
     MessageKind, MuteEnd, NotificationLevel, Permissions, RelationshipKind, Snowflake, Status,
@@ -83,7 +83,7 @@ fn until(end: &MuteEnd) -> Option<u64> {
 }
 
 impl Instance {
-    /// What was chosen for a guild, or for private conversations with `None`.
+    /// What we chose for a guild, or for private conversations with `None`.
     pub fn guild_settings(&self, guild: Option<Snowflake>) -> Option<&GuildNotificationSettings> {
         self.notifications.get(&guild.unwrap_or(PRIVATE))
     }
@@ -297,6 +297,25 @@ impl State {
             self.recount(instance, guild, fx);
         }
         next
+    }
+
+    /// Forgets the custom statuses whose end has passed: like mutes, servers leave
+    /// it to clients. Returns the accounts concerned, and when to look again.
+    pub(crate) fn expire_statuses(&mut self, fx: &mut Fx) -> (Vec<InstanceId>, Option<u64>) {
+        let now = clock::now_ms();
+        let (mut ended, mut next) = (Vec::new(), None::<u64>);
+        for instance in &mut self.instances {
+            let status = instance.account.custom_status.as_ref();
+            let Some(end) = status.and_then(|s| clock::parse_iso(s.expires_at.as_deref()?)) else { continue };
+            if end <= now {
+                instance.account.custom_status = None;
+                ended.push(instance.config.id);
+                fx.changes.insert(Change::Instances);
+            } else {
+                next = next.into_iter().chain([end]).min();
+            }
+        }
+        (ended, next)
     }
 
     /// Whether messages of this channel are read as they arrive.

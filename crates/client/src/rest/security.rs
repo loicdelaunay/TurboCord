@@ -3,7 +3,7 @@
 //! Only for self-hosted servers: for an official account, discord.com is the
 //! place to do this.
 
-use super::Rest;
+use super::{Rest, answer};
 use crate::{Error, Password, Result, Token};
 use serde::Deserialize;
 use serde_json::json;
@@ -16,7 +16,40 @@ pub struct BackupCode {
     pub consumed: bool,
 }
 
+answer! {
+    /// Where the account is logged in.
+    AccountSession {
+        #[serde(rename = "id_hash")]
+        id: String,
+        #[serde(rename = "approx_last_used_time")]
+        last_used: String,
+        client_info: SessionClient,
+        /// Only some servers say which one is this one.
+        current: bool,
+    }
+
+    SessionClient {
+        os: Option<String>,
+        platform: Option<String>,
+        location: Option<String>,
+    }
+}
+
 impl Rest {
+    pub async fn sessions(&self) -> Result<Vec<AccountSession>> {
+        #[derive(Deserialize)]
+        struct Sessions {
+            user_sessions: Vec<AccountSession>,
+        }
+        Ok(self.get("/auth/sessions").receive::<Sessions>("sessions").await?.user_sessions)
+    }
+
+    /// Logs out other devices, given by [`AccountSession::id`].
+    pub async fn end_sessions(&self, sessions: &[String], password: &Password) -> Result<()> {
+        let body = json!({ "session_id_hashes": sessions, "password": password });
+        self.post("/auth/sessions/logout").json(&body).done().await
+    }
+
     fn self_hosted(&self) -> Result<()> {
         if self.endpoints().quirks.official { Err(Error::Unsupported) } else { Ok(()) }
     }

@@ -162,7 +162,8 @@ fn run(cx: &Ctx, me: Snowflake, scope: &str, mut params: Vec<SqlValue>, q: &Quer
             "file" => attached(""),
             "poll" => "m.poll IS NOT NULL".into(),
             "snapshot" => "m.snapshot IS NOT NULL".into(),
-            // Embeds and stickers do not exist here.
+            "sticker" => "m.stickers IS NOT NULL".into(),
+            // Links have no preview here.
             _ => "0".into(),
         };
     }

@@ -1,6 +1,6 @@
 //! Friends, requests, blocked users, and private notes about others.
 
-use super::{In, P, text};
+use super::{In, P, settings, text};
 use crate::{
     app::{App, Tx},
     auth::Login,
@@ -72,6 +72,9 @@ fn befriend(tx: &mut Tx, me: Snowflake, other: Snowflake) -> Result<bool> {
             return Ok(true);
         }
         _ => {
+            if !settings::accepts_requests(tx, me, other)? {
+                return Err(Error::FRIEND_REQUEST_BLOCKED);
+            }
             write(tx, me, other, Outgoing)?;
             write(tx, other, me, Incoming)?;
         }

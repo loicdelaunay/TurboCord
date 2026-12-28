@@ -73,7 +73,8 @@ scripts/try-app.sh stop
 | `SCREEN` | number of the X display, `97` by default: use another one for a second person |
 
 It relies on `TURBOCORD_DEV_LOGIN`, which only exists in debug builds and refuses
-official Discord; `TURBOCORD_DEV_GIFS` only exists there too. `TURBOCORD_DATA_DIR`
+official Discord; `TURBOCORD_DEV_GIFS` only exists there too, and so does
+`TURBOCORD_DEV_PICTURE`, the picture chosen when the system has no file chooser. `TURBOCORD_DATA_DIR`
 moves the data folder, and `TURBOCORD_LOG` (`info`, `turbocord_core=debug`) says more
 in the terminal; the network libraries stay quiet whatever it says, since they would
 write tokens.
@@ -110,6 +111,9 @@ try them on; `dunst` shows notifications without any desktop.
 | To add | Do |
 |---|---|
 | A page of settings | a file in `crates/app/src/settings`, a variant of `Page` |
+| A page about a guild or a channel | a file in `manage/guild` or `manage/channel`, a variant of their `Page` with the permission it needs |
+| Fields saved together | `manage::draft`: the bar of unsaved changes, and leaving the page asks first |
+| An action that may want the second factor | `manage::factor::act`, or `Form::account` |
 | A context menu | a file in `menus` with a function `open` |
 | A question with a few fields | `dialogs::form::Form`, in a file of `dialogs` |
 | A pop-up next to a button | a view in a file of `popups`, given to `overlay::popup` |

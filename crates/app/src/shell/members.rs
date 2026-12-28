@@ -18,7 +18,7 @@ use turbocord_model::{ChannelKind, Status, User};
 use turbocord_plugin_host::Target;
 use turbocord_ui::{
     UiExt,
-    avatar::Presence,
+    avatar::{Presence, RoleBadge},
     channels::{MemberRow, section_title},
     media::Source,
     page::skeleton,
@@ -51,6 +51,7 @@ struct Person {
     presence: Presence,
     status: Option<SharedString>,
     bot: bool,
+    role: Option<RoleBadge>,
     owner: bool,
     typing: bool,
 }
@@ -70,6 +71,7 @@ fn person(state: &State, instance: &Instance, channel: Key, user: &User, side: f
         }),
         status: known.and_then(status_text).map(SharedString::from),
         bot: user.bot,
+        role: images::role_badge(state, channel, user.id),
         owner: match guild {
             Some(guild) => guild.info.owner_id == Some(user.id),
             None => instance.channel(channel.id).is_some_and(|c| c.owner_id == Some(user.id)),
@@ -144,6 +146,7 @@ impl Members {
                 .name_color(p.color)
                 .status(p.status)
                 .tag(p.bot.then(|| cx.t(t::APP_TAG)))
+                .role(p.role)
                 .owner(p.owner.then(|| cx.t(t::OWNER)))
                 .typing(p.typing)
                 .ornaments(shown::ornaments(Target::Member(channel.with(id)), cx))

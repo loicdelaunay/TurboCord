@@ -56,7 +56,7 @@ impl Ctx<'_> {
             "SELECT id, channel_id, author_id, kind, content, flags, edited_at, pinned_at IS NOT NULL,
                     mention_everyone, mentions, mention_roles, ref_kind, ref_message, ref_channel, ref_guild,
                     snapshot, poll, webhook_id, webhook_name, embeds,
-                    (SELECT avatar FROM webhooks WHERE id = m.webhook_id)
+                    (SELECT avatar FROM webhooks WHERE id = m.webhook_id), stickers
              FROM messages m WHERE {filter}"
         );
         let rows = self.all(&sql, params, |r| {
@@ -95,6 +95,7 @@ impl Ctx<'_> {
                     mention_roles: r.json(10)?.unwrap_or_default(),
                     poll: r.json(16)?,
                     embeds: r.json(19)?.unwrap_or_default(),
+                    sticker_items: r.json(21)?.unwrap_or_default(),
                     webhook_id: webhook.as_ref().map(|w| w.id),
                     ..Default::default()
                 },
@@ -270,6 +271,7 @@ pub struct Draft {
     /// The webhook writing on behalf of the author, and the name it takes.
     pub webhook: Option<(Snowflake, String)>,
     pub embeds: Vec<Embed>,
+    pub stickers: Vec<Snowflake>,
 }
 
 /// Who and what a text refers to, once permissions are taken into account.
@@ -329,6 +331,23 @@ impl Ctx<'_> {
             .map(|(id, _)| *id)
             .filter(|id| guild.channel_permissions(*id, anchor).contains(Permissions::VIEW_CHANNEL))
             .collect()
+    }
+
+    /// Refuses the messages of an account too recent for the level the guild asks
+    /// for. Whoever was given a role is trusted.
+    pub fn check_verified(&self, user: Snowflake, access: &Access) -> Result<()> {
+        const MINUTE: u64 = 60_000;
+        let Some(guild) = &access.guild else { return Ok(()) };
+        if user == guild.owner || guild.members.get(&user).is_none_or(|m| !m.roles.is_empty()) {
+            return Ok(());
+        }
+        let sql = "SELECT g.verification, m.joined_at FROM guilds g JOIN members m ON m.guild_id = g.id
+                   WHERE g.id = ? AND m.user_id = ?";
+        let known = self.one(sql, [guild.id.db(), user.db()], |r| Ok((r.get::<_, u8>(0)?, r.uint(1)?)))?;
+        let Some((level, joined)) = known else { return Ok(()) };
+        let age = |since: u64| now_ms().saturating_sub(since);
+        let too_recent = level >= 2 && age(user.timestamp_ms()) < 5 * MINUTE || level >= 3 && age(joined) < 10 * MINUTE;
+        if too_recent { Err(Error::NOT_VERIFIED) } else { Ok(()) }
     }
 
     /// Refuses a message sent too soon in a channel in slow mode.
@@ -414,6 +433,7 @@ impl Tx<'_> {
                     kind: m.kind,
                     flags: m.flags - MessageFlags::HAS_THREAD,
                     embeds: m.embeds,
+                    sticker_items: m.sticker_items,
                     ..Default::default()
                 });
                 snapshot = Some(serde_json::to_string(&Message { attachments: Vec::new(), ..original })?);
@@ -449,16 +469,19 @@ impl Tx<'_> {
             && poll.is_none()
             && snapshot.is_none()
             && draft.embeds.is_empty()
+            && draft.stickers.is_empty()
             && matches!(draft.kind, MessageKind::Default | MessageKind::Reply)
         {
             return Err(Error::EMPTY_MESSAGE);
         }
 
+        let stickers = self.find_stickers(author, access, &draft.stickers)?;
+
         self.prepare_cached(
             "INSERT INTO messages (id, channel_id, author_id, kind, content, flags, mention_everyone, mentions,
                                    mention_roles, ref_kind, ref_message, ref_channel, ref_guild, snapshot, poll,
-                                   webhook_id, webhook_name, embeds)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   webhook_id, webhook_name, embeds, stickers)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )?
         .execute(rusqlite::params![
             id.db(),
@@ -479,6 +502,7 @@ impl Tx<'_> {
             draft.webhook.as_ref().map(|(id, _)| id.db()),
             draft.webhook.as_ref().map(|(_, name)| name),
             (!draft.embeds.is_empty()).then(|| serde_json::to_string(&draft.embeds)).transpose()?,
+            (!stickers.is_empty()).then(|| serde_json::to_string(&stickers)).transpose()?,
         ])?;
         for (i, attachment) in draft.attachments.into_iter().take(10).enumerate() {
             self.attach(author, channel.id, id, i, attachment)?;
@@ -505,6 +529,26 @@ impl Tx<'_> {
         }
         self.emit(access.audience(), "MESSAGE_CREATE", &event)?;
         Ok(message)
+    }
+
+    /// The stickers as a message keeps them: those of the guilds the author is in.
+    fn find_stickers(&self, author: Snowflake, access: &Access, ids: &[Snowflake]) -> Result<Vec<Sticker>> {
+        if ids.len() > 3 {
+            return Err(Error::field("sticker_ids", "BASE_TYPE_MAX_LENGTH", "Must be 3 or fewer in length."));
+        }
+        let mut found = Vec::with_capacity(ids.len());
+        for id in ids {
+            let sql = "SELECT s.name, s.format, s.guild_id FROM stickers s JOIN members m ON m.guild_id = s.guild_id
+                       WHERE s.id = ? AND m.user_id = ?";
+            let (name, format, home) = self
+                .one(sql, [id.db(), author.db()], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.id(2)?)))?
+                .ok_or(Error::CANNOT_SEND_STICKER)?;
+            if access.channel.guild_id != Some(home) {
+                access.require(Permissions::USE_EXTERNAL_STICKERS)?;
+            }
+            found.push(Sticker { id: *id, name, format_type: StickerFormat::from_code(format), ..Default::default() });
+        }
+        Ok(found)
     }
 
     /// Turns a finished upload of the author into an attachment.

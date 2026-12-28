@@ -17,6 +17,11 @@ texts! {
     rate_limited(delay) = "Too many attempts. Try again in {delay}." | "Trop de tentatives. Réessayez dans {delay}.";
     INDEXING = "The server is still preparing its search. Try again in a moment." | "Le serveur prépare encore sa recherche. Réessayez dans un instant.";
     FORBIDDEN = "You are not allowed to do this." | "Vous n’avez pas le droit de faire cela.";
+    BANNED = "You are banned from this server." | "Vous êtes banni de ce serveur.";
+    OWNS_GUILDS = "You still own servers: transfer or delete them first." | "Vous possédez encore des serveurs : transférez-les ou supprimez-les d’abord.";
+    NO_MESSAGES = "This person does not accept your messages." | "Cette personne n’accepte pas vos messages.";
+    NOT_VERIFIED = "This server asks newcomers to wait a few minutes before writing." | "Ce serveur demande aux nouveaux venus d’attendre quelques minutes avant d’écrire.";
+    TOO_MANY = "The limit of the server is reached: remove something first." | "La limite du serveur est atteinte : retirez d’abord quelque chose.";
     server(message) = "The server answered: {message}" | "Le serveur a répondu : {message}";
     SERVER_DOWN = "The server has a problem. Try again later." | "Le serveur rencontre un problème. Réessayez plus tard.";
     NETWORK = "The server cannot be reached. Check your connection." | "Le serveur est injoignable. Vérifiez votre connexion.";

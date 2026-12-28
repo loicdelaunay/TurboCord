@@ -2,7 +2,7 @@
 
 use super::{In, MAX_PICTURE_BODY, P, Q, audit, text};
 use crate::{
-    app::{App, Tx},
+    app::{App, Ctx, Tx},
     auth::Login,
     error::{Error, Result},
     gateway::search_members,
@@ -17,7 +17,7 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
     http::StatusCode,
-    routing::{delete, get, patch, put},
+    routing::{delete, get, patch, post, put},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,10 +31,15 @@ pub fn router() -> Router<Arc<App>> {
         .route("/users/@me/guilds/{id}", delete(leave))
         .route("/guilds/{id}/members", get(list))
         .route("/guilds/{id}/members/search", get(search))
-        .route("/guilds/{id}/members/@me", patch(edit_own).layer(DefaultBodyLimit::max(MAX_PICTURE_BODY)))
+        .route("/guilds/{id}/members-search", post(browse))
+        .route(
+            "/guilds/{id}/members/@me",
+            patch(edit_own).put(join_listed).layer(DefaultBodyLimit::max(MAX_PICTURE_BODY)),
+        )
         .route("/guilds/{id}/members/{user}", get(read).patch(edit).delete(kick))
         .route("/guilds/{id}/members/{user}/roles/{role}", put(add_role).delete(remove_role))
         .route("/guilds/{id}/bans", get(bans))
+        .route("/guilds/{id}/bans/search", get(search_bans))
         .route("/guilds/{id}/bans/{user}", get(ban_of).put(ban).delete(unban))
 }
 
@@ -52,6 +57,7 @@ impl Tx<'_> {
             return Ok(false);
         }
         self.touch(id);
+        super::settings::restrict_joined(self, user, id)?;
         let state = GuildState::load(self, id)?.map(Arc::new).ok_or(Error::UNKNOWN_GUILD)?;
         // What was said before is not news.
         for (channel, _) in state.channels.iter().filter(|(c, _)| state.can_see(user, **c)) {
@@ -176,6 +182,137 @@ async fn search(
     app.read(move |cx| {
         cx.guild_of(me.user, id)?;
         Ok(Json(search_members(cx, id, &q.query, q.limit.unwrap_or(25).clamp(1, 100))?))
+    })
+    .await
+}
+
+/// Conditions that must all be met, each with the values that satisfy it.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Conditions {
+    usernames: AnyOf<String>,
+    roles: AllOf<Snowflake>,
+}
+
+#[derive(Deserialize)]
+struct AnyOf<T> {
+    or_query: Vec<T>,
+}
+
+#[derive(Deserialize)]
+struct AllOf<T> {
+    and_query: Vec<T>,
+}
+
+impl<T> Default for AnyOf<T> {
+    fn default() -> Self {
+        Self { or_query: Vec::new() }
+    }
+}
+
+impl<T> Default for AllOf<T> {
+    fn default() -> Self {
+        Self { and_query: Vec::new() }
+    }
+}
+
+/// Where the former page stopped.
+#[derive(Deserialize)]
+struct Cursor {
+    guild_joined_at: u64,
+    user_id: Snowflake,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Browse {
+    limit: Option<u32>,
+    sort: Option<u8>,
+    and_query: Conditions,
+    after: Option<Cursor>,
+}
+
+/// Every member, page by page, for those who manage them. `sort` is that of
+/// Discord: 1 and 2 by arrival, 3 and 4 by age of the account, the most recent
+/// first for the odd ones.
+async fn browse(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>, In(q): In<Browse>) -> Result<Json<Value>> {
+    app.read(move |cx| {
+        let guild = cx.guild_of(me.user, id)?;
+        const MANAGERS: Permissions = Permissions::MANAGE_GUILD
+            .union(Permissions::MANAGE_ROLES)
+            .union(Permissions::MANAGE_NICKNAMES)
+            .union(Permissions::KICK_MEMBERS)
+            .union(Permissions::BAN_MEMBERS)
+            .union(Permissions::MODERATE_MEMBERS);
+        if !guild.permissions(me.user).intersects(MANAGERS) {
+            return Err(Error::MISSING_PERMISSIONS);
+        }
+        let (by_arrival, recent_first) = match q.sort.unwrap_or(1) {
+            1 => (true, true),
+            2 => (true, false),
+            3 => (false, true),
+            4 => (false, false),
+            _ => return Err(Error::field("sort", "BASE_TYPE_CHOICES", "Must be between 1 and 4.")),
+        };
+        let mut params: Vec<rusqlite::types::Value> = vec![id.db().into()];
+        let mut filter = String::from("m.guild_id = ?1");
+        if !q.and_query.usernames.or_query.is_empty() {
+            let mut names = Vec::new();
+            for name in q.and_query.usernames.or_query.iter().take(5) {
+                params.push(name.trim().to_lowercase().into());
+                let n = params.len();
+                names.push(format!(
+                    "instr(lower(coalesce(m.nick, '') || ' ' || coalesce(u.global_name, '') || ' ' || u.username), ?{n})"
+                ));
+                if let Ok(id) = name.trim().parse::<Snowflake>() {
+                    names.push(format!("u.id = {}", id.db()));
+                }
+            }
+            filter += &format!(" AND ({})", names.join(" OR "));
+        }
+        for role in q.and_query.roles.and_query.iter().take(10) {
+            params.push(role.db().into());
+            filter += &format!(
+                " AND EXISTS (SELECT 1 FROM member_roles r WHERE r.guild_id = m.guild_id AND r.user_id = m.user_id
+                  AND r.role_id = ?{})",
+                params.len()
+            );
+        }
+        let from = "FROM members m JOIN users u ON u.id = m.user_id WHERE";
+        let total: u32 =
+            cx.value(&format!("SELECT count(*) {from} {filter}"), rusqlite::params_from_iter(&params))?;
+        let (order, comparison) = if recent_first { ("DESC", "<") } else { ("ASC", ">") };
+        if let Some(after) = q.after {
+            params.push(after.guild_joined_at.db().into());
+            params.push(after.user_id.db().into());
+            let (joined, user) = (params.len() - 1, params.len());
+            filter += &if by_arrival {
+                format!(" AND (m.joined_at, m.user_id) {comparison} (?{joined}, ?{user})")
+            } else {
+                // Bound for the numbers of the parameters to follow each other.
+                format!(" AND ?{joined} IS NOT NULL AND m.user_id {comparison} ?{user}")
+            };
+        }
+        let column = if by_arrival { "m.joined_at" } else { "m.user_id" };
+        let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+        filter += &format!(" ORDER BY {column} {order}, m.user_id {order} LIMIT {limit}");
+        let members = store::members(cx, &filter, rusqlite::params_from_iter(&params))?;
+        let page: Vec<_> = members.into_iter().map(|member| json!({ "member": member })).collect();
+        Ok(Json(json!({
+            "guild_id": id, "page_result_count": page.len(), "total_result_count": total, "members": page,
+        })))
+    })
+    .await
+}
+
+/// Joins a guild shown in the directory, without an invitation.
+async fn join_listed(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Result<Json<Guild>> {
+    app.write(move |tx| {
+        if !tx.exists("SELECT 1 FROM guilds WHERE id = ? AND listed = 1", [id.db()])? {
+            return Err(Error::UNKNOWN_GUILD);
+        }
+        tx.join_guild(id, me.user)?;
+        store::guild(tx, id)?.map(Json).ok_or(Error::UNKNOWN_GUILD)
     })
     .await
 }
@@ -371,14 +508,39 @@ fn moderators(guild: Snowflake) -> Audience {
     Audience::Holders { guild, channel: None, perms: Permissions::BAN_MEMBERS }
 }
 
-async fn bans(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Result<Json<Vec<Ban>>> {
+/// Ordered by user.
+async fn bans(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>, Q(page): Q<Page>) -> Result<Json<Vec<Ban>>> {
     app.read(move |cx| {
         cx.guild_with(me.user, id, Permissions::BAN_MEMBERS)?;
-        let all = cx.all("SELECT user_id, reason FROM bans WHERE guild_id = ? LIMIT 1000", [id.db()], |r| {
-            Ok((r.id(0)?, r.get(1)?))
-        })?;
-        let read = |(user, reason)| Ok(Ban { user: store::user(cx, user)?.unwrap_or_default(), reason });
-        all.into_iter().map(read).collect::<Result<_>>().map(Json)
+        let limit = page.limit.unwrap_or(1000).clamp(1, 1000);
+        let sql = "SELECT user_id, reason FROM bans WHERE guild_id = ? AND user_id > ? ORDER BY user_id LIMIT ?";
+        let all = cx.all(sql, (id.db(), page.after.db(), limit), |r| Ok((r.id(0)?, r.get(1)?)))?;
+        read_bans(cx, all)
+    })
+    .await
+}
+
+fn read_bans(cx: &Ctx, bans: Vec<(Snowflake, Option<String>)>) -> Result<Json<Vec<Ban>>> {
+    let read = |(user, reason)| Ok(Ban { user: store::user(cx, user)?.unwrap_or_default(), reason });
+    bans.into_iter().map(read).collect::<Result<_>>().map(Json)
+}
+
+/// By name, or by identifier.
+async fn search_bans(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P(id): P<Snowflake>,
+    Q(q): Q<Search>,
+) -> Result<Json<Vec<Ban>>> {
+    app.read(move |cx| {
+        cx.guild_with(me.user, id, Permissions::BAN_MEMBERS)?;
+        let sql = "SELECT b.user_id, b.reason FROM bans b JOIN users u ON u.id = b.user_id
+                   WHERE b.guild_id = ?1 AND (instr(lower(u.username || ' ' || coalesce(u.global_name, '')), ?2)
+                      OR CAST(u.id AS TEXT) = ?2) ORDER BY u.username LIMIT ?3";
+        let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+        let query = q.query.trim().to_lowercase();
+        let found = cx.all(sql, (id.db(), query, limit), |r| Ok((r.id(0)?, r.get(1)?)))?;
+        read_bans(cx, found)
     })
     .await
 }

@@ -76,13 +76,16 @@ fn insert(
     kind: ChannelKind,
     new: &NewThread,
 ) -> Result<Access> {
+    tx.check_verified(me, parent)?;
     let guild = parent.guild()?.id;
     let title = name("name", &new.name, 100)?;
-    let after = archive_after(new.auto_archive_duration.unwrap_or(store::DEFAULT_ARCHIVE_MINUTES))?;
+    let usual = parent.channel.default_auto_archive_duration.unwrap_or(store::DEFAULT_ARCHIVE_MINUTES);
+    let after = archive_after(new.auto_archive_duration.unwrap_or(usual))?;
+    let slowmode = parent.channel.default_thread_rate_limit_per_user;
     tx.run(
-        "INSERT INTO channels (id, guild_id, kind, name, parent_id, owner_id, archive_after, archive_changed)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (id.db(), guild.db(), kind.code(), title, parent.channel.id.db(), me.db(), after, now_ms().db()),
+        "INSERT INTO channels (id, guild_id, kind, name, parent_id, owner_id, archive_after, archive_changed, slowmode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (id.db(), guild.db(), kind.code(), title, parent.channel.id.db(), me.db(), after, now_ms().db(), slowmode),
     )?;
     tx.join_thread(id, me)?;
     let access = tx.access(me, id)?;
@@ -115,6 +118,10 @@ async fn create(
             parent.require(Permissions::SEND_MESSAGES)?;
             let message = new.message.take().ok_or(Error::EMPTY_MESSAGE)?;
             tx.check_slowmode(me.user, &parent)?;
+            let untagged = new.applied_tags.as_ref().is_none_or(Vec::is_empty);
+            if untagged && parent.channel.flags.contains(ChannelFlags::REQUIRE_TAG) {
+                return Err(Error::field("applied_tags", "TAG_REQUIRED", "A post here needs a tag."));
+            }
             let mut thread = insert(tx, me.user, &parent, thread_id, ChannelKind::PublicThread, &new)?;
             // Opening a post is a right of its own, distinct from answering in it.
             thread.perms.insert(Permissions::SEND_MESSAGES);

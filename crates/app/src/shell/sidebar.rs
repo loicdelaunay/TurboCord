@@ -2,16 +2,19 @@
 
 use super::{
     Rows,
+    channel_order::{Target as Drop, drop_on},
     navigate::{follow_click, open_in_new_tab},
 };
 use crate::{
     bridge::{Batch, follow},
     dialogs,
     i18n::{Translate, shell as t},
-    images, menus,
+    images,
+    manage::channel::Access,
+    menus,
     people::{presence, status_text},
     plugins::shown,
-    shared::AppExt,
+    shared::{AppExt, act},
 };
 use gpui_kit::{
     base::input::{InputEvent, InputState},
@@ -78,6 +81,97 @@ pub fn channel_icon(kind: ChannelKind) -> ChannelIcon {
         ChannelKind::Media => ChannelIcon::Media,
         kind if kind.is_thread() => ChannelIcon::Thread,
         _ => ChannelIcon::Text,
+    }
+}
+
+/// Payload of a dragged channel or category.
+#[derive(Clone)]
+struct Dragged {
+    channel: Key,
+    name: SharedString,
+    glyph: Glyph,
+}
+
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let m = *cx.ui().metrics();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(m.gap))
+            .h(px(m.channel_row))
+            .px(px(m.gap * 1.5))
+            .rounded(cx.ui().radius(m.channel_row / 2.0))
+            .shadow_lg()
+            .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+            .text_color(color(ColorRole::ON_SURFACE))
+            .font_family(cx.ui().font_family())
+            .type_scale(Type::Body)
+            .child(icon(self.glyph, px(m.icon_small)))
+            .child(self.name.clone())
+    }
+}
+
+/// Lets a row be dragged, and others be dropped on it.
+fn movable(row: Row, line: AnyElement, cx: &App) -> AnyElement {
+    let key = row.key;
+    let known = cx.core().read(|s| {
+        let channel = s.channel(key)?;
+        let guild = s.guild_of(key)?;
+        let me = s.instance(key.instance)?.me.id;
+        // In the whole guild: the others move too.
+        let may = s.guild(guild)?.base_permissions(me).contains(Permissions::MANAGE_CHANNELS);
+        (may && row.kind != RowKind::Thread).then(|| (SharedString::from(s.channel_name(key)), channel.kind))
+    });
+    let Some((name, kind)) = known else { return line };
+    let category = kind == ChannelKind::Category;
+    let glyph = if category { Glyph::Folder } else { channel_icon(kind).glyph() };
+    let half = |after: bool| {
+        div()
+            .absolute()
+            .left_0()
+            .w_full()
+            .h_1_2()
+            .map(|d| if after { d.bottom_0() } else { d.top_0() })
+            .drag_over::<Dragged>(move |style, dragged: &Dragged, _, _| {
+                if dragged.channel == key {
+                    return style;
+                }
+                let style = style.border_color(color(ColorRole::PRIMARY));
+                if after { style.border_b_2() } else { style.border_t_2() }
+            })
+            .on_drop(move |dragged: &Dragged, _, cx| dropped(dragged, key, category, after, cx))
+    };
+    div()
+        .id(("move", key.id.0))
+        .relative()
+        .w_full()
+        .on_drag(Dragged { channel: key, name, glyph }, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+        .child(line)
+        .child(half(false))
+        .child(half(true))
+        .into_any_element()
+}
+
+fn dropped(dragged: &Dragged, on: Key, on_category: bool, after: bool, cx: &mut App) {
+    let moved = dragged.channel;
+    let found = cx.core().read(|s| {
+        let guild = s.guild_of(on).filter(|g| Some(*g) == s.guild_of(moved))?;
+        let channels: Vec<_> = s.guild(guild)?.channels.values().cloned().collect();
+        let channel = s.channel(moved)?;
+        // One that followed its category follows the new one; one with permissions
+        // of its own keeps them.
+        let parent = channel.parent_id.and_then(|p| s.channel(guild.with(p)));
+        let synced = parent.is_some_and(|p| Access::of(p).same(&Access::of(channel)));
+        let target = if on_category && channel.kind != ChannelKind::Category {
+            Drop::Into(on.id)
+        } else {
+            Drop::Beside { id: on.id, after }
+        };
+        Some((guild, drop_on(&channels, moved.id, target, synced)))
+    });
+    if let Some((guild, moves)) = found.filter(|(_, moves)| !moves.is_empty()) {
+        act(cx, |core| async move { core.move_channels(guild, moves).await });
     }
 }
 
@@ -165,10 +259,13 @@ impl Sidebar {
     fn line(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(line) = self.lines.get(index).cloned() else { return div().into_any_element() };
         let line = match line {
-            Line::Channel(row) => match row.kind {
-                RowKind::Category { open } => category(row, open, cx),
-                RowKind::Channel | RowKind::Thread => channel(row, cx),
-            },
+            Line::Channel(row) => {
+                let line = match row.kind {
+                    RowKind::Category { open } => category(row, open, cx),
+                    RowKind::Channel | RowKind::Thread => channel(row, cx),
+                };
+                movable(row, line, cx)
+            }
             Line::Voice { channel, user } => self.participant(channel, user, cx),
         };
         div().w_full().px(px(cx.ui().metrics().gap)).pb(px(1.0)).child(line).into_any_element()
@@ -236,11 +333,20 @@ impl Sidebar {
                 .size_full()
                 .into_any_element()
         };
+        // Above the channels, as on Discord, once there is something to announce.
+        let planned = dialogs::events::upcoming(guild, cx).len();
+        let events = (planned > 0).then(|| {
+            div().flex_none().px(px(m.gap)).pb(px(m.gap)).child(
+                ChannelRow::new("events", crate::i18n::events::count(cx.lang(), planned as u64), ChannelIcon::Events)
+                    .on_click(move |_, window, cx| dialogs::events::open(guild, window, cx)),
+            )
+        });
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(header)
+            .children(events)
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()
     }
@@ -353,7 +459,7 @@ fn channel(row: Row, cx: &App) -> AnyElement {
             kind: s.channel(key)?.kind,
             selected: s.tabs().active().location.channel() == Some(key),
             can_invite: permissions.contains(Permissions::CREATE_INSTANT_INVITE),
-            can_edit: permissions.contains(Permissions::MANAGE_CHANNELS),
+            can_edit: permissions.intersects(Permissions::MANAGE_CHANNELS | Permissions::MANAGE_ROLES),
         })
     });
     let Some(shown) = shown else { return div().into_any_element() };
@@ -377,7 +483,7 @@ fn channel(row: Row, cx: &App) -> AnyElement {
             let edit = edit.then(|| {
                 IconBtn::new("edit", Glyph::Settings, cx.t(t::EDIT_CHANNEL)).on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    dialogs::edit_channel::open(key, window, cx);
+                    crate::manage::channel::open(key, None, window, cx);
                 })
             });
             invite.into_iter().chain(edit).collect()

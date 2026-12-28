@@ -7,7 +7,7 @@ use crate::{
     error::{Error, Result},
     hub::Audience,
     id::{iso, now_ms, parse_iso},
-    store::{Sql, ToDb},
+    store::{self, RowExt, Sql, ToDb},
 };
 use axum::{
     Json, Router,
@@ -246,6 +246,65 @@ pub fn preferences(conn: &Connection, user: Snowflake) -> anyhow::Result<Map<Str
     Ok(serde_json::from_slice(&load(conn, user, PREFERENCES)?).unwrap_or_default())
 }
 
+/// The part of the preferences that this server applies itself.
+fn privacy(conn: &Connection, user: Snowflake) -> Result<UserSettings> {
+    let mut all = preferences(conn, user)?;
+    // One unreadable field must not turn the protection off for the others.
+    let kept = ["restricted_guilds", "default_guilds_restricted", "friend_source_flags"];
+    let kept = kept.into_iter().filter_map(|key| Some((key.to_owned(), all.remove(key)?)));
+    Ok(serde_json::from_value(Value::Object(kept.collect())).unwrap_or_default())
+}
+
+/// Whether `from` may start a conversation with `to`: a friend, or a member of a
+/// guild from where `to` accepts messages.
+pub fn accepts_messages(conn: &Connection, from: Snowflake, to: Snowflake) -> Result<bool> {
+    if store::relationship(conn, to, from)?.is_some_and(|r| r.kind == RelationshipKind::Friend) {
+        return Ok(true);
+    }
+    let restricted = privacy(conn, to)?.restricted_guilds;
+    let shared = conn.all(
+        "SELECT a.guild_id FROM members a JOIN members b USING (guild_id) WHERE a.user_id = ? AND b.user_id = ?",
+        [from.db(), to.db()],
+        |r| r.id(0),
+    )?;
+    // Without a guild in common, they met in a group: nothing was said against it.
+    Ok(shared.is_empty() || shared.iter().any(|g| !restricted.contains(g)))
+}
+
+/// Whether `from` may ask `to` to be a friend.
+pub fn accepts_requests(conn: &Connection, from: Snowflake, to: Snowflake) -> Result<bool> {
+    let sources = privacy(conn, to)?.friend_source_flags.unwrap_or_default();
+    if sources.all || sources.mutual_guilds && store::share_a_guild(conn, from, to)? {
+        return Ok(true);
+    }
+    let friends = "SELECT 1 FROM relationships a JOIN relationships b USING (other_id)
+                   WHERE a.user_id = ? AND b.user_id = ? AND a.kind = 1 AND b.kind = 1";
+    Ok(sources.mutual_friends && conn.exists(friends, [from.db(), to.db()])?)
+}
+
+/// Someone who wants no messages from new guilds joined one.
+pub fn restrict_joined(tx: &mut Tx, user: Snowflake, guild: Snowflake) -> Result<()> {
+    let mut known = privacy(tx, user)?;
+    if !known.default_guilds_restricted || known.restricted_guilds.contains(&guild) {
+        return Ok(());
+    }
+    known.restricted_guilds.push(guild);
+    let change = Map::from_iter([("restricted_guilds".to_owned(), json!(known.restricted_guilds))]);
+    change_preferences(tx, user, change).map(|_| ())
+}
+
+fn change_preferences(tx: &mut Tx, user: Snowflake, changes: Map<String, Value>) -> Result<Map<String, Value>> {
+    let mut all = preferences(tx, user)?;
+    all.extend(changes.clone());
+    let data = serde_json::to_vec(&all)?;
+    if data.len() > MAX_PREFERENCES {
+        return Err(Error::TOO_LARGE);
+    }
+    save(tx, user, PREFERENCES, &data)?;
+    tx.emit(Audience::user(user), "USER_SETTINGS_UPDATE", &changes)?;
+    Ok(all)
+}
+
 async fn read_preferences(State(app): State<Arc<App>>, me: Login) -> Result<Json<Map<String, Value>>> {
     app.read(move |cx| Ok(Json(preferences(cx, me.user)?))).await
 }
@@ -255,18 +314,7 @@ async fn edit_preferences(
     me: Login,
     In(changes): In<Map<String, Value>>,
 ) -> Result<Json<Map<String, Value>>> {
-    app.write(move |tx| {
-        let mut all = preferences(tx, me.user)?;
-        all.extend(changes.clone());
-        let data = serde_json::to_vec(&all)?;
-        if data.len() > MAX_PREFERENCES {
-            return Err(Error::TOO_LARGE);
-        }
-        save(tx, me.user, PREFERENCES, &data)?;
-        tx.emit(Audience::user(me.user), "USER_SETTINGS_UPDATE", &changes)?;
-        Ok(Json(all))
-    })
-    .await
+    app.write(move |tx| change_preferences(tx, me.user, changes).map(Json)).await
 }
 
 /// The preferences of official clients, opaque here.

@@ -372,7 +372,21 @@ impl Inner {
             // Sleeps until a mute is set, then until it ends.
             loop {
                 let next = match inner.upgrade() {
-                    Some(inner) => inner.update(|state, fx| state.expire_mutes(fx)),
+                    Some(inner) => {
+                        let (mute, (ended, status)) =
+                            inner.update(|state, fx| (state.expire_mutes(fx), state.expire_statuses(fx)));
+                        for instance in ended {
+                            let core = Core(inner.clone());
+                            inner.rt.spawn(async move {
+                                let status = core.read(|s| s.instance(instance).and_then(|i| i.account.status));
+                                // Another device may do the same: nothing to say when it fails.
+                                let _ = core
+                                    .set_status(instance, status.unwrap_or(turbocord_model::Status::Online), None)
+                                    .await;
+                            });
+                        }
+                        mute.into_iter().chain(status).min()
+                    }
                     None => return,
                 };
                 let Some(until) = next else {

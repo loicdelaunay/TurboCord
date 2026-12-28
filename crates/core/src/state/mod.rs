@@ -258,7 +258,8 @@ impl GuildState {
         allowed
     }
 
-    fn rank(&self, user: Snowflake) -> i32 {
+    /// The position of someone's highest role: one only acts upon what is below.
+    pub fn rank(&self, user: Snowflake) -> i32 {
         if self.info.owner_id == Some(user) {
             return i32::MAX;
         }

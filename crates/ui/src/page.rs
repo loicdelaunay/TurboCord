@@ -25,6 +25,12 @@ impl NavEntry {
     pub fn new(key: impl Into<SharedString>, label: impl Into<SharedString>, glyph: Glyph) -> Self {
         Self { key: key.into(), label: label.into(), glyph, danger: false }
     }
+
+    /// In red, for what cannot be undone.
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
 }
 
 /// Full-window settings: categories on the left, content in the middle, a close
@@ -39,6 +45,7 @@ pub struct SettingsPage {
     narrow: Option<bool>,
     scroll: ScrollHandle,
     children: Vec<AnyElement>,
+    fills: bool,
     on_select: OnEntry,
     on_close: OnAction,
     on_back: Option<OnClick>,
@@ -62,6 +69,7 @@ impl SettingsPage {
             narrow: None,
             scroll: scroll.clone(),
             children: Vec::new(),
+            fills: false,
             on_select: Rc::new(on_select),
             on_close: Rc::new(on_close),
             on_back: None,
@@ -70,6 +78,13 @@ impl SettingsPage {
 
     pub fn section(mut self, title: Option<SharedString>, entries: Vec<NavEntry>) -> Self {
         self.sections.push((title, entries));
+        self
+    }
+
+    /// Gives the content the height of the window instead of scrolling it, for
+    /// long lists that scroll by themselves.
+    pub fn fills(mut self, fills: bool) -> Self {
+        self.fills = fills;
         self
     }
 
@@ -149,17 +164,14 @@ impl RenderOnce for SettingsPage {
             .min_w_0()
             .h_full()
             .justify_center()
-            // Stretched, the page would have the height of the window and never scroll.
-            .items_start()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
+            // Stretched, the column would hide what goes beyond the window.
+            .when(!self.fills, |d| d.items_start().overflow_y_scroll().track_scroll(&self.scroll))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .w_full()
-                    .max_w(px(760.0))
-                    .h_auto()
+                    .map(|d| if self.fills { d.max_w(px(960.0)).h_full() } else { d.max_w(px(760.0)).h_auto() })
                     .p(px(m.padding * 1.5))
                     .gap(px(m.padding))
                     .child(

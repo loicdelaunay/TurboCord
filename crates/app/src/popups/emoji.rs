@@ -114,21 +114,6 @@ fn open(
     picker.focus_handle(cx).focus(window, cx);
 }
 
-/// A Unicode emoji alone, for what cannot hold the others.
-pub fn pick_unicode(
-    channel: Key,
-    at: Point<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-    picked: impl Fn(SharedString, &mut App) + 'static,
-) {
-    open(channel, false, at, window, cx, move |choice, _, cx| {
-        if let EmojiChoice::Unicode(emoji) = choice {
-            picked(emoji, cx);
-        }
-    });
-}
-
 /// Keeps the subscription as long as the picker is on screen.
 struct Framed {
     picker: Entity<EmojiPicker>,
@@ -175,4 +160,34 @@ pub fn written(channel: Key, choice: &EmojiChoice, cx: &App) -> (String, Option<
             (format!(":{}:", custom.name), Some(wire))
         }
     }
+}
+
+/// Only the standard ones, for what several servers or none would show.
+pub fn pick_standard(
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    write: impl Fn(String, &mut Window, &mut App) + 'static,
+) {
+    // Custom emoji come from an account, and none has this number.
+    let nowhere = Key::new(turbocord_core::InstanceId(u16::MAX), Snowflake(0));
+    open(nowhere, false, at, window, cx, move |choice, window, cx| {
+        if let EmojiChoice::Unicode(emoji) = choice {
+            write(emoji.to_string(), window, cx);
+        }
+    });
+}
+
+/// Gives the text to write for an emoji, where nothing hides its number.
+pub fn pick(
+    channel: Key,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    write: impl Fn(String, &mut Window, &mut App) + 'static,
+) {
+    open(channel, true, at, window, cx, move |choice, window, cx| {
+        let (label, wire) = written(channel, &choice, cx);
+        write(wire.unwrap_or(label), window, cx);
+    });
 }

@@ -1,6 +1,6 @@
 //! A message, and what separates messages.
 
-use crate::avatar::Avatar;
+use crate::avatar::{Avatar, RoleBadge};
 use crate::base::{
     Buttons, IconBtn, InputExt, OnClick, OnIndex, OnMenu, SharedClick, SharedMenu, StatesExt, emoji_glyph, floating,
     focus_ring, tag, tip,
@@ -48,6 +48,7 @@ pub struct MessageRow {
     author_color: Option<u32>,
     avatar: Option<Source>,
     tag: Option<SharedString>,
+    role: Option<RoleBadge>,
     time: SharedString,
     full_time: SharedString,
     grouped: bool,
@@ -83,6 +84,7 @@ impl MessageRow {
             author_color: None,
             avatar: None,
             tag: None,
+            role: None,
             time: time.into(),
             full_time: full_time.into(),
             grouped: false,
@@ -116,6 +118,12 @@ impl MessageRow {
     /// Next to the author: "APP".
     pub fn tag(mut self, tag: Option<SharedString>) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// The icon of a role, after the name.
+    pub fn role(mut self, role: Option<RoleBadge>) -> Self {
+        self.role = role;
         self
     }
 
@@ -354,6 +362,7 @@ impl RenderOnce for MessageRow {
                         .min_w_0()
                         .child(author("author"))
                         .children(self.tag.map(|t| tag(t, ColorRole::PRIMARY, ColorRole::ON_PRIMARY)))
+                        .children(self.role)
                         .child(div().id("time").flex_none().tooltip(tip(self.full_time)).child(time_text(self.time)))
                 });
                 let gap = m.gap * 1.5;

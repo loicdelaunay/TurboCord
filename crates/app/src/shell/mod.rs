@@ -2,6 +2,7 @@
 //! view of its own, drawn again only when something it shows has changed.
 
 mod banners;
+mod channel_order;
 mod header;
 mod members;
 pub mod navigate;
@@ -119,11 +120,9 @@ impl Shell {
             }),
             // What had the focus is gone, such as the row of a removed account:
             // without this the shortcuts would stop working.
-            cx.on_focus_lost(window, |this, window, cx| {
-                if !overlay::is_open(cx) {
-                    window.focus(&this.focus, cx);
-                }
-            }),
+            // Also in a dialog, whose next step may lack the button just pressed:
+            // Escape must still reach us.
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
             cx.observe_window_appearance(window, |_, window, cx| {
                 if cx.core().read(|s| s.settings.appearance == Appearance::System) {
                     look::apply(window, cx);
@@ -370,7 +369,9 @@ impl Shell {
             return;
         }
         if self.page.is_some() {
-            self.close_page(window, cx);
+            if !crate::manage::draft::keeps(window, cx) {
+                self.close_page(window, cx);
+            }
         } else if self.drawer.take().is_some() {
             cx.notify();
         } else if self.aside.is_some() {

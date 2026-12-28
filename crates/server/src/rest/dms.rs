@@ -1,6 +1,6 @@
 //! Direct and group conversations.
 
-use super::{In, P, text};
+use super::{In, P, settings, text};
 use crate::{
     app::{Access, App, Tx},
     auth::Login,
@@ -73,7 +73,7 @@ async fn open(State(app): State<Arc<App>>, me: Login, In(o): In<Open>) -> Result
         if !tx.knows(me.user, other)? {
             return Err(Error::UNKNOWN_USER);
         }
-        if store::blocked(tx, me.user, other)? {
+        if store::blocked(tx, me.user, other)? || !settings::accepts_messages(tx, me.user, other)? {
             return Err(Error::CANNOT_MESSAGE_USER);
         }
         // The other person sees it from the first message on.

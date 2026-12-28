@@ -7,8 +7,8 @@ use turbocord_core::{
     ChangeReceiver, Core, CoreConfig, Error, InstanceId, Key, Location, LoginStep, MemoryStore, NoHooks, Notice,
     Outgoing, RailEntry, RailFolder, State,
     client::{
-        self, AuditQuery, ImageData, MemberEdit, MfaMethod, NewThread, OwnMemberEdit, Password, ScheduledEventEdit,
-        WebhookEdit, auth,
+        self, AuditQuery, GuildEdit, ImageData, MemberEdit, MemberOrder, MemberQuery, MfaMethod, NewInstanceInvite,
+        NewThread, OwnMemberEdit, Password, ScheduledEventEdit, SettingsEdit, WebhookEdit, auth,
     },
     clock,
     state::{Connection, RailItem},
@@ -329,4 +329,47 @@ async fn protecting_and_leaving_an_account() {
     assert!(desk.core.read(|s| s.instances.is_empty()));
     let session = laptop.core.log_in(laptop.core.discover(&world.address).await.unwrap()).unwrap();
     assert!(session.password("alice", PASSWORD).await.is_err());
+}
+
+/// What the screens of settings ask a server for.
+#[tokio::test]
+async fn servers_are_found_and_managed() {
+    let world = World::start();
+    let alice = world.device("alice", "alice").await;
+    let bob = world.guest("bob").await;
+
+    let club = alice.core.create_guild(alice.id, "Bike club".into(), None).await.unwrap().id;
+    assert!(bob.core.discover_guilds(bob.id, String::new(), 0).await.unwrap().guilds.is_empty());
+    assert!(matches!(bob.core.join_guild(bob.key(club)).await, Err(Error::Client(client::Error::Api { .. }))));
+    let listed = GuildEdit { features: Some(vec!["DISCOVERABLE".into()]), ..Default::default() };
+    alice.core.edit_guild(alice.key(club), listed).await.unwrap();
+    let found = bob.core.discover_guilds(bob.id, "bike".into(), 0).await.unwrap().guilds;
+    assert_eq!(found.iter().map(|g| g.id).collect::<Vec<_>>(), [club]);
+    bob.core.join_guild(bob.key(club)).await.unwrap();
+    bob.until("the guild", |s| s.guild(bob.key(club)).is_some()).await;
+
+    let oldest = MemberQuery { order: MemberOrder::FirstJoined, ..Default::default() };
+    let page = alice.core.browse_members(alice.key(club), oldest).await.unwrap();
+    let ids: Vec<_> = page.members.iter().filter_map(|m| m.id()).collect();
+    assert_eq!((ids, page.total), (vec![alice.me(), bob.me()], Some(2)));
+    let named = MemberQuery { name: "BOB".into(), ..Default::default() };
+    assert_eq!(alice.core.browse_members(alice.key(club), named).await.unwrap().members.len(), 1);
+
+    // Only administrators let new people in.
+    let invite = NewInstanceInvite::default();
+    assert!(bob.core.create_instance_invite(bob.id, invite.clone()).await.is_err());
+    let code = alice.core.create_instance_invite(alice.id, invite).await.unwrap().code;
+    assert!(alice.core.instance_invites(alice.id).await.unwrap().iter().any(|i| i.code == code));
+
+    let closed = SettingsEdit { restricted_guilds: Some(vec![club, world.guild]), ..Default::default() };
+    bob.core.edit_privacy(bob.id, closed).await.unwrap();
+    let refused = alice.core.open_private_channel(alice.id, vec![bob.me()]).await.unwrap_err();
+    assert!(matches!(&refused, Error::Client(e) if e.api_code() == 50007), "{refused:?}");
+
+    let elsewhere = world.device("bob", "second").await;
+    let sessions = bob.core.login_sessions(bob.id).await.unwrap();
+    let others: Vec<_> = sessions.iter().filter(|s| !s.current).map(|s| s.id.clone()).collect();
+    assert_eq!((sessions.len(), others.len()), (2, 1));
+    bob.core.end_login_sessions(bob.id, others, Password::new(PASSWORD)).await.unwrap();
+    elsewhere.until("logged out", |s| s.instance(elsewhere.id).unwrap().connection == Connection::LoggedOut).await;
 }

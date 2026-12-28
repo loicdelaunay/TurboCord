@@ -52,6 +52,7 @@ known! {
     UNKNOWN_EMOJI = 404, 10014, "Unknown Emoji";
     UNKNOWN_BAN = 404, 10026, "Unknown Ban";
     UNKNOWN_WEBHOOK = 404, 10015, "Unknown Webhook";
+    UNKNOWN_STICKER = 404, 10060, "Unknown sticker";
     UNKNOWN_EVENT = 404, 10070, "Unknown Guild Scheduled Event";
     UNKNOWN_UPLOAD = 404, 50146, "The provided file was not found";
     TOO_MANY_GUILDS = 400, 30001, "Maximum number of guilds reached";
@@ -63,6 +64,7 @@ known! {
     TOO_MANY_REACTIONS = 400, 30010, "Maximum number of reactions reached";
     TOO_MANY_CHANNELS = 400, 30013, "Maximum number of guild channels reached";
     TOO_MANY_INVITES = 400, 30016, "Maximum number of invites reached";
+    TOO_MANY_STICKERS = 400, 30039, "Maximum number of stickers reached";
     TOO_MANY_EVENTS = 400, 30038, "Maximum number of guild scheduled events reached";
     TOO_LARGE = 413, 40005, "Request entity too large";
     OWNS_GUILDS = 400, 40011, "You must transfer ownership of any owned guilds before deleting your account";
@@ -72,6 +74,8 @@ known! {
     EMPTY_MESSAGE = 400, 50006, "Cannot send an empty message";
     CANNOT_MESSAGE_USER = 403, 50007, "Cannot send messages to this user";
     NOT_A_TEXT_CHANNEL = 400, 50008, "Cannot send messages in a non-text channel";
+    NOT_VERIFIED = 403, 50009, "Channel verification level is too high for you to gain access";
+    CANNOT_SEND_STICKER = 400, 50081, "Cannot use this sticker";
     MISSING_PERMISSIONS = 403, 50013, "Missing Permissions";
     SYSTEM_MESSAGE = 403, 50021, "Cannot execute action on a system message";
     INVALID_WEBHOOK_TOKEN = 401, 50027, "Invalid Webhook Token";

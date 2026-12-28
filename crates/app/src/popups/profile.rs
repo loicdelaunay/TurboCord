@@ -425,7 +425,7 @@ impl Render for Card {
             )
             .on_click(|_, window, cx| {
                 overlay::close(window, cx);
-                settings::open(settings::Page::Accounts, window, cx);
+                settings::profile::open(None, window, cx);
             })
             .into_any_element(),
             None => div().into_any_element(),

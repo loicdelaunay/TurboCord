@@ -1,6 +1,6 @@
 //! Invitations to a guild.
 
-use super::{In, P, audit};
+use super::{In, P, audit, instance};
 use crate::{
     app::{App, Ctx, Tx},
     auth::Login,
@@ -78,23 +78,29 @@ fn recorded(s: &Stored) -> Value {
     })
 }
 
-/// `counts` also gives how it was used, which only concerns its guild.
-fn describe(cx: &Ctx, s: &Stored, counts: bool) -> Result<Value> {
-    let guild = store::guild(cx, s.guild)?.ok_or(Error::UNKNOWN_INVITE)?;
-    let channel = store::channel(cx, s.channel)?.ok_or(Error::UNKNOWN_INVITE)?;
-    let state = cx.guild(s.guild)?;
-    let mut out = json!({
-        "type": 0, "code": s.code,
+/// What opens `id`, without saying who invites, nor where.
+fn describe_guild(cx: &Ctx, code: &str, id: Snowflake, expires: Option<u64>) -> Result<Value> {
+    let guild = store::guild(cx, id)?.ok_or(Error::UNKNOWN_INVITE)?;
+    let state = cx.guild(id)?;
+    Ok(json!({
+        "type": 0, "code": code,
         "guild": {
             "id": guild.id, "name": guild.name, "icon": guild.icon, "banner": guild.banner,
-            "description": guild.description, "features": [], "premium_tier": 0,
+            "description": guild.description, "features": guild.features, "premium_tier": 0,
         },
-        "channel": {"id": channel.id, "name": channel.name, "type": channel.kind},
-        "inviter": store::user(cx, s.inviter)?,
-        "expires_at": (s.max_age > 0).then(|| iso(s.created_at + u64::from(s.max_age) * 1000)),
+        "channel": null, "inviter": null, "expires_at": expires.map(iso),
         "approximate_member_count": state.members.len(),
         "approximate_presence_count": cx.app.hub.presences(state.members.keys().copied()).len(),
-    });
+    }))
+}
+
+/// `counts` also gives how it was used, which only concerns its guild.
+fn describe(cx: &Ctx, s: &Stored, counts: bool) -> Result<Value> {
+    let channel = store::channel(cx, s.channel)?.ok_or(Error::UNKNOWN_INVITE)?;
+    let expires = (s.max_age > 0).then(|| s.created_at + u64::from(s.max_age) * 1000);
+    let mut out = describe_guild(cx, &s.code, s.guild, expires)?;
+    out["channel"] = json!({"id": channel.id, "name": channel.name, "type": channel.kind});
+    out["inviter"] = json!(store::user(cx, s.inviter)?);
     if counts {
         out["uses"] = json!(s.uses);
         out["max_uses"] = json!(s.max_uses);
@@ -111,7 +117,14 @@ fn managers(s: &Stored) -> Audience {
 /// Needs no account: someone may look at it before registering.
 async fn lookup(State(app): State<Arc<App>>, ClientIp(ip): ClientIp, P(code): P<String>) -> Result<Json<Value>> {
     app.limits.check(limit::INVITE_LOOKUP, ip)?;
-    app.read(move |cx| describe(cx, &valid(cx, &code)?.ok_or(Error::UNKNOWN_INVITE)?, false).map(Json)).await
+    app.read(move |cx| match valid(cx, &code)? {
+        Some(invite) => describe(cx, &invite, false).map(Json),
+        None => {
+            let (guild, expires) = instance::invited_guild(cx, &code)?.ok_or(Error::UNKNOWN_INVITE)?;
+            describe_guild(cx, &code, guild, expires).map(Json)
+        }
+    })
+    .await
 }
 
 async fn accept(
@@ -122,7 +135,15 @@ async fn accept(
 ) -> Result<Json<Value>> {
     app.limits.check(limit::INVITE_LOOKUP, ip)?;
     app.write(move |tx| {
-        let invite = valid(tx, &code)?.ok_or(Error::UNKNOWN_INVITE)?;
+        let Some(invite) = valid(tx, &code)? else {
+            // An invitation to this server that also opens a guild serves those
+            // who already have their account.
+            let (guild, expires) = instance::invited_guild(tx, &code)?.ok_or(Error::UNKNOWN_INVITE)?;
+            if tx.join_guild(guild, me.user)? {
+                instance::redeem_invite(tx, &code)?;
+            }
+            return describe_guild(tx, &code, guild, expires).map(Json);
+        };
         if tx.join_guild(invite.guild, me.user)? {
             count_use(tx, &code)?;
         }

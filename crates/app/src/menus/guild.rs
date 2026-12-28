@@ -2,7 +2,9 @@ use super::{copy_id, notifications, open_in_tab};
 use crate::{
     dialogs,
     i18n::{Translate, dialogs as d, menus as t},
+    manage,
     overlay::{self, Confirm},
+    settings,
     shared::{AppExt, act},
 };
 use gpui_kit::{App, Pixels, Point, Window};
@@ -37,6 +39,7 @@ fn entries(guild: Key, cx: &App) -> Vec<MenuEntry> {
         hides_muted: bool,
         owner: bool,
         entrance: Location,
+        restricted: bool,
         permissions: Permissions,
     }
     let known = cx.core().read(|s| {
@@ -49,6 +52,7 @@ fn entries(guild: Key, cx: &App) -> Vec<MenuEntry> {
             hides_muted: s.saved.hide_muted.contains(&guild),
             owner: state.info.owner_id == Some(instance.me.id),
             entrance: s.entrance(guild),
+            restricted: instance.account.restricted_guilds.contains(&guild.id),
             permissions: state.base_permissions(instance.me.id),
         })
     });
@@ -65,6 +69,7 @@ fn entries(guild: Key, cx: &App) -> Vec<MenuEntry> {
         entries.push(invite.icon(Glyph::PersonAdd).separated());
     }
     entries.push(notifications::mute(guild, k.muted, cx).separated());
+    entries.push(MenuEntry::submenu(cx.t(t::NOTIFICATIONS), notifications::of_guild(guild, cx)).icon(Glyph::Tune));
     entries.push(
         MenuEntry::new(cx.t(t::NOTIFICATIONS), move |window, cx| dialogs::notifications::guild(guild, window, cx))
             .icon(Glyph::Tune),
@@ -73,30 +78,56 @@ fn entries(guild: Key, cx: &App) -> Vec<MenuEntry> {
         MenuEntry::new(cx.t(t::HIDE_MUTED), move |_, cx| cx.core().set_hide_muted(guild, !k.hides_muted))
             .checked(k.hides_muted),
     );
+    let mut group = Vec::new();
+    if manage::guild::applies(guild, cx) {
+        group.push(
+            MenuEntry::new(cx.t(t::GUILD_SETTINGS), move |window, cx| {
+                manage::guild::open(guild, None, window, cx);
+            })
+            .icon(Glyph::Settings),
+        );
+    }
+    group.push(
+        MenuEntry::new(cx.t(t::GUILD_PRIVACY), move |_, cx| {
+            settings::privacy::restrict(guild, !k.restricted, cx);
+        })
+        .checked(!k.restricted),
+    );
+    group.push(
+        MenuEntry::new(cx.t(t::GUILD_PROFILE), move |window, cx| settings::profile::open(Some(guild), window, cx))
+            .icon(Glyph::Edit),
+    );
+    super::add_group(&mut entries, group);
+    let mut group = Vec::new();
     if can(Permissions::MANAGE_CHANNELS) {
-        entries.push(
+        group.push(
             MenuEntry::new(cx.t(t::CREATE_CHANNEL), move |window, cx| {
                 dialogs::create_channel::open_in(guild, None, window, cx);
             })
-            .icon(Glyph::Add)
-            .separated(),
+            .icon(Glyph::Add),
         );
-        entries.push(
+        group.push(
             MenuEntry::new(cx.t(t::CREATE_CATEGORY), move |window, cx| {
                 dialogs::create_channel::open_category(guild, window, cx);
             })
             .icon(Glyph::Folder),
         );
     }
-    if !k.owner {
-        let name = k.name;
-        entries.push(
-            MenuEntry::new(cx.t(t::LEAVE_GUILD), move |window, cx| leave(guild, &name, window, cx))
-                .icon(Glyph::Logout)
-                .danger()
-                .separated(),
+    if dialogs::events::may_create(guild, cx) {
+        group.push(
+            MenuEntry::new(cx.t(t::CREATE_EVENT), move |window, cx| dialogs::event::open(guild, None, window, cx))
+                .icon(Glyph::Event),
         );
     }
+    super::add_group(&mut entries, group);
+    let last = if k.owner {
+        MenuEntry::new(cx.t(t::DELETE_GUILD), move |window, cx| manage::guild::delete(guild, window, cx))
+            .icon(Glyph::Delete)
+    } else {
+        let name = k.name;
+        MenuEntry::new(cx.t(t::LEAVE_GUILD), move |window, cx| leave(guild, &name, window, cx)).icon(Glyph::Logout)
+    };
+    entries.push(last.danger().separated());
     entries.extend(copy_id(t::COPY_GUILD_ID, guild.id, cx));
     entries.extend(crate::dev::raw::entry(crate::dev::raw::Object::Guild(guild), cx));
     entries

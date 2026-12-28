@@ -22,8 +22,8 @@ base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 futures.workspace = true
-# The logo with its badge, next to the clock.
-image = { version = "0.25", default-features = false, features = ["png"] }
+# Pictures are made smaller before they leave; the logo gets its badge, next to the clock.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 parking_lot.workspace = true
 # QR codes of the login by phone.
 qrcodegen = "1"

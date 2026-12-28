@@ -687,8 +687,7 @@ impl Composer {
                 entries.push(thread.icon(Glyph::Thread));
             }
             if can.contains(Permissions::SEND_POLLS) {
-                let poll =
-                    MenuEntry::new(cx.t(compose::POLL), move |window, cx| dialogs::poll::open(channel, window, cx));
+                let poll = MenuEntry::new(cx.t(compose::POLL), dialogs::poll::open);
                 entries.push(poll.icon(Glyph::Poll));
             }
             if can.contains(Permissions::USE_APPLICATION_COMMANDS) {

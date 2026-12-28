@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 use turbocord_model::{
-    CustomStatus, GuildFolder, GuildNotificationSettings, NotificationLevel, Relationship, Snowflake, Status, User,
-    UserSettings,
+    CustomStatus, FriendSources, GuildFolder, GuildNotificationSettings, NotificationLevel, Relationship, Snowflake,
+    Status, User, UserSettings,
 };
 
 edit! {
@@ -35,6 +35,9 @@ edit! {
         custom_status: Option<CustomStatus>,
         locale: String,
         guild_folders: Vec<GuildFolder>,
+        restricted_guilds: Vec<Snowflake>,
+        default_guilds_restricted: bool,
+        friend_source_flags: FriendSources,
     }
 
     NotificationEdit {
