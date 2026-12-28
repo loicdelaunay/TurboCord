@@ -90,7 +90,8 @@ impl Render for Delete {
 
 /// Chooses the new owner, then asks again.
 pub fn transfer(guild: Key, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    choose::person(guild, at, window, cx, move |user, window, cx| {
+    let me = cx.core().read(|s| s.instance(guild.instance).map(|i| i.me.id));
+    choose::person(guild, me, at, window, cx, move |user, window, cx| {
         let known = cx.core().read(|s| {
             let user = s.user(guild.with(user))?;
             Some((s.display_name(guild, user).to_owned(), user.bot, s.instance(guild.instance)?.me.id))

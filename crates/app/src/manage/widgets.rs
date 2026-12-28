@@ -22,6 +22,9 @@ use turbocord_ui::{
     theme::{ColorRole, Type, TypeExt, color, readable, tint},
 };
 
+/// What a press does.
+pub type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 /// Between fields: their labels stand on their border, and need room above in
 /// the tightest density.
 pub fn field_gap(cx: &App) -> Pixels {
@@ -185,7 +188,7 @@ impl PictureField {
         cx: &App,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         on_files: impl Fn(Vec<std::path::PathBuf>, &mut Window, &mut App) + 'static,
-        on_clear: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+        on_clear: Option<OnClick>,
     ) -> Div {
         let Self { source, letters, width, height, radius } = self;
         let face = match source {

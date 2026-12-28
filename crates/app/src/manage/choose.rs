@@ -73,15 +73,20 @@ pub fn open(
     show(at, None, Rc::new(list), Rc::new(picked), window, cx);
 }
 
-/// Someone of a guild, whether already met or not.
+/// Someone of a guild, whether already met or not. `except` is not proposed.
 pub fn person(
     guild: Key,
+    except: Option<Snowflake>,
     at: Point<Pixels>,
     window: &mut Window,
     cx: &mut App,
     picked: impl Fn(Snowflake, &mut Window, &mut App) + 'static,
 ) {
-    let list = move |cx: &App| members(guild, cx);
+    let list = move |cx: &App| {
+        let mut all = members(guild, cx);
+        all.retain(|c| Some(Snowflake(c.id)) != except);
+        all
+    };
     show(at, Some(guild), Rc::new(list), Rc::new(move |id, window, cx| picked(Snowflake(id), window, cx)), window, cx);
 }
 
@@ -231,9 +236,9 @@ pub fn row(choice: &Choice, height: f32, cx: &App) -> Div {
             let ink = if *rgb == 0 { Hsla::from(muted) } else { readable(*rgb) };
             Some(div().size(px(10.0)).rounded_full().bg(ink).into_any_element())
         }
-        Look::Person(source) => {
-            Some(Avatar::new(("avatar", choice.id), choice.label.clone(), side).image(source.clone()).into_any_element())
-        }
+        Look::Person(source) => Some(
+            Avatar::new(("avatar", choice.id), choice.label.clone(), side).image(source.clone()).into_any_element(),
+        ),
         Look::Plain => None,
     };
     div()

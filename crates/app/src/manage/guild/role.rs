@@ -10,7 +10,7 @@ use crate::{
         draft::{self, Draft, Drafted},
         permissions::Scope,
         pictures::{self, Picture},
-        widgets::{Loaded, PictureField, card, concerns, field_gap, hint, person},
+        widgets::{Loaded, OnClick, PictureField, card, concerns, field_gap, hint, person},
     },
     menus, popups,
     shared::{AppExt, act_then},
@@ -360,7 +360,7 @@ impl Editor {
                     cx,
                     move |_, window, cx| _ = this.update(cx, |this, cx| this.pick(None, window, cx)),
                     move |files, window, cx| _ = dropped.update(cx, |this, cx| this.pick(Some(files), window, cx)),
-                    has.then(|| -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)> {
+                    has.then(|| -> OnClick {
                         Box::new(move |_, _, cx| _ = cleared.update(cx, |this, cx| clear(this, cx)))
                     }),
                 )
@@ -439,7 +439,7 @@ impl Editor {
 
     fn add(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let (guild, role, this) = (self.guild, self.known.id, cx.weak_entity());
-        choose::person(guild, at, window, cx, move |user, _, cx| {
+        choose::person(guild, None, at, window, cx, move |user, _, cx| {
             let this = this.clone();
             act_then(
                 cx,

@@ -1,12 +1,12 @@
 //! Which of our accounts a page is about, when there are several.
 
 use crate::{
-    i18n::{Translate, dialogs as d},
+    i18n::{Translate, account as t},
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
 use turbocord_core::InstanceId;
-use turbocord_ui::{UiExt, controls::chip};
+use turbocord_ui::{UiExt, controls::chip, icons::Glyph, page::EmptyState};
 
 /// Kept from one page to the next.
 #[derive(Default)]
@@ -62,5 +62,5 @@ pub fn picker<T: 'static>(
 
 /// Without any account, there is nothing to show.
 pub fn none(cx: &App) -> AnyElement {
-    div().child(cx.t(d::ADD_INSTANCE_DETAIL)).into_any_element()
+    EmptyState::new(Glyph::Person, cx.t(t::NO_ACCOUNT)).into_any_element()
 }

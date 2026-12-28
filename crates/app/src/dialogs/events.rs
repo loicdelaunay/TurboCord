@@ -49,12 +49,18 @@ pub fn upcoming(guild: Key, cx: &App) -> Vec<ScheduledEvent> {
 
 pub fn open(guild: Key, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
-        let follow = follow(cx, move |_, batch, cx| {
+        let follow = follow(cx, move |this: &mut Events, batch, cx| {
             if batch.has(Change::Guild(guild)) {
+                // Whoever creates an event is interested in it.
+                let count = upcoming(guild, cx).len();
+                if std::mem::replace(&mut this.count, count) < count {
+                    this.load(cx);
+                }
                 cx.notify();
             }
         });
-        let this = Events { guild, followed: HashSet::new(), people: None, _follow: follow };
+        let this =
+            Events { guild, count: upcoming(guild, cx).len(), followed: HashSet::new(), people: None, _follow: follow };
         this.load(cx);
         this
     });
@@ -63,6 +69,8 @@ pub fn open(guild: Key, window: &mut Window, cx: &mut App) {
 
 struct Events {
     guild: Key,
+    /// How many there were at the last change.
+    count: usize,
     /// Those we said we are interested in.
     followed: HashSet<Snowflake>,
     /// Who is interested in an event, once asked.

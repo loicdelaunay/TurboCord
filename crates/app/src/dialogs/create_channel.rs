@@ -196,7 +196,7 @@ impl CreateChannel {
             let list = move |cx: &App| choose::roles(guild, |r| r.id != guild.id, cx);
             choose::open(at, list, window, cx, move |id, _, cx| add(id, OverwriteKind::Role, cx));
         } else {
-            choose::person(guild, at, window, cx, move |id, _, cx| add(id.0, OverwriteKind::Member, cx));
+            choose::person(guild, None, at, window, cx, move |id, _, cx| add(id.0, OverwriteKind::Member, cx));
         }
     }
 

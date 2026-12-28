@@ -7,12 +7,12 @@ use std::{sync::Arc, time::Duration};
 use turbocord_core::{
     Change, DeleteDecision, Error, Hooks, InstanceId, Key, Location, Notice, Outgoing, RailEntry, RailFolder,
     Snowflake,
-    client::Upload,
+    client::{CustomStatus, Upload},
     clock,
     gif::GifSource,
     state::{Connection, Delivery, RailItem, SendFailure},
 };
-use turbocord_model::{Event, Message};
+use turbocord_model::{Event, Message, Status};
 
 #[tokio::test]
 async fn two_servers_with_the_same_identifiers_never_mix() {
@@ -405,6 +405,27 @@ async fn a_timed_mute_ends() {
         }
         app.until(|c| !guild_muted(c)).await;
     }
+}
+
+#[tokio::test]
+async fn a_custom_status_ends() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let id = app.join(&server).await;
+    let status = |c: &turbocord_core::Core| {
+        c.read(|s| s.instance(id).unwrap().account.custom_status.as_ref().and_then(|c| c.text.clone()))
+    };
+    let set = |delay: i64| CustomStatus {
+        text: Some("Lunch".into()),
+        expires_at: Some(clock::to_iso(clock::now_ms().saturating_add_signed(delay))),
+        ..Default::default()
+    };
+    app.core.set_status(id, Status::Idle, Some(set(300))).await.unwrap();
+    assert_eq!(status(&app.core).as_deref(), Some("Lunch"));
+    app.until(|c| status(c).is_none()).await;
+    // The others are told too, and the rest stays as it was.
+    app.until(|_| server.body("PATCH /users/@me/settings")["custom_status"].is_null()).await;
+    assert_eq!(server.body("PATCH /users/@me/settings")["status"], "idle");
 }
 
 #[tokio::test]

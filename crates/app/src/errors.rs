@@ -58,6 +58,7 @@ fn api(error: &client::Error, status: u16, message: &str, lang: Lang) -> SharedS
         (10006, _) => t::WRONG_INVITE.get(lang).into(),
         (40007, _) => t::BANNED.get(lang).into(),
         (40011, _) => t::OWNS_GUILDS.get(lang).into(),
+        (50007, _) => t::NO_MESSAGES.get(lang).into(),
         (50009, _) => t::NOT_VERIFIED.get(lang).into(),
         (30001..=30099, _) => t::TOO_MANY.get(lang).into(),
         (0, 404) => t::NOT_FOUND.get(lang).into(),

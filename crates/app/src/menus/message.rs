@@ -201,7 +201,7 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
             MenuEntry::new(cx.t(crate::i18n::moderation::DELETE_MESSAGES), move |window, cx| {
                 dialogs::purge::open(channel, Some(id), window, cx);
             })
-            .icon(Glyph::Check)
+            .icon(Glyph::Delete)
             .danger(),
         );
     }

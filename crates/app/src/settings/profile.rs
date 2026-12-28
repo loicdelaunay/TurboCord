@@ -9,7 +9,7 @@ use crate::{
         choose::{self, Choice, Look},
         draft::{self, Draft, Drafted},
         pictures::{self, Picture},
-        widgets::{PictureField, field_gap, hint, select},
+        widgets::{OnClick, PictureField, field_gap, hint, select},
     },
     shared::AppExt,
 };
@@ -259,7 +259,7 @@ impl Profile {
             move |files, window, cx| {
                 let _ = dropped.update(cx, |this, cx| this.pick(which, shape, Some(files), window, cx));
             },
-            has.then(|| -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)> {
+            has.then(|| -> OnClick {
                 Box::new(move |_, _, cx| {
                     let _ = cleared.update(cx, |this, cx| {
                         *which(this) = Some(None);

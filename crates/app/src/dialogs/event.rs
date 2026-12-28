@@ -7,7 +7,7 @@ use crate::{
         choose::{self, Choice, Look},
         guild::is_official,
         pictures::{self, Picture},
-        widgets::{PictureField, field_gap, select},
+        widgets::{OnClick, PictureField, field_gap, select},
     },
     overlay,
     shared::AppExt,
@@ -370,7 +370,7 @@ impl Render for Editor {
             cx,
             move |_, window, cx| _ = this.update(cx, |this, cx| this.pick(None, window, cx)),
             move |files, window, cx| _ = dropped.update(cx, |this, cx| this.pick(Some(files), window, cx)),
-            has.then(|| -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)> {
+            has.then(|| -> OnClick {
                 Box::new(move |_, _, cx| {
                     let _ = cleared.update(cx, |this, cx| {
                         this.cover = Some(None);

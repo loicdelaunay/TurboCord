@@ -45,8 +45,12 @@ pub struct Account {
 
 impl Account {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let follow = follow(cx, |_, batch, cx| {
+        let follow = follow(cx, |this: &mut Self, batch, cx| {
             if batch.instances() {
+                // The account shown may just have been deleted.
+                if this.account.is_none_or(|a| cx.core().read(|s| s.instance(a).is_none())) {
+                    this.account = whose::account(cx);
+                }
                 cx.notify();
             }
         });

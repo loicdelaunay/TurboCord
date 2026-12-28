@@ -199,7 +199,7 @@ impl ChannelPermissions {
                 .icon(Glyph::Badge),
                 MenuEntry::new(cx.t(t::ADD_MEMBER_ACCESS), move |window, cx| {
                     let this = member.clone();
-                    choose::person(guild, at, window, cx, move |id, _, cx| {
+                    choose::person(guild, None, at, window, cx, move |id, _, cx| {
                         let _ = this.update(cx, |this, cx| this.grant(id, OverwriteKind::Member, view, cx));
                     });
                 })

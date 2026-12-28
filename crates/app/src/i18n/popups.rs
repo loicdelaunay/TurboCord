@@ -23,7 +23,7 @@ texts! {
     ABOUT = "About me" | "À propos";
     ROLES = "Roles" | "Rôles";
     MESSAGE = "Message" | "Message";
-    EDIT_PROFILE = "Accounts" | "Comptes";
+    EDIT_PROFILE = "Edit profile" | "Modifier le profil";
 
     SAVE = "Save" | "Enregistrer";
     OPEN_ORIGINAL = "Open in the browser" | "Ouvrir dans le navigateur";

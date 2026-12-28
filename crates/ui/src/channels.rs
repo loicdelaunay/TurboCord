@@ -1,6 +1,6 @@
 //! Rows of the sidebar and of the member list.
 
-use crate::avatar::{Avatar, Presence};
+use crate::avatar::{Avatar, Presence, RoleBadge};
 use crate::base::{Buttons, IconBtn, InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip, tip_with};
 use crate::icons::{Glyph, icon};
 use crate::media::Source;
@@ -428,6 +428,7 @@ pub struct MemberRow {
     name_color: Option<u32>,
     status: Option<SharedString>,
     tag: Option<SharedString>,
+    role: Option<RoleBadge>,
     owner: Option<SharedString>,
     typing: bool,
     on_click: Option<OnClick>,
@@ -444,6 +445,7 @@ impl MemberRow {
             name_color: None,
             status: None,
             tag: None,
+            role: None,
             owner: None,
             typing: false,
             on_click: None,
@@ -471,6 +473,12 @@ impl MemberRow {
     /// Marks an application.
     pub fn tag(mut self, tag: Option<SharedString>) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// The icon of a role, after the name.
+    pub fn role(mut self, role: Option<RoleBadge>) -> Self {
+        self.role = role;
         self
     }
 
@@ -518,6 +526,7 @@ impl RenderOnce for MemberRow {
                     .child(self.name.clone()),
             )
             .children(self.tag.map(|t| crate::base::tag(t, ColorRole::PRIMARY, ColorRole::ON_PRIMARY)))
+            .children(self.role)
             .children(self.owner.map(|label| {
                 div()
                     .id("owner")

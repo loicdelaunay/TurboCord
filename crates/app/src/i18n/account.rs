@@ -6,6 +6,7 @@ texts! {
     MY_ACCOUNT = "My account" | "Mon compte";
     PROFILES = "Profiles" | "Profils";
     PRIVACY = "Content & social" | "Contenu et relations";
+    NO_ACCOUNT = "You are not logged in anywhere." | "Vous n’êtes connecté nulle part.";
     DEVICES = "Devices" | "Appareils";
 
     DISPLAY_NAME = "Display name" | "Nom d’affichage";

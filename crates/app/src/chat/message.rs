@@ -23,6 +23,7 @@ use turbocord_core::{
 use turbocord_model::{Channel, Message, MessageFlags, MessageKind, Permissions, Poll as KnownPoll};
 use turbocord_ui::{
     Label, UiExt,
+    avatar::RoleBadge,
     base::IconBtn,
     content::{Poll, PollAnswer},
     icons::{Glyph, icon},
@@ -55,6 +56,7 @@ pub struct Author {
     pub name: SharedString,
     pub color: Option<u32>,
     pub avatar: Option<Source>,
+    pub role: Option<RoleBadge>,
 }
 
 /// As seen from the channel. The name of a webhook is only in its message.
@@ -74,6 +76,7 @@ pub fn author(state: &State, channel: Key, message: &Message, side: f32) -> Auth
         name: name.to_owned().into(),
         color: message.webhook_id.is_none().then(|| state.name_color(channel, user.id)).flatten(),
         avatar,
+        role: message.webhook_id.is_none().then(|| images::role_badge(state, channel, user.id)).flatten(),
     }
 }
 
@@ -243,6 +246,7 @@ impl Row {
         let live = sent && !ephemeral && state == MessageState::Normal;
         let mut row = MessageRow::new(number(&self.key), known.author.name, when, full_time)
             .author_color(known.author.color)
+            .role(known.author.role)
             .avatar(known.author.avatar)
             .tag((message.author.bot || message.webhook_id.is_some()).then(|| cx.t(shell::APP_TAG)))
             .grouped(self.grouped)
@@ -516,6 +520,7 @@ impl Preview {
         let when = format::message_time(lang, &time, format::now().date_naive());
         MessageRow::new(self.message.id.0, author.name, when, format::full(lang, &time))
             .author_color(author.color)
+            .role(author.role)
             .avatar(author.avatar)
             .tag(self.message.author.bot.then(|| cx.t(shell::APP_TAG)))
             .children(self.content.elements(self.channel, &self.names, None, PREVIEW, cx))

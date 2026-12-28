@@ -43,8 +43,8 @@ crates. When code and this document disagree, fix one of them in the same change
 7. **Official Discord gets less.** What it keeps for bots, or asks people to do on
    its own site (bulk deletion, second factor, account deletion), is answered with
    `Error::Unsupported` without a request.
-- An invitation card asks nothing of a server where the user has no account: a message
-  comes from a stranger, who would learn the address of its readers.
+8. **Messages come from strangers.** An invitation card asks nothing of a server where
+   the user has no account until they press it: its owner would learn who reads.
 
 ## Crates
 

@@ -3,7 +3,7 @@
 use super::{
     choose::{self, Choice, Look},
     pictures::{self, Picture},
-    widgets::{Loaded, PictureField, field_gap, hint, select},
+    widgets::{Loaded, OnClick, PictureField, field_gap, hint, select},
 };
 use crate::{
     errors, format,
@@ -284,7 +284,7 @@ impl Webhooks {
             cx,
             move |_, window, cx| _ = this.update(cx, |this, cx| this.pick(None, window, cx)),
             move |files, window, cx| _ = dropped.update(cx, |this, cx| this.pick(Some(files), window, cx)),
-            has.then(|| -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)> {
+            has.then(|| -> OnClick {
                 Box::new(move |_, _, cx| {
                     let _ = cleared.update(cx, |this, cx| {
                         if let Some(open) = &mut this.open {

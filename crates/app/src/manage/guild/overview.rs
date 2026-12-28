@@ -9,7 +9,7 @@ use crate::{
         choose::{self, Choice, Look},
         draft::{self, Draft, Drafted},
         pictures::{self, Picture},
-        widgets::{PictureField, concerns, field_gap, hint, select},
+        widgets::{OnClick, PictureField, concerns, field_gap, hint, select},
     },
     shared::AppExt,
 };
@@ -24,6 +24,7 @@ use turbocord_ui::{
     UiExt,
     controls::{Emphasis, button, segmented, switch, text_area, text_field},
     icons::Glyph,
+    media::Source,
     page::{SettingRow, setting_group},
     theme::{Type, TypeExt},
 };
@@ -169,8 +170,8 @@ impl Overview {
             Some(new) => new.as_ref().map(|p| p.preview.clone()),
             None => known,
         };
-        let field = |banner: bool, id, label, source, (width, height, radius)| {
-            let has = matches!(&source, Some(_));
+        let field = |banner: bool, id, label, source: Option<Source>, (width, height, radius)| {
+            let has = source.is_some();
             let (this, dropped, cleared) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
             PictureField { source, letters: self.known.name.clone().into(), width, height, radius }.render(
                 id,
@@ -178,7 +179,7 @@ impl Overview {
                 cx,
                 move |_, window, cx| _ = this.update(cx, |this, cx| this.pick(banner, None, window, cx)),
                 move |files, window, cx| _ = dropped.update(cx, |this, cx| this.pick(banner, Some(files), window, cx)),
-                has.then(|| -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)> {
+                has.then(|| -> OnClick {
                     Box::new(move |_, _, cx| _ = cleared.update(cx, |this, cx| this.clear(banner, cx)))
                 }),
             )

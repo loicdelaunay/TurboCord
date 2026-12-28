@@ -26,13 +26,15 @@ pub trait Page: Copy + PartialEq + 'static {
 }
 
 pub type Sections<P> = Vec<(Option<SharedString>, Vec<P>)>;
+type ListSections<P> = Rc<dyn Fn(&App) -> Sections<P>>;
+type OpenPage<P> = Rc<dyn Fn(P, &mut Window, &mut App) -> Option<AnyView>>;
 
 /// What a screen shows.
 pub struct Source<P> {
     /// Empty once there is nothing left to manage: the screen closes.
-    pub sections: Rc<dyn Fn(&App) -> Sections<P>>,
+    pub sections: ListSections<P>,
     /// `None` for an entry that does something instead of having a page.
-    pub view: Rc<dyn Fn(P, &mut Window, &mut App) -> Option<AnyView>>,
+    pub view: OpenPage<P>,
 }
 
 pub struct Screen<P: Page> {
