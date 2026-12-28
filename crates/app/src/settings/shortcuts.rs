@@ -98,7 +98,7 @@ fn key(name: &str, lang: Lang) -> String {
         "down" => "↓",
         "left" => "←",
         "right" => "→",
-        other => other,
+        other => return other.to_uppercase(),
     }
     .to_owned()
 }

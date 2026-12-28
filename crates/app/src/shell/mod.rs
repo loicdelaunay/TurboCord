@@ -219,7 +219,10 @@ impl Shell {
         let combined = keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform;
         let letter =
             keys.key_char.as_deref().filter(|c| !combined && !c.chars().any(|c| c.is_whitespace() || c.is_control()));
-        let elsewhere = window.context_stack().iter().any(|c| c.contains("Input") || c.contains(keys::MESSAGES) || c.contains(keys::COMPOSER));
+        let elsewhere = window
+            .context_stack()
+            .iter()
+            .any(|c| c.contains("Input") || c.contains(keys::MESSAGES) || c.contains(keys::COMPOSER));
         if let Some(letter) = letter
             && !elsewhere
             && self.page.is_none()

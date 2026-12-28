@@ -222,11 +222,11 @@ impl Messages {
             }
             return self.point(row, cx);
         }
+        let Some(message) = self.cursor else { return };
         if keys.key == "escape" || keys.key == "tab" {
             cx.stop_propagation();
             return window.defer(cx, |window, cx| with_composer(window, cx, |c, window, cx| c.focus(window, cx)));
         }
-        let Some(message) = self.cursor else { return };
         let action = match keys.key.as_str() {
             "backspace" | "delete" if !held => menus::message::Quick::Delete,
             "enter" if alt => menus::message::Quick::MarkUnread,
@@ -692,7 +692,8 @@ impl Render for Messages {
             self.measured = Some(signature);
         }
         let area = div()
-            .key_context(crate::keys::MESSAGES)
+            // Only once a message is chosen: after a mere click, letters go to the field.
+            .when(self.cursor.is_some(), |d| d.key_context(crate::keys::MESSAGES))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .relative()

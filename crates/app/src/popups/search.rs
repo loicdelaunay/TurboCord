@@ -344,7 +344,7 @@ impl Render for Search {
         let rows = self.found.iter().map(|found| {
             let (channel, id) = (found.channel, found.message.id);
             // Results of the same channel follow each other under one name.
-            let heading = (former != Some(channel)).then(|| panel::place(channel, cx)).unwrap_or_default();
+            let heading = if former == Some(channel) { SharedString::default() } else { panel::place(channel, cx) };
             former = Some(channel);
             search_result(
                 ("result", id.0),

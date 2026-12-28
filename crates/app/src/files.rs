@@ -10,7 +10,6 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use turbocord_ui::{
     UiExt,
     base::IconBtn,
-    controls::{Emphasis, button},
     icons::{Glyph, icon},
     theme::{ColorRole, Type, TypeExt, color},
 };
@@ -161,7 +160,10 @@ impl Transfers {
         let ink = if matches!(transfer.state, State::Failed) { ColorRole::ERROR } else { ColorRole::PRIMARY };
         let path = transfer.path.clone();
         let show = matches!(transfer.state, State::Done).then(|| {
-            button("show", cx.t(t::SHOW_FOLDER), Emphasis::Text, cx).on_click(move |_, _, cx| cx.reveal_path(&path))
+            IconBtn::new("show", Glyph::Folder, cx.t(t::SHOW_FOLDER))
+                .size(24.0)
+                .icon_size(16.0)
+                .on_click(move |_, _, cx| cx.reveal_path(&path))
         });
         div()
             .id(("transfer", id))

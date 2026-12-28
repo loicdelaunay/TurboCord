@@ -245,7 +245,7 @@ impl Render for Viewer {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, _| {
-                    (this.dragged, this.moved) = (Some(e.position).filter(|_| this.zoom > 1.0), false);
+                    (this.dragged, this.moved) = ((this.zoom > 1.0).then_some(e.position), false);
                 }),
             )
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {

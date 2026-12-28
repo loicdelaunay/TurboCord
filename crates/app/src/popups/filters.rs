@@ -91,7 +91,7 @@ pub fn typed(text: &str) -> Option<Typed<'_>> {
         // Lower case changes no length for these words, but it may elsewhere.
         let at = text.to_lowercase().rfind(&key).filter(|at| text.is_char_boundary(*at))?;
         let after = at + key.len();
-        (starts(at) && text.is_char_boundary(after)).then(|| (at, name, after))
+        (starts(at) && text.is_char_boundary(after)).then_some((at, name, after))
     });
     let (start, name, after) = found.max_by_key(|(at, ..)| *at)?;
     Some(Typed { name, text: text[after..].trim_start(), start })

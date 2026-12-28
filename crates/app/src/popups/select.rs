@@ -108,13 +108,15 @@ struct Line {
     color: Option<u32>,
 }
 
+type OnChosen = Rc<dyn Fn(Chosen, &mut Window, &mut App)>;
+
 struct Select {
     place: Key,
     choices: Choices,
     query: Entity<InputState>,
     chosen: Chosen,
     selected: usize,
-    done: Rc<dyn Fn(Chosen, &mut Window, &mut App)>,
+    done: OnChosen,
     _typed: Subscription,
     _follow: Subscription,
 }

@@ -69,7 +69,8 @@ impl Pending {
     }
 
     pub fn toggle_spoiler(&mut self) {
-        self.rename(&self.name().to_owned(), !self.is_spoiler());
+        let name = self.name().to_owned();
+        self.rename(&name, !self.is_spoiler());
     }
 
     /// Without what marks it as a spoiler.

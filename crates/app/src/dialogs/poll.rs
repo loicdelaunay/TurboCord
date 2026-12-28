@@ -140,12 +140,7 @@ impl Poll {
             .items_center()
             .gap(px(m.gap))
             .child(emoji)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(text_field("text", &answer.text, label, cx).error(too_long)),
-            )
+            .child(div().flex_1().min_w_0().child(text_field("text", &answer.text, label, cx).error(too_long)))
             .children(remove)
     }
 }

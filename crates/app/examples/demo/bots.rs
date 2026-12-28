@@ -146,6 +146,17 @@ impl Lab {
                 json!({ "flags": 1 << 15, "components": [{ "type": 17, "spoiler": true, "components": [{ "type": 10, "content": "A hidden container" }] }] }),
             ),
             (COMMANDS, json!({ "content": "Type `/` to see what I can do." })),
+            (
+                COMMANDS,
+                json!({ "content": "", "flags": 1 << 13, "attachments": [
+                { "id": "1", "filename": "voice-message.ogg", "content_type": "audio/ogg", "size": 48_000, "duration_secs": 12.4,
+                  "url": format!("{}/pictures/1.png", self.origin), "waveform": "AAYQIEBggKDA4P/gwKCAYEBgoP/AgEAgIEBggMD/oGBAIBAgQGCAoMDggEAgEAYA" }] }),
+            ),
+            (
+                COMMANDS,
+                json!({ "content": "", "attachments": [
+                { "id": "2", "filename": "a-song.mp3", "content_type": "audio/mpeg", "size": 4_800_000, "url": format!("{}/pictures/2.png", self.origin) }] }),
+            ),
         ]
     }
 
