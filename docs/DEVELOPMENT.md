@@ -28,6 +28,64 @@ Vulkan or OpenGL drivers (`mesa-vulkan-drivers`) and, for emoji in colour, an em
 font (`fonts-noto-color-emoji`). Windows and macOS need nothing besides their usual
 compilers.
 
+## The application with a demo server
+
+`crates/app/examples/demo.rs` starts a server on the loopback and fills it: seven
+people, guilds, roles, a forum, threads, files, a poll, private messages. Seeding
+takes a minute or two, because the server limits how fast people write. Give it a
+folder to keep it for the next time.
+
+```sh
+cargo build -p turbocord --bin turbocord --example demo
+target/debug/examples/demo serve 3180 "Demo" /tmp/demo-a      # loic, amelie, omar… password: turbocord
+target/debug/examples/demo serve 3190 "Chez Kenji" /tmp/demo-b
+
+target/debug/examples/demo say 3180 omar general "Hello"      # someone else writes
+target/debug/examples/demo type 3180 omar general             # or is typing
+```
+
+Build both at once, as above: the example turns on features of GPUI meant for tests,
+and building the application alone afterwards compiles everything a second time.
+
+`scripts/try-app.sh` runs the application there, in a virtual screen and already
+logged in:
+
+```sh
+scripts/try-app.sh start 3180 3190                 # one account on each server
+scripts/try-app.sh do mousemove 100 414 click 1    # any xdotool command
+scripts/try-app.sh shot history.png
+scripts/try-app.sh stop
+```
+
+| Variable | Meaning |
+|---|---|
+| `PERSON` | who logs in, `loic` by default |
+| `SIZE` | `1280x800` by default; `420x800` shows the drawers |
+| `SETTINGS` | lines of the `[settings]` of `config.toml`, such as `density = "compact"` |
+| `LANGUAGE` | `fr_FR.UTF-8` for French |
+| `SCREEN` | number of the X display, `97` by default: use another one for a second person |
+
+It relies on `TURBOCORD_DEV_LOGIN`, which only exists in debug builds and refuses
+official Discord. `TURBOCORD_DATA_DIR` moves the data folder, and `TURBOCORD_LOG`
+(`info`, `turbocord_core=debug`) says more in the terminal; the network libraries stay
+quiet whatever it says, since they would write tokens.
+
+## Where things are in the application
+
+| To add | Do |
+|---|---|
+| A page of settings | a file in `crates/app/src/settings`, a variant of `Page` |
+| A context menu | a file in `menus` with a function `open` |
+| A question with a few fields | `dialogs::form::Form`, in a file of `dialogs` |
+| A pop-up next to a button | a view in a file of `popups`, given to `overlay::popup` |
+| A view that follows the state | `bridge::follow`, and test the batch before `cx.notify()` |
+| An action on the server | `shared::act`, which tells the user when it fails |
+| A text | `i18n`, in the file of its area, in both languages side by side |
+| A shortcut | an action in `keys.rs`, handled in `shell/mod.rs` |
+
+Two rules avoid most surprises: never call the core again from inside `core.read`, and
+never use `with_shell` or `with_composer` from a listener of that same view.
+
 ## The component gallery
 
 `crates/ui/examples/gallery` shows every component with made-up content and never
