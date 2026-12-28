@@ -197,6 +197,11 @@ impl Access {
         if self.can(perms) { Ok(()) } else { Err(Error::MISSING_PERMISSIONS) }
     }
 
+    pub fn refuse_timed_out(&self, user: Snowflake) -> Result<()> {
+        let timed_out = self.guild.as_ref().is_some_and(|g| g.is_timed_out(user));
+        if timed_out { Err(Error::MISSING_PERMISSIONS) } else { Ok(()) }
+    }
+
     pub fn audience(&self) -> Audience {
         match &self.guild {
             None => Audience::Users(self.people.clone()),
@@ -268,6 +273,16 @@ impl Ctx<'_> {
         let access = self.access(user, id)?;
         access.require(perms)?;
         Ok(access)
+    }
+
+    /// In a conversation of two, refuses what would still reach the other once either
+    /// blocked the other.
+    pub fn refuse_blocked(&self, user: Snowflake, access: &Access) -> Result<()> {
+        let other = access.people.iter().find(|u| **u != user).filter(|_| access.channel.kind == ChannelKind::Dm);
+        match other {
+            Some(other) if store::blocked(self, user, *other)? => Err(Error::CANNOT_MESSAGE_USER),
+            _ => Ok(()),
+        }
     }
 
     /// Whether `viewer` has a reason to know about `user`: themself, a friend,

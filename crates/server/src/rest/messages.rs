@@ -168,9 +168,10 @@ pub fn send(tx: &mut Tx, me: Snowflake, access: &Access, draft: Draft) -> Result
     if access.channel.thread_metadata.as_ref().is_some_and(|m| m.locked) && !access.can(Permissions::MANAGE_THREADS) {
         return Err(Error::THREAD_LOCKED);
     }
+    tx.refuse_blocked(me, access)?;
     if access.channel.kind == ChannelKind::Dm
         && let Some(other) = access.people.iter().find(|u| **u != me)
-        && (store::blocked(tx, me, *other)? || store::is_deleted(tx, *other)?)
+        && store::is_deleted(tx, *other)?
     {
         return Err(Error::CANNOT_MESSAGE_USER);
     }
@@ -293,6 +294,7 @@ async fn edit(
         }
         if e.content.is_some() {
             access.require(Permissions::SEND_MESSAGES)?;
+            tx.refuse_blocked(me.user, &access)?;
         }
         if !matches!(old.kind, MessageKind::Default | MessageKind::Reply) || !old.message_snapshots.is_empty() {
             return Err(Error::SYSTEM_MESSAGE);

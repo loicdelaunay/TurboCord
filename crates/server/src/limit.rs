@@ -26,8 +26,9 @@ const fn rule(class: u8, burst: u32, secs: u64) -> Rule {
 pub const ADDRESS: Rule = Rule { global: true, ..rule(0, 200, 4) };
 pub const ACCOUNT: Rule = Rule { global: true, ..rule(1, 50, 1) };
 pub const LOGIN_ADDRESS: Rule = rule(2, 10, 600);
-/// Whatever the address, so that a password cannot be guessed from many.
-pub const LOGIN_NAME: Rule = rule(3, 10, 600);
+/// Whatever the address, so that a password cannot be guessed from many. Far above
+/// what one address may try: alone, it must not keep the owner of the account out.
+pub const LOGIN_NAME: Rule = rule(3, 100, 600);
 pub const REGISTER: Rule = rule(4, 10, 3600);
 pub const INVITE_LOOKUP: Rule = rule(5, 20, 60);
 pub const CONNECT: Rule = rule(6, 30, 60);

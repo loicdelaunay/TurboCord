@@ -80,10 +80,12 @@ async fn react(
     let key = emoji_key(&emoji)?;
     app.write(move |tx| {
         let access = tx.access_with(me.user, id, Permissions::READ_MESSAGE_HISTORY)?;
+        tx.refuse_blocked(me.user, &access)?;
+        access.refuse_timed_out(me.user)?;
         let present = tx.message(me.user, id, message)?.reactions;
         let known = present.iter().map(|r| &r.emoji).find(|e| stored_key(e) == key);
         let emoji = match known {
-            // Joining in needs no particular permission.
+            // Joining in needs no permission of its own.
             Some(emoji) => emoji.clone(),
             None if present.len() >= MAX_KINDS => return Err(Error::TOO_MANY_REACTIONS),
             None => {
@@ -307,10 +309,13 @@ async fn pin(
     app.write(move |tx| {
         let access = tx.access(me.user, id)?;
         may_pin(&access)?;
+        tx.refuse_blocked(me.user, &access)?;
         let old = tx.message(me.user, id, message)?;
         if old.pinned {
             return Ok(StatusCode::NO_CONTENT);
         }
+        // It says so in a message, which counts as any other.
+        tx.app.limits.check(limit::MESSAGE, (me.user, id))?;
         let sql = "SELECT count(*) FROM messages WHERE channel_id = ? AND pinned_at > 0";
         if tx.value::<u32>(sql, [id.db()])? >= MAX_PINS {
             return Err(Error::TOO_MANY_PINS);
@@ -341,6 +346,7 @@ async fn unpin(
     app.write(move |tx| {
         let access = tx.access(me.user, id)?;
         may_pin(&access)?;
+        tx.refuse_blocked(me.user, &access)?;
         let old = tx.message(me.user, id, message)?;
         tx.run("UPDATE messages SET pinned_at = NULL WHERE id = ?", [message.db()])?;
         tx.updated(me.user, &access, message)?;
@@ -378,6 +384,8 @@ async fn vote(
     let wanted: Vec<u32> = v.answer_ids.iter().map(read).collect::<Option<_>>().ok_or(Error::INVALID_FORM)?;
     app.write(move |tx| {
         let access = tx.access_with(me.user, id, Permissions::READ_MESSAGE_HISTORY)?;
+        tx.refuse_blocked(me.user, &access)?;
+        access.refuse_timed_out(me.user)?;
         let (_, poll) = poll_of(tx, me.user, id, message_id)?;
         if (wanted.len() > 1 && !poll.allow_multiselect)
             || wanted.iter().any(|w| !poll.answers.iter().any(|a| a.answer_id == *w))

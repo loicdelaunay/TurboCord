@@ -81,6 +81,13 @@ impl GuildState {
         }
     }
 
+    /// For what asks for no permission that a timeout takes away.
+    pub fn is_timed_out(&self, user: Snowflake) -> bool {
+        let Some(m) = self.members.get(&user) else { return false };
+        let perms = || Permissions::in_guild(self.id, Some(self.owner), &self.roles, user, &m.roles);
+        m.timeout_until > now_ms() && !perms().contains(Permissions::ADMINISTRATOR)
+    }
+
     /// Empty when the channel is hidden or does not exist. A thread follows its parent.
     pub fn channel_permissions(&self, user: Snowflake, channel: Snowflake) -> Permissions {
         let (Some(m), Some(c)) = (self.members.get(&user), self.channels.get(&channel)) else {

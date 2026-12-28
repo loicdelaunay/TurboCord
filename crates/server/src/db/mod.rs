@@ -175,6 +175,36 @@ mod tests {
     }
 
     #[test]
+    fn data_survives_the_fourth_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let old = connect(&path, OpenFlags::default()).unwrap();
+        MIGRATIONS[..3].iter().for_each(|sql| old.execute_batch(sql).unwrap());
+        old.execute_batch(
+            "PRAGMA user_version = 3; INSERT INTO users (id, username, password) VALUES (1, 'ana', 'x');
+             INSERT INTO channels (id, kind) VALUES (2, 1);
+             INSERT INTO messages (id, channel_id, author_id, kind, content) VALUES (3, 2, 1, 0, 'hello');
+             INSERT INTO attachments (id, message_id, channel_id, user_id, position, blob, filename, content_type, size)
+             VALUES (4, 3, 2, 1, 0, 'b', 'f', 't', 10), (5, 3, 2, 1, 1, 'b', 'f', 't', 10);
+             INSERT INTO images VALUES (1, 'h', 'image/png', x'010203');",
+        )
+        .unwrap();
+        drop(old);
+        let db = Db::open(&path).unwrap();
+        let taken = "SELECT (SELECT sum(size) FROM (SELECT DISTINCT blob, size FROM attachments)),
+                            (SELECT sum(length(data)) FROM images)";
+        let reader = db.reader();
+        let sums: (u32, u32) = reader.query_row(taken, [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(sums, (10, 3));
+        // Neither the rows nor the pictures are read for that.
+        let mut plan = reader.prepare(&format!("EXPLAIN QUERY PLAN {taken}")).unwrap();
+        let steps = plan.query_map([], |r| r.get::<_, String>(3)).unwrap().map(Result::unwrap).collect::<Vec<_>>();
+        for index in ["attachments_blob", "images_size"] {
+            assert!(steps.iter().any(|s| s.contains(&format!("COVERING INDEX {index}"))), "{steps:?}");
+        }
+    }
+
+    #[test]
     fn migrates_from_empty_then_reopens() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.db");

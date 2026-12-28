@@ -215,6 +215,7 @@ fn delete_account(tx: &mut Tx, user: Snowflake) -> Result<()> {
         "event_users",
         "notes",
         "notification_settings",
+        "past_timeouts",
         "read_states",
         "settings_proto",
         "thread_members",
@@ -222,6 +223,11 @@ fn delete_account(tx: &mut Tx, user: Snowflake) -> Result<()> {
         tx.run(&format!("DELETE FROM {table} WHERE user_id = ?"), id)?;
     }
     tx.run("DELETE FROM notes WHERE other_id = ?", id)?;
+    let sql = "DELETE FROM overwrites WHERE kind = 1 AND target_id = ?
+               RETURNING (SELECT guild_id FROM channels WHERE id = channel_id)";
+    for guild in tx.all(sql, id, |r| r.id(0))? {
+        tx.touch(guild);
+    }
     // No password matches this one, and no one else can take this name.
     tx.run(
         "UPDATE users SET state = 2, username = 'deleted_user_' || id, global_name = 'Deleted User', email = NULL,
