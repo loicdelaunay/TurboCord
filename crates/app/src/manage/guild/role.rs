@@ -91,7 +91,7 @@ impl Editor {
     pub fn new(guild: Key, id: Snowflake, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let known = cx.core().read(|s| s.guild(guild).and_then(|g| g.role(id).cloned())).unwrap_or_default();
         let name = cx.new(|cx| InputState::new(window, cx).default_value(known.name.clone()));
-        let code = cx.new(|cx| InputState::new(window, cx).default_value(hex(known.color)).placeholder("#5865F2"));
+        let code = cx.new(|cx| InputState::new(window, cx).default_value(hex(known.color)));
         let placeholder = cx.t(t::SEARCH_PERMISSIONS);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscriptions = vec![

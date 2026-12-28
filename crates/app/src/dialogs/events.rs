@@ -293,8 +293,7 @@ impl Render for Events {
                 .on_click(move |_, window, cx| event::open(guild, None, window, cx))
         });
         let body = dialog_body().gap(px(m.padding)).children(cards).children(empty);
-        let dialog =
-            dialog("events", title, |window, cx| _ = overlay::close(window, cx)).max_width(560.0).content(body);
+        let dialog = dialog("events", title, |window, cx| _ = overlay::close(window, cx)).width(560.0).content(body);
         let dialog = dialog.action(
             button("close", cx.t(crate::i18n::manage::DONE), Emphasis::Text, cx)
                 .on_click(|_, window, cx| _ = overlay::close(window, cx)),

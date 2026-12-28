@@ -311,7 +311,7 @@ impl Profile {
                     .child(titled(t::AVATAR, avatar))
                     .child(titled(t::BANNER, banner)),
             )
-            .child(text_field("accent", &self.accent, cx.t(t::ACCENT), cx).placeholder("#5865F2").error(wrong))
+            .child(text_field("accent", &self.accent, cx.t(t::ACCENT), cx).error(wrong))
             .child(
                 text_area("bio", &self.bio, cx.t(t::BIO), cx)
                     .supporting_text(cx.t(t::BIO_HINT))

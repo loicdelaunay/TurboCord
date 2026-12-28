@@ -25,7 +25,7 @@ use turbocord_core::{
     client::{MemberOrder, MemberQuery},
     clock,
 };
-use turbocord_model::{Member, Permissions};
+use turbocord_model::{Member, Permissions, User};
 use turbocord_ui::{
     UiExt,
     base::{IconBtn, tag},
@@ -199,7 +199,7 @@ impl Members {
         let people = self.people.ready().into_iter().flatten();
         people
             .filter(|m| m.id().is_some_and(|id| self.selected.contains(&id)))
-            .filter_map(|m| Some((m.id()?, name(m))))
+            .filter_map(|m| Some((m.id()?, named(m, m.user.as_ref()?))))
             .collect()
     }
 
@@ -268,7 +268,6 @@ impl Members {
             cx.defer(move |cx| _ = this.update(cx, |this, cx| this.load_more(cx)));
         }
         let guild = self.guild;
-        let wide = self.selected.is_empty();
         let mut rows = Vec::with_capacity(range.len());
         for index in range {
             let Some(listed) = self.people.ready().and_then(|p| p.get(index)) else { continue };
@@ -276,19 +275,12 @@ impl Members {
             // What the core heard since the list was received wins.
             let member = cx.core().read(|s| s.guild(guild).and_then(|g| g.members.get(&user.id).cloned()));
             let member = member.unwrap_or_else(|| listed.clone());
-            rows.push(self.row(&user, &member, height, wide, cx));
+            rows.push(self.row(&user, &member, height, cx));
         }
         rows
     }
 
-    fn row(
-        &self,
-        user: &turbocord_model::User,
-        member: &Member,
-        height: f32,
-        wide: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn row(&self, user: &turbocord_model::User, member: &Member, height: f32, cx: &mut Context<Self>) -> AnyElement {
         let m = *cx.ui().metrics();
         let (guild, id) = (self.guild, user.id);
         let ticked = self.selected.contains(&id);
@@ -354,20 +346,15 @@ impl Members {
             .when(ticked, |d| d.bg(color(ColorRole::SECONDARY_CONTAINER)))
             .hover(|s| s.bg(tint(ColorRole::ON_SURFACE, 0.08)))
             .child(check)
-            .child(person(guild.instance, Some(guild.id), user, name(member), ink, Some(detail.into()), cx))
+            .child(person(guild.instance, Some(guild.id), user, named(member, user), ink, Some(detail.into()), cx))
             .when(owner, |d| d.child(icon(Glyph::Crown, px(m.icon_small)).text_color(color(ColorRole::WARNING))))
             .when(silenced, |d| {
                 d.child(tag(cx.t(t::TIMED_OUT), ColorRole::ERROR_CONTAINER, ColorRole::ON_ERROR_CONTAINER))
             })
-            .when(wide, |d| {
-                d.children(chips).when(more > 0, |d| {
-                    d.child(
-                        div()
-                            .type_scale(Type::Small)
-                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child(format!("+{more}")),
-                    )
-                })
+            .children(chips)
+            .when(more > 0, |d| {
+                let muted = color(ColorRole::ON_SURFACE_VARIANT);
+                d.child(div().type_scale(Type::Small).text_color(muted).child(format!("+{more}")))
             })
             .child(IconBtn::new("more", Glyph::MoreVert, cx.t(crate::i18n::menus::MORE)).on_click(
                 move |e, window, cx| {
@@ -430,9 +417,8 @@ impl Members {
     }
 }
 
-fn name(member: &Member) -> SharedString {
-    let user = member.user.as_ref();
-    member.nick.clone().or_else(|| user.map(|u| u.display_name().to_owned())).unwrap_or_default().into()
+fn named(member: &Member, user: &User) -> SharedString {
+    member.nick.clone().unwrap_or_else(|| user.display_name().to_owned()).into()
 }
 
 impl Render for Members {

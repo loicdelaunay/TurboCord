@@ -3,6 +3,7 @@
 use super::texts;
 
 texts! {
+    GENERAL_CHANNEL = "General channel permissions" | "Permissions générales du salon";
     GENERAL = "General server permissions" | "Permissions générales du serveur";
     VIEW_CHANNEL = "View channels" | "Voir les salons";
     VIEW_CHANNEL_D = "Lets members see channels, except private ones." | "Permet aux membres de voir les salons, sauf ceux qui sont privés.";

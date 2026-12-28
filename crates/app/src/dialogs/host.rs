@@ -97,7 +97,7 @@ impl Render for Host {
                 ),
             );
         dialog("host", cx.t(t::TITLE), |window, cx| _ = overlay::close(window, cx))
-            .max_width(600.0)
+            .width(560.0)
             .content(
                 dialog_body()
                     .gap(px(m.padding))

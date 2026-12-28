@@ -84,8 +84,7 @@ pub fn show(invitation: Invitation, window: &mut Window, cx: &mut App) {
 
 impl Join {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let hint = cx.t(t::LINK_HINT);
-        let link = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let link = cx.new(|cx| InputState::new(window, cx));
         let typed = cx.subscribe(&link, |this, _, event: &InputEvent, cx| match event {
             InputEvent::PressEnter { .. } => this.next(cx),
             InputEvent::Change => {

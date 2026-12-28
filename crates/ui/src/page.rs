@@ -164,7 +164,8 @@ impl RenderOnce for SettingsPage {
             .min_w_0()
             .h_full()
             .justify_center()
-            .when(!self.fills, |d| d.overflow_y_scroll().track_scroll(&self.scroll))
+            // Stretched, the column would hide what goes beyond the window.
+            .when(!self.fills, |d| d.items_start().overflow_y_scroll().track_scroll(&self.scroll))
             .child(
                 div()
                     .flex()

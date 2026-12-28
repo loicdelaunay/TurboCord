@@ -245,7 +245,11 @@ impl Scope {
             query.is_empty() || [e.name, e.detail].iter().any(|text| text.get(lang).to_lowercase().contains(&query))
         };
         let entries = |g: &'static Group| g.entries.iter().filter(|e| self.keeps(e)).filter(found).collect::<Vec<_>>();
-        GROUPS.iter().map(|g| (g.title, entries(g))).filter(|(_, entries)| !entries.is_empty()).collect()
+        let title = |g: &Group| match self.channel {
+            Some(_) if g.title.get(lang) == t::GENERAL.get(lang) => t::GENERAL_CHANNEL,
+            _ => g.title,
+        };
+        GROUPS.iter().map(|g| (title(g), entries(g))).filter(|(_, entries)| !entries.is_empty()).collect()
     }
 }
 

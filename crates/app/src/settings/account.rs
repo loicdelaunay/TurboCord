@@ -184,7 +184,8 @@ impl Render for Codes {
                 .font_family(cx.ui().mono_family())
                 .child(code)
         });
-        dialog("codes", cx.t(t::CODES_TITLE), |window, cx| _ = overlay::close(window, cx))
+        // A press outside must not lose what is shown only once.
+        dialog("codes", cx.t(t::CODES_TITLE), |_, _| {})
             .content(
                 dialog_body()
                     .child(div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(cx.t(t::CODES_TEXT)))

@@ -109,11 +109,9 @@ impl Shell {
             }),
             // What had the focus is gone, such as the row of a removed account:
             // without this the shortcuts would stop working.
-            cx.on_focus_lost(window, |this, window, cx| {
-                if !overlay::is_open(cx) {
-                    window.focus(&this.focus, cx);
-                }
-            }),
+            // Also in a dialog, whose next step may lack the button just pressed:
+            // Escape must still reach us.
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
             cx.observe_window_appearance(window, |_, window, cx| {
                 if cx.core().read(|s| s.settings.appearance == Appearance::System) {
                     look::apply(window, cx);

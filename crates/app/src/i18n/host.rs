@@ -10,7 +10,7 @@ texts! {
     STEP_2 = "Install the server" | "Installez le serveur";
     STEP_2_D = "With Docker, on that machine. HTTPS is automatic." | "Avec Docker, sur cette machine. Le HTTPS est automatique.";
     STEP_3 = "Connect to it" | "Connectez-vous";
-    STEP_3_D = "The second command showed your password and an invitation. Add the address of the server here and log in." | "La dernière commande avant le démarrage a affiché votre mot de passe et une invitation. Ajoutez ici l’adresse du serveur et connectez-vous.";
+    STEP_3_D = "The command before the last one showed your password and an invitation. Add the address of the server here and log in." | "L’avant-dernière commande a affiché votre mot de passe et une invitation. Ajoutez ici l’adresse du serveur et connectez-vous.";
     STEP_4 = "Create your space and invite" | "Créez votre espace et invitez";
     STEP_4_D = "Create a server in the app, then send its link. As an administrator, you can let that link create accounts too." | "Créez un serveur dans l’application, puis envoyez son lien. En tant qu’administrateur, vous pouvez aussi permettre à ce lien de créer des comptes.";
     GUIDE = "Read the full guide" | "Lire le guide complet";

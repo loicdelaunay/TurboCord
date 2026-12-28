@@ -361,12 +361,13 @@ impl RenderOnce for Menu {
 }
 
 /// A modal dialog, open while it is rendered. Add content and actions to it.
+/// It is as wide as those of Discord, or as the window allows.
 pub fn dialog(
     id: impl Into<ElementId>,
     headline: impl Into<SharedString>,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> MaterialDialog {
-    MaterialDialog::new(id).modal(true).headline(headline).on_dismiss(on_dismiss)
+    MaterialDialog::new(id).modal(true).width(440.0).headline(headline).on_dismiss(on_dismiss)
 }
 
 /// The content of a dialog, in line with its headline.

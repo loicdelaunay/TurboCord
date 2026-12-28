@@ -47,16 +47,19 @@ fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, c
             .icon(Glyph::Person),
     ];
     let Some((name, relationship, me, bot, private)) = known else { return entries };
-    let mentioned = name.clone();
-    entries.push(
-        MenuEntry::new(cx.t(t::MENTION), move |window, cx| {
-            let (label, wire) = (format!("@{mentioned}"), format!("<@{user}>"));
-            with_shell(window, cx, |shell, window, cx| {
-                shell.composer().update(cx, |c, cx| c.insert_name(label, wire, window, cx));
-            });
-        })
-        .icon(Glyph::Text),
-    );
+    // The settings hide the message being written.
+    if met.is_none() {
+        let mentioned = name.clone();
+        entries.push(
+            MenuEntry::new(cx.t(t::MENTION), move |window, cx| {
+                let (label, wire) = (format!("@{mentioned}"), format!("<@{user}>"));
+                with_shell(window, cx, |shell, window, cx| {
+                    shell.composer().update(cx, |c, cx| c.insert_name(label, wire, window, cx));
+                });
+            })
+            .icon(Glyph::Text),
+        );
+    }
     if !me && !private {
         entries.push(MenuEntry::new(cx.t(t::MESSAGE), move |_, cx| message(person, cx)).icon(Glyph::Direct));
     }

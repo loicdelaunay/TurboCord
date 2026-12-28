@@ -189,7 +189,15 @@ impl PictureField {
             None if width == height && !letters.is_empty() => {
                 Avatar::new("letters", letters, width).radius(radius).into_any_element()
             }
-            None => div().size_full().bg(color(ColorRole::PRIMARY_CONTAINER)).into_any_element(),
+            None => div()
+                .flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(icon(Glyph::Image, px(height.min(56.0) * 0.5)))
+                .into_any_element(),
         };
         let m = cx.ui().metrics();
         div()

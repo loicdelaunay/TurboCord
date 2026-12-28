@@ -402,7 +402,7 @@ impl Render for Editor {
             )
             .children(error);
         dialog("event", cx.t(title), |window, cx| _ = overlay::close(window, cx))
-            .max_width(560.0)
+            .width(560.0)
             .content(body)
             .action(
                 button("cancel", cx.tr(Label::Cancel), Emphasis::Text, cx)

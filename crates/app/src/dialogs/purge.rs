@@ -190,7 +190,7 @@ impl Render for Purge {
         let label = if all { t::PURGE_SELECT_NONE } else { t::PURGE_SELECT_ALL };
         let chosen = self.chosen.len();
         dialog("purge", cx.t(t::DELETE_MESSAGES), |window, cx| _ = overlay::close(window, cx))
-            .max_width(560.0)
+            .width(560.0)
             .content(
                 dialog_body()
                     .child(div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(cx.t(t::PURGE_TEXT)))
