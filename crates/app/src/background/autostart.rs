@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 /// What to launch: the AppImage or the bundle, not what is mounted from it.
 fn program() -> Result<PathBuf> {
-    if let Some(image) = std::env::var_os("APPIMAGE") {
-        return Ok(image.into());
+    if let Some(image) = turbocord_update::appimage() {
+        return Ok(image);
     }
     std::env::current_exe().context("this program has no address")
 }
