@@ -9,7 +9,10 @@ use crate::{
     shared::{AppExt, on_network, with_window},
 };
 use gpui_kit::{App, AsyncApp, SharedString, prelude::*};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use turbocord_theme::{
     Error, Expected, Library, Parsed, Problem, ProblemKind, Rgb, Source, Theme, Watcher, save, seed_from_image, slug,
     system_accent,
@@ -19,6 +22,7 @@ use turbocord_theme::{
 pub const MATERIAL_YOU: &str = "material-you";
 /// Longer than any theme.
 const MAX_THEME: usize = 64 << 10;
+const TIMEOUT: Duration = Duration::from_secs(20);
 
 pub fn dir(cx: &App) -> PathBuf {
     cx.shared().data_dir.join("themes")
@@ -196,7 +200,8 @@ fn is_plain(path: &str) -> bool {
 /// Downloads the text of a theme.
 pub fn download(url: String, cx: &App) -> impl Future<Output = anyhow::Result<String>> + use<> {
     let work = on_network(cx, async move {
-        let mut response = crate::start::update::client()?.get(url).send().await?.error_for_status()?;
+        let mut response =
+            crate::start::update::client()?.get(url).timeout(TIMEOUT).send().await?.error_for_status()?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             anyhow::ensure!(bytes.len() + chunk.len() <= MAX_THEME, "too big to be a theme");

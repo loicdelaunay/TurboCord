@@ -147,9 +147,10 @@ impl Updater {
         self.checked = Some(SystemTime::now());
         if let Some(plugins) = cx.try_global::<Plugins>() {
             let store = plugins.store.clone();
-            let silently = automatic && cx.core().read(|s| s.settings.updates.plugins);
-            if !automatic || silently {
-                store.update(cx, |store, cx| store.look_for_updates(silently, cx));
+            let wanted = cx.core().read(|s| s.settings.updates.clone());
+            // "Only tell me" is also for them: the page then offers the versions found.
+            if !automatic || wanted.plugins {
+                store.update(cx, |store, cx| store.look_for_updates(automatic && wanted.download, cx));
             }
         }
         if matches!(self.state, State::Disabled | State::Checking | State::Downloading { .. }) {

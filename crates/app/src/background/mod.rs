@@ -78,6 +78,8 @@ pub struct Background {
     /// The connection to the display was given up with the window.
     headless: bool,
     notify: notify::Shown,
+    /// The question of [`ask`], while it is on screen.
+    question: WeakEntity<Keep>,
 }
 
 impl Global for Background {}
@@ -95,7 +97,14 @@ pub fn init(hidden: bool, cx: &mut App) {
     let (signals, mut received) = mpsc::unbounded();
     let look = look(cx);
     let system = system::System::new(look, signals.clone(), cx);
-    cx.set_global(Background { system, look, tray: false, headless: hidden, notify: notify::Shown::default() });
+    cx.set_global(Background {
+        system,
+        look,
+        tray: false,
+        headless: hidden,
+        notify: notify::Shown::default(),
+        question: WeakEntity::new_invalid(),
+    });
     if hidden {
         unseen(cx);
     }
@@ -180,7 +189,11 @@ pub fn closing(window: &mut Window, cx: &mut App) -> bool {
 
 /// Without an icon, staying there unseen would be a surprise: asked once.
 fn ask(window: &mut Window, cx: &mut App) {
+    if cx.global::<Background>().question.upgrade().is_some() {
+        return;
+    }
     let view = cx.new(|_| Keep);
+    cx.global_mut::<Background>().question = view.downgrade();
     overlay::dialog(view, window, cx);
 }
 
