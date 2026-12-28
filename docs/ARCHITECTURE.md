@@ -38,52 +38,87 @@ crates. When code and this document disagree, fix one of them in the same change
 5. **Secrets** live in the system keyring; when there is none, the user is told
    and the token lasts for the session. They never reach logs, the inspector or plugins.
 6. **No telemetry.** Requests only go to: instances the user added, enabled GIF
-   providers, media in messages, and GitHub for updates (can be disabled).
+   providers, media in messages, and GitHub for updates (can be disabled):
+   `github.com` for releases, `raw.githubusercontent.com` for the plugin catalogue.
+7. **Official Discord gets less.** What it keeps for bots, or asks people to do on
+   its own site (bulk deletion, second factor, account deletion), is answered with
+   `Error::Unsupported` without a request.
 
 ## Crates
 
 ```
 model ──┬── client ── core ──┬── app
+        ├── plugin-host ─────┤
         └── server           │
 theme ───── ui ──────────────┤
-plugin-host, update ─────────┘      plugin-sdk ── extensions/*
+update ──────────────────────┘      plugin-sdk ── extensions/*
 ```
 
 `model`, `client`, `core`, `theme`, `plugin-host`, `update` and `server` do not
-depend on GPUI and are tested headless.
+depend on GPUI and are tested headless. `core` is also tested against the real
+`server` (`crates/core/tests/interop.rs`). `plugin-host` only takes `Key` from `model`.
+
+### model: the protocol
+
+Types shared by both sides, lenient when read: missing and `null` fields take
+their default, unknown kinds and fields are tolerated. `Event` has a variant for
+every event either side acts upon. `Ready.guilds` is `Vec<Option<Guild>>`, read one
+guild at a time (as a whole it would cost ten times its size), `None` marking one
+that could not be read since other lists follow the same order. `Component` never
+fails to read: what is not understood becomes `Unknown` with its raw content.
 
 ### client: one instance
 
 ```rust
-pub struct Endpoints { pub name: String, pub api: Url, pub gateway: Url, pub cdn: Url, pub quirks: Quirks }
-impl Endpoints { pub fn discord() -> Self; pub async fn discover(host_or_url: &str) -> Result<Self>; }
+pub struct Endpoints { pub name: String, pub api: Url, pub gateway: Url, pub cdn: Url, pub quirks: Quirks,
+                       pub remote_auth: Option<Url> /* QR login: Discord only */ }   // serde: saved by core
+impl Endpoints { pub fn discord() -> Self; pub async fn discover(host_or_url: &str) -> Result<Self>; pub fn cdn(&self) -> Cdn; }
 pub struct Quirks { pub official: bool, pub bulk_subscriptions: bool, pub cdn_resize: bool, pub gif_search: bool }
 
 pub struct Rest { .. }            // Clone; owns the token, rate limits, base URL
-pub enum Error { Unauthorized, Captcha, RateLimited{..}, Api{status, ApiError}, Http(..), .. }
-pub mod auth;                     // login, MFA, register (self-hosted), QR (remote auth v2)
+pub enum Error { Unauthorized, Captcha, MfaRequired(MfaChallenge), RateLimited{..}, Api{status, error}, Unsupported, .. }
+pub mod auth;                     // login, MFA, register (self-hosted), QR (remote auth v2), authenticator secrets
 pub struct GatewayHandle { .. }   // spawn(rt, endpoints, token, options) -> (handle, mpsc::Receiver<GatewayEvent>)
-pub enum GatewayEvent { Status(Status), Event(Event), Frame(FrameInfo) /* only when inspecting */ }
+pub enum GatewayEvent { Status(Status), Event(model::Event), TokenRotated(Token) /* store it, and Rest::set_token */ }
 pub struct Cdn;                   // URL builders: avatar, icon, emoji, sticker, banner, attachment
-pub trait Inspector: Send + Sync { fn record(&self, entry: Record); }  // redacts secrets before recording
+/// REST exchanges and gateway frames alike, secrets redacted. Costs nothing while `enabled()` is false.
+pub trait Inspector: Send + Sync { fn record(&self, entry: Record); fn enabled(&self) -> bool; }
 ```
+
+- WebSockets are opened by the same HTTP client as REST: the proxy of the system
+  (HTTP, HTTPS, SOCKS5) and its certificates apply to both, never to local addresses.
+- Requests wait for rate limits up to 30 s. Messages of a channel leave in order.
+- Files are sent ahead of their message, and deleted if it is refused or given up.
+- A renewed token (`edit_account`, `enable_totp`...) is in use at once in `Rest`; the
+  caller stores it and hands it to `GatewayHandle::set_token`.
 
 ### core: the application without its window
 
 ```rust
-pub struct Core { .. }  // Clone
+pub struct Core { .. }  // Clone; closes with its last clone
 impl Core {
-    pub async fn start(config: CoreConfig, hooks: Arc<dyn Hooks>) -> Result<(Core, mpsc::Receiver<Changes>)>;
-    pub fn read<R>(&self, f: impl FnOnce(&State) -> R) -> R;
+    pub async fn start(config: CoreConfig, hooks: Arc<dyn Hooks>) -> Result<(Core, ChangeReceiver)>;
+    pub fn read<R>(&self, f: impl FnOnce(&State) -> R) -> R;   // the state is locked: call no other method inside
+    pub fn view(&self, f: impl FnOnce(&mut View));             // what is on screen: drives loading, reading, subscriptions
     // One async method per user action; each takes a Key (or InstanceId) and goes to that instance.
 }
-/// Coalesced: at most one batch in flight, `HashSet<Change>` inside.
-pub enum Change { Instances, Connection(InstanceId), Guilds, Channels(Key), Messages(Key), Unread(Key), Typing(Key), Members(Key), Presence, Relationships, Settings, .. }
-/// Called synchronously from the network side, must return fast.
+/// `recv().await -> Option<Changes { set: HashSet<Change>, notices: Vec<Notice> }>`, from any executor. Not a
+/// channel: whatever happens accumulates into one batch until it is taken.
+pub struct ChangeReceiver;
+/// A part of the state to look at again; only sent for what is displayed, badges excepted.
+pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), Presence, Relationships, Settings, Tabs, Secrets }
+/// Something that happens once: a notification, an expired login, a form to fill...
+pub enum Notice { Notify(Notification), LoginExpired(InstanceId), Form(Box<Form>), .. }
+
+/// Called synchronously from the network side, without any lock, must return fast. All have a default.
 pub trait Hooks: Send + Sync {
-    fn before_send(&self, channel: Key, content: String) -> String;
-    fn on_event(&self, instance: InstanceId, event: &Event);
-    fn on_delete(&self, message: &Message, channel: Key) -> DeleteDecision;   // Remove | Keep
+    fn before_send(&self, channel: Key, content: String) -> String;           // for the app itself: plugins cannot
+    fn on_event(&self, instance: InstanceId, event: &Event);                   // before the state changes
+    fn on_edited(&self, before: &Message, after: &Message, channel: Key);      // before the text is replaced
+    fn on_edit(&self, before: &Message, channel: Key) -> bool;                 // whether to keep the former text
+    fn on_delete(&self, message: &Message, channel: Key) -> DeleteDecision;    // Remove | Keep
+    fn on_typing_stop(&self, channel: Key, user: Snowflake);                   // sent, gave up, or connection lost
+    fn wants_recent_messages(&self) -> bool;                                   // remember 1000 for closed channels
 }
 ```
 
@@ -92,28 +127,57 @@ presences, read states, relationships, notification settings, typing, tabs, and
 derives unread badges, permissions, sorted channel trees and notification
 decisions. It never holds a token.
 
+What the account knows wins over this computer. A mute ends when its date passes,
+wherever it was set. A status chosen elsewhere applies here. The order of the
+guilds goes to the account, except on official Discord, where it stays local: its
+current settings format is not implemented, and a mistake would undo the user's folders.
+Results of GIF providers are never merged: KLIPY's rules want its own section, uncached.
+
 Data directory: `config.toml` (settings, instances, no secrets), `state.json`
 (tabs, last channels, drafts, GIF favourites), `plugins/`, `themes/`, `cache/`.
 
 ### plugin-host and plugin-sdk
 
-wasmtime component model; the WIT world lives in `wit/turbocord-plugin.wit`.
-Plugins are event-driven and declarative: they receive only the events their
-permissions cover and answer with actions and decorations that the app draws. No
-WASI, memory and time limits per call, nothing runs while idle.
+wasmtime component model; the WIT world lives in `wit/turbocord-plugin.wit`. A
+plugin is a single `plugin.wasm` with its manifest embedded, so that one hash
+covers the code and its permissions. Plugins are event-driven and declarative: they
+receive only the events their permissions cover and answer with actions and
+decorations that the app draws; they never alter an outgoing message. No WASI,
+memory and time limits per call, nothing runs while idle. Compilation happens in a
+child process (`run_compiler()` first thing in `main`).
 
 ### update
 
 `turbocord.json` (version, per-target url + size + sha256, minimum host version)
 plus `turbocord.json.minisig`, fetched from
 `github.com/<owner>/<repo>/releases/latest/download/`, never from the rate-limited
-API. Same module for the app and its plugins.
+API. Same module for the app and its plugins. A repository can hold several plugins:
+`owner/repo#name` reads `name.turbocord.json`. A plugin's public key is published
+as `turbocord.pub` or `name.turbocord.pub`, pinned at the first install. The app
+replaces itself by renaming, keeps the previous version, and returns to it when the
+new one does not start.
 
 ### theme and ui
 
 A theme is one TOML file: seed colour, variant, contrast, optional role
 overrides for light and dark, shape, fonts. `theme` parses it and holds the
 metrics of each density; `ui` turns it into Material 3 components.
+
+### server
+
+axum and SQLite (WAL, one writer, three readers) in one binary; schema in
+`src/db/NNN.sql`, applied in order at start and never edited afterwards.
+
+- Events are published while the writer is held: every client sees changes in the
+  order they were made, and READY is consistent with what follows.
+- Permissions come from an in-memory snapshot of each guild, replaced after each
+  change. A hidden channel answers like one that does not exist.
+- No timer: ends of mutes, archives and events are worked out when read.
+- Every action on a guild goes through `Tx::audit` or `Tx::audit_change`, kept 90 days.
+- A sensitive action calls `Ctx::require_mfa`. Tickets and proofs are signed, not stored.
+- It never requests an address found in a message: no link previews, and embeds of
+  webhooks lose their pictures.
+- A deleted account becomes a nameless row, for its messages to remain.
 
 ## Conventions
 

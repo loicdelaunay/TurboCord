@@ -16,6 +16,7 @@ repository = "https://github.com/loicdelaunay/TurboCord"
 turbocord-model = { path = "crates/model" }
 turbocord-client = { path = "crates/client" }
 turbocord-core = { path = "crates/core" }
+turbocord-server = { path = "crates/server" }
 turbocord-plugin-host = { path = "crates/plugin-host" }
 turbocord-update = { path = "crates/update" }
 turbocord-theme = { path = "crates/theme" }

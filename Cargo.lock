@@ -8849,6 +8849,7 @@ dependencies = [
 name = "turbocord-core"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "futures",
  "keyring",
@@ -8864,6 +8865,7 @@ dependencies = [
  "tracing",
  "turbocord-client",
  "turbocord-model",
+ "turbocord-server",
  "url",
 ]
 
@@ -8913,6 +8915,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "argon2",
+ "aws-lc-rs",
  "axum",
  "axum-server",
  "base64 0.22.1",

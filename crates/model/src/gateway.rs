@@ -117,6 +117,12 @@ impl<T> Versioned<T> {
     }
 }
 
+/// Servers keep whatever clients put there: something odd is no reason to be
+/// unable to connect.
+fn readable<'de, D: Deserializer<'de>, T: Default + de::DeserializeOwned>(d: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
+
 /// Reads guilds one by one, in either shape. As a whole, their generic form
 /// would take ten times the size of the text, memory that the allocator rarely
 /// gives back. One that cannot be read must not hide the others.
@@ -161,10 +167,10 @@ pub struct Ready {
     pub read_state: Versioned<ReadState>,
     pub user_guild_settings: Versioned<GuildNotificationSettings>,
     /// Absent where they have to be asked with a request.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
     pub user_settings: Option<UserSettings>,
     /// Every connection of the account, this one included.
-    #[serde(deserialize_with = "null_default")]
+    #[serde(deserialize_with = "readable")]
     pub sessions: Vec<Session>,
     /// A replacement token to store, when the server rotates it.
     pub auth_token: Option<String>,
@@ -528,8 +534,9 @@ mod tests {
         assert_eq!((a.name.as_str(), a.default_message_notifications), ("a", Some(NotificationLevel::Mentions)));
         assert_eq!((c.name.as_str(), c.default_message_notifications, c.voice_states.len()), ("c", None, 1));
         assert_eq!((r.session_id.as_str(), r.user_settings.unwrap().status), ("s", Some(Status::Dnd)));
-        let Event::Ready(r) = parse(r#"{"op":0,"t":"READY","d":{"guilds":null}}"#) else { panic!() };
-        assert!(r.guilds.is_empty());
+        let odd = r#"{"op":0,"t":"READY","d":{"guilds":null,"user_settings":{"locale":5}}}"#;
+        let Event::Ready(r) = parse(odd) else { panic!() };
+        assert!(r.guilds.is_empty() && r.user_settings.is_none());
     }
 
     #[test]

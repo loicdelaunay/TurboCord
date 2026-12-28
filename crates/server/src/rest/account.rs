@@ -83,7 +83,7 @@ async fn login(
     let client = client_name(&headers);
     app.write(move |tx| {
         // The password may have changed while it was being checked.
-        if !tx.exists("SELECT 1 FROM users WHERE id = ? AND password = ?", (user.db(), stored))? {
+        if !tx.exists("SELECT 1 FROM users WHERE id = ? AND password = ? AND state = 0", (user.db(), stored))? {
             return Err(Error::field("login", "INVALID_LOGIN", "Login or password is invalid."));
         }
         let token = auth::sign_in(tx, user, &client)?;

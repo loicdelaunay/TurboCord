@@ -5,7 +5,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::Method;
 use serde_json::{Value, json};
 
-fn find<'a>(log: &'a Value, action: u64) -> &'a Value {
+fn find(log: &Value, action: u64) -> &Value {
     let mut entries = log["audit_log_entries"].as_array().unwrap().iter();
     entries.find(|e| e["action_type"] == action).unwrap_or_else(|| panic!("no entry {action}: {log}"))
 }

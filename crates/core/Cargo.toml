@@ -30,4 +30,7 @@ url = "2.5"
 keyring = "4.2"
 
 [dev-dependencies]
+# The real one: see tests/interop.rs.
+turbocord-server.workspace = true
+aws-lc-rs = { version = "1.13", default-features = false, features = ["aws-lc-sys", "alloc"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json"] }

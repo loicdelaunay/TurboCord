@@ -348,12 +348,15 @@ impl Inner {
     pub(super) async fn fetch_account(self: Arc<Self>, id: InstanceId) {
         let Ok(rest) = self.rest(id) else { return };
         match rest.settings().await {
-            Ok(settings) => self.update(|state, fx| {
-                if let Some(instance) = state.instance_mut(id) {
-                    instance.account = settings;
-                    fx.changes.extend([Change::Guilds, Change::Instances]);
-                }
-            }),
+            Ok(settings) => {
+                self.update(|state, fx| {
+                    if let Some(instance) = state.instance_mut(id) {
+                        instance.account = settings;
+                        fx.changes.extend([Change::Guilds, Change::Instances]);
+                    }
+                });
+                self.show_status(id);
+            }
             // Only the status and the order of the guilds are missing.
             Err(e) => tracing::info!("no account settings: {e}"),
         }
@@ -447,6 +450,7 @@ impl Inner {
                 // The long part, done while the interface can still read.
                 let ready = Prepared::new(*ready, official);
                 self.update(|state, fx| state.apply_ready(id, ready, fx));
+                self.show_status(id);
                 self.disk.changed(File::Config);
             }
             Event::MessageDelete(m) => self.deleted(Key::new(id, m.channel_id), &[m.id]),
@@ -481,13 +485,18 @@ impl Inner {
             }
             Event::UserSettingsUpdate(_) => {
                 self.update(|state, fx| state.apply(id, event, fx));
-                // A status chosen on another device is for this one too.
-                let presence = self.state.read().instance(id).and_then(|i| presence(&i.account));
-                if let Some((link, presence)) = self.links.lock().get(&id).zip(presence) {
-                    link.gateway.set_presence(presence);
-                }
+                self.show_status(id);
             }
             event => self.update(|state, fx| state.apply(id, event, fx)),
+        }
+    }
+
+    /// The status of the account, chosen here or on another device, is for this
+    /// connection too.
+    fn show_status(&self, id: InstanceId) {
+        let presence = self.state.read().instance(id).and_then(|i| presence(&i.account));
+        if let Some((link, presence)) = self.links.lock().get(&id).zip(presence) {
+            link.gateway.set_presence(presence);
         }
     }
 

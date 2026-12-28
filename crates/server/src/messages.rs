@@ -493,7 +493,7 @@ impl Tx<'_> {
                 )?;
             }
         }
-        let person = Some(author).filter(|_| draft.webhook.is_none());
+        let person = draft.webhook.is_none().then_some(author);
         self.after_post(person, access, id, &mentions)?;
 
         let mut message = self.message(author, channel.id, id)?;
