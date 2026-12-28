@@ -10,14 +10,22 @@
 //! ```
 //! Both languages are written side by side: one cannot be forgotten.
 
+pub mod account;
 pub mod accounts;
+pub mod audit;
 pub mod chat;
 pub mod common;
 pub mod dialogs;
 pub mod errors;
+pub mod events;
+pub mod host;
+pub mod invites;
 pub mod labels;
+pub mod manage;
 pub mod menus;
+pub mod moderation;
 pub mod pages;
+pub mod permissions;
 pub mod popups;
 pub mod settings;
 pub mod shell;
@@ -124,13 +132,21 @@ mod tests {
 
     type Area = (&'static str, &'static [(&'static str, &'static str, &'static str)]);
     const AREAS: &[Area] = &[
+        ("account", account::TEXTS),
         ("accounts", accounts::TEXTS),
+        ("audit", audit::TEXTS),
         ("chat", chat::TEXTS),
         ("common", common::TEXTS),
         ("dialogs", dialogs::TEXTS),
         ("errors", errors::TEXTS),
+        ("events", events::TEXTS),
+        ("host", host::TEXTS),
+        ("invites", invites::TEXTS),
+        ("manage", manage::TEXTS),
         ("menus", menus::TEXTS),
+        ("moderation", moderation::TEXTS),
         ("pages", pages::TEXTS),
+        ("permissions", permissions::TEXTS),
         ("popups", popups::TEXTS),
         ("settings", settings::TEXTS),
         ("shell", shell::TEXTS),

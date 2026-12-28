@@ -103,7 +103,7 @@ impl Accounts {
 }
 
 /// Dark on white whatever the theme: many scanners fail otherwise.
-fn drawing(code: Rc<QrCode>, cx: &App) -> impl IntoElement + use<> {
+pub fn drawing(code: Rc<QrCode>, cx: &App) -> impl IntoElement + use<> {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {

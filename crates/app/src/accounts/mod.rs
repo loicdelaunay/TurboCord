@@ -5,7 +5,7 @@ pub mod dev;
 mod login;
 mod mfa;
 mod official;
-mod qr;
+pub mod qr;
 mod register;
 mod server;
 
@@ -77,6 +77,8 @@ pub struct Accounts {
     error: Option<SharedString>,
     /// The request under way. Leaving the step drops it, and its answer.
     asking: Option<Task<()>>,
+    /// An invitation to accept once the account is there.
+    then_join: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,7 +109,15 @@ impl Accounts {
             })
         });
         let subscriptions = subscriptions.into();
-        Self { step, fields, qr: qr::State::default(), error: None, asking: None, _subscriptions: subscriptions }
+        Self {
+            step,
+            fields,
+            qr: qr::State::default(),
+            error: None,
+            asking: None,
+            then_join: None,
+            _subscriptions: subscriptions,
+        }
     }
 
     /// For the first start, when there is nothing to come back to.
@@ -118,6 +128,34 @@ impl Accounts {
     /// To add another account.
     pub fn open(window: &mut Window, cx: &mut App) {
         let page = cx.new(|cx| Self::new(Step::Choose, window, cx));
+        with_shell(window, cx, |shell, window, cx| shell.open_page(page, window, cx));
+    }
+
+    /// To connect to a server by its address.
+    pub fn open_address(window: &mut Window, cx: &mut App) {
+        let page = cx.new(|cx| {
+            let mut page = Self::new(Step::Choose, window, cx);
+            page.go(Step::Address, window, cx);
+            page
+        });
+        with_shell(window, cx, |shell, window, cx| shell.open_page(page, window, cx));
+    }
+
+    /// To answer an invitation of a server where we have no account.
+    pub fn open_with(endpoints: Endpoints, invite: String, register: bool, window: &mut Window, cx: &mut App) {
+        let page = cx.new(|cx| {
+            let mut page = Self::new(Step::Choose, window, cx);
+            page.fields.address.update(cx, |f, cx| f.set_value(endpoints.name.clone(), window, cx));
+            page.fields.invite.update(cx, |f, cx| f.set_value(invite.clone(), window, cx));
+            page.then_join = Some(invite);
+            let step = if register {
+                Step::Register { endpoints }
+            } else {
+                Step::Login { endpoints, method: Method::Password }
+            };
+            page.go(step, window, cx);
+            page
+        });
         with_shell(window, cx, |shell, window, cx| shell.open_page(page, window, cx));
     }
 
@@ -226,8 +264,12 @@ impl Accounts {
         for field in [&self.fields.password, &self.fields.token, &self.fields.code] {
             field.update(cx, |f, cx| f.set_value("", window, cx));
         }
+        let invite = self.then_join.take();
         window.defer(cx, move |window, cx| {
             with_shell(window, cx, |shell, window, cx| shell.close_page(window, cx));
+            if let Some(code) = invite {
+                return answer_invite(instance, code, cx);
+            }
             // Without a place on that server yet, the private conversations are a start.
             let first = cx.core().read(|s| s.instances.len() == 1 && s.instance(instance).is_some());
             if first {
@@ -258,6 +300,27 @@ impl Accounts {
                 .child(div().flex_1().min_w_0().child(e))
         })
     }
+}
+
+/// Goes to what an invitation opens. Creating the account may have used it up,
+/// having joined the guild already.
+fn answer_invite(instance: InstanceId, code: String, cx: &mut App) {
+    let core = cx.core().clone();
+    cx.spawn(async move |_: &mut AsyncApp| {
+        let joined = core.accept_invite(instance, code).await.ok().and_then(|i| i.guild).map(|g| g.id);
+        for _ in 0..30 {
+            if core.read(|s| s.instance(instance).is_some_and(|i| i.ready)) {
+                break;
+            }
+            crate::shared::sleep(&core, std::time::Duration::from_millis(100)).await;
+        }
+        let guild = joined.or_else(|| core.read(|s| s.instance(instance)?.guilds.keys().next().copied()));
+        match guild {
+            Some(guild) => crate::dialogs::join::arrive(&core, turbocord_core::Key::new(instance, guild)).await,
+            None => core.go(Location::Friends),
+        }
+    })
+    .detach();
 }
 
 /// A large button with an icon, a title and a sentence.

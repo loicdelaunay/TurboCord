@@ -4,6 +4,7 @@ use super::{ImageData, Rest, Upload, answer, edit, encode, upload::Form};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 use turbocord_model::{
     AuditLog, Emoji, Guild, Invite, Permissions, Role, ScheduledEvent, Snowflake, Sticker, User, Webhook,
 };
@@ -230,6 +231,11 @@ impl Rest {
 
     pub async fn roles(&self, guild: Snowflake) -> Result<Vec<Role>> {
         self.get(format!("/guilds/{guild}/roles")).receive("roles").await
+    }
+
+    /// How many members have each role.
+    pub async fn role_counts(&self, guild: Snowflake) -> Result<HashMap<Snowflake, u32>> {
+        self.get(format!("/guilds/{guild}/roles/member-counts")).receive("roles").await
     }
 
     pub async fn create_role(&self, guild: Snowflake, role: &RoleEdit) -> Result<Role> {

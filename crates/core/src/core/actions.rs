@@ -4,7 +4,11 @@
 use super::{Core, Inner};
 use crate::state::Work;
 use crate::{Change, Error, Form, InstanceId, Key, Location, Result, clock};
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+    time::Duration,
+};
 use turbocord_client::*;
 use turbocord_model::*;
 
@@ -100,6 +104,8 @@ forward! {
         |rest, id| rest.scheduled_event_users(id, event, after);
     /// The events we are interested in.
     followed_scheduled_events(guild) -> Vec<Snowflake> = |rest, id| rest.followed_scheduled_events(id);
+    /// How many members have each role.
+    role_counts(guild) -> HashMap<Snowflake, u32> = |rest, id| rest.role_counts(id);
     create_role(guild, role: RoleEdit) -> Role = |rest, id| rest.create_role(id, &role);
     edit_role(guild, role: Snowflake, edit: RoleEdit) -> Role = |rest, id| rest.edit_role(id, role, &edit);
     move_roles(guild, positions: Vec<(Snowflake, i32)>) -> () = |rest, id| rest.move_roles(id, &positions);
@@ -330,13 +336,19 @@ impl Core {
         self.request(instance, move |rest| async move { rest.refresh_urls(&urls).await }).await
     }
 
-    /// Goes to the conversation with someone, or starts a group with several.
-    pub async fn open_private_channel(&self, instance: InstanceId, users: Vec<Snowflake>) -> Result<Key> {
+    /// The conversation with someone, or a new group with several.
+    pub async fn private_channel(&self, instance: InstanceId, users: Vec<Snowflake>) -> Result<Key> {
         let channel = self.request(instance, move |rest| async move { rest.open_dm(&users).await }).await?;
         let key = Key::new(instance, channel.id);
         self.0.update(|state, fx| {
             state.apply(instance, Event::ChannelCreate(Box::new(channel)), fx);
         });
+        Ok(key)
+    }
+
+    /// Same, and goes there.
+    pub async fn open_private_channel(&self, instance: InstanceId, users: Vec<Snowflake>) -> Result<Key> {
+        let key = self.private_channel(instance, users).await?;
         self.go(Location::Channel(key));
         Ok(key)
     }

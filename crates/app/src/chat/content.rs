@@ -1,7 +1,8 @@
 //! What a message contains, read once and kept as long as it does not change.
 
-use super::{Names, names::follow};
+use super::{Names, invitation::card, names::follow};
 use crate::{
+    dialogs::invitation::{self, Invitation},
     files, format,
     i18n::{Translate, chat as t},
     images, popups,
@@ -34,6 +35,8 @@ pub struct Content {
     files: Vec<Attachment>,
     embeds: Vec<(Rc<EmbedData>, Option<Medium>)>,
     stickers: Vec<(Sticker, Option<Source>)>,
+    invitations: Vec<Invitation>,
+    mine: bool,
 }
 
 /// Largest side of a picture in a message.
@@ -102,6 +105,8 @@ impl Content {
             media: Rc::new(media),
             files,
             embeds,
+            invitations: invitation::find(&message.content),
+            mine: message.author.id == instance.me.id,
             stickers: message.sticker_items.iter().map(|s| (s.clone(), images::sticker(instance, s))).collect(),
         }
     }
@@ -139,6 +144,9 @@ impl Content {
                 None => embed,
             };
             parts.push(embed.into_any_element());
+        }
+        for (i, found) in self.invitations.iter().enumerate() {
+            parts.push(card(i, channel, found, self.mine, width, cx));
         }
         for (i, (sticker, source)) in self.stickers.iter().enumerate() {
             parts.push(match source {

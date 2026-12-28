@@ -1,8 +1,22 @@
 use super::form::Form;
-use crate::i18n::{Translate, dialogs as t};
+use crate::i18n::{Translate, common, dialogs as t, menus as m};
 use gpui_kit::{App, Window};
-use turbocord_core::{Key, Location, Snowflake, client::NewThread};
+use turbocord_core::{
+    Key, Location, Snowflake,
+    client::{ChannelEdit, NewThread},
+};
 use turbocord_model::ChannelKind;
+
+pub fn rename(thread: Key, name: &str, window: &mut Window, cx: &mut App) {
+    Form::new(cx.t(m::EDIT_THREAD), cx.t(common::SAVE)).field(cx.t(t::THREAD_NAME), name).open(
+        window,
+        cx,
+        move |values, core| async move {
+            let edit = ChannelEdit { name: values.into_iter().next(), ..Default::default() };
+            core.edit_channel(thread, edit).await.map(drop)
+        },
+    );
+}
 
 /// Starts a thread, from a message when there is one.
 pub fn open(channel: Key, message: Option<Snowflake>, window: &mut Window, cx: &mut App) {

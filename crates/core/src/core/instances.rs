@@ -288,6 +288,7 @@ impl Core {
             instance.account.status = Some(status);
             instance.account.custom_status.clone_from(&custom_status);
         }
+        self.0.mutes.notify_one();
         self.0.changes.send([Change::Instances], []);
         let edit = SettingsEdit { status: Some(status), custom_status: Some(custom_status), ..Default::default() };
         self.request(instance, move |rest| async move { rest.edit_settings(&edit).await }).await

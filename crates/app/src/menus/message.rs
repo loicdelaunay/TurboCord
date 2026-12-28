@@ -170,7 +170,7 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
             .icon(Glyph::Thread),
         );
     }
-    add(&mut entries, group);
+    super::add_group(&mut entries, group);
 
     let mut group: Vec<_> = copy_text.into_iter().collect();
     if k.private || can(Permissions::MANAGE_MESSAGES) {
@@ -188,7 +188,7 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
     if let Some(link) = link(channel, Some(id), cx) {
         group.push(MenuEntry::new(cx.t(t::COPY_LINK), move |_, cx| copy(link.clone(), cx)).icon(Glyph::Link));
     }
-    add(&mut entries, group);
+    super::add_group(&mut entries, group);
 
     if k.mine || can(Permissions::MANAGE_MESSAGES) {
         let delete = MenuEntry::new(cx.t(t::DELETE_MESSAGE), move |window, cx| {
@@ -196,17 +196,17 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
         });
         entries.push(delete.icon(Glyph::Delete).danger().separated());
     }
+    if dialogs::purge::applies(channel, cx) {
+        entries.push(
+            MenuEntry::new(cx.t(crate::i18n::moderation::DELETE_MESSAGES), move |window, cx| {
+                dialogs::purge::open(channel, Some(id), window, cx);
+            })
+            .icon(Glyph::Check)
+            .danger(),
+        );
+    }
     entries.extend(copy_id(t::COPY_MESSAGE_ID, id, cx));
     entries
-}
-
-/// Adds a group below a line.
-fn add(entries: &mut Vec<MenuEntry>, group: Vec<MenuEntry>) {
-    let mut group = group.into_iter();
-    if let Some(first) = group.next() {
-        entries.push(first.separated());
-        entries.extend(group);
-    }
 }
 
 fn pin(channel: Key, message: Snowflake, pinned: bool, window: &mut Window, cx: &mut App) {

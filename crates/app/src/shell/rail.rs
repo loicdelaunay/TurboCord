@@ -262,7 +262,7 @@ impl Render for Rail {
         rows.push(
             RailItem::action(DISCOVER, cx.t(t::DISCOVER), Glyph::Explore)
                 .accent(true)
-                .on_click(|_, window, cx| dialogs::discover::open(window, cx))
+                .on_click(|_, window, cx| crate::pages::discover::open(window, cx))
                 .into_any_element(),
         );
         div()

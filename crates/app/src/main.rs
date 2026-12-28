@@ -22,6 +22,7 @@ mod images;
 mod interface;
 mod keys;
 mod look;
+mod manage;
 mod menus;
 mod notices;
 mod overlay;
@@ -31,6 +32,7 @@ mod popups;
 mod settings;
 mod shared;
 mod shell;
+mod signals;
 mod start;
 
 use futures::StreamExt;

@@ -1,5 +1,6 @@
 //! What fills the middle of the window when it is not a conversation.
 
+pub mod discover;
 mod forum;
 mod friends;
 

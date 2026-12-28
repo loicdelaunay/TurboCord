@@ -33,6 +33,8 @@ texts! {
     NOTIFY_ALL = "All messages" | "Tous les messages";
     NOTIFY_MENTIONS = "Only @mentions" | "@mentions seulement";
     NOTIFY_NOTHING = "Nothing" | "Rien";
+    SUPPRESS_EVERYONE = "Suppress @everyone and @here" | "Ignorer @everyone et @here";
+    SUPPRESS_ROLES = "Suppress all role @mentions" | "Ignorer toutes les @mentions de rôles";
     EDIT_CHANNEL = "Edit channel" | "Modifier le salon";
     CREATE_TEXT_CHANNEL = "Create text channel" | "Créer un salon textuel";
     DELETE_CHANNEL = "Delete channel" | "Supprimer le salon";
@@ -42,12 +44,26 @@ texts! {
     COLLAPSE_ALL = "Collapse all categories" | "Replier toutes les catégories";
     EDIT_CATEGORY = "Edit category" | "Modifier la catégorie";
     DELETE_CATEGORY = "Delete category" | "Supprimer la catégorie";
+    DUPLICATE_CHANNEL = "Duplicate channel" | "Dupliquer le salon";
+    COPY_CATEGORY_ID = "Copy category ID" | "Copier l’identifiant de la catégorie";
+    EDIT_THREAD = "Edit thread" | "Modifier le fil";
+    CLOSE_THREAD = "Close thread" | "Fermer le fil";
+    REOPEN_THREAD = "Reopen thread" | "Rouvrir le fil";
+    LOCK_THREAD = "Lock thread" | "Verrouiller le fil";
+    UNLOCK_THREAD = "Unlock thread" | "Déverrouiller le fil";
+    DELETE_THREAD = "Delete thread" | "Supprimer le fil";
     LEAVE_THREAD = "Leave thread" | "Quitter le fil";
     JOIN_THREAD = "Join thread" | "Rejoindre le fil";
 
     HIDE_MUTED = "Hide muted channels" | "Masquer les salons en sourdine";
     CREATE_CHANNEL = "Create channel" | "Créer un salon";
     CREATE_CATEGORY = "Create category" | "Créer une catégorie";
+    GUILD_SETTINGS = "Server settings" | "Paramètres du serveur";
+    CREATE_EVENT = "Create event" | "Créer un événement";
+    GUILD_PROFILE = "Edit per-server profile" | "Modifier le profil du serveur";
+    GUILD_PRIVACY = "Allow direct messages from members" | "Autoriser les messages privés des membres";
+    DELETE_GUILD = "Delete server" | "Supprimer le serveur";
+    COPY_EVENT_ID = "Copy event ID" | "Copier l’identifiant de l’événement";
     LEAVE_GUILD = "Leave server" | "Quitter le serveur";
     COPY_GUILD_ID = "Copy server ID" | "Copier l’identifiant du serveur";
 

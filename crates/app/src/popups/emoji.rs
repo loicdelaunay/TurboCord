@@ -127,6 +127,18 @@ pub fn react(channel: Key, message: Snowflake, at: Point<Pixels>, window: &mut W
     });
 }
 
+/// Only the standard ones, for what several servers or none would show.
+pub fn pick_standard(
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    write: impl Fn(String, &mut Window, &mut App) + 'static,
+) {
+    // Custom emoji come from an account, and none has this number.
+    let nowhere = Key::new(turbocord_core::InstanceId(u16::MAX), Snowflake(0));
+    pick(nowhere, at, window, cx, write);
+}
+
 /// Gives the text to write for an emoji.
 pub fn pick(
     channel: Key,

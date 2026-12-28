@@ -2,6 +2,7 @@
 //! view of its own, drawn again only when something it shows has changed.
 
 mod banners;
+mod channel_order;
 mod header;
 mod members;
 pub mod navigate;
@@ -309,7 +310,9 @@ impl Shell {
             return;
         }
         if self.page.is_some() {
-            self.close_page(window, cx);
+            if !crate::manage::draft::keeps(window, cx) {
+                self.close_page(window, cx);
+            }
         } else if self.drawer.take().is_some() {
             cx.notify();
         } else if let Some(channel) = self.location.channel() {

@@ -688,6 +688,8 @@ impl State {
             Event::UserSettingsUpdate(patch) => {
                 patch.apply(&mut instance.account);
                 fx.changes.extend([Change::Guilds, Change::Instances]);
+                // A custom status may have an end.
+                fx.work.push(Work::Mutes);
             }
             Event::SessionsReplace(sessions) => {
                 instance.sessions = sessions;

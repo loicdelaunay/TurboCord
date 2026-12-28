@@ -1,9 +1,9 @@
-//! The (+) of the rail: create, join, or add another account or address.
+//! The (+) of the rail: create, join, add another account or address, or host one.
 
-use super::form::Form;
+use super::{create_guild, host, join};
 use crate::{
     accounts::Accounts,
-    i18n::{Translate, dialogs as t},
+    i18n::{Translate, dialogs as t, host as h},
     overlay,
     shared::AppExt,
 };
@@ -17,69 +17,21 @@ use turbocord_ui::{
 };
 
 pub fn open(window: &mut Window, cx: &mut App) {
-    // The account of the place on screen comes first.
-    let instances = cx.core().read(|s| {
-        let here = crate::shell::account(s);
-        let mut all: Vec<_> = s.instances.iter().map(|i| (i.id(), SharedString::from(i.config.name.clone()))).collect();
-        all.sort_by_key(|(id, _)| Some(*id) != here);
-        all
-    });
-    if instances.is_empty() {
-        return Accounts::open(window, cx);
-    }
-    let view = cx.new(|_| AddServer { instances, selected: 0 });
+    let Some(instance) = cx.core().read(crate::shell::account) else { return Accounts::open(window, cx) };
+    let view = cx.new(|_| AddServer { instance });
     overlay::dialog(view, window, cx);
 }
 
 struct AddServer {
-    instances: Vec<(InstanceId, SharedString)>,
-    selected: usize,
-}
-
-fn create(instance: InstanceId, window: &mut Window, cx: &mut App) {
-    let form = Form::new(cx.t(t::CREATE_GUILD), cx.t(t::CREATE)).field(cx.t(t::GUILD_NAME), "");
-    form.open(window, cx, move |values, core| async move {
-        let name = values.into_iter().next().unwrap_or_default();
-        let guild = core.create_guild(instance, name, None).await?;
-        arrive(&core, turbocord_core::Key::new(instance, guild.id)).await;
-        Ok(())
-    });
-}
-
-fn join(instance: InstanceId, window: &mut Window, cx: &mut App) {
-    let form = Form::new(cx.t(t::JOIN), cx.t(t::JOIN_ACTION)).field(cx.t(t::INVITE_CODE), "");
-    form.open(window, cx, move |values, core| async move {
-        let code = code(values.first().map(String::as_str).unwrap_or_default()).to_owned();
-        let invite = core.accept_invite(instance, code).await?;
-        if let Some(guild) = invite.guild {
-            arrive(&core, turbocord_core::Key::new(instance, guild.id)).await;
-        }
-        Ok(())
-    });
-}
-
-/// The code at the end of an invitation link.
-fn code(text: &str) -> &str {
-    text.trim().trim_end_matches('/').rsplit('/').next().unwrap_or_default()
-}
-
-/// Goes to a guild whose channels may still be on their way: the event that
-/// brings them follows the answer.
-async fn arrive(core: &turbocord_core::Core, guild: turbocord_core::Key) {
-    for _ in 0..20 {
-        if core.read(|s| s.guild(guild).is_some_and(|g| !g.channels.is_empty())) {
-            break;
-        }
-        crate::shared::sleep(core, std::time::Duration::from_millis(100)).await;
-    }
-    core.go_to_guild(guild);
+    /// The account of the place on screen.
+    instance: InstanceId,
 }
 
 impl Render for AddServer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *cx.ui().metrics();
         let choice = |id: &'static str, glyph, title, detail, run: fn(InstanceId, &mut Window, &mut App)| {
-            let instance = self.instances[self.selected].0;
+            let instance = self.instance;
             div()
                 .id(id)
                 .role(Role::Button)
@@ -104,41 +56,19 @@ impl Render for AddServer {
                     run(instance, window, cx);
                 })
         };
-        let instances = (self.instances.len() > 1).then(|| {
-            let chips = self.instances.iter().enumerate().map(|(i, (id, name))| {
-                turbocord_ui::controls::chip(
-                    ("instance", id.0 as usize),
-                    t::on_instance(cx.lang(), name),
-                    i == self.selected,
-                    cx.listener(move |this, _, _, cx| {
-                        this.selected = i;
-                        cx.notify();
-                    }),
-                )
-            });
-            div().flex().flex_wrap().gap(px(m.gap)).children(chips.collect::<Vec<_>>())
-        });
         dialog("add-server", cx.t(t::ADD_TITLE), |window, cx| _ = overlay::close(window, cx)).content(
             dialog_body()
                 .gap(px(m.gap))
-                .children(instances)
-                .child(choice("create", Glyph::Add, t::ADD_CREATE, t::ADD_CREATE_DETAIL, create))
-                .child(choice("join", Glyph::Link, t::ADD_JOIN, t::ADD_JOIN_DETAIL, join))
+                .child(choice("create", Glyph::Add, t::ADD_CREATE, t::ADD_CREATE_DETAIL, create_guild::open))
+                .child(choice("join", Glyph::Link, t::ADD_JOIN, t::ADD_JOIN_DETAIL, |_, window, cx| {
+                    join::open(window, cx);
+                }))
                 .child(choice("instance", Glyph::Dns, t::ADD_INSTANCE, t::ADD_INSTANCE_DETAIL, |_, window, cx| {
                     Accounts::open(window, cx);
+                }))
+                .child(choice("host", Glyph::Home, h::ADD_HOST, h::ADD_HOST_D, |_, window, cx| {
+                    host::open(window, cx);
                 })),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::code;
-
-    #[test]
-    fn invitations_are_links_or_codes() {
-        for text in ["abc", " abc ", "https://discord.gg/abc", "https://chat.example.org/invite/abc/"] {
-            assert_eq!(code(text), "abc", "{text}");
-        }
     }
 }

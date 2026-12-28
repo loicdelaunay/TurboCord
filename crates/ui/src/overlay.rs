@@ -47,6 +47,7 @@ pub struct MenuEntry {
     disabled: bool,
     checked: Option<bool>,
     separated: bool,
+    stays: bool,
     submenu: Vec<MenuEntry>,
     on_click: Option<OnAction>,
 }
@@ -65,6 +66,7 @@ impl MenuEntry {
             disabled: false,
             checked: None,
             separated: false,
+            stays: false,
             submenu: entries,
             on_click: None,
         }
@@ -93,6 +95,12 @@ impl MenuEntry {
     /// Makes the entry a check box.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
+        self
+    }
+
+    /// Leaves the menu open, to check several entries in a row.
+    pub fn stays(mut self) -> Self {
+        self.stays = true;
         self
     }
 
@@ -175,7 +183,8 @@ impl RenderOnce for Menu {
         };
         let has_icons = self.entries.iter().any(|e| e.glyph.is_some() || e.checked.is_some());
         let enabled: Vec<bool> = self.entries.iter().map(|e| !e.disabled).collect();
-        let actions: Vec<_> = self.entries.iter().map(|e| (e.on_click.clone(), !e.submenu.is_empty())).collect();
+        let actions: Vec<_> =
+            self.entries.iter().map(|e| (e.on_click.clone(), !e.submenu.is_empty(), e.stays)).collect();
         let row_height = m.list_row.min(44.0) * 0.9;
         let radius = cx.ui().radius(12.0);
         let mut submenu = None;
@@ -234,6 +243,7 @@ impl RenderOnce for Menu {
                 row.opacity(state::DISABLED_CONTENT).into_any_element()
             } else {
                 let (on_click, dismiss, on_hover_state) = (entry.on_click, dismiss.clone(), state.clone());
+                let stays = entry.stays;
                 let on_click_state = state.clone();
                 row.cursor_pointer()
                     .when(active == Some(i) || open == Some(i), |d| d.bg(tint(ink, state::PRESS)))
@@ -250,7 +260,12 @@ impl RenderOnce for Menu {
                     })
                     .on_click(move |_, window, cx| match &on_click {
                         Some(f) => {
-                            dismiss(window, cx);
+                            if stays {
+                                // Drawn again with what it changed.
+                                window.refresh();
+                            } else {
+                                dismiss(window, cx);
+                            }
                             f(window, cx);
                         }
                         None => on_click_state.update(cx, |menu, cx| {
@@ -287,9 +302,13 @@ impl RenderOnce for Menu {
                         }
                     }
                     "enter" | "space" => match active.map(|i| (i, actions[i].clone())) {
-                        Some((i, (_, true))) => set(Some(i), Some(i), cx),
-                        Some((_, (Some(f), _))) => {
-                            dismiss(window, cx);
+                        Some((i, (_, true, _))) => set(Some(i), Some(i), cx),
+                        Some((_, (Some(f), _, stays))) => {
+                            if stays {
+                                window.refresh();
+                            } else {
+                                dismiss(window, cx);
+                            }
                             f(window, cx);
                         }
                         _ => {}

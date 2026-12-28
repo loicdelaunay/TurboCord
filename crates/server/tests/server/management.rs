@@ -152,6 +152,9 @@ async fn members_are_browsed_and_bans_searched() {
     let by_role = find(json!({"roles": {"and_query": [role]}}));
     assert_eq!(names(&alice.post(&search, by_role).await.ok()), ["carol"]);
     people[0].post(&search, json!({})).await.denied(403, 50013);
+    let counts = format!("/guilds/{guild}/roles/member-counts");
+    assert_eq!(alice.get(&counts).await.ok(), json!({ (role.as_str()): 1 }));
+    people[0].get(&counts).await.denied(403, 50013);
 
     for person in &people {
         alice.put(&format!("/guilds/{guild}/bans/{}", person.id), json!({"reason": "x"})).await.ok();

@@ -20,6 +20,8 @@ pub enum ChannelIcon {
     Thread,
     /// The entry above the private conversations.
     Friends,
+    /// What is planned, above the channels.
+    Events,
 }
 
 impl ChannelIcon {
@@ -33,6 +35,7 @@ impl ChannelIcon {
             Self::Stage => Glyph::Stage,
             Self::Thread => Glyph::Thread,
             Self::Friends => Glyph::Friends,
+            Self::Events => Glyph::Event,
         }
     }
 }

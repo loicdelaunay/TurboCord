@@ -17,7 +17,7 @@ use axum::{
     routing::{get, patch},
 };
 use serde::Deserialize;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 use turbocord_model::{audit as action, double_option, *};
 
 const MAX_ROLES: usize = 250;
@@ -25,6 +25,7 @@ const MAX_ROLES: usize = 250;
 pub fn router() -> Router<Arc<App>> {
     Router::new()
         .route("/guilds/{id}/roles", get(list).post(create).patch(reorder))
+        .route("/guilds/{id}/roles/member-counts", get(counts))
         .route("/guilds/{id}/roles/{role}", patch(edit).delete(delete))
         .layer(DefaultBodyLimit::max(MAX_PICTURE_BODY))
 }
@@ -33,6 +34,19 @@ async fn list(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Re
     app.read(move |cx| {
         cx.guild_of(me.user, id)?;
         Ok(Json(store::roles(cx, id)?))
+    })
+    .await
+}
+
+/// How many members have each role, those nobody has left out.
+async fn counts(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Result<Json<HashMap<Snowflake, u32>>> {
+    app.read(move |cx| {
+        let guild = cx.guild_with(me.user, id, Permissions::MANAGE_ROLES)?;
+        let mut counts = HashMap::new();
+        for role in guild.members.values().flat_map(|m| m.roles.iter()) {
+            *counts.entry(*role).or_default() += 1;
+        }
+        Ok(Json(counts))
     })
     .await
 }

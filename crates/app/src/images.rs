@@ -31,6 +31,11 @@ pub fn guild_icon(instance: &Instance, guild: &Guild, side: f32) -> Option<Sourc
     instance.config.endpoints.cdn().guild_icon(guild, pixels(side), false).map(Source::from)
 }
 
+/// The picture of a role. One made of an emoji has none.
+pub fn role_icon(instance: &Instance, role: &turbocord_model::Role, side: f32) -> Option<Source> {
+    instance.config.endpoints.cdn().role_icon(role, pixels(side)).map(Source::from)
+}
+
 /// Of a private conversation: the other person, or the icon of the group.
 pub fn conversation(instance: &Instance, channel: &Channel, side: f32) -> Option<Source> {
     match instance.recipients(channel).next().filter(|_| channel.kind == turbocord_model::ChannelKind::Dm) {

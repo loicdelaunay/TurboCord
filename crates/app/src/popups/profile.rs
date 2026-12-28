@@ -179,7 +179,7 @@ impl Render for Profile {
         let action = if shown.me {
             button("edit", cx.t(t::EDIT_PROFILE), Emphasis::Tonal, cx).on_click(|_, window, cx| {
                 overlay::close(window, cx);
-                settings::open(settings::Page::Accounts, window, cx);
+                settings::profile::open(None, window, cx);
             })
         } else {
             button("message", cx.t(t::MESSAGE), Emphasis::Filled, cx).on_click(move |_, window, cx| {
