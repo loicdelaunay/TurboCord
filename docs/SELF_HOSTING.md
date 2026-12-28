@@ -12,9 +12,10 @@ plus petit VPS du marché (1 vCPU, 512 Mo de mémoire). On n'y entre que sur
 invitation.
 
 **Ce qu'il fait** : serveurs, salons, forums et fils, messages privés et de
-groupe, rôles et permissions, fichiers, réactions, emojis, sondages, recherche,
-présence, événements, webhooks, journal de modération, double authentification.
-**Ce qu'il ne fait pas** : voix et vidéo, bots, stickers, aperçu des liens.
+groupe, rôles et permissions, fichiers, réactions, emojis, autocollants,
+sondages, recherche, présence, événements, webhooks, annuaire, journal de
+modération, double authentification.
+**Ce qu'il ne fait pas** : voix et vidéo, bots, aperçu des liens.
 
 ### 1. Ce qu'il faut
 
@@ -60,6 +61,10 @@ docker compose run --rm server init --owner alice
 docker compose up -d
 ```
 
+Le nom de domaine est obligatoire ici : sans lui, le serveur n'écoute que dans son
+conteneur et rien ne l'atteint. Déjà un reverse proxy, ou pas de domaine ? Voir
+[Behind a reverse proxy](#behind-a-reverse-proxy-nginx-caddy-traefik).
+
 #### Sans Docker
 
 Copiez le programme `turbocord-server` dans `/usr/local/bin` (depuis la page
@@ -91,6 +96,11 @@ signifie que HTTPS fonctionne. Une erreur à cet endroit vient presque toujours
 du DNS (étape 2) ou du port 443 (étape 3).
 
 ### 6. Inviter
+
+Depuis l'application, qui administre le serveur peut tout faire sans terminal :
+*Inviter des gens* propose de laisser le lien ouvrir aussi un compte, et
+*Paramètres* → *Invitations au serveur* liste et retire ces invitations. Ou, en
+ligne de commande :
 
 ```sh
 docker compose exec server turbocord-server invite create --uses 5 --days 7
@@ -141,6 +151,8 @@ sudo systemctl restart turbocord-server
 
 ### 9. À savoir
 
+- Un serveur de discussion peut s'afficher dans l'annuaire (*Découvrir*) : toute
+  personne ayant un compte peut alors le rejoindre sans invitation.
 - Qui administre le VPS peut lire tous les messages : ils ne sont pas chiffrés
   dans la base. Choisissez vos invités, et dites-leur qui héberge.
 - Un fichier envoyé reste accessible à qui possède son lien, même après avoir
@@ -164,9 +176,10 @@ single program, with no database to install. It fits on the smallest VPS you can
 rent (1 vCPU, 512 MB of memory). Nobody gets in without an invitation.
 
 **What it does**: guilds, channels, forums and threads, direct and group
-messages, roles and permissions, files, reactions, emojis, polls, search,
-presence, scheduled events, webhooks, audit log, two-factor authentication.
-**What it does not**: voice and video, bots, stickers, link previews.
+messages, roles and permissions, files, reactions, emojis, stickers, polls,
+search, presence, scheduled events, webhooks, directory, audit log, two-factor
+authentication.
+**What it does not**: voice and video, bots, link previews.
 
 ### 1. What you need
 
@@ -211,6 +224,10 @@ docker compose run --rm server init --owner alice
 docker compose up -d
 ```
 
+The domain name is required here: without one the server only listens inside its
+container, where nothing reaches it. Already a reverse proxy, or no domain? See
+[Behind a reverse proxy](#behind-a-reverse-proxy-nginx-caddy-traefik).
+
 #### Without Docker
 
 Copy the `turbocord-server` program to `/usr/local/bin` (from the *Releases* page
@@ -242,6 +259,10 @@ that HTTPS works. An error there almost always comes from the DNS (step 2) or
 from port 443 (step 3).
 
 ### 6. Invite people
+
+In the application, whoever administers the server needs no terminal: *Invite
+people* offers to let the link open an account too, and *Settings* → *Invitations
+to the server* lists and revokes those invitations. Or, from the command line:
 
 ```sh
 docker compose exec server turbocord-server invite create --uses 5 --days 7
@@ -292,6 +313,8 @@ sudo systemctl restart turbocord-server
 
 ### 9. Good to know
 
+- A guild can be shown in the directory (*Discover*): anyone with an account can
+  then join it without an invitation.
 - Whoever administers the VPS can read every message: they are not encrypted in
   the database. Choose your guests, and tell them who hosts.
 - A file that was sent stays reachable by whoever has its link, even after
@@ -349,8 +372,30 @@ chat.example.org {
 ```
 
 The server refuses to listen for unencrypted HTTP on anything but the local
-machine unless `allow_plain_http = true`: needed when the proxy runs in another
-container, dangerous on any other network.
+machine unless `allow_plain_http = true`: needed in a container, dangerous on any
+other network.
+
+#### In a container
+
+Without automatic HTTPS the server listens on `127.0.0.1:3080`, which inside a
+container is the container itself: publishing the port is not enough. Listen on
+every address of the container, and publish the port to the local machine only:
+
+```yaml
+    environment:
+      TURBOCORD_DOMAIN: chat.example.org
+      TURBOCORD_TLS: "off"
+      TURBOCORD_BIND: 0.0.0.0:3080
+      TURBOCORD_ALLOW_PLAIN_HTTP: "true"
+      # Where the proxy comes from: here, the networks of Docker.
+      TURBOCORD_TRUSTED_PROXIES: '["172.16.0.0/12"]'
+    ports:
+      - "127.0.0.1:3080:3080"
+```
+
+To try it at home without a domain, replace `TURBOCORD_DOMAIN` with
+`TURBOCORD_PUBLIC_URL: http://192.168.1.2:3080`, the address of the machine on your
+network, and publish `"3080:3080"`. Everything then travels unencrypted.
 
 ### Data directory
 

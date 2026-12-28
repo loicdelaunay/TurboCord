@@ -241,6 +241,21 @@ mod tests {
         assert!(parse("bind = '0.0.0.0:80'\nallow_plain_http = true", &[]).is_err(), "no public address known");
     }
 
+    /// As written in docs/SELF_HOSTING.md.
+    #[test]
+    fn a_container_behind_a_proxy() {
+        let env = [
+            ("TURBOCORD_DOMAIN", "chat.example.org"),
+            ("TURBOCORD_TLS", "off"),
+            ("TURBOCORD_BIND", "0.0.0.0:3080"),
+            ("TURBOCORD_ALLOW_PLAIN_HTTP", "true"),
+            ("TURBOCORD_TRUSTED_PROXIES", "[\"172.16.0.0/12\"]"),
+        ];
+        let c = parse("", &env).unwrap();
+        assert!(!c.automatic_https() && c.bind_address().ip().is_unspecified());
+        assert_eq!(c.trusted_proxies.len(), 1);
+    }
+
     #[test]
     fn environment_overrides_the_file() {
         let env = [

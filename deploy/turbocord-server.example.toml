@@ -18,6 +18,9 @@ tls = "auto"
 
 # Listening address. Defaults to all addresses on port 443 with automatic HTTPS,
 # to 127.0.0.1:3080 (this machine only) otherwise.
+# In a container, 127.0.0.1 is the container itself: nothing outside reaches it,
+# even with a published port. Without automatic HTTPS, set there
+# `bind = "0.0.0.0:3080"`, `allow_plain_http = true`, and `domain` or `public_url`.
 # bind = "127.0.0.1:3080"
 
 # Where http:// visitors are redirected to https://. Defaults to port 80.
@@ -28,7 +31,7 @@ tls = "auto"
 
 # Serve unencrypted HTTP to a network. Passwords and messages can then be read
 # by anyone on the way: only for a trusted local network, or inside a container
-# whose port is not published.
+# whose port is published on 127.0.0.1 only, or not at all.
 # allow_plain_http = false
 
 # Reverse proxies allowed to tell the address of clients (X-Forwarded-For).

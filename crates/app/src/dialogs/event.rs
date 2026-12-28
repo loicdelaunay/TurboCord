@@ -7,7 +7,7 @@ use crate::{
         choose::{self, Choice, Look},
         guild::is_official,
         pictures::{self, Picture},
-        widgets::{PictureField, select},
+        widgets::{PictureField, field_gap, select},
     },
     overlay,
     shared::AppExt,
@@ -352,7 +352,6 @@ fn time_name(lang: Lang, time: NaiveTime) -> String {
 
 impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let m = *cx.ui().metrics();
         let (width, height) = (300.0, 120.0);
         let source = match &self.cover {
             Some(new) => new.as_ref().map(|p| p.preview.clone()),
@@ -386,7 +385,7 @@ impl Render for Editor {
         let title = if self.known.is_some() { t::EDIT } else { t::CREATE };
         let action = if self.known.is_some() { common::SAVE } else { t::CREATE };
         let body = dialog_body()
-            .gap(px(m.padding * 0.75))
+            .gap(field_gap(cx))
             .child(text_field("name", &self.name, cx.t(t::TOPIC), cx).max_length(100))
             .child(self.place(cx))
             .child(self.when(End::Start, cx))

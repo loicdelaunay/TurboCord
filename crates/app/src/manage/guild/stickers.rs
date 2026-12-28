@@ -7,7 +7,7 @@ use crate::{
     images,
     manage::{
         pictures::{self, Picture},
-        widgets::{concerns, heading, hint},
+        widgets::{concerns, field_gap, heading, hint},
     },
     overlay::{self, Confirm},
     popups,
@@ -139,7 +139,7 @@ impl Render for Stickers {
             .flex()
             .flex_col()
             .w_full()
-            .gap(px(m.padding))
+            .gap(field_gap(cx))
             .child(hint(cx.t(t::STICKER_INTRO)))
             .child(div().flex().child(upload))
             .child(count)
@@ -265,7 +265,7 @@ impl Render for Editor {
         dialog("sticker", cx.t(title), |window, cx| _ = overlay::close(window, cx))
             .content(
                 dialog_body()
-                    .gap(px(m.padding))
+                    .gap(field_gap(cx))
                     .children(preview.map(|p| {
                         div().flex().justify_center().child(Image::square("preview", p, 140.0).fit(Fit::Contain))
                     }))

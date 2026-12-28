@@ -399,7 +399,7 @@ impl Account {
                     .flex()
                     .items_center()
                     .min_h(px(SIDE * 0.7))
-                    .pl(px(m.padding * 2.0 + SIDE))
+                    .pl(px(m.padding + SIDE + 22.0))
                     .pr(px(m.padding))
                     .gap(px(m.gap))
                     .child(

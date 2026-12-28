@@ -9,7 +9,7 @@ use crate::{
         choose::{self, Choice, Look},
         draft::{self, Draft, Drafted},
         pictures::{self, Picture},
-        widgets::{PictureField, concerns, hint, select},
+        widgets::{PictureField, concerns, field_gap, hint, select},
     },
     shared::AppExt,
 };
@@ -253,7 +253,6 @@ impl Drafted for Overview {
 
 impl Render for Overview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let m = *cx.ui().metrics();
         let dirty = self.edit(cx).is_some();
         let bar = draft::bar(self, dirty, window, cx);
         let guild = self.guild;
@@ -325,7 +324,7 @@ impl Render for Overview {
         div()
             .flex()
             .flex_col()
-            .gap(px(m.padding * 1.25))
+            .gap(field_gap(cx))
             // Room for the bar of unsaved changes.
             .pb(px(72.0))
             .child(self.pictures(cx))

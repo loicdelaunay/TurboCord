@@ -204,7 +204,7 @@ impl Render for Moderate {
         };
         let label = |text| div().type_scale(Type::Label).child(cx.t(text));
         let mut body = dialog_body()
-            .gap(px(cx.ui().metrics().padding))
+            .gap(widgets::field_gap(cx))
             .child(div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(cx.t(text)));
         match self.action {
             Action::Kick => {}

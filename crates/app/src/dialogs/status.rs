@@ -1,5 +1,6 @@
 //! A few words next to our name, with an emoji, for as long as wanted.
 
+use crate::manage::widgets::field_gap;
 use crate::{
     format,
     i18n::{Text, Translate, account as t, common},
@@ -141,7 +142,7 @@ impl Render for Editor {
         dialog("status", cx.t(t::STATUS_TITLE), |window, cx| _ = overlay::close(window, cx))
             .content(
                 dialog_body()
-                    .gap(px(m.padding))
+                    .gap(field_gap(cx))
                     .child(
                         div()
                             .flex()

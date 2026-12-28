@@ -448,7 +448,8 @@ impl Render for Members {
                     cx.listener(|this, e: &ClickEvent, window, cx| this.choose_order(e.position(), window, cx)),
                 )));
         let count = self.people.ready().map_or(0, Vec::len);
-        let height = (m.avatar_list + m.gap * 1.5).max(m.list_row);
+        // Two lines of text.
+        let height = (m.avatar_list + m.gap * 1.5).max(m.list_row).max(36.0);
         let content = match self.people.placeholder(cx.listener(|this, _, _, cx| this.reload(false, cx)), cx) {
             Some(waiting) => waiting,
             None if count == 0 => EmptyState::new(Glyph::Search, cx.t(t::NO_MEMBERS)).into_any_element(),

@@ -5,7 +5,7 @@ use crate::{
     i18n::{Text, Translate, common, invites as t, manage as mt},
     manage::{
         pictures::{self, Picture},
-        widgets::PictureField,
+        widgets::{PictureField, field_gap},
     },
     overlay,
     shared::AppExt,
@@ -237,7 +237,7 @@ impl CreateGuild {
                 .flex()
                 .items_center()
                 .w_full()
-                .gap(px(m.padding))
+                .gap(field_gap(cx))
                 .px(px(m.padding))
                 .py(px(m.gap * 1.25))
                 .rounded(cx.ui().radius(14.0))
@@ -287,7 +287,6 @@ impl Render for CreateGuild {
             return dialog("create-guild", cx.t(t::CREATE_TITLE), |window, cx| _ = overlay::close(window, cx))
                 .content(self.templates(cx));
         }
-        let m = *cx.ui().metrics();
         const SIDE: f32 = 88.0;
         let name: SharedString = self.name.read(cx).value().to_string().into();
         let ready = !self.busy && !name.trim().is_empty();
@@ -307,7 +306,7 @@ impl Render for CreateGuild {
         dialog("create-guild", cx.t(t::CUSTOMIZE_TITLE), |window, cx| _ = overlay::close(window, cx))
             .content(
                 dialog_body()
-                    .gap(px(m.padding))
+                    .gap(field_gap(cx))
                     .child(div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(cx.t(t::CUSTOMIZE_TEXT)))
                     .child(div().flex().justify_center().child(icon))
                     .child(text_field("name", &self.name, cx.t(mt::NAME), cx).max_length(100))

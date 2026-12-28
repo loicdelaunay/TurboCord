@@ -68,13 +68,17 @@ scripts/try-app.sh stop
 It relies on `TURBOCORD_DEV_LOGIN`, which only exists in debug builds and refuses
 official Discord. `TURBOCORD_DATA_DIR` moves the data folder, and `TURBOCORD_LOG`
 (`info`, `turbocord_core=debug`) says more in the terminal; the network libraries stay
-quiet whatever it says, since they would write tokens.
+quiet whatever it says, since they would write tokens. `TURBOCORD_DEV_PICTURE`, also
+for debug builds only, is the picture chosen when the system has no file chooser.
 
 ## Where things are in the application
 
 | To add | Do |
 |---|---|
 | A page of settings | a file in `crates/app/src/settings`, a variant of `Page` |
+| A page about a guild or a channel | a file in `manage/guild` or `manage/channel`, a variant of their `Page` with the permission it needs |
+| Fields saved together | `manage::draft`: the bar of unsaved changes, and leaving the page asks first |
+| An action that may want the second factor | `manage::factor::act`, or `Form::account` |
 | A context menu | a file in `menus` with a function `open` |
 | A question with a few fields | `dialogs::form::Form`, in a file of `dialogs` |
 | A pop-up next to a button | a view in a file of `popups`, given to `overlay::popup` |

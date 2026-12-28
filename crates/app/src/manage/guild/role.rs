@@ -10,7 +10,7 @@ use crate::{
         draft::{self, Draft, Drafted},
         permissions::Scope,
         pictures::{self, Picture},
-        widgets::{Loaded, PictureField, card, concerns, hint, person},
+        widgets::{Loaded, PictureField, card, concerns, field_gap, hint, person},
     },
     menus, popups,
     shared::{AppExt, act_then},
@@ -601,7 +601,7 @@ impl Render for Editor {
             .flex()
             .flex_col()
             .w_full()
-            .gap(px(m.padding))
+            .gap(field_gap(cx))
             .pb(px(72.0))
             .child(title)
             .children(note.map(|n| hint(cx.t(n))))

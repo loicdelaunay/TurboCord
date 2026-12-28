@@ -1,5 +1,6 @@
 //! What only the owner does: giving the guild away, or deleting it.
 
+use crate::manage::widgets::field_gap;
 use crate::{
     i18n::{Translate, manage as t},
     manage::{choose, factor},
@@ -71,7 +72,7 @@ impl Render for Delete {
         dialog("delete-guild", cx.t(t::DELETE_GUILD), |window, cx| _ = overlay::close(window, cx))
             .content(
                 dialog_body()
-                    .gap(px(cx.ui().metrics().padding))
+                    .gap(field_gap(cx))
                     .child(div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(text))
                     .child(text_field("name", &self.typed, cx.t(t::NAME), cx)),
             )

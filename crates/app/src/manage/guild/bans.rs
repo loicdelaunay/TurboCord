@@ -194,7 +194,8 @@ impl Render for Bans {
         let m = *cx.ui().metrics();
         let count = self.bans.ready().map_or(0, Vec::len);
         let searches = !self.query.read(cx).value().trim().is_empty();
-        let height = (m.avatar_list + m.gap * 1.5).max(m.list_row);
+        // Two lines of text.
+        let height = (m.avatar_list + m.gap * 1.5).max(m.list_row).max(36.0);
         let content = match self.bans.placeholder(cx.listener(|this, _, _, cx| this.reload(false, cx)), cx) {
             Some(waiting) => waiting,
             None if count == 0 && searches => EmptyState::new(Glyph::Search, cx.t(t::NOTHING_FOUND)).into_any_element(),

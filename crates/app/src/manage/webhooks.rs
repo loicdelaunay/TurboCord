@@ -3,7 +3,7 @@
 use super::{
     choose::{self, Choice, Look},
     pictures::{self, Picture},
-    widgets::{Loaded, PictureField, hint, select},
+    widgets::{Loaded, PictureField, field_gap, hint, select},
 };
 use crate::{
     errors, format,
@@ -320,10 +320,10 @@ impl Webhooks {
         div()
             .flex()
             .flex_col()
-            .gap(px(m.padding))
+            .gap(field_gap(cx))
             .p(px(m.padding))
             .child(
-                div().flex().flex_wrap().items_center().gap(px(m.padding * 1.25)).child(picture).child(
+                div().flex().flex_wrap().items_center().gap(field_gap(cx)).child(picture).child(
                     div()
                         .flex()
                         .flex_col()
@@ -380,7 +380,7 @@ impl Render for Webhooks {
             .flex()
             .flex_col()
             .w_full()
-            .gap(px(m.padding))
+            .gap(field_gap(cx))
             .child(hint(cx.t(t::WEBHOOKS_INTRO)))
             .child(
                 div().flex().child(

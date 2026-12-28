@@ -61,7 +61,7 @@ texts! {
     GUILD_SETTINGS = "Server settings" | "Paramètres du serveur";
     CREATE_EVENT = "Create event" | "Créer un événement";
     GUILD_PROFILE = "Edit per-server profile" | "Modifier le profil du serveur";
-    GUILD_PRIVACY = "Allow direct messages from members" | "Autoriser les messages privés des membres";
+    GUILD_PRIVACY = "Direct messages from members" | "Messages privés des membres";
     DELETE_GUILD = "Delete server" | "Supprimer le serveur";
     COPY_EVENT_ID = "Copy event ID" | "Copier l’identifiant de l’événement";
     LEAVE_GUILD = "Leave server" | "Quitter le serveur";

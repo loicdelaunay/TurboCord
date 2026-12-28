@@ -22,6 +22,12 @@ use turbocord_ui::{
     theme::{ColorRole, Type, TypeExt, color, readable, tint},
 };
 
+/// Between fields: their labels stand on their border, and need room above in
+/// the tightest density.
+pub fn field_gap(cx: &App) -> Pixels {
+    px(cx.ui().metrics().padding.max(12.0))
+}
+
 /// A sentence that explains what is below.
 pub fn hint(text: impl Into<SharedString>) -> Div {
     div().type_scale(Type::Body).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(text.into())

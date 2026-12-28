@@ -6,7 +6,7 @@ use crate::{
     accounts::Accounts,
     errors,
     i18n::{Translate, common, errors as te, invites as t},
-    manage::widgets::Loaded,
+    manage::widgets::{Loaded, field_gap},
     overlay,
     shared::{AppExt, sleep},
 };
@@ -209,7 +209,7 @@ impl Render for Join {
         let cancel = button("cancel", cx.tr(Label::Cancel), Emphasis::Text, cx)
             .on_click(|_, window, cx| _ = overlay::close(window, cx));
         let frame = |title: SharedString| dialog("join", title, |window, cx| _ = overlay::close(window, cx));
-        let body = dialog_body().gap(px(m.padding));
+        let body = dialog_body().gap(field_gap(cx));
         let again = button("back", cx.t(common::BACK), Emphasis::Text, cx).on_click(cx.listener(|this, _, _, cx| {
             this.step = Step::Ask;
             this.error = None;

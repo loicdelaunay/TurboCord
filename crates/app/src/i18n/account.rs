@@ -103,7 +103,7 @@ texts! {
 
     // Invitations to a server, for its administrators.
     SERVER_INVITES = "Invitations to the server" | "Invitations au serveur";
-    server_invites_d(name) = "{name} only accepts new accounts with an invitation. Those you create here open an account, and a guild when they were made from it." | "{name} n’accepte de nouveaux comptes que sur invitation. Celles que vous créez ici ouvrent un compte, et un espace si elles en viennent.";
+    server_invites_d(name) = "{name} only accepts new accounts with an invitation. Those you create here let one person open an account, for a week." | "{name} n’accepte de nouveaux comptes que sur invitation. Celles que vous créez ici permettent à une personne d’ouvrir un compte, pendant une semaine.";
     NEW_SERVER_INVITE = "New invitation" | "Nouvelle invitation";
 
     // Status.

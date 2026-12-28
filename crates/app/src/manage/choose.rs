@@ -232,7 +232,7 @@ pub fn row(choice: &Choice, height: f32, cx: &App) -> Div {
             Some(div().size(px(10.0)).rounded_full().bg(ink).into_any_element())
         }
         Look::Person(source) => {
-            Some(Avatar::new("avatar", choice.label.clone(), side).image(source.clone()).into_any_element())
+            Some(Avatar::new(("avatar", choice.id), choice.label.clone(), side).image(source.clone()).into_any_element())
         }
         Look::Plain => None,
     };

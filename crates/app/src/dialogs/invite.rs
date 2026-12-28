@@ -1,5 +1,6 @@
 //! Inviting: friends in one click, or a link with its settings.
 
+use crate::manage::widgets::field_gap;
 use crate::{
     errors,
     i18n::{Text, Translate, invites as t, moderation as mt},
@@ -301,7 +302,7 @@ impl Invite {
         let official =
             cx.core().read(|s| s.instance(self.guild.instance).is_some_and(|i| i.config.endpoints.quirks.official));
         let body = dialog_body()
-            .gap(px(cx.ui().metrics().padding))
+            .gap(field_gap(cx))
             .child(label(t::EXPIRE_AFTER))
             .child(div().flex().flex_wrap().gap(px(8.0)).children(ages))
             .child(label(t::MAX_USES))
@@ -423,7 +424,7 @@ impl Render for Invite {
         dialog("invite", t::invite_title(lang, &name), |window, cx| _ = overlay::close(window, cx))
             .content(
                 dialog_body()
-                    .gap(px(m.padding))
+                    .gap(field_gap(cx))
                     .child(div().text_color(muted).child(t::to_channel(lang, &channel)))
                     .children(list)
                     .child(field)

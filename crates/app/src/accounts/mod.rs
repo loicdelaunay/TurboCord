@@ -265,10 +265,12 @@ impl Accounts {
             field.update(cx, |f, cx| f.set_value("", window, cx));
         }
         let invite = self.then_join.take();
+        // The invitation that opened an account may have served its only time.
+        let registered = matches!(self.step, Step::Register { .. });
         window.defer(cx, move |window, cx| {
             with_shell(window, cx, |shell, window, cx| shell.close_page(window, cx));
             if let Some(code) = invite {
-                return answer_invite(instance, code, cx);
+                return answer_invite(instance, code, !registered, cx);
             }
             // Without a place on that server yet, the private conversations are a start.
             let first = cx.core().read(|s| s.instances.len() == 1 && s.instance(instance).is_some());
@@ -304,10 +306,18 @@ impl Accounts {
 
 /// Goes to what an invitation opens. Creating the account may have used it up,
 /// having joined the guild already.
-fn answer_invite(instance: InstanceId, code: String, cx: &mut App) {
+fn answer_invite(instance: InstanceId, code: String, complains: bool, cx: &mut App) {
     let core = cx.core().clone();
-    cx.spawn(async move |_: &mut AsyncApp| {
-        let joined = core.accept_invite(instance, code).await.ok().and_then(|i| i.guild).map(|g| g.id);
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let joined = match core.accept_invite(instance, code).await {
+            Ok(invite) => invite.guild.map(|g| g.id),
+            Err(e) => {
+                if complains {
+                    cx.update(|cx| crate::overlay::toast(errors::describe(&e, cx.lang()), cx));
+                }
+                None
+            }
+        };
         for _ in 0..30 {
             if core.read(|s| s.instance(instance).is_some_and(|i| i.ready)) {
                 break;

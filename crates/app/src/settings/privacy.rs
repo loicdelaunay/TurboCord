@@ -108,6 +108,7 @@ impl Render for Privacy {
             div()
                 .flex()
                 .items_center()
+                .min_h(px(38.0))
                 .child(row(&choice, m.list_row.min(44.0), cx).flex_1().w_auto())
                 .child(switch(("guild", key.id.0), name, on, move |on: &bool, _, cx| restrict(key, !*on, cx)))
                 .into_any_element()

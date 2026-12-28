@@ -8,7 +8,7 @@ use crate::{
         choose::{Choice, Look},
         draft::{self, Draft, Drafted},
         guild::is_official,
-        widgets::select,
+        widgets::{field_gap, select},
     },
     overlay, popups,
     shared::AppExt,
@@ -356,11 +356,10 @@ impl Drafted for Overview {
 
 impl Render for Overview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let m = *cx.ui().metrics();
         let dirty = self.edit(cx).is_some();
         let bar = draft::bar(self, dirty, window, cx);
         let kind = self.known.kind;
-        let page = div().flex().flex_col().w_full().gap(px(m.padding * 1.25)).pb(px(72.0));
+        let page = div().flex().flex_col().w_full().gap(field_gap(cx)).pb(px(72.0));
         if kind == ChannelKind::Category {
             let name = text_field("name", &self.name, cx.t(t::CATEGORY_NAME), cx).max_length(100);
             return page.child(name).children(bar);

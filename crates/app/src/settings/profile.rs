@@ -9,7 +9,7 @@ use crate::{
         choose::{self, Choice, Look},
         draft::{self, Draft, Drafted},
         pictures::{self, Picture},
-        widgets::{PictureField, hint, select},
+        widgets::{PictureField, field_gap, hint, select},
     },
     shared::AppExt,
 };
@@ -284,7 +284,6 @@ impl Profile {
     }
 
     fn account_fields(&mut self, cx: &mut Context<Self>) -> Div {
-        let m = *cx.ui().metrics();
         let [avatar, banner, _] = self.shown(cx);
         const SIDE: f32 = 80.0;
         let (label, wide) = (cx.t(t::CHANGE_AVATAR), cx.t(mt::CHANGE_BANNER));
@@ -300,14 +299,14 @@ impl Profile {
         div()
             .flex()
             .flex_col()
-            .gap(px(m.padding))
+            .gap(field_gap(cx))
             .child(text_field("name", &self.name, cx.t(t::DISPLAY_NAME), cx).max_length(32))
             .child(text_field("pronouns", &self.pronouns, cx.t(t::PRONOUNS), cx).max_length(40))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap(px(m.padding * 1.25))
+                    .gap(field_gap(cx))
                     .child(titled(t::AVATAR, avatar))
                     .child(titled(t::BANNER, banner)),
             )
@@ -331,7 +330,6 @@ impl Profile {
     }
 
     fn guild_fields(&mut self, cx: &mut Context<Self>) -> Div {
-        let m = *cx.ui().metrics();
         let name = self.guild.and_then(|g| cx.core().read(|s| s.guild(g).map(|g| g.info.name.clone())));
         let value = match name {
             Some(name) => Choice::new(0, name, Look::Plain),
@@ -347,7 +345,7 @@ impl Profile {
                     this.choose_guild(e.position(), window, cx);
                 }
             })));
-        let body = div().flex().flex_col().gap(px(m.padding)).child(hint(cx.t(t::GUILD_PROFILE_D))).child(choice);
+        let body = div().flex().flex_col().gap(field_gap(cx)).child(hint(cx.t(t::GUILD_PROFILE_D))).child(choice);
         if self.guild.is_none() {
             return body;
         }
@@ -561,7 +559,7 @@ impl Render for Profile {
                 this.read(window, cx);
             }
         });
-        let page = div().flex().flex_col().w_full().gap(px(m.padding * 1.25)).pb(px(72.0)).children(picker);
+        let page = div().flex().flex_col().w_full().gap(field_gap(cx)).pb(px(72.0)).children(picker);
         let Some(account) = self.account else { return page.child(whose::none(cx)) };
         let this = cx.weak_entity();
         let tabs = segmented(
