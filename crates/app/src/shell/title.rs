@@ -1,10 +1,11 @@
 //! The title of the window, as task bars show it.
 
 use crate::shared::{AppExt, with_window};
-use gpui_kit::{App, Global, SharedString};
+use gpui_kit::{App, Global, SharedString, WindowId};
 
-#[derive(Default)]
-struct Shown(SharedString);
+/// What was set last, and on which window: one opened again starts without it.
+#[derive(Default, PartialEq)]
+struct Shown(Option<(WindowId, SharedString)>);
 
 impl Global for Shown {}
 
@@ -24,8 +25,28 @@ pub fn refresh(cx: &mut App) {
             None => format!("{count}TurboCord"),
         }
     });
-    if cx.default_global::<Shown>().0 != title.as_str() {
-        cx.set_global(Shown(title.clone().into()));
+    let Some(window) = cx.shared().window.as_ref().map(|w| w.handle.window_id()) else { return };
+    let shown = Shown(Some((window, title.clone().into())));
+    if *cx.default_global::<Shown>() != shown {
+        cx.set_global(shown);
         with_window(cx, move |window, _| window.set_window_title(&title));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refresh;
+    use crate::testing;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn a_window_opened_again_gets_its_title(cx: &mut TestAppContext) {
+        for time in ["first", "second"] {
+            let cx = testing::window(cx);
+            assert_ne!(cx.window_title().as_deref(), Some("TurboCord"));
+            cx.update(|_, cx| refresh(cx));
+            cx.run_until_parked();
+            assert_eq!(cx.window_title().as_deref(), Some("TurboCord"), "{time}");
+        }
     }
 }
