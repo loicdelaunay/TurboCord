@@ -405,7 +405,7 @@ impl Profile {
         let bio = self.bio.read(cx).value().trim().to_owned();
         let muted = color(ColorRole::ON_SURFACE_VARIANT);
         let top = div().w_full().h(px(BANNER)).rounded_t(radius).overflow_hidden().map(|d| match (banner, accent) {
-            (Some(source), _) => d.child(Image::new("banner", source, size(px(WIDTH), px(BANNER)))),
+            (Some(source), _) => d.child(Image::new("banner", source, size(px(WIDTH), px(BANNER))).heading(radius)),
             (None, Some(accent)) => d.bg(rgb(accent)),
             _ => d.bg(color(ColorRole::PRIMARY_CONTAINER)),
         });

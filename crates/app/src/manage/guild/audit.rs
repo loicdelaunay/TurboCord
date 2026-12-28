@@ -79,6 +79,26 @@ const ACTIONS: &[(u32, Text)] = &[
 struct Known {
     users: HashMap<Snowflake, User>,
     webhooks: HashMap<Snowflake, Webhook>,
+    /// The last name of what the entries loaded are about, for what is not there any more.
+    names: HashMap<String, String>,
+}
+
+impl Known {
+    /// `entries` go from the latest to the oldest, as the pages do.
+    fn learn_names(&mut self, entries: &[AuditEntry]) {
+        for entry in entries {
+            if let Some((target, name)) = entry.target_id.as_ref().zip(changed(entry, "name")) {
+                self.names.entry(target.clone()).or_insert(name);
+            }
+        }
+    }
+}
+
+/// What an entry says of a property, once it is changed or before it was gone.
+fn changed(entry: &AuditEntry, key: &str) -> Option<String> {
+    let change = entry.changes.iter().find(|c| c["key"] == key)?;
+    let filled = |side| change.get(side).filter(|v| !v.is_null());
+    Some(filled("new_value").or_else(|| filled("old_value"))?.as_str()?.to_owned())
 }
 
 /// An entry in words.
@@ -137,14 +157,14 @@ impl Namer<'_> {
         let target = e.target_id.as_deref().and_then(|t| t.parse::<Snowflake>().ok());
         let person = || target.map_or_else(|| a::SOMEONE.get(lang).to_owned(), |id| self.user(id));
         // The name a thing had is among the changes, even once it is gone.
-        let changed = |key: &str| {
-            let change = e.changes.iter().find(|c| c["key"] == key)?;
-            let value = change.get("new_value").or_else(|| change.get("old_value"))?;
-            Some(value.as_str()?.to_owned())
-        };
+        let changed = |key: &str| changed(e, key);
+        // Another entry may name it: the one that made it, or removed it.
+        let elsewhere = || self.known.names.get(e.target_id.as_ref()?).cloned();
+        // The sentence already says what kind of thing it is.
         let or_id = |name: Option<String>| {
             name.or_else(|| changed("name"))
-                .unwrap_or_else(|| a::unknown_target(lang, e.target_id.as_deref().unwrap_or("?")))
+                .or_else(elsewhere)
+                .unwrap_or_else(|| format!("({})", e.target_id.as_deref().unwrap_or("?")))
         };
         let option = |key: &str| e.options.as_ref().and_then(|o| o.get(key)).cloned().unwrap_or_default();
         let text = |v: &Value| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string());
@@ -441,6 +461,10 @@ impl Audit {
                         this.known.users.extend(log.users.into_iter().map(|u| (u.id, u)));
                         this.known.webhooks.extend(log.webhooks.into_iter().map(|w| (w.id, w)));
                         let new = log.audit_log_entries;
+                        if before.is_none() {
+                            this.known.names.clear();
+                        }
+                        this.known.learn_names(&new);
                         let mut all = match std::mem::replace(&mut this.entries, Loaded::Waiting) {
                             Loaded::Ready(all) if before.is_some() => all,
                             _ => Vec::new(),
@@ -679,11 +703,33 @@ mod tests {
             ]),
             ..Default::default()
         };
+        read_among(entry, known)
+    }
+
+    fn read_among(entry: Value, known: Known) -> (String, Vec<String>) {
         let state = State::default();
         let namer =
             Namer { state: &state, guild: Key::new(InstanceId(1), Snowflake(9)), known: &known, lang: Lang::French };
         let entry: AuditEntry = serde_json::from_value(entry).unwrap();
         (namer.sentence(&entry).0, namer.changes(&entry))
+    }
+
+    #[test]
+    fn what_is_gone_is_named_by_other_entries() {
+        let colour = json!({ "id": "6", "action_type": 31, "user_id": "1", "target_id": "77",
+            "changes": [{ "key": "color", "new_value": 255 }] });
+        assert_eq!(read(colour.clone()).0, "alice a modifié le rôle (77)");
+        let entries = json!([
+            { "id": "9", "action_type": 32, "target_id": "77", "changes": [{ "key": "name", "old_value": "Crew" }] },
+            { "id": "8", "action_type": 31, "target_id": "77",
+                "changes": [{ "key": "name", "old_value": "Équipe", "new_value": "Crew" }] },
+            { "id": "5", "action_type": 30, "target_id": "77", "changes": [{ "key": "name", "new_value": "Équipe" }] },
+        ]);
+        let entries: Vec<AuditEntry> = serde_json::from_value(entries).unwrap();
+        let mut known = Known::default();
+        known.learn_names(&entries);
+        assert_eq!(known.names["77"], "Crew", "the last one");
+        assert!(read_among(colour, known).0.ends_with("a modifié le rôle Crew"));
     }
 
     #[test]

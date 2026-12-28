@@ -79,3 +79,5 @@ Same structure at every density; only sizes and the message layout change.
 | Panels | thin rail | tighter rows | Discord sizes | touch-sized rows |
 
 In narrow windows the member list hides first, then rail and sidebar become a drawer.
+When the header lacks room for the name, its buttons go to a menu, members last; search
+and inbox stay.

@@ -2,12 +2,13 @@
 
 use super::{
     choose::{self, Choice, Look},
+    draft::{self, Draft, Drafted},
     pictures::{self, Picture},
     widgets::{Loaded, OnClick, PictureField, field_gap, hint, select},
 };
 use crate::{
-    errors, format,
-    i18n::{Translate, common, dialogs as d, manage as t},
+    format,
+    i18n::{Translate, dialogs as d, manage as t},
     overlay::{self, Confirm},
     shared::{AppExt, act_then, copy},
 };
@@ -34,8 +35,6 @@ struct Open {
     name: Entity<InputState>,
     channel: Option<Snowflake>,
     avatar: Option<Option<Picture>>,
-    busy: bool,
-    error: Option<SharedString>,
     _typed: Subscription,
 }
 
@@ -44,6 +43,7 @@ pub struct Webhooks {
     channel: Option<Key>,
     hooks: Loaded<Vec<Webhook>>,
     open: Option<Open>,
+    draft: Draft,
 }
 
 fn holds_webhooks(kind: ChannelKind) -> bool {
@@ -52,7 +52,7 @@ fn holds_webhooks(kind: ChannelKind) -> bool {
 
 impl Webhooks {
     pub fn new(guild: Key, channel: Option<Key>, cx: &mut Context<Self>) -> Self {
-        let this = Self { guild, channel, hooks: Loaded::Waiting, open: None };
+        let this = Self { guild, channel, hooks: Loaded::Waiting, open: None, draft: Draft::default() };
         this.load(cx);
         this
     }
@@ -77,7 +77,7 @@ impl Webhooks {
         let name = cx.new(|cx| InputState::new(window, cx).default_value(value));
         let typed = cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify());
         let channel = hook.channel_id;
-        self.open = Some(Open { id: hook.id, name, channel, avatar: None, busy: false, error: None, _typed: typed });
+        self.open = Some(Open { id: hook.id, name, channel, avatar: None, _typed: typed });
         cx.notify();
     }
 
@@ -93,7 +93,15 @@ impl Webhooks {
         })
     }
 
-    fn create(&mut self, cx: &mut Context<Self>) {
+    /// Whether changes keep the webhook open. Opening another one would lose them.
+    fn keeps(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.changes(cx).is_some() && draft::keeps(window, cx)
+    }
+
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keeps(window, cx) {
+            return;
+        }
         let Some(place) = self.place(cx) else { return };
         // Names everyone would pick: the user changes it right after.
         const NAMES: [&str; 4] = ["Captain Hook", "Spidey Bot", "Messenger", "Courier"];
@@ -114,41 +122,6 @@ impl Webhooks {
                 });
             },
         );
-    }
-
-    fn save(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = self.changes(cx) else { return };
-        let Some(open) = &mut self.open else { return };
-        open.busy = true;
-        let (core, key, id) = (cx.core().clone(), self.guild.with(open.id), open.id);
-        cx.spawn(async move |this, cx| {
-            let result = core.edit_webhook(key, edit).await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(new) => {
-                        let hooks = this.hooks.ready_mut().into_iter().flatten();
-                        if let Some(hook) = hooks.into_iter().find(|h| h.id == id) {
-                            // The address does not always come back.
-                            let url = new.url.clone().or_else(|| hook.url.clone());
-                            let user = new.user.clone().or_else(|| hook.user.clone());
-                            *hook = Webhook { url, user, ..new };
-                        }
-                        if this.open.as_ref().is_some_and(|o| o.id == id) {
-                            this.open = None;
-                        }
-                    }
-                    Err(e) => {
-                        let text = errors::describe(&e, cx.lang());
-                        if let Some(open) = this.open.as_mut().filter(|o| o.id == id) {
-                            (open.busy, open.error) = (false, Some(text));
-                        }
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
     fn changes(&self, cx: &App) -> Option<WebhookEdit> {
@@ -250,6 +223,9 @@ impl Webhooks {
             )
             .child(icon(if open.is_some() { Glyph::ChevronUp } else { Glyph::ChevronDown }, px(m.icon_small)))
             .on_click(cx.listener(move |this, _, window, cx| {
+                if this.keeps(window, cx) {
+                    return;
+                }
                 if this.open.take().is_none_or(|o| o.id != clicked.id) {
                     this.edit(&clicked, window, cx);
                 }
@@ -314,9 +290,6 @@ impl Webhooks {
         }));
         let url = hook.url.clone();
         let gone = hook.clone();
-        let ready = !open.busy && self.changes(cx).is_some();
-        let error =
-            open.error.clone().map(|e| div().type_scale(Type::Small).text_color(color(ColorRole::ERROR)).child(e));
         div()
             .flex()
             .flex_col()
@@ -341,7 +314,6 @@ impl Webhooks {
                         ),
                 ),
             )
-            .children(error)
             .child(
                 div()
                     .flex()
@@ -355,20 +327,51 @@ impl Webhooks {
                     .child(
                         button("delete", cx.t(t::DELETE_WEBHOOK), Emphasis::Text, cx)
                             .on_click(cx.listener(move |this, _, window, cx| this.delete(&gone, window, cx))),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        button("save", cx.t(common::SAVE), Emphasis::Filled, cx)
-                            .disabled(!ready)
-                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     ),
             )
     }
 }
 
+impl Drafted for Webhooks {
+    fn draft(&mut self) -> &mut Draft {
+        &mut self.draft
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((edit, open)) = self.changes(cx).zip(self.open.as_ref()) else { return };
+        let (key, id) = (self.guild.with(open.id), open.id);
+        draft::run(
+            self,
+            window,
+            cx,
+            |core| async move { core.edit_webhook(key, edit).await },
+            move |this, new, _, _| {
+                if let Some(hook) = this.hooks.ready_mut().and_then(|h| h.iter_mut().find(|h| h.id == id)) {
+                    // The address does not always come back.
+                    let url = new.url.clone().or_else(|| hook.url.clone());
+                    let user = new.user.clone().or_else(|| hook.user.clone());
+                    *hook = Webhook { url, user, ..new };
+                }
+                if this.open.as_ref().is_some_and(|o| o.id == id) {
+                    this.open = None;
+                }
+            },
+        );
+    }
+
+    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.open.take() else { return };
+        if let Some(hook) = self.hooks.ready().and_then(|h| h.iter().find(|h| h.id == open.id)).cloned() {
+            self.edit(&hook, window, cx);
+        }
+        cx.notify();
+    }
+}
+
 impl Render for Webhooks {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *cx.ui().metrics();
+        let bar = draft::bar(self, self.changes(cx).is_some(), window, cx);
         let waiting = self.hooks.placeholder(cx.listener(|this, _, _, cx| this.load(cx)), cx);
         let rows: Vec<_> = self.hooks.ready().into_iter().flatten().map(|h| self.row(h, cx)).collect();
         let empty = self
@@ -381,16 +384,59 @@ impl Render for Webhooks {
             .flex_col()
             .w_full()
             .gap(field_gap(cx))
+            // Room for the bar of unsaved changes.
+            .pb(px(72.0))
             .child(hint(cx.t(t::WEBHOOKS_INTRO)))
             .child(
                 div().flex().child(
                     button("new", cx.t(t::NEW_WEBHOOK), Emphasis::Filled, cx)
                         .disabled(self.place(cx).is_none())
-                        .on_click(cx.listener(|this, _, _, cx| this.create(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
                 ),
             )
             .children(waiting)
             .child(div().flex().flex_col().gap(px(m.gap)).children(rows))
             .children(empty)
+            .children(bar)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::*;
+    use crate::testing;
+    use core::prelude::v1::test;
+    use turbocord_core::InstanceId;
+
+    #[gpui_kit::test]
+    fn changes_are_not_left_without_a_word(cx: &mut TestAppContext) {
+        let cx = testing::window(cx);
+        let guild = Key::new(InstanceId(1), Snowflake(2));
+        let hook = |id, name: &str| Webhook { id: Snowflake(id), name: Some(name.into()), ..Default::default() };
+        let page = cx.update(|window, cx| {
+            let page = cx.new(|cx| {
+                let hooks = Loaded::Ready(vec![hook(10, "Captain Hook"), hook(11, "Courier")]);
+                let mut page = Webhooks { guild, channel: None, hooks, open: None, draft: Draft::default() };
+                page.edit(&hook(10, "Captain Hook"), window, cx);
+                page
+            });
+            overlay::cover(page.clone(), window, cx);
+            page
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(draft::keeps), "nothing was changed");
+
+        let name = page.read_with(cx, |p, _| p.open.as_ref().expect("it is open").name.clone());
+        cx.update(|window, cx| name.update(cx, |name, cx| name.set_value("Smee", window, cx)));
+        cx.run_until_parked();
+        assert!(cx.update(draft::keeps));
+        assert!(page.update_in(cx, |p, window, cx| p.keeps(window, cx)), "nor for another webhook");
+
+        page.update_in(cx, |p, window, cx| p.reset(window, cx));
+        cx.run_until_parked();
+        assert!(!cx.update(draft::keeps), "the changes are given up");
+        let name = page.read_with(cx, |p, cx| p.open.as_ref().expect("still open").name.read(cx).value());
+        assert_eq!(name, "Captain Hook");
     }
 }

@@ -4,7 +4,6 @@ use super::texts;
 
 texts! {
     SOMEONE = "Someone" | "Quelqu’un";
-    unknown_target(id) = "something ({id})" | "quelque chose ({id})";
 
     guild_update(who) = "{who} changed the settings of the server" | "{who} a modifié les réglages du serveur";
     channel_create(who, what) = "{who} created the channel {what}" | "{who} a créé le salon {what}";

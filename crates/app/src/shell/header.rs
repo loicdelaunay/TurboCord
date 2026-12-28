@@ -5,31 +5,129 @@ use crate::{
     bridge::follow,
     dialogs,
     i18n::{Translate, shell as t},
-    images, menus,
+    images, menus, overlay,
     people::presence,
     plugins::shown as added,
     popups,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
+use std::rc::Rc;
 use turbocord_core::{Change, Key, Location, State, markup};
 use turbocord_model::ChannelKind;
 use turbocord_plugin_host::Target;
 use turbocord_ui::{
-    UiExt,
+    Metrics, UiExt,
     avatar::{Avatar, Presence},
     base::IconBtn,
     icons::{Glyph, icon},
     media::Source,
+    overlay::MenuEntry,
     theme::{ColorRole, Type, TypeExt, color, tint},
 };
 
 pub struct Header {
     narrow: bool,
     members_docked: bool,
-    /// Wide enough for the topic and the search field.
-    roomy: bool,
+    width: f32,
     _follow: Subscription,
+}
+
+/// `Point` is where the button is.
+type Run = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+
+/// A button, or a line of the menu that gathers them when there is no room.
+struct Action {
+    id: &'static str,
+    glyph: Glyph,
+    label: SharedString,
+    selected: bool,
+    run: Run,
+}
+
+impl Action {
+    fn new(
+        id: &'static str,
+        glyph: Glyph,
+        label: SharedString,
+        run: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id, glyph, label, selected: false, run: Rc::new(run) }
+    }
+
+    fn button(self) -> IconBtn {
+        IconBtn::new(self.id, self.glyph, self.label)
+            .selected(self.selected)
+            .on_click(move |e, window, cx| (self.run)(e.position(), window, cx))
+    }
+}
+
+/// Opens `actions` in a menu. What they open appears where the button is.
+fn more(actions: Vec<Action>, label: SharedString) -> IconBtn {
+    let actions: Rc<[Action]> = actions.into();
+    IconBtn::new("more", Glyph::MoreVert, label).on_click(move |e, window, cx| {
+        let (actions, at) = (actions.clone(), e.position());
+        overlay::menu(at, window, cx, move |_, _| {
+            let line = |a: &Action| {
+                let run = a.run.clone();
+                MenuEntry::new(a.label.clone(), move |window, cx| run(at, window, cx)).icon(a.glyph)
+            };
+            actions.iter().map(line).collect()
+        });
+    })
+}
+
+/// What is around the name takes its width whatever happens.
+struct Around<'a> {
+    metrics: &'a Metrics,
+    width: f32,
+    /// The button of the drawer.
+    menu: bool,
+    /// The width of the icon or the picture.
+    leading: f32,
+    messages: bool,
+}
+
+impl Around<'_> {
+    /// Left to the name, next to this many buttons and a search of this width.
+    fn name(&self, buttons: usize, search: f32) -> f32 {
+        let m = self.metrics;
+        let button = m.touch_target + m.gap;
+        let menu = if self.menu { button } else { 0.0 };
+        let search = if self.messages { search + m.gap } else { 0.0 };
+        let buttons = buttons as f32 * (m.touch_target + m.gap * 0.5) + m.gap * 0.5;
+        let fixed = m.padding * 2.0 + menu + self.leading + m.gap * 2.0 + buttons + search + m.touch_target;
+        self.width - fixed
+    }
+
+    /// With less, a name says little.
+    fn fits(&self, buttons: usize, search: f32) -> bool {
+        self.name(buttons, search) >= 88.0 * self.metrics.text_scale
+    }
+
+    fn search_field(&self) -> f32 {
+        self.metrics.sidebar_width * 0.6
+    }
+
+    /// Wide enough for the topic and the search field.
+    fn is_roomy(&self, actions: usize) -> bool {
+        const ROOMY: f32 = 560.0;
+        self.width >= ROOMY && self.fits(actions, self.search_field())
+    }
+
+    /// How many of the last actions stay out of the menu: all of them, then the list of
+    /// members alone, then none.
+    fn kept(&self, actions: usize, members: bool) -> usize {
+        let search = if self.is_roomy(actions) { self.search_field() } else { self.metrics.touch_target };
+        let members = usize::from(members);
+        if actions < 2 || self.fits(actions, search) {
+            actions
+        } else if actions - members >= 2 && self.fits(1 + members, search) {
+            members
+        } else {
+            0
+        }
+    }
 }
 
 enum Leading {
@@ -118,15 +216,14 @@ impl Header {
         });
         let ornaments = added::follow(cx, |_, t| matches!(t, Target::Channel(_)));
         let follow = Subscription::join(follow, ornaments);
-        Self { narrow: false, members_docked: true, roomy: true, _follow: follow }
+        Self { narrow: false, members_docked: true, width: f32::MAX, _follow: follow }
     }
 
     /// Without a docked sidebar, a button opens it.
     pub fn set_layout(&mut self, narrow: bool, members_docked: bool, width: f32, cx: &mut Context<Self>) {
-        const ROOMY: f32 = 560.0;
-        let layout = (narrow, members_docked, width >= ROOMY);
-        if layout != (self.narrow, self.members_docked, self.roomy) {
-            (self.narrow, self.members_docked, self.roomy) = layout;
+        let layout = (narrow, members_docked, width);
+        if layout != (self.narrow, self.members_docked, self.width) {
+            (self.narrow, self.members_docked, self.width) = layout;
             cx.notify();
         }
     }
@@ -140,21 +237,63 @@ impl Render for Header {
             let waiting = s.total_badge().mentions;
             (shown(s, m.avatar_list, lang), s.settings.show_member_list && self.members_docked, waiting)
         });
-        let has_members = members::applies(cx);
-        let small = !self.roomy;
         let menu = self.narrow.then(|| {
             IconBtn::new("drawer", Glyph::Menu, cx.t(t::OPEN_MENU)).on_click(|_, window, cx| {
                 with_shell(window, cx, |shell, _, cx| shell.toggle_drawer(Drawer::Channels, cx));
             })
         });
+        // In the order of Discord: threads, notifications, pins, members, search, inbox.
+        let mut actions = Vec::new();
+        if let Some(channel) = shown.channel {
+            if shown.threads {
+                actions.push(Action::new("threads", Glyph::Thread, cx.t(t::THREADS), move |at, window, cx| {
+                    popups::threads::open(channel, at, window, cx);
+                }));
+            }
+            if shown.guild {
+                let bell = if shown.muted { Glyph::BellOff } else { Glyph::Bell };
+                actions.push(Action::new("bell", bell, cx.t(t::NOTIFICATIONS), move |at, window, cx| {
+                    menus::notifications::open(channel, at, window, cx);
+                }));
+            } else {
+                let label = cx.t(crate::i18n::social::ADD_PEOPLE);
+                actions.push(Action::new("add-people", Glyph::GroupAdd, label, move |_, window, cx| {
+                    dialogs::group::add(channel, window, cx);
+                }));
+            }
+            if shown.messages {
+                actions.push(Action::new("pins", Glyph::Pin, cx.t(t::PINS), |at, window, cx| {
+                    popups::pins::open(Some(at), window, cx);
+                }));
+            }
+        }
+        let has_members = members::applies(cx);
+        if has_members {
+            let label = if members_open { t::HIDE_MEMBERS } else { t::SHOW_MEMBERS };
+            let toggle = |_, window: &mut Window, cx: &mut App| {
+                with_shell(window, cx, |shell, _, cx| shell.toggle_members(cx));
+            };
+            let members = Action::new("members", Glyph::Members, cx.t(label), toggle);
+            actions.push(Action { selected: members_open, ..members });
+        }
+        let avatar = m.avatar_list * 0.85;
+        let around = Around {
+            metrics: &m,
+            width: self.width,
+            menu: self.narrow,
+            leading: if matches!(shown.leading, Leading::Icon(_)) { m.icon } else { avatar },
+            messages: shown.messages,
+        };
+        let small = !around.is_roomy(actions.len());
+        let kept = actions.split_off(actions.len() - around.kept(actions.len(), has_members));
+        let more = (!actions.is_empty()).then(|| more(actions, cx.t(crate::i18n::menus::MORE)));
         let leading = match shown.leading {
             Leading::Icon(glyph) => {
                 icon(glyph, px(m.icon)).text_color(color(ColorRole::ON_SURFACE_VARIANT)).into_any_element()
             }
-            Leading::Person(image, presence) => Avatar::new("avatar", shown.name.clone(), m.avatar_list * 0.85)
-                .image(image)
-                .presence(presence)
-                .into_any_element(),
+            Leading::Person(image, presence) => {
+                Avatar::new("avatar", shown.name.clone(), avatar).image(image).presence(presence).into_any_element()
+            }
         };
         let channel = shown.channel;
         let ornaments = channel.map(|c| added::ornaments(Target::Channel(c), cx)).unwrap_or_default();
@@ -188,44 +327,6 @@ impl Render for Header {
                     .into_any_element(),
             ]
         });
-        // In the order of Discord: threads, notifications, pins, members, search, inbox.
-        let mut actions = Vec::new();
-        if let Some(channel) = channel {
-            if shown.threads {
-                actions.push(
-                    IconBtn::new("threads", Glyph::Thread, cx.t(t::THREADS))
-                        .on_click(move |e, window, cx| popups::threads::open(channel, e.position(), window, cx)),
-                );
-            }
-            if shown.guild {
-                let bell = if shown.muted { Glyph::BellOff } else { Glyph::Bell };
-                actions.push(
-                    IconBtn::new("bell", bell, cx.t(t::NOTIFICATIONS))
-                        .on_click(move |e, window, cx| menus::notifications::open(channel, e.position(), window, cx)),
-                );
-            }
-            if !shown.guild {
-                let label = crate::i18n::social::ADD_PEOPLE;
-                actions.push(
-                    IconBtn::new("add-people", Glyph::GroupAdd, cx.t(label))
-                        .on_click(move |_, window, cx| dialogs::group::add(channel, window, cx)),
-                );
-            }
-            if shown.messages {
-                actions.push(
-                    IconBtn::new("pins", Glyph::Pin, cx.t(t::PINS))
-                        .on_click(|e, window, cx| popups::pins::open(Some(e.position()), window, cx)),
-                );
-            }
-        }
-        if has_members {
-            let label = if members_open { t::HIDE_MEMBERS } else { t::SHOW_MEMBERS };
-            actions.push(
-                IconBtn::new("members", Glyph::Members, cx.t(label))
-                    .selected(members_open)
-                    .on_click(|_, window, cx| with_shell(window, cx, |shell, _, cx| shell.toggle_members(cx))),
-            );
-        }
         let search = shown.messages.then(|| {
             if small {
                 return IconBtn::new("search", Glyph::Search, cx.t(t::SEARCH))
@@ -243,7 +344,7 @@ impl Render for Header {
                 .flex_none()
                 .items_center()
                 .justify_between()
-                .w(px(m.sidebar_width * 0.6))
+                .w(px(around.search_field()))
                 .h(px(height))
                 .px(px(m.gap * 1.25))
                 .rounded_full()
@@ -279,8 +380,57 @@ impl Render for Header {
             .children(ornaments)
             .children(topic.into_iter().flatten())
             .child(div().flex_1())
-            .child(div().flex().flex_none().items_center().gap(px(m.gap * 0.5)).children(actions))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(m.gap * 0.5))
+                    .children(more)
+                    .children(kept.into_iter().map(Action::button)),
+            )
             .children(search)
             .child(inbox)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::*;
+    use crate::look::metrics;
+    use core::prelude::v1::test;
+    use turbocord_theme::Density;
+
+    fn around(metrics: &Metrics, width: f32) -> Around<'_> {
+        Around { metrics, width, menu: true, leading: metrics.icon, messages: true }
+    }
+
+    #[test]
+    fn the_name_and_the_inbox_keep_their_room() {
+        for density in Density::ALL {
+            let metrics = metrics(density.metrics(), 1.0);
+            for width in [320.0, 420.0, 560.0, 700.0, 1280.0] {
+                let around = around(&metrics, width);
+                let kept = around.kept(4, true);
+                let shown = if kept == 4 { 4 } else { kept + 1 };
+                let search = if around.is_roomy(4) { around.search_field() } else { metrics.touch_target };
+                let left = around.name(shown, search);
+                // The narrowest window has no room for a name between the largest buttons,
+                // which only eat into the margin.
+                let fine = around.fits(shown, search) || width < 420.0 && left >= -metrics.padding;
+                assert!(fine, "{density:?} in {width}: {left}");
+            }
+        }
+    }
+
+    #[test]
+    fn buttons_only_go_when_they_must() {
+        let (normal, large) = (metrics(Density::Normal.metrics(), 1.0), metrics(Density::Large.metrics(), 1.0));
+        assert_eq!(around(&normal, 420.0).kept(4, true), 4);
+        assert_eq!(around(&large, 480.0).kept(4, true), 1, "the list of members stays longer");
+        assert_eq!(around(&large, 420.0).kept(4, true), 0);
+        assert_eq!(around(&large, 420.0).kept(1, false), 1, "a menu of one button saves nothing");
+        assert!(around(&large, 1000.0).is_roomy(4) && !around(&large, 580.0).is_roomy(4));
     }
 }

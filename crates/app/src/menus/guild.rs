@@ -71,10 +71,6 @@ fn entries(guild: Key, cx: &App) -> Vec<MenuEntry> {
     entries.push(notifications::mute(guild, k.muted, cx).separated());
     entries.push(MenuEntry::submenu(cx.t(t::NOTIFICATIONS), notifications::of_guild(guild, cx)).icon(Glyph::Tune));
     entries.push(
-        MenuEntry::new(cx.t(t::NOTIFICATIONS), move |window, cx| dialogs::notifications::guild(guild, window, cx))
-            .icon(Glyph::Tune),
-    );
-    entries.push(
         MenuEntry::new(cx.t(t::HIDE_MUTED), move |_, cx| cx.core().set_hide_muted(guild, !k.hides_muted))
             .checked(k.hides_muted),
     );

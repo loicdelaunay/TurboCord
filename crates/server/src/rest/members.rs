@@ -273,10 +273,10 @@ async fn browse(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>, In(
         if !q.and_query.usernames.or_query.is_empty() {
             let mut names = Vec::new();
             for name in q.and_query.usernames.or_query.iter().take(5) {
-                params.push(name.trim().to_lowercase().into());
+                params.push(text::folded(name.trim()).into());
                 let n = params.len();
                 names.push(format!(
-                    "instr(lower(coalesce(m.nick, '') || ' ' || coalesce(u.global_name, '') || ' ' || u.username), ?{n})"
+                    "instr(fold(coalesce(m.nick, '') || ' ' || coalesce(u.global_name, '') || ' ' || u.username), ?{n})"
                 ));
                 if let Ok(id) = name.trim().parse::<Snowflake>() {
                     names.push(format!("u.id = {}", id.db()));
@@ -293,8 +293,7 @@ async fn browse(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>, In(
             );
         }
         let from = "FROM members m JOIN users u ON u.id = m.user_id WHERE";
-        let total: u32 =
-            cx.value(&format!("SELECT count(*) {from} {filter}"), rusqlite::params_from_iter(&params))?;
+        let total: u32 = cx.value(&format!("SELECT count(*) {from} {filter}"), rusqlite::params_from_iter(&params))?;
         let (order, comparison) = if recent_first { ("DESC", "<") } else { ("ASC", ">") };
         if let Some(after) = q.after {
             params.push(after.guild_joined_at.db().into());
@@ -549,10 +548,10 @@ async fn search_bans(
     app.read(move |cx| {
         cx.guild_with(me.user, id, Permissions::BAN_MEMBERS)?;
         let sql = "SELECT b.user_id, b.reason FROM bans b JOIN users u ON u.id = b.user_id
-                   WHERE b.guild_id = ?1 AND (instr(lower(u.username || ' ' || coalesce(u.global_name, '')), ?2)
+                   WHERE b.guild_id = ?1 AND (instr(fold(u.username || ' ' || coalesce(u.global_name, '')), ?2)
                       OR CAST(u.id AS TEXT) = ?2) ORDER BY u.username LIMIT ?3";
         let limit = q.limit.unwrap_or(100).clamp(1, 1000);
-        let query = q.query.trim().to_lowercase();
+        let query = text::folded(q.query.trim());
         let found = cx.all(sql, (id.db(), query, limit), |r| Ok((r.id(0)?, r.get(1)?)))?;
         read_bans(cx, found)
     })

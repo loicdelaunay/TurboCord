@@ -31,8 +31,10 @@ enum Overlay {
         anchor: Anchor,
         view: AnyView,
     },
-    /// A Material dialog, or anything that covers the window by itself.
+    /// A Material dialog.
     Dialog(AnyView),
+    /// Anything else that covers the window by itself.
+    Cover(AnyView),
 }
 
 struct Layer {
@@ -117,20 +119,43 @@ pub fn popup(view: impl Into<AnyView>, at: Point<Pixels>, anchor: Anchor, window
     open(Overlay::Popup { at, anchor, view: view.into() }, window, cx);
 }
 
-/// A view that draws a dialog, or covers the window.
+/// A view that draws a Material dialog. One that covers the window by itself is a [`cover`].
 pub fn dialog(view: impl Into<AnyView>, window: &mut Window, cx: &mut App) {
     open(Overlay::Dialog(view.into()), window, cx);
 }
 
-/// Gives the keyboard to a field of a dialog just opened. The dialog takes it
-/// for itself when it is first drawn: this comes after.
-pub fn focus_field(field: &Entity<InputState>, window: &mut Window) {
-    let field = field.clone();
-    after_dialog(window, move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+/// A view that fills the window without being a Material dialog.
+pub fn cover(view: impl Into<AnyView>, window: &mut Window, cx: &mut App) {
+    open(Overlay::Cover(view.into()), window, cx);
 }
 
+/// Gives the keyboard to a field of a dialog just opened. The dialog takes it
+/// for itself when it is first drawn: this comes after. What the field already
+/// holds is selected: typing replaces it, an arrow keeps it.
+pub fn focus_field(field: &Entity<InputState>, window: &mut Window) {
+    let field = field.clone();
+    after_dialog(window, move |window, cx| {
+        field.update(cx, |field, cx| {
+            field.focus(window, cx);
+            field.select_all(window, cx);
+        });
+    });
+}
+
+/// The same for the button that confirms, which Enter then presses.
+pub fn focus_button(button: &FocusHandle, window: &mut Window) {
+    let button = button.clone();
+    after_dialog(window, move |window, cx| window.focus(&button, cx));
+}
+
+#[cfg(not(test))]
 fn after_dialog(window: &mut Window, run: impl FnOnce(&mut Window, &mut App) + 'static) {
     window.on_next_frame(move |window, _| window.on_next_frame(run));
+}
+
+#[cfg(test)]
+fn after_dialog(_: &mut Window, run: impl FnOnce(&mut Window, &mut App) + 'static) {
+    crate::testing::on_next_frames(run);
 }
 
 /// Closes what is on top. Returns whether there was anything.
@@ -207,33 +232,50 @@ pub fn confirm(question: Confirm, window: &mut Window, cx: &mut App, run: impl F
     let focus = cx.focus_handle();
     let view = cx.new(|_| ConfirmView { question, run: Rc::new(run), focus: focus.clone() });
     dialog(view, window, cx);
-    after_dialog(window, move |window, cx| window.focus(&focus, cx));
+    focus_button(&focus, window);
+}
+
+/// Paints what is at `index` over the layers before it. Material dialogs all paint at
+/// 1010, whatever is around them: a layer goes under or over them as a whole.
+fn paint_order(index: usize, last_dialog: Option<usize>) -> usize {
+    match last_dialog {
+        Some(dialog) if index < dialog => 500 + index,
+        _ => 2000 + index,
+    }
+}
+
+/// Material dialogs defer themselves inside the layer that holds them, and GPUI places
+/// what is deferred twice after everything deferred once: the pointer would find the
+/// dialog before a menu painted over it. Every layer is deferred as many times as they are.
+fn as_deep_as_a_dialog(layer: Deferred, index: usize, last_dialog: Option<usize>) -> AnyElement {
+    deferred(layer.with_priority(paint_order(index, last_dialog))).with_priority(index).into_any_element()
 }
 
 impl Render for Overlays {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dismiss = |window: &mut Window, cx: &mut App| _ = close(window, cx);
+        let last_dialog = self.layers.iter().rposition(|l| matches!(l.overlay, Overlay::Dialog(_)));
         let layers: Vec<_> = self
             .layers
             .iter()
             .enumerate()
-            // Each one over the former. Material dialogs draw themselves at 1000 for the
-            // first one, 2000 for the second...
-            .map(|(i, layer)| (1000 * i + 500, layer))
-            .map(|(priority, layer)| match &layer.overlay {
+            .map(|(i, layer)| match &layer.overlay {
                 Overlay::Menu { at, anchor, entries, header } => {
                     let menu = Menu::new(("menu", layer.id), entries(window, cx), dismiss);
                     let menu = match header {
                         Some(header) => menu.header(header(window, cx)),
                         None => menu,
                     };
-                    menu.at_corner(*at, *anchor).with_priority(priority).into_any_element()
+                    as_deep_as_a_dialog(menu.at_corner(*at, *anchor), i, last_dialog)
                 }
                 Overlay::Popup { at, anchor, view } => {
-                    popup_at(*at, *anchor, view.clone(), dismiss).with_priority(priority).into_any_element()
+                    as_deep_as_a_dialog(popup_at(*at, *anchor, view.clone(), dismiss), i, last_dialog)
+                }
+                Overlay::Cover(view) => {
+                    as_deep_as_a_dialog(deferred(div().absolute().inset_0().child(view.clone())), i, last_dialog)
                 }
                 Overlay::Dialog(view) => {
-                    deferred(div().absolute().inset_0().child(view.clone())).with_priority(priority).into_any_element()
+                    deferred(div().absolute().inset_0().child(view.clone())).with_priority(i).into_any_element()
                 }
             })
             .collect();
@@ -252,5 +294,92 @@ impl Render for Overlays {
         // Nothing below reacts any more: no tooltip comes over a menu.
         let shield = (!self.layers.is_empty()).then(|| div().absolute().inset_0().occlude());
         div().absolute().inset_0().children(shield).children(layers).children(toast)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::*;
+    use crate::testing;
+    use core::prelude::v1::test;
+    use std::cell::RefCell;
+
+    type Log = Rc<RefCell<Vec<&'static str>>>;
+
+    fn say(log: &Log, what: &'static str) -> impl Fn(&mut Window, &mut App) + use<> {
+        let log = log.clone();
+        move |_, _| log.borrow_mut().push(what)
+    }
+
+    /// A dialog that is little more than its button.
+    struct Ask(Log);
+
+    impl Render for Ask {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let pressed = say(&self.0, "dialog");
+            let ban = div().id("ban").debug_selector(|| "ban".into()).w_full().h(px(200.0));
+            turbocord_ui::overlay::dialog("ask", "Ban", |_, _| ())
+                .content(ban.on_click(move |_, window, cx| pressed(window, cx)))
+        }
+    }
+
+    /// Fills the window, or a part of it.
+    struct Sheet(Log, &'static str, Option<f32>);
+
+    impl Render for Sheet {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let pressed = say(&self.0, self.1);
+            let sheet = div().id(self.1).occlude().on_click(move |_, window, cx| pressed(window, cx));
+            match self.2 {
+                Some(side) => sheet.size(px(side)),
+                None => sheet.size_full(),
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn what_opens_over_a_dialog_has_the_pointer(cx: &mut TestAppContext) {
+        let log = Log::default();
+        let cx = testing::window(cx);
+        let ask = cx.new(|_| Ask(log.clone()));
+        cx.update(|window, cx| dialog(ask, window, cx));
+        cx.run_until_parked();
+        let at = cx.debug_bounds("ban").expect("the button is drawn").center();
+        testing::click(at, cx);
+        assert_eq!(log.take(), ["dialog"]);
+
+        let inside = at + point(px(30.0), px(20.0));
+        let chosen = log.clone();
+        cx.update(|window, cx| menu(at, window, cx, move |_, _| vec![MenuEntry::new("12 h", say(&chosen, "menu"))]));
+        testing::click(inside, cx);
+        assert_eq!(log.take(), ["menu"], "and not what is below");
+
+        let sheet = cx.new(|_| Sheet(log.clone(), "popup", Some(100.0)));
+        cx.update(|window, cx| popup(sheet, at, Anchor::TopLeft, window, cx));
+        testing::click(inside, cx);
+        assert_eq!(log.take(), ["popup"]);
+        cx.update(close);
+
+        let sheet = cx.new(|_| Sheet(log.clone(), "cover", None));
+        cx.update(|window, cx| cover(sheet, window, cx));
+        testing::click(inside, cx);
+        assert_eq!(log.take(), ["cover"]);
+
+        // The other way round: a dialog opened from any of them has it back.
+        let ask = cx.new(|_| Ask(log.clone()));
+        cx.update(|window, cx| dialog(ask, window, cx));
+        testing::click(at, cx);
+        assert_eq!(log.take(), ["dialog"]);
+    }
+
+    #[test]
+    fn layers_are_painted_around_the_dialogs() {
+        // Where Material dialogs paint themselves.
+        const DIALOG: usize = 1010;
+        assert!(paint_order(0, None) < paint_order(1, None));
+        assert!(paint_order(0, Some(2)) < paint_order(1, Some(2)));
+        assert!(paint_order(1, Some(2)) < DIALOG, "a pop-up from which a dialog was opened");
+        assert!(paint_order(3, Some(2)) > DIALOG, "a menu of this dialog");
     }
 }

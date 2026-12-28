@@ -32,7 +32,7 @@ const SHOWN: usize = 30;
 
 pub fn open(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Switcher::new(window, cx));
-    overlay::dialog(view.clone(), window, cx);
+    overlay::cover(view.clone(), window, cx);
     overlay::focus_field(&view.read(cx).query, window);
 }
 

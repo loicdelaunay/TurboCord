@@ -40,7 +40,7 @@ struct Pins {
 }
 
 impl Render for Pins {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let channel = self.channel;
         let content = match &self.found {
             None => message_skeletons(3, cx).into_any_element(),
@@ -66,6 +66,6 @@ impl Render for Pins {
                 panel::list("pins").children(rows.collect::<Vec<_>>()).into_any_element()
             }
         };
-        panel::frame(cx.t(t::PINS), Glyph::Pin, Vec::new(), content, cx)
+        panel::frame(cx.t(t::PINS), Glyph::Pin, Vec::new(), content, window, cx)
     }
 }

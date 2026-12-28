@@ -109,7 +109,7 @@ const fn name(level: NotificationLevel) -> Text {
     }
 }
 
-/// What to be told of in a whole guild.
+/// What to be told of in a whole guild, then the dialog with everything.
 pub fn of_guild(guild: Key, cx: &App) -> Vec<MenuEntry> {
     let (level, everyone, roles) = cx.core().read(|s| {
         let chosen = s.instance(guild.instance).and_then(|i| i.guild_settings(Some(guild.id)));
@@ -142,6 +142,11 @@ pub fn of_guild(guild: Key, cx: &App) -> Vec<MenuEntry> {
             set(NotificationEdit { suppress_roles: Some(!roles), ..Default::default() }, cx);
         })
         .checked(roles),
+    );
+    entries.push(
+        MenuEntry::new(cx.t(preferences::MORE), move |window, cx| dialogs::notifications::guild(guild, window, cx))
+            .icon(Glyph::Tune)
+            .separated(),
     );
     entries
 }

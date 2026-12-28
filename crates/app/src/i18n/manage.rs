@@ -227,9 +227,6 @@ texts! {
     SORT_ORDER = "Default sort order" | "Tri par défaut";
     SORT_ACTIVITY = "Recent activity" | "Activité récente";
     SORT_CREATION = "Date posted" | "Date de publication";
-    LAYOUT = "Default layout" | "Présentation par défaut";
-    LAYOUT_LIST = "List" | "Liste";
-    LAYOUT_GALLERY = "Gallery" | "Galerie";
 
     // Channel permissions.
     PERMISSIONS = "Permissions" | "Permissions";

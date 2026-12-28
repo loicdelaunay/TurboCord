@@ -13,7 +13,7 @@ use crate::{
     signals,
 };
 use gpui_kit::{App, Pixels, Point, SharedString, Window};
-use turbocord_core::{Key, Location, Snowflake, clock};
+use turbocord_core::{Key, Location, Snowflake, State, clock};
 use turbocord_model::{ChannelKind, Member, Permissions, RelationshipKind, User};
 use turbocord_ui::{icons::Glyph, overlay::MenuEntry};
 
@@ -43,6 +43,17 @@ pub fn message(user: Key, cx: &mut App) {
     });
 }
 
+/// Whether there is a message field on screen, to write in.
+fn is_writing(state: &State) -> bool {
+    let shown = state.shown_channel().and_then(|key| Some((key, state.channel(key)?)));
+    shown.is_some_and(|(key, channel)| {
+        // Those of a voice channel are not shown yet.
+        channel.kind.has_messages()
+            && !channel.kind.is_voice()
+            && state.permissions(key).contains(Permissions::SEND_MESSAGES)
+    })
+}
+
 fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
     let person = place.with(user);
     let known = cx.core().read(|s| {
@@ -64,7 +75,7 @@ fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, c
     ];
     let Some((name, relationship, me, bot, private, in_group)) = known else { return entries };
     // The settings hide the message being written.
-    if met.is_none() {
+    if met.is_none() && cx.core().read(is_writing) {
         let mentioned = name.clone();
         entries.push(
             MenuEntry::new(cx.t(t::MENTION), move |window, cx| {
@@ -279,4 +290,17 @@ fn block(person: Key, name: &str, window: &mut Window, cx: &mut App) {
     overlay::confirm(question, window, cx, move |_, cx| {
         act(cx, |core| async move { core.block(person).await });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_is_mentioned_where_nothing_is_written() {
+        let mut state = State::default();
+        state.view.visible = true;
+        assert_eq!(state.tabs().active().location, Location::Friends);
+        assert!(!is_writing(&state));
+    }
 }

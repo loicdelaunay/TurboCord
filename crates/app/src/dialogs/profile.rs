@@ -52,7 +52,7 @@ pub fn open(place: Key, user: Snowflake, window: &mut Window, cx: &mut App) {
         cx.on_release(move |this: &mut Full, cx| this.note.leave(person, cx)).detach();
         Full { place, person, profile: None, asked: false, page: Page::About, note, focus: cx.focus_handle() }
     });
-    overlay::dialog(view.clone(), window, cx);
+    overlay::cover(view.clone(), window, cx);
     view.read(cx).focus.clone().focus(window, cx);
 }
 
@@ -289,7 +289,7 @@ impl Render for Full {
                     .flex_none()
                     .w_full()
                     .h(px(BANNER + AVATAR * 0.5 + 6.0))
-                    .child(banner(&shown, width, BANNER).rounded_t(radius))
+                    .child(banner(&shown, width, BANNER, radius))
                     .child(
                         div()
                             .absolute()

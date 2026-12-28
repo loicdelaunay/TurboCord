@@ -166,7 +166,7 @@ impl Threads {
 }
 
 impl Render for Threads {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let channel = self.channel;
         let threads = self.threads(cx);
         let can_create = cx.core().read(|s| s.permissions(channel).contains(Permissions::CREATE_PUBLIC_THREADS));
@@ -230,6 +230,6 @@ impl Render for Threads {
             .child(SearchBox::new("query", &self.query))
             .child(div().flex().gap(px(8.0)).children(tabs));
         let body = div().flex().flex_col().flex_1().min_h_0().child(head).child(content);
-        panel::frame(cx.t(t::THREADS), Glyph::Thread, create.into_iter().collect(), body.into_any_element(), cx)
+        panel::frame(cx.t(t::THREADS), Glyph::Thread, create.into_iter().collect(), body.into_any_element(), window, cx)
     }
 }

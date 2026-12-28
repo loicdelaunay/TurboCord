@@ -115,7 +115,6 @@ impl Overview {
                 .then_some(new.default_thread_rate_limit_per_user),
             available_tags: (new.available_tags != old.available_tags).then(|| new.available_tags.clone()),
             default_sort_order: (new.default_sort_order != old.default_sort_order).then_some(new.default_sort_order),
-            default_forum_layout: new.default_forum_layout.filter(|l| Some(*l) != old.default_forum_layout),
             default_reaction_emoji: (new.default_reaction_emoji != old.default_reaction_emoji)
                 .then(|| new.default_reaction_emoji.as_deref().cloned()),
             flags: (new.flags != old.flags).then_some(new.flags),
@@ -129,7 +128,6 @@ impl Overview {
             || edit.default_thread_rate_limit_per_user.is_some()
             || edit.available_tags.is_some()
             || edit.default_sort_order.is_some()
-            || edit.default_forum_layout.is_some()
             || edit.default_reaction_emoji.is_some()
             || edit.flags.is_some();
         changed.then_some(edit)
@@ -294,22 +292,9 @@ impl Overview {
             },
             cx,
         );
-        let this = cx.weak_entity();
-        let layout = segmented(
-            "layout",
-            cx.t(t::LAYOUT),
-            [("1".into(), cx.t(t::LAYOUT_LIST)), ("2".into(), cx.t(t::LAYOUT_GALLERY))],
-            if self.new.default_forum_layout == Some(2) { "2" } else { "1" },
-            move |value: &SharedString, _: &mut Window, cx: &mut App| {
-                let layout = if value.as_ref() == "2" { 2 } else { 1 };
-                let _ = this.update(cx, |this, cx| {
-                    this.new.default_forum_layout = Some(layout);
-                    cx.notify();
-                });
-            },
-            cx,
-        );
-        let mut rows = vec![
+        // Nothing about the layout: posts are only drawn as a list, and what was chosen
+        // elsewhere stays.
+        vec![
             SettingRow::new(cx.t(t::TAGS)).detail(cx.t(t::TAGS_D)).control(self.tags(cx)).below().into_any_element(),
             SettingRow::new(cx.t(t::REQUIRE_TAG)).control(require).into_any_element(),
             SettingRow::new(cx.t(t::DEFAULT_REACTION))
@@ -317,12 +302,7 @@ impl Overview {
                 .control(self.reaction(cx))
                 .into_any_element(),
             SettingRow::new(cx.t(t::SORT_ORDER)).control(order).into_any_element(),
-        ];
-        // Galleries are what media channels always are.
-        if self.new.kind == ChannelKind::Forum {
-            rows.push(SettingRow::new(cx.t(t::LAYOUT)).control(layout).into_any_element());
-        }
-        rows
+        ]
     }
 }
 

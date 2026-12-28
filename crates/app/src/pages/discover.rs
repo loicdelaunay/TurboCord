@@ -158,8 +158,10 @@ impl Discover {
             .rounded(radius)
             .overflow_hidden()
             .bg(color(surface))
-            .child(div().relative().w_full().h(px(BANNER)).map(|d| match banner {
-                Some(url) => d.child(Picture::new(("banner", guild.id.0), url, size(px(WIDTH), px(BANNER)))),
+            .child(div().relative().w_full().h(px(BANNER)).rounded_t(radius).map(|d| match banner {
+                Some(url) => {
+                    d.child(Picture::new(("banner", guild.id.0), url, size(px(WIDTH), px(BANNER))).heading(radius))
+                }
                 None => d.bg(color(ColorRole::PRIMARY_CONTAINER)),
             }))
             .child(

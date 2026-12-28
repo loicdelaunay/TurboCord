@@ -19,12 +19,19 @@ pub fn open(view: impl Into<AnyView>, at: Option<Point<Pixels>>, window: &mut Wi
 }
 
 /// `actions` are on the right of the title.
-pub fn frame(title: SharedString, glyph: Glyph, actions: Vec<AnyElement>, content: AnyElement, cx: &App) -> Div {
+pub fn frame(
+    title: SharedString,
+    glyph: Glyph,
+    actions: Vec<AnyElement>,
+    content: AnyElement,
+    window: &Window,
+    cx: &App,
+) -> Div {
     let m = *cx.ui().metrics();
     div()
         .flex()
         .flex_col()
-        .w(px(440.0))
+        .w(width(window.bounds().size.width))
         .max_h(px(560.0))
         .rounded(cx.ui().radius(16.0))
         .shadow_lg()
@@ -45,6 +52,11 @@ pub fn frame(title: SharedString, glyph: Glyph, actions: Vec<AnyElement>, conten
                 .children(actions),
         )
         .child(content)
+}
+
+/// Small windows are narrower than the panel, which keeps the margin of pop-ups around it.
+fn width(window: Pixels) -> Pixels {
+    (window - px(16.0)).min(px(440.0))
 }
 
 /// The scrolling list inside a frame.
@@ -69,4 +81,36 @@ pub fn place(channel: Key, cx: &App) -> SharedString {
             None => place.into(),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::*;
+    use crate::testing;
+    use core::prelude::v1::test;
+
+    struct Panel;
+
+    impl Render for Panel {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let last = div().debug_selector(|| "action".into()).size(px(24.0)).into_any_element();
+            let content = div().h(px(100.0)).into_any_element();
+            frame("Inbox".into(), Glyph::Inbox, vec![last], content, window, cx)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_last_action_stays_in_a_small_window(cx: &mut TestAppContext) {
+        let cx = testing::window(cx);
+        for side in [1280.0, 420.0, 320.0] {
+            cx.simulate_resize(size(px(side), px(800.0)));
+            let panel = cx.new(|_| Panel);
+            cx.update(|window, cx| open(panel, None, window, cx));
+            cx.run_until_parked();
+            let action = cx.debug_bounds("action").expect("the action is drawn");
+            assert!(action.right() <= px(side - 8.0), "{action:?} in {side}");
+            cx.update(overlay::close);
+        }
+    }
 }

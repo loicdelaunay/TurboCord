@@ -149,6 +149,20 @@ async fn members_are_browsed_and_bans_searched() {
     let find = |query: Value| json!({ "and_query": query });
     let by_name = find(json!({"usernames": {"or_query": ["ZE"]}}));
     assert_eq!(names(&alice.post(&search, by_name).await.ok()), ["carol"], "by nickname");
+    for (nick, typed) in [("Élodie", ["Élodie", "élodie", "ELO"]), ("Marie-Hélène", ["helene", "HÉLÈNE", "élène"])]
+    {
+        alice.patch(&member, json!({"nick": nick})).await.ok();
+        for typed in typed {
+            let by_name = find(json!({"usernames": {"or_query": [typed]}}));
+            assert_eq!(names(&alice.post(&search, by_name).await.ok()), ["carol"], "{typed} finds {nick}");
+        }
+    }
+    alice.patch(&member, json!({"nick": "Élodie"})).await.ok();
+    let start = |query: &str| format!("/guilds/{guild}/members/search?query={query}");
+    assert_eq!(alice.get(&start("%C3%A9lo")).await.ok()[0]["user"]["username"], "carol", "as when mentioning");
+    assert_eq!(alice.get(&start("lodie")).await.ok(), json!([]), "from the start only");
+    assert_eq!(alice.get(&start("%25")).await.ok(), json!([]), "nothing stands for anything");
+    people[1].patch("/users/@me", json!({"global_name": "Zoé Élan"})).await.ok();
     let by_role = find(json!({"roles": {"and_query": [role]}}));
     assert_eq!(names(&alice.post(&search, by_role).await.ok()), ["carol"]);
     people[0].post(&search, json!({})).await.denied(403, 50013);
@@ -166,6 +180,8 @@ async fn members_are_browsed_and_bans_searched() {
     assert_eq!(next[0]["user"]["username"], "dave");
     let found = alice.get(&format!("{bans}/search?query=ARO")).await.ok();
     assert_eq!((found.as_array().unwrap().len(), &found[0]["user"]["username"]), (1, &json!("carol")));
+    let found = alice.get(&format!("{bans}/search?query=%C3%A9lan")).await.ok();
+    assert_eq!(found[0]["user"]["username"], "carol");
 }
 
 fn milliseconds(date: &str) -> i128 {
@@ -186,6 +202,9 @@ async fn the_directory_opens_listed_guilds() {
     let found = bob.get("/discoverable-guilds?query=astro").await.ok();
     assert_eq!((&found["total"], &found["guilds"][0]["approximate_member_count"]), (&json!(1), &json!(1)));
     assert_eq!(bob.get("/discoverable-guilds?query=cooking").await.ok()["total"], 0);
+    alice.patch(&format!("/guilds/{guild}"), json!({"name": "Échecs"})).await.ok();
+    assert_eq!(bob.get("/discoverable-guilds?query=%C3%A9checs").await.ok()["total"], 1);
+    assert_eq!(bob.get("/discoverable-guilds?query=ECHECS").await.ok()["total"], 1);
     let mut b = bob.connect().await;
     assert_eq!(bob.put(&joined, json!({})).await.ok()["id"], guild);
     assert_eq!(b.expect("GUILD_CREATE").await["id"], guild);

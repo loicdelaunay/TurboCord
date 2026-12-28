@@ -183,7 +183,7 @@ impl Inbox {
 }
 
 impl Render for Inbox {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let unread = unread(cx);
         let read = (!unread.is_empty()).then(|| {
             let keys: Vec<_> = unread.iter().map(|u| u.key).collect();
@@ -213,6 +213,6 @@ impl Render for Inbox {
             Page::Unreads => self.unreads(unread, cx),
         };
         let body = div().flex().flex_col().flex_1().min_h_0().child(tabs).child(content);
-        panel::frame(cx.t(t::INBOX), Glyph::Inbox, read.into_iter().collect(), body.into_any_element(), cx)
+        panel::frame(cx.t(t::INBOX), Glyph::Inbox, read.into_iter().collect(), body.into_any_element(), window, cx)
     }
 }

@@ -5,6 +5,7 @@ use parking_lot::{Condvar, Mutex, MutexGuard};
 use rusqlite::{
     Connection, OpenFlags,
     backup::{Backup, StepResult},
+    functions::FunctionFlags,
 };
 use std::{
     ops::Deref,
@@ -92,6 +93,12 @@ fn connect(path: &Path, flags: OpenFlags) -> Result<Connection> {
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;
          PRAGMA cache_size = -1024; PRAGMA temp_store = MEMORY; PRAGMA trusted_schema = OFF;",
     )?;
+    // The `lower` of SQLite only knows ASCII. For queries only: the schema must remain
+    // readable without it.
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY;
+    conn.create_scalar_function("fold", 1, flags, |cx| {
+        Ok(cx.get::<Option<String>>(0)?.map(|text| turbocord_model::text::folded(&text)))
+    })?;
     conn.set_prepared_statement_cache_capacity(128);
     Ok(conn)
 }

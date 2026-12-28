@@ -131,6 +131,8 @@ pub fn bar<P: Drafted>(page: &mut P, dirty: bool, window: &Window, cx: &mut Cont
         .child(div().flex_1().min_w_0().child(text))
         .child(
             button("reset", cx.t(t::RESET), Emphasis::Text, cx)
+                // Its usual colour is meant for surfaces, and cannot be read on red.
+                .when(insists || failed, |b| b.text_color(color(content)))
                 .disabled(busy)
                 .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
         )

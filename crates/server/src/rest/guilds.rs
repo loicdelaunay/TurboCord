@@ -121,7 +121,7 @@ struct Directory {
 async fn directory(State(app): State<Arc<App>>, me: Login, Q(q): Q<Directory>) -> Result<Json<Value>> {
     app.limits.check(limit::SEARCH, me.user)?;
     app.read(move |cx| {
-        let filter = "listed = 1 AND instr(lower(name || ' ' || coalesce(description, '')), lower(?1)) > 0";
+        let filter = "listed = 1 AND instr(fold(name || ' ' || coalesce(description, '')), fold(?1)) > 0";
         let query = q.query.trim();
         let total: u32 = cx.value(&format!("SELECT count(*) FROM guilds WHERE {filter}"), [query])?;
         let sql = format!(

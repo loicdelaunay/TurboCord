@@ -8,7 +8,7 @@ use crate::{
     i18n::{Translate, common, errors as te, invites as t},
     manage::widgets::{Loaded, field_gap},
     overlay,
-    shared::{AppExt, sleep},
+    shared::{AppExt, sleep, with_window},
 };
 use gpui_kit::{
     base::input::{InputEvent, InputState},
@@ -62,6 +62,8 @@ pub struct Join {
     error: Option<SharedString>,
     busy: bool,
     asking: Option<Task<()>>,
+    /// Of the button that goes on once the invitation is shown, for Enter.
+    focus: FocusHandle,
     _typed: Subscription,
 }
 
@@ -93,7 +95,7 @@ impl Join {
             }
             _ => {}
         });
-        Self { link, step: Step::Ask, error: None, busy: false, asking: None, _typed: typed }
+        Self { link, step: Step::Ask, error: None, busy: false, asking: None, focus: cx.focus_handle(), _typed: typed }
     }
 
     fn next(&mut self, cx: &mut Context<Self>) {
@@ -130,14 +132,19 @@ impl Join {
                 }
             };
             let result = find.await;
-            let _ = this.update(cx, |this, cx| {
-                this.asking = None;
-                if let Step::Show(_, found) = &mut this.step {
-                    *found = Loaded::from(result, cx);
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.found(result, cx));
         }));
+        cx.notify();
+    }
+
+    fn found(&mut self, result: turbocord_core::Result<Found>, cx: &mut Context<Self>) {
+        self.asking = None;
+        if let Step::Show(_, found) = &mut self.step {
+            *found = Loaded::from(result, cx);
+            // The field that had the keyboard is gone.
+            let focus = self.focus.clone();
+            with_window(cx, move |window, _| overlay::focus_button(&focus, window));
+        }
         cx.notify();
     }
 
@@ -210,11 +217,13 @@ impl Render for Join {
             .on_click(|_, window, cx| _ = overlay::close(window, cx));
         let frame = |title: SharedString| dialog("join", title, |window, cx| _ = overlay::close(window, cx));
         let body = dialog_body().gap(field_gap(cx));
-        let again = button("back", cx.t(common::BACK), Emphasis::Text, cx).on_click(cx.listener(|this, _, _, cx| {
-            this.step = Step::Ask;
-            this.error = None;
-            cx.notify();
-        }));
+        let again =
+            button("back", cx.t(common::BACK), Emphasis::Text, cx).on_click(cx.listener(|this, _, window, cx| {
+                this.step = Step::Ask;
+                this.error = None;
+                overlay::focus_field(&this.link, window);
+                cx.notify();
+            }));
         match &self.step {
             Step::Ask => {
                 let ready = !self.link.read(cx).value().trim().is_empty();
@@ -259,12 +268,13 @@ impl Render for Join {
                 .action(cancel),
             Step::Show(_, Loaded::Failed(e)) => frame(cx.t(t::JOIN_TITLE))
                 .content(body.child(div().text_color(color(ColorRole::ERROR)).child(e.clone())))
-                .action(again),
+                .action(again.track_focus(&self.focus)),
             Step::Show(_, Loaded::Ready(Found::NoDiscord)) => frame(cx.t(t::JOIN_TITLE))
                 .content(body.child(div().text_color(muted).child(cx.t(t::OFFICIAL_FIRST))))
                 .action(cancel)
                 .action(
                     button("add", cx.t(crate::i18n::settings::ADD_ACCOUNT), Emphasis::Filled, cx)
+                        .track_focus(&self.focus)
                         .on_click(|_, window, cx| Self::leave(window, cx, Accounts::open)),
                 ),
             Step::Show(_, Loaded::Ready(Found::Here(instance, invite))) => {
@@ -278,12 +288,15 @@ impl Render for Join {
                 });
                 let key = Key::new(instance, guild.id);
                 let action = if member {
-                    button("go", cx.t(t::GO), Emphasis::Filled, cx).on_click(move |_, window, cx| {
-                        cx.core().go_to_guild(key);
-                        overlay::close(window, cx);
-                    })
+                    button("go", cx.t(t::GO), Emphasis::Filled, cx).track_focus(&self.focus).on_click(
+                        move |_, window, cx| {
+                            cx.core().go_to_guild(key);
+                            overlay::close(window, cx);
+                        },
+                    )
                 } else {
                     button("accept", cx.t(t::JOIN), Emphasis::Filled, cx)
+                        .track_focus(&self.focus)
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx)))
                 };
@@ -310,7 +323,7 @@ impl Render for Join {
                             .child(div().text_center().text_color(muted).child(cx.t(t::NO_ACCOUNT_YET))),
                     )
                     .action(enter("login", t::LOG_IN, Emphasis::Text, false))
-                    .action(enter("register", t::CREATE_ACCOUNT, Emphasis::Filled, true))
+                    .action(enter("register", t::CREATE_ACCOUNT, Emphasis::Filled, true).track_focus(&self.focus))
             }
         }
     }
@@ -319,4 +332,35 @@ impl Render for Join {
 /// For the cards of messages: the guild of an invitation, with its icon.
 pub fn icon_of(state: &turbocord_core::State, instance: InstanceId, guild: &Guild, side: f32) -> Option<Source> {
     crate::images::guild_icon(state.instance(instance)?, guild, side)
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::*;
+    use crate::testing;
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn enter_joins_once_the_invitation_is_shown(cx: &mut TestAppContext) {
+        let cx = testing::window(cx);
+        let join = cx.update(|window, cx| cx.new(|cx| Join::new(window, cx)));
+        cx.update(|window, cx| {
+            overlay::dialog(join.clone(), window, cx);
+            overlay::focus_field(&join.read(cx).link, window);
+        });
+        testing::frames(cx);
+        join.update(cx, |join, cx| {
+            let invitation = invitation::parse("https://chat.example/invite/abcdef").expect("an invitation");
+            join.step = Step::Show(invitation, Loaded::Waiting);
+            join.found(Ok(Found::Here(InstanceId(1), Box::default())), cx);
+        });
+        testing::frames(cx);
+        cx.simulate_keystrokes("enter");
+        // Buttons answer when the key comes up.
+        cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").expect("a key") });
+        cx.run_until_parked();
+        // Nobody answers for this account: having asked is enough.
+        assert!(join.read_with(cx, |j, _| j.busy || j.error.is_some()));
+    }
 }
