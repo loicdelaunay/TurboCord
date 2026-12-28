@@ -32,6 +32,7 @@ mod look;
 mod lookup;
 mod manage;
 mod menus;
+mod net;
 mod notices;
 mod overlay;
 mod pages;
@@ -180,7 +181,6 @@ fn run(
     cx.set_app_identity(shell::window::APP_ID, "TurboCord");
     let themes = turbocord_theme::Library::load(&data_dir.join("themes"));
     let hub = cx.new(|_| bridge::Hub);
-    let runtime = core.runtime().clone();
     let cache = data_dir.join("cache");
     cx.set_global(Shared { core, hub: hub.clone(), data_dir, window: None });
     look::init(themes, cx);
@@ -188,7 +188,7 @@ fn run(
     interactions::init(cx);
     themes::follow_accent(cx);
     let pictures = cache::Cache::new(cx.shared().data_dir.join("cache").join("pictures"));
-    match http::Downloads::new(runtime, pictures.clone()) {
+    match http::Downloads::new(cx.core(), pictures.clone()) {
         Ok(downloads) => {
             turbocord_ui::Media::init(Arc::new(downloads.clone()), PICTURES, cx);
             files::init(downloads, cx);

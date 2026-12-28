@@ -8899,6 +8899,7 @@ dependencies = [
  "turbocord-theme",
  "turbocord-ui",
  "turbocord-update",
+ "url",
  "windows-registry 0.101.0",
  "windows-sys 0.61.2",
  "winresource",

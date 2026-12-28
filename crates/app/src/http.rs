@@ -1,7 +1,7 @@
 //! Downloads of pictures and files, on the network runtime of the core. No
 //! token ever goes with them.
 
-use crate::cache::Cache;
+use crate::{cache::Cache, net::Fetcher};
 use anyhow::{Context as _, Result, ensure};
 use futures::future::BoxFuture;
 use gpui_kit::http_client::{AsyncBody, HttpClient, Request, Response, Url, http::HeaderValue};
@@ -11,12 +11,13 @@ use std::{
     task::{Context, Poll},
 };
 use tokio::{io::AsyncWriteExt, runtime::Handle, task::JoinHandle};
+use turbocord_core::Core;
 
 const MAX_PICTURE: usize = 32 << 20;
 
 #[derive(Clone)]
 pub struct Downloads {
-    http: reqwest::Client,
+    http: Fetcher,
     runtime: Handle,
     /// Of pictures only.
     pub cache: Cache,
@@ -39,13 +40,22 @@ impl<T> Future for Aborting<Result<T>> {
 }
 
 impl Downloads {
-    pub fn new(runtime: Handle, cache: Cache) -> Result<Self> {
-        let http = reqwest::Client::builder().user_agent(turbocord_core::client::USER_AGENT).referer(false).build()?;
-        Ok(Self { http, runtime, cache })
-    }
-
-    async fn get(http: reqwest::Client, url: String) -> Result<reqwest::Response> {
-        Ok(http.get(url).send().await?.error_for_status()?)
+    pub fn new(core: &Core, cache: Cache) -> Result<Self> {
+        let weak = core.downgrade();
+        // A stand-in for the GIF providers, as in the core.
+        let stand_in = std::env::var("TURBOCORD_DEV_GIFS").ok().filter(|_| cfg!(debug_assertions));
+        let stand_in = stand_in.and_then(|url| Some(url::Url::parse(&url).ok()?.origin()));
+        let http = Fetcher::new(move |url| {
+            let origin = url.origin();
+            let own = |core: Core| {
+                core.read(|s| {
+                    let mut all = s.instances.iter().map(|i| &i.config.endpoints);
+                    all.any(|e| e.api.origin() == origin || e.cdn.origin() == origin)
+                })
+            };
+            stand_in.as_ref() == Some(&origin) || weak.upgrade().is_some_and(own)
+        })?;
+        Ok(Self { http, runtime: core.runtime().clone(), cache })
     }
 
     /// Saves a file, removing what was written if it does not arrive whole.
@@ -58,7 +68,7 @@ impl Downloads {
     ) -> Result<()> {
         let (http, to) = (self.http.clone(), to.to_owned());
         Aborting(self.runtime.spawn(async move {
-            let mut response = Self::get(http, url).await?;
+            let mut response = http.get(&url).await?;
             let total = response.content_length();
             // Under another name until it is whole: giving up leaves nothing behind.
             let folder = to.parent().unwrap_or(Path::new("."));
@@ -99,15 +109,14 @@ impl HttpClient for Downloads {
             if let Some(body) = tokio::task::spawn_blocking(move || kept.read(&asked)).await? {
                 return Ok(Response::builder().status(200).body(AsyncBody::from(body))?);
             }
-            let asked = url.clone();
-            let mut response = Self::get(http, url).await?;
+            let mut response = http.get(&url).await?;
             let mut body = Vec::new();
             while let Some(chunk) = response.chunk().await? {
                 ensure!(body.len() + chunk.len() <= MAX_PICTURE, "picture over {MAX_PICTURE} bytes");
                 body.extend_from_slice(&chunk);
             }
             let copy = body.clone();
-            tokio::task::spawn_blocking(move || cache.write(&asked, &copy));
+            tokio::task::spawn_blocking(move || cache.write(&url, &copy));
             Ok(Response::builder().status(200).body(AsyncBody::from(body))?)
         })))
     }
