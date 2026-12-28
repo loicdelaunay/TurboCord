@@ -21,7 +21,7 @@ Tes guildes Discord et ton propre serveur, dans la même fenêtre.**
 
 > [!IMPORTANT]
 > **TurboCord est en plein développement : aucune version n'est encore à télécharger.**
-> Les fonctions marquées 🚧 sont en cours, celles marquées 🔭 viendront plus tard.
+> Les fonctions marquées 🚧 attendent la première version publiée, celles marquées 🔭 viendront plus tard.
 
 ## ✨ Fonctionnalités
 
@@ -29,9 +29,14 @@ Tes guildes Discord et ton propre serveur, dans la même fenêtre.**
 - Guildes, salons, fils, forums, annonces, messages privés et groupes
 - Réponses, modifications, réactions, sondages, fichiers, messages épinglés, transferts et recherche
 - Mise en forme complète : code coloré, spoilers, citations, listes, mentions
-- 🚧 Commandes slash, boutons et menus des bots, recherche rapide avec <kbd>Ctrl</kbd> <kbd>K</kbd>
-- 🚧 GIF de plusieurs sources : Discord, KLIPY, GIPHY, tes favoris et un dossier de ton ordinateur
+- Commandes slash, boutons et menus des bots, recherche rapide avec <kbd>Ctrl</kbd> <kbd>K</kbd>
+- GIF de plusieurs sources : Discord, KLIPY et GIPHY (avec ta propre clé gratuite), tes favoris et un dossier de ton ordinateur
 - 🔭 Salons vocaux, puis vidéo et partage d'écran
+
+### 🛠️ Tout pour gérer tes serveurs
+- Rôles, permissions, salons, catégories, emojis, stickers, webhooks, invitations et événements
+- Modération : exclusions, bannissements, mises en sourdine et journal d'audit
+- Ton compte : profil, double authentification, appareils connectés et confidentialité
 
 ### 🌐 Plusieurs serveurs, une seule fenêtre
 - Discord **et** des serveurs indépendants connectés en même temps, dans la même barre de guildes
@@ -46,7 +51,7 @@ Tes guildes Discord et ton propre serveur, dans la même fenêtre.**
 - La structure de Discord que tu connais déjà, avec les finitions de Material Design 3
 - 10 thèmes fournis, en clair et en sombre
 - Quatre tailles d'affichage : **super compact**, **compact**, **normal** et **large**
-- 🚧 Éditeur de thème avec aperçu en direct, et couleurs Material You tirées de ton système ou d'une image
+- Éditeur de thème avec aperçu en direct, et couleurs Material You tirées de ton système ou d'une image
 
 | Clair | Super compact | Large |
 |:---:|:---:|:---:|
@@ -55,18 +60,18 @@ Tes guildes Discord et ton propre serveur, dans la même fenêtre.**
 ### 🧩 Extensible
 - Des extensions en Rust, rapides et isolées, qui annoncent les permissions qu'elles demandent
 - Deux déjà écrites : **Saisie partout** (qui est en train d'écrire, dans tous les salons) et **Messages supprimés**
-- 🚧 Activation des extensions depuis l'application
+- Installation, réglages et activation depuis l'application, ou depuis un dossier pour créer la tienne
 - 🚧 Catalogue intégré, et installation depuis n'importe quel dépôt GitHub
 
 ### ⚡ Léger et discret
 - Application native en Rust : pas de navigateur embarqué
 - Rien n'est redessiné quand rien ne bouge
 - **Aucune télémétrie**, aucun compte TurboCord, aucune statistique
-- 🚧 Fonctionnement en arrière-plan sans fenêtre, avec notifications
+- Fonctionnement en arrière-plan sans fenêtre, avec notifications
 - 🚧 Mises à jour automatiques et signées, pour l'application et ses extensions
 
 ### 🤓 Mode développeur
-- 🚧 Performances en direct, inspecteur réseau, données brutes des messages et console des extensions
+- Performances en direct, inspecteur réseau, données brutes des messages et console des extensions
 
 ## 📦 Installer
 
@@ -137,7 +142,8 @@ It is under heavy development: there is nothing to download yet, and it has only
 - **Real tabs**, ten Material Design 3 themes and four display sizes
 - **Your own server:** one small program with SQLite, automatic HTTPS and registration by invitation ([guide](docs/SELF_HOSTING.md))
 - **Extensions in Rust:** fast, isolated, with explicit permissions ([guide](docs/PLUGINS.md))
-- **In progress:** slash commands, GIF sources, extension catalogue, theme editor, background mode, signed automatic updates, developer mode
+- **Also:** slash commands, several GIF sources, server and account settings, moderation, theme editor, background mode, developer tools
+- **Waiting for the first release:** extension catalogue and signed automatic updates
 - **Later:** voice, then video and screen sharing
 
 > [!WARNING]
