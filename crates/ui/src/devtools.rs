@@ -46,6 +46,8 @@ pub struct NetworkTable {
     id: ElementId,
     entries: Rc<Vec<NetEntry>>,
     selected: Option<u64>,
+    /// Without the time and the duration, which leave no room for the target.
+    narrow: bool,
     scroll: UniformListScrollHandle,
     on_select: OnKey,
 }
@@ -59,13 +61,20 @@ impl NetworkTable {
         scroll: &UniformListScrollHandle,
         on_select: impl Fn(u64, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), entries, selected, scroll: scroll.clone(), on_select: Rc::new(on_select) }
+        let on_select = Rc::new(on_select);
+        Self { id: id.into(), entries, selected, narrow: false, scroll: scroll.clone(), on_select }
+    }
+
+    pub fn narrow(mut self, narrow: bool) -> Self {
+        self.narrow = narrow;
+        self
     }
 }
 
 impl RenderOnce for NetworkTable {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let height = (cx.ui().metrics().list_row * 0.65).clamp(20.0, 36.0);
+        let narrow = self.narrow;
         let line = move |cells: [AnyElement; 6]| {
             let [time, kind, target, status, duration, size] = cells;
             let fixed = |i: usize, cell: AnyElement| div().flex_none().w(px(COLUMNS[i])).truncate().child(cell);
@@ -76,11 +85,11 @@ impl RenderOnce for NetworkTable {
                 .h(px(height))
                 .px(px(10.0))
                 .gap(px(8.0))
-                .child(fixed(0, time))
+                .children((!narrow).then(|| fixed(0, time)))
                 .child(fixed(1, kind))
                 .child(div().flex_1().min_w_0().truncate().child(target))
                 .child(fixed(2, status))
-                .child(fixed(3, duration).text_right())
+                .children((!narrow).then(|| fixed(3, duration).text_right()))
                 .child(fixed(4, size).text_right())
         };
         let header = line(

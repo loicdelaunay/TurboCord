@@ -212,6 +212,7 @@ impl Inspector {
         div()
             .flex()
             .flex_none()
+            .flex_wrap()
             .items_center()
             .gap(px(6.0))
             .px(px(10.0))
@@ -234,7 +235,7 @@ impl Inspector {
             })))
     }
 
-    fn content(&self, entry: &Entry, cx: &App) -> AnyElement {
+    fn content(&self, entry: &Entry, cx: &Context<Self>) -> AnyElement {
         let lang = cx.lang();
         let instance = cx.core().read(|s| s.instance(entry.instance).map(|i| i.config.name.clone()));
         let heading = |text: String| div().type_scale(Type::Label).text_color(color(ColorRole::PRIMARY)).child(text);
@@ -287,10 +288,21 @@ impl Inspector {
             .gap(px(6.0))
             .children(parts)
             .child(
-                div().absolute().top(px(4.0)).right(px(4.0)).child(
-                    IconBtn::new("copy", Glyph::Copy, cx.t(super::t::COPY_JSON))
-                        .on_click(move |_, _, cx| copy(copied.clone(), cx)),
-                ),
+                div()
+                    .absolute()
+                    .top(px(4.0))
+                    .right(px(4.0))
+                    .flex()
+                    .child(
+                        IconBtn::new("copy", Glyph::Copy, cx.t(t::COPY_JSON))
+                            .on_click(move |_, _, cx| copy(copied.clone(), cx)),
+                    )
+                    .child(IconBtn::new("unselect", Glyph::Close, cx.t(t::CLOSE)).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.selected = None;
+                            cx.notify();
+                        },
+                    ))),
             )
             .into_any_element()
     }
@@ -364,26 +376,29 @@ impl Render for Inspector {
                 });
             },
         );
+        // Side by side when there is room.
+        let wide = window.bounds().size.width >= px(760.0);
+        let table = table.narrow(!wide);
         let empty = self.shown.is_empty().then(|| quiet(cx.t(t::NOTHING)).absolute().top(px(34.0)).left(px(10.0)));
         let details = match &self.selected {
             Some(entry) => self.content(entry, cx),
             None => quiet(cx.t(t::SELECT)).p(px(10.0)).into_any_element(),
         };
-        // Side by side when there is room.
-        let wide = window.bounds().size.width >= px(760.0);
         div().flex().flex_col().size_full().child(bar).children(limits).child(
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(div().relative().flex_1().min_w_0().h_full().child(table).children(empty))
+                .when(wide || self.selected.is_none(), |d| {
+                    d.child(div().relative().flex_1().min_w_0().h_full().child(table).children(empty))
+                })
                 .when(wide || self.selected.is_some(), |d| {
                     d.child(
                         div()
                             .id("details")
                             .flex_none()
-                            .w(relative(if wide { 0.42 } else { 0.55 }))
+                            .w(relative(if wide { 0.42 } else { 1.0 }))
                             .h_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.details)

@@ -112,16 +112,19 @@ struct Settings {
     scroll: ScrollHandle,
     /// In a narrow window: the content, or the categories.
     reading: bool,
+    focus: FocusHandle,
 }
 
 impl Settings {
     fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let scroll = ScrollHandle::new();
-        Self { page, content: page.view(&scroll, window, cx), scroll, reading: true }
+        Self { page, content: page.view(&scroll, window, cx), scroll, reading: true, focus: cx.focus_handle() }
     }
 
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.reading = true;
+        // The entry pressed may be gone: Escape and the shortcuts need someone.
+        window.focus(&self.focus, cx);
         if self.page != page {
             self.page = page;
             self.content = page.view(&self.scroll, window, cx);
@@ -158,13 +161,14 @@ impl Render for Settings {
         if window.bounds().size.width < px(700.0) {
             view = view.narrow(
                 self.reading,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
                     this.reading = false;
+                    window.focus(&this.focus, cx);
                     cx.notify();
                 }),
             );
         }
-        view.child(self.content.clone())
+        div().size_full().track_focus(&self.focus).child(view.child(self.content.clone()))
     }
 }
 
