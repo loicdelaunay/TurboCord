@@ -147,6 +147,17 @@ pub fn redeem_invite(conn: &Connection, code: &str) -> Result<Option<Option<Snow
     )?)
 }
 
+/// The guild that an invitation to this server also opens, while it is valid.
+/// `None` when there is no such invitation, or when it opens none.
+pub fn invited_guild(conn: &Connection, code: &str) -> Result<Option<(Snowflake, Option<u64>)>> {
+    Ok(conn.one(
+        "SELECT guild_id, expires_at FROM instance_invites WHERE code = ? AND guild_id IS NOT NULL
+         AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)",
+        (code, now_ms().db()),
+        |r| Ok((r.id(0)?, r.get::<_, Option<i64>>(1)?.map(|t| t as u64))),
+    )?)
+}
+
 fn require_admin(conn: &Connection, user: Snowflake) -> Result<()> {
     if conn.exists("SELECT 1 FROM users WHERE id = ? AND admin = 1", [user.db()])? {
         Ok(())

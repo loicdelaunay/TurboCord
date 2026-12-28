@@ -54,9 +54,11 @@ pub fn router() -> Router<Arc<App>> {
         .route("/banners/{owner}/{file}", get(picture))
         .route("/icons/{owner}/{file}", get(picture))
         .route("/channel-icons/{owner}/{file}", get(picture))
+        .route("/role-icons/{owner}/{file}", get(picture))
         .route("/guild-events/{owner}/{file}", get(picture))
         .route("/guilds/{guild}/users/{owner}/avatars/{file}", get(member_avatar))
         .route("/emojis/{file}", get(emoji))
+        .route("/stickers/{file}", get(sticker))
         .route("/uploads/{blob}", put(upload).layer(DefaultBodyLimit::disable()))
 }
 
@@ -287,6 +289,7 @@ impl Tx<'_> {
                  UNION ALL SELECT icon FROM guilds WHERE id = ?1
                  UNION ALL SELECT banner FROM guilds WHERE id = ?1
                  UNION ALL SELECT icon FROM channels WHERE id = ?1
+                 UNION ALL SELECT icon FROM roles WHERE id = ?1
                  UNION ALL SELECT avatar FROM webhooks WHERE id = ?1
                  UNION ALL SELECT image FROM scheduled_events WHERE id = ?1
              ) WHERE used = hash)",
@@ -326,6 +329,58 @@ async fn emoji(State(app): State<Arc<App>>, Path(file): Path<String>, Query(size
     let (id, extension) = file.rsplit_once('.').unwrap_or((&file, "png"));
     let id = id.parse().map_err(|_| Error::NOT_FOUND)?;
     serve_picture(&app, id, String::new(), extension == "gif", sizes.size).await
+}
+
+/// As it was sent, for the animated ones to stay so.
+async fn sticker(State(app): State<Arc<App>>, Path(file): Path<String>) -> Result<Response> {
+    let id = file.split('.').next().unwrap_or_default();
+    let id: Snowflake = id.parse().map_err(|_| Error::NOT_FOUND)?;
+    let (mime, data) = app
+        .read(move |cx| {
+            let sql = "SELECT mime, data FROM images WHERE owner_id = ? AND hash = 'sticker'";
+            cx.one(sql, [id.db()], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?.ok_or(Error::NOT_FOUND)
+        })
+        .await?;
+    Ok(file_response(&mime, data))
+}
+
+/// Side of a sticker, as on Discord.
+const STICKER_SIDE: u32 = 320;
+/// Beyond it an animated sticker is refused; the others are made smaller.
+const MAX_STICKER: usize = 512 << 10;
+
+/// Checks a sticker and tells its format.
+pub fn read_sticker(data: Vec<u8>) -> Result<(turbocord_model::StickerFormat, Picture)> {
+    use image::codecs::png::PngDecoder;
+    use turbocord_model::StickerFormat;
+    let invalid = || Error::field("file", "STICKER_INVALID", "Must be a PNG, APNG or GIF picture of 512 KB at most.");
+    let format = match image::guess_format(&data).map_err(|_| invalid())? {
+        ImageFormat::Gif => StickerFormat::Gif,
+        ImageFormat::Png => {
+            let decoder = PngDecoder::new(Cursor::new(&data)).map_err(|_| invalid())?;
+            if decoder.is_apng().map_err(|_| invalid())? { StickerFormat::Apng } else { StickerFormat::Png }
+        }
+        _ => StickerFormat::Png,
+    };
+    let image = decode(&data).map_err(|_| invalid())?;
+    let fits = image.width() <= STICKER_SIDE && image.height() <= STICKER_SIDE;
+    let animated = format != StickerFormat::Png;
+    if animated && (!fits || data.len() > MAX_STICKER) {
+        let message = format!("An animated sticker is {STICKER_SIDE} pixels wide and 512 KB at most.");
+        return Err(Error::field("file", "STICKER_TOO_LARGE", message));
+    }
+    let data = if animated {
+        data
+    } else {
+        // Written again even when it fits: metadata does not survive.
+        let small =
+            if fits { image } else { image.resize(STICKER_SIDE, STICKER_SIDE, image::imageops::FilterType::Triangle) };
+        let mut out = Cursor::new(Vec::new());
+        small.write_to(&mut out, ImageFormat::Png)?;
+        out.into_inner()
+    };
+    let mime = if format == StickerFormat::Gif { "image/gif" } else { "image/png" };
+    Ok((format, Picture { hash: "sticker".into(), animated, mime, data }))
 }
 
 async fn serve_picture(

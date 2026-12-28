@@ -81,6 +81,8 @@ forward! {
 
     // ---- Guilds ----
     edit_guild(guild, edit: GuildEdit) -> Guild = |rest, id| rest.edit_guild(id, &edit);
+    /// Joins a guild of the directory, without an invitation.
+    join_guild(guild) -> () = |rest, id| rest.join_guild(id);
     leave_guild(guild) -> () = |rest, id| rest.leave_guild(id);
     delete_guild(guild) -> () = |rest, id| rest.delete_guild(id);
     audit_log(guild, query: AuditQuery) -> AuditLog = |rest, id| rest.audit_log(id, &query);
@@ -122,6 +124,8 @@ forward! {
     delete_webhook(webhook) -> () = |rest, id| rest.delete_webhook(id);
 
     // ---- Members. `reason` goes to the audit log, and may be empty ----
+    /// Everyone, page by page, for those who manage members.
+    browse_members(guild, query: MemberQuery) -> MemberPage = |rest, id| rest.browse_members(id, &query);
     member(guild, user: Snowflake) -> Member = |rest, id| rest.member(id, user);
     edit_member(guild, user: Snowflake, edit: MemberEdit, reason: String) -> Member =
         |rest, id| rest.because(&reason).edit_member(id, user, &edit);
@@ -139,7 +143,9 @@ forward! {
     ban(guild, user: Snowflake, delete_seconds: u32, reason: String) -> () =
         |rest, id| rest.because(&reason).ban(id, user, delete_seconds);
     unban(guild, user: Snowflake) -> () = |rest, id| rest.unban(id, user);
+    /// 1000 at a time, by identifier.
     bans(guild, after: Option<Snowflake>) -> Vec<Ban> = |rest, id| rest.bans(id, after);
+    search_bans(guild, query: String) -> Vec<Ban> = |rest, id| rest.search_bans(id, &query);
 
     // ---- People ----
     /// With what is specific to a guild we share.
@@ -169,6 +175,38 @@ impl Core {
     pub async fn accept_invite(&self, instance: InstanceId, code: String) -> Result<Invite> {
         let session = self.session(instance).ok();
         self.request(instance, move |rest| async move { rest.accept_invite(&code, session.as_deref()).await }).await
+    }
+
+    /// Looks at an invitation of a server where we have no account.
+    pub async fn invite_at(&self, endpoints: Endpoints, code: String) -> Result<Invite> {
+        let rest = Rest::new(endpoints, None, RestOptions { locale: Some(self.0.locale()), inspector: None })?;
+        Ok(self.run(async move { rest.invite(&code).await }).await??)
+    }
+
+    /// The guilds that chose to be found on a server.
+    pub async fn discover_guilds(&self, instance: InstanceId, query: String, offset: u32) -> Result<Directory> {
+        self.request(instance, move |rest| async move { rest.discover_guilds(&query, offset).await }).await
+    }
+
+    pub async fn instance_info(&self, instance: InstanceId) -> Result<InstanceInfo> {
+        self.request(instance, |rest| async move { rest.instance_info().await }).await
+    }
+
+    /// The invitations to create an account, for the administrators of a server.
+    pub async fn instance_invites(&self, instance: InstanceId) -> Result<Vec<InstanceInvite>> {
+        self.request(instance, |rest| async move { rest.instance_invites().await }).await
+    }
+
+    pub async fn create_instance_invite(
+        &self,
+        instance: InstanceId,
+        invite: NewInstanceInvite,
+    ) -> Result<InstanceInvite> {
+        self.request(instance, move |rest| async move { rest.create_instance_invite(&invite).await }).await
+    }
+
+    pub async fn delete_instance_invite(&self, instance: InstanceId, code: String) -> Result<()> {
+        self.request(instance, move |rest| async move { rest.delete_instance_invite(&code).await }).await
     }
 
     pub async fn revoke_invite(&self, instance: InstanceId, code: String) -> Result<()> {
@@ -212,6 +250,37 @@ impl Core {
 
     pub async fn edit_profile(&self, instance: InstanceId, edit: ProfileEdit) -> Result<()> {
         self.request(instance, move |rest| async move { rest.edit_profile(&edit).await }).await
+    }
+
+    /// Who may write to us and ask to be our friend.
+    pub async fn edit_privacy(&self, instance: InstanceId, edit: SettingsEdit) -> Result<()> {
+        let sent = edit.clone();
+        self.request(instance, move |rest| async move { rest.edit_settings(&sent).await }).await?;
+        if let Some(instance) = self.0.state.write().instance_mut(instance) {
+            let patch = UserSettingsPatch {
+                restricted_guilds: edit.restricted_guilds,
+                default_guilds_restricted: edit.default_guilds_restricted,
+                friend_source_flags: edit.friend_source_flags,
+                ..Default::default()
+            };
+            patch.apply(&mut instance.account);
+        }
+        self.0.changes.send([Change::Instances], []);
+        Ok(())
+    }
+
+    /// Everywhere the account is logged in, connected or not.
+    pub async fn login_sessions(&self, instance: InstanceId) -> Result<Vec<AccountSession>> {
+        self.request(instance, |rest| async move { rest.sessions().await }).await
+    }
+
+    pub async fn end_login_sessions(
+        &self,
+        instance: InstanceId,
+        sessions: Vec<String>,
+        password: Password,
+    ) -> Result<()> {
+        self.request(instance, move |rest| async move { rest.end_sessions(&sessions, &password).await }).await
     }
 
     /// Answers [`turbocord_client::Error::MfaRequired`]. The action can then be tried again.

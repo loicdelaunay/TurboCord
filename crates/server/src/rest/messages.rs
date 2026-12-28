@@ -108,6 +108,7 @@ pub struct NewMessage {
     allowed_mentions: Option<AllowedMentions>,
     attachments: Option<Vec<NewAttachment>>,
     poll: Option<NewPoll>,
+    sticker_ids: Option<Vec<Snowflake>>,
     /// For webhooks only, as is the next one.
     pub username: Option<String>,
     pub embeds: Option<Vec<Embed>>,
@@ -143,6 +144,7 @@ impl NewMessage {
             allowed_mentions: self.allowed_mentions,
             attachments: self.attachments.unwrap_or_default(),
             poll: self.poll,
+            stickers: self.sticker_ids.unwrap_or_default(),
             ..Default::default()
         })
     }
@@ -172,6 +174,7 @@ pub fn send(tx: &mut Tx, me: Snowflake, access: &Access, draft: Draft) -> Result
     {
         return Err(Error::CANNOT_MESSAGE_USER);
     }
+    tx.check_verified(me, access)?;
     tx.check_slowmode(me, access)?;
     tx.post(me, access, draft)
 }
@@ -308,7 +311,7 @@ async fn edit(
             }
         }
         let content = e.content.as_deref().unwrap_or(&old.content);
-        if content.trim().is_empty() && left == 0 && old.poll.is_none() {
+        if content.trim().is_empty() && left == 0 && old.poll.is_none() && old.sticker_items.is_empty() {
             return Err(Error::EMPTY_MESSAGE);
         }
         if content != old.content {

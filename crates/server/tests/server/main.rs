@@ -7,6 +7,7 @@ mod events;
 mod files;
 mod gateway;
 mod harness;
+mod management;
 mod privacy;
 mod security;
 mod social;

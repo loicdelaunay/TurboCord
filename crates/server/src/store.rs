@@ -124,16 +124,21 @@ pub fn user(conn: &Connection, id: Snowflake) -> Result<Option<User>> {
 
 /// With the fields shown on a profile, and the address for the account itself.
 pub fn full_user(conn: &Connection, id: Snowflake, own: bool) -> Result<Option<User>> {
-    Ok(conn.one(&format!("SELECT {USER}, u.email, u.totp IS NOT NULL FROM users u WHERE id = ?"), [id.db()], |r| {
-        Ok(User {
-            bio: r.get(6)?,
-            pronouns: r.get(7)?,
-            email: if own { r.get(8)? } else { None },
-            premium_type: own.then_some(0),
-            mfa_enabled: if own { Some(r.get(9)?) } else { None },
-            ..user_row(r, 0)?
-        })
-    })?)
+    Ok(conn.one(
+        &format!("SELECT {USER}, u.email, u.totp IS NOT NULL, u.admin FROM users u WHERE id = ?"),
+        [id.db()],
+        |r| {
+            Ok(User {
+                bio: r.get(6)?,
+                pronouns: r.get(7)?,
+                email: if own { r.get(8)? } else { None },
+                premium_type: own.then_some(0),
+                mfa_enabled: if own { Some(r.get(9)?) } else { None },
+                admin: if own { Some(r.get(10)?) } else { None },
+                ..user_row(r, 0)?
+            })
+        },
+    )?)
 }
 
 pub fn users(conn: &Connection, ids: &[Snowflake]) -> Result<Vec<User>> {
@@ -145,7 +150,7 @@ pub fn users(conn: &Connection, ids: &[Snowflake]) -> Result<Vec<User>> {
 /// Without its channels, members and threads.
 pub fn guild(conn: &Connection, id: Snowflake) -> Result<Option<Guild>> {
     let sql = "SELECT name, icon, banner, description, owner_id, system_channel_id, rules_channel_id,
-                      (SELECT count(*) FROM members WHERE guild_id = g.id)
+                      (SELECT count(*) FROM members WHERE guild_id = g.id), notifications, verification, listed
                FROM guilds g WHERE id = ?";
     let Some(mut guild) = conn.one(sql, [id.db()], |r| {
         Ok(Guild {
@@ -158,6 +163,9 @@ pub fn guild(conn: &Connection, id: Snowflake) -> Result<Option<Guild>> {
             system_channel_id: r.opt_id(5)?,
             rules_channel_id: r.opt_id(6)?,
             member_count: r.uint(7)?,
+            default_message_notifications: Some(NotificationLevel::from_code(r.get(8)?)),
+            verification_level: Some(r.get(9)?),
+            features: if r.get(10)? { vec![LISTED.into()] } else { Vec::new() },
             ..Default::default()
         })
     })?
@@ -166,12 +174,16 @@ pub fn guild(conn: &Connection, id: Snowflake) -> Result<Option<Guild>> {
     };
     guild.roles = roles(conn, id)?;
     guild.emojis = emojis(conn, id)?;
+    guild.stickers = stickers(conn, id)?;
     Ok(Some(guild))
 }
 
+/// The feature of the guilds shown in the directory of the server.
+pub const LISTED: &str = "DISCOVERABLE";
+
 pub fn roles(conn: &Connection, guild: Snowflake) -> Result<Vec<Role>> {
     Ok(conn.all(
-        "SELECT id, name, color, hoist, position, permissions, mentionable FROM roles
+        "SELECT id, name, color, hoist, position, permissions, mentionable, icon, unicode_emoji FROM roles
          WHERE guild_id = ? ORDER BY position, id DESC",
         [guild.db()],
         |r| {
@@ -183,6 +195,8 @@ pub fn roles(conn: &Connection, guild: Snowflake) -> Result<Vec<Role>> {
                 position: r.get(4)?,
                 permissions: Permissions::from_bits_retain(r.uint(5)?),
                 mentionable: r.get(6)?,
+                icon: r.get(7)?,
+                unicode_emoji: r.get(8)?,
                 ..Default::default()
             })
         },
@@ -197,6 +211,19 @@ pub fn emojis(conn: &Connection, guild: Snowflake) -> Result<Vec<Emoji>> {
             animated: r.get(2)?,
             available: Some(true),
             ..Default::default()
+        })
+    })?)
+}
+
+pub fn stickers(conn: &Connection, guild: Snowflake) -> Result<Vec<Sticker>> {
+    let sql = "SELECT id, name, description, tags, format FROM stickers WHERE guild_id = ? ORDER BY id";
+    Ok(conn.all(sql, [guild.db()], |r| {
+        Ok(Sticker {
+            id: r.id(0)?,
+            name: r.get(1)?,
+            description: r.get(2)?,
+            tags: r.get(3)?,
+            format_type: StickerFormat::from_code(r.get(4)?),
         })
     })?)
 }
@@ -238,7 +265,8 @@ pub fn channels(conn: &Connection, filter: &str, params: impl Params) -> Result<
                      ELSE 0 END,
                 (SELECT json_group_array(json_object('id', CAST(target_id AS TEXT), 'type', kind,
                         'allow', CAST(allow AS TEXT), 'deny', CAST(deny AS TEXT)))
-                 FROM overwrites WHERE channel_id = c.id)
+                 FROM overwrites WHERE channel_id = c.id),
+                c.thread_archive_after, c.thread_slowmode, c.sort_order, c.layout, c.default_reaction, c.flags
          FROM channels c WHERE {filter}"
     );
     Ok(conn.all(&sql, params, |r| {
@@ -261,6 +289,12 @@ pub fn channels(conn: &Connection, filter: &str, params: impl Params) -> Result<
             applied_tags: r.json(14)?.unwrap_or_default(),
             member_count: r.get(19)?,
             permission_overwrites: r.json(20)?.unwrap_or_default(),
+            default_auto_archive_duration: r.get(21)?,
+            default_thread_rate_limit_per_user: r.get(22)?,
+            default_sort_order: r.get(23)?,
+            default_forum_layout: r.get(24)?,
+            default_reaction_emoji: r.json(25)?,
+            flags: ChannelFlags::from_bits_retain(r.uint(26)?),
             ..Default::default()
         };
         if kind.is_thread() {

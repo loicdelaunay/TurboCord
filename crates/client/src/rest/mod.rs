@@ -2,6 +2,7 @@
 
 mod channels;
 mod guilds;
+mod instance;
 mod interactions;
 mod limits;
 mod members;
@@ -12,14 +13,18 @@ mod upload;
 mod users;
 
 pub use channels::{ArchivedThreads, ChannelEdit, ChannelPosition, ForumPost, NewThread, ThreadList, ThreadQuery};
-pub use guilds::{AuditQuery, EmojiEdit, GuildEdit, NewInvite, RoleEdit, ScheduledEventEdit, StickerEdit, WebhookEdit};
+pub use guilds::{
+    AuditQuery, Directory, EmojiEdit, GuildEdit, ListedGuild, NewInvite, RoleEdit, ScheduledEventEdit, StickerEdit,
+    WebhookEdit,
+};
+pub use instance::{InstanceInfo, InstanceInvite, NewInstanceInvite, Registration};
 pub use interactions::{AppCommand, AppCommandIndex, Application, CommandOption, InteractionContext, OptionValue};
-pub use members::{MemberEdit, OwnMemberEdit};
+pub use members::{MemberEdit, MemberOrder, MemberPage, MemberQuery, OwnMemberEdit};
 pub use messages::{
     AllowedMentions, KeptAttachment, MessageEdit, NewMessage, NewPoll, Page, SearchQuery, SearchResults,
 };
 pub use misc::{Gif, GifCategory, GifTrends, ImageData};
-pub use security::BackupCode;
+pub use security::{AccountSession, BackupCode, SessionClient};
 pub use turbocord_model::{
     AuditEntry, AuditLog, CustomStatus, GuildFolder, ScheduledEvent, UserSettings, Webhook, gateway::Choice,
 };

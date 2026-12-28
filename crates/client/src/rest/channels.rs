@@ -3,7 +3,9 @@
 use super::{NewMessage, Progress, Rest, Upload, answer, edit, upload};
 use crate::{Error, Result};
 use serde::Serialize;
-use turbocord_model::{Channel, ChannelKind, ForumTag, Message, Overwrite, Snowflake, ThreadMember};
+use turbocord_model::{
+    Channel, ChannelFlags, ChannelKind, DefaultReaction, ForumTag, Message, Overwrite, Snowflake, ThreadMember,
+};
 
 edit! {
     /// Creates or changes a channel, a thread or a group conversation.
@@ -22,7 +24,16 @@ edit! {
         /// Forums only. A tag whose identifier is zero is created.
         #[serde(serialize_with = "tags")]
         available_tags: Vec<ForumTag>,
+        /// For new threads, in minutes.
         default_auto_archive_duration: u32,
+        /// Slow mode of new threads, in seconds.
+        default_thread_rate_limit_per_user: u32,
+        /// Forums only, as is what follows: 0 by last message, 1 by creation date.
+        default_sort_order: Option<u8>,
+        /// 0 not set, 1 a list, 2 a gallery.
+        default_forum_layout: u8,
+        default_reaction_emoji: Option<DefaultReaction>,
+        flags: ChannelFlags,
         // Threads.
         archived: bool,
         locked: bool,

@@ -13,6 +13,10 @@ pub fn double_option<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Re
     Option::deserialize(d).map(Some)
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 /// An integer enumeration that keeps values it does not know.
 macro_rules! int_enum {
     ($(#[$m:meta])* $name:ident { $($(#[$vm:meta])* $v:ident = $n:literal),+ $(,)? } default $d:ident) => {
@@ -80,6 +84,9 @@ pub struct User {
     /// Private too: whether logging in takes a second factor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mfa_enabled: Option<bool>,
+    /// Ours only, on `turbocord-server`: whether we administer the server itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin: Option<bool>,
 }
 
 impl User {
@@ -234,6 +241,12 @@ pub struct Sticker {
     pub id: Snowflake,
     pub name: String,
     pub format_type: StickerFormat,
+    /// This one and the next are only known of the stickers of a guild.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The emoji it is suggested for, or its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<String>,
 }
 
 /// A guild. The gateway may nest the descriptive fields under `properties`;
@@ -252,6 +265,13 @@ pub struct Guild {
     /// For members who did not choose.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_message_notifications: Option<NotificationLevel>,
+    /// What an account needs before it can write: 0 nothing, 1 a verified e-mail,
+    /// 2 five minutes of existence, 3 ten minutes in the guild, 4 a verified phone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification_level: Option<u8>,
+    /// Whose pictures are looked at: 0 nobody, 1 members without a role, 2 everyone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explicit_content_filter: Option<u8>,
     pub premium_tier: u8,
     #[serde(deserialize_with = "null_default")]
     pub features: Vec<String>,
@@ -395,6 +415,14 @@ pub struct ForumTag {
     pub emoji_name: Option<String>,
 }
 
+/// The reaction offered under each post of a forum.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DefaultReaction {
+    pub emoji_id: Option<Snowflake>,
+    pub emoji_name: Option<String>,
+}
+
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Channel {
@@ -438,6 +466,20 @@ pub struct Channel {
     pub available_tags: Vec<ForumTag>,
     #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
     pub applied_tags: Vec<Snowflake>,
+    /// For its new threads, in minutes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_auto_archive_duration: Option<u32>,
+    /// Slow mode of its new threads, in seconds.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "is_zero")]
+    pub default_thread_rate_limit_per_user: u32,
+    /// Forums: 0 by last message, 1 by creation date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_sort_order: Option<u8>,
+    /// Forums: 0 not set, 1 a list, 2 a gallery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_forum_layout: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_reaction_emoji: Option<Box<DefaultReaction>>,
     #[serde(deserialize_with = "null_default")]
     pub message_count: u32,
     #[serde(deserialize_with = "null_default")]
@@ -906,6 +948,9 @@ pub mod audit {
     pub const MESSAGE_BULK_DELETE: u32 = 73;
     pub const MESSAGE_PIN: u32 = 74;
     pub const MESSAGE_UNPIN: u32 = 75;
+    pub const STICKER_CREATE: u32 = 90;
+    pub const STICKER_UPDATE: u32 = 91;
+    pub const STICKER_DELETE: u32 = 92;
     pub const EVENT_CREATE: u32 = 100;
     pub const EVENT_UPDATE: u32 = 101;
     pub const EVENT_DELETE: u32 = 102;
@@ -966,6 +1011,24 @@ pub struct GuildFolder {
     pub guild_ids: Vec<Snowflake>,
 }
 
+/// Who may ask to be our friend. `all` implies the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FriendSources {
+    // What is left out is refused, where nothing chosen at all means everyone.
+    #[serde(default)]
+    pub all: bool,
+    #[serde(default)]
+    pub mutual_friends: bool,
+    #[serde(default)]
+    pub mutual_guilds: bool,
+}
+
+impl Default for FriendSources {
+    fn default() -> Self {
+        Self { all: true, mutual_friends: true, mutual_guilds: true }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserSettings {
@@ -975,6 +1038,14 @@ pub struct UserSettings {
     /// The order of the guilds, chosen by the user.
     #[serde(deserialize_with = "null_default")]
     pub guild_folders: Vec<GuildFolder>,
+    /// Guilds whose members may not write to us unless they are friends.
+    #[serde(deserialize_with = "null_default")]
+    pub restricted_guilds: Vec<Snowflake>,
+    /// Whether a guild we join is among them from the start.
+    #[serde(deserialize_with = "null_default")]
+    pub default_guilds_restricted: bool,
+    /// Absent when nothing was chosen: everyone may.
+    pub friend_source_flags: Option<FriendSources>,
 }
 
 /// `USER_SETTINGS_UPDATE` only carries what changed.
@@ -989,6 +1060,12 @@ pub struct UserSettingsPatch {
     pub locale: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guild_folders: Option<Vec<GuildFolder>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restricted_guilds: Option<Vec<Snowflake>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_guilds_restricted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub friend_source_flags: Option<FriendSources>,
 }
 
 impl UserSettingsPatch {
@@ -1003,6 +1080,12 @@ impl UserSettingsPatch {
         if let Some(folders) = self.guild_folders {
             settings.guild_folders = folders;
         }
+        if let Some(guilds) = self.restricted_guilds {
+            settings.restricted_guilds = guilds;
+        }
+        settings.default_guilds_restricted =
+            self.default_guilds_restricted.unwrap_or(settings.default_guilds_restricted);
+        settings.friend_source_flags = self.friend_source_flags.or(settings.friend_source_flags);
     }
 }
 

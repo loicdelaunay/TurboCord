@@ -23,16 +23,41 @@ pub fn router() -> Router<Arc<App>> {
 }
 
 /// What is worth recording of each kind of object.
-pub const GUILD: &[&str] =
-    &["name", "description", "icon", "banner", "owner_id", "system_channel_id", "rules_channel_id"];
-pub const CHANNEL: &[&str] =
-    &["name", "type", "topic", "nsfw", "parent_id", "rate_limit_per_user", "permission_overwrites", "available_tags"];
+pub const GUILD: &[&str] = &[
+    "name",
+    "description",
+    "icon",
+    "banner",
+    "owner_id",
+    "system_channel_id",
+    "rules_channel_id",
+    "default_message_notifications",
+    "verification_level",
+    "features",
+];
+pub const CHANNEL: &[&str] = &[
+    "name",
+    "type",
+    "topic",
+    "nsfw",
+    "parent_id",
+    "rate_limit_per_user",
+    "permission_overwrites",
+    "available_tags",
+    "default_auto_archive_duration",
+    "default_thread_rate_limit_per_user",
+    "default_sort_order",
+    "default_forum_layout",
+    "default_reaction_emoji",
+    "flags",
+];
 pub const THREAD: &[&str] =
     &["name", "type", "archived", "locked", "auto_archive_duration", "rate_limit_per_user", "applied_tags"];
 pub const OVERWRITE: &[&str] = &["id", "type", "allow", "deny"];
-pub const ROLE: &[&str] = &["name", "color", "hoist", "mentionable", "permissions"];
+pub const ROLE: &[&str] = &["name", "color", "hoist", "mentionable", "permissions", "icon", "unicode_emoji"];
 pub const MEMBER: &[&str] = &["nick", "avatar", "communication_disabled_until"];
 pub const EMOJI: &[&str] = &["name"];
+pub const STICKER: &[&str] = &["name", "description", "tags"];
 pub const INVITE: &[&str] = &["code", "channel_id", "inviter_id", "max_age", "max_uses", "uses"];
 pub const WEBHOOK: &[&str] = &["name", "type", "channel_id", "avatar"];
 pub const EVENT: &[&str] =

@@ -17,6 +17,7 @@ mod roles;
 mod search;
 mod security;
 mod settings;
+mod stickers;
 mod threads;
 mod webhooks;
 
@@ -74,6 +75,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(search::router())
         .merge(security::router())
         .merge(settings::router())
+        .merge(stickers::router())
         .merge(threads::router())
         .merge(webhooks::router())
         .fallback(async || Error::NOT_FOUND)

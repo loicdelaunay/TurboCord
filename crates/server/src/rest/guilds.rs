@@ -1,6 +1,6 @@
 //! Guilds themselves, and their emojis.
 
-use super::{In, MAX_PICTURE_BODY, P, audit, name, text};
+use super::{In, MAX_PICTURE_BODY, P, Q, audit, name, text};
 use crate::{
     app::{App, Ctx, Tx},
     auth::Login,
@@ -30,6 +30,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/guilds", post(create).layer(pictures))
         .route("/guilds/{id}", get(read).patch(edit).delete(delete).layer(pictures))
         .route("/guilds/{id}/delete", post(delete))
+        .route("/discoverable-guilds", get(directory))
         .route("/users/@me/guilds", get(mine))
         .route("/guilds/{id}/emojis", get(emojis).post(create_emoji).layer(pictures))
         .route("/guilds/{id}/emojis/{emoji}", patch(edit_emoji).delete(delete_emoji))
@@ -106,6 +107,42 @@ async fn read(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Re
     .await
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Directory {
+    query: String,
+    offset: u32,
+    limit: Option<u32>,
+}
+
+/// The guilds that chose to be found, most people first.
+async fn directory(State(app): State<Arc<App>>, me: Login, Q(q): Q<Directory>) -> Result<Json<Value>> {
+    app.limits.check(limit::SEARCH, me.user)?;
+    app.read(move |cx| {
+        let filter = "listed = 1 AND instr(lower(name || ' ' || coalesce(description, '')), lower(?1)) > 0";
+        let query = q.query.trim();
+        let total: u32 = cx.value(&format!("SELECT count(*) FROM guilds WHERE {filter}"), [query])?;
+        let sql = format!(
+            "SELECT id FROM guilds WHERE {filter}
+             ORDER BY (SELECT count(*) FROM members WHERE guild_id = guilds.id) DESC, id LIMIT ?2 OFFSET ?3"
+        );
+        let limit = q.limit.unwrap_or(24).clamp(1, 48);
+        let ids = cx.all(&sql, (query, limit, q.offset.min(10_000)), |r| r.id(0))?;
+        let shown = |id: Snowflake| {
+            let g = store::guild(cx, id)?.ok_or(Error::UNKNOWN_GUILD)?;
+            let online = cx.app.hub.presences(cx.guild(id)?.members.keys().copied()).len();
+            Ok(json!({
+                "id": id, "name": g.name, "icon": g.icon, "banner": g.banner, "description": g.description,
+                "features": g.features, "approximate_member_count": g.member_count,
+                "approximate_presence_count": online,
+            }))
+        };
+        let guilds = ids.into_iter().map(shown).collect::<Result<Vec<Value>>>()?;
+        Ok(Json(json!({ "guilds": guilds, "total": total, "offset": q.offset, "limit": limit })))
+    })
+    .await
+}
+
 async fn mine(State(app): State<Arc<App>>, me: Login) -> Result<Json<Vec<Value>>> {
     app.read(move |cx| {
         let ids =
@@ -116,7 +153,7 @@ async fn mine(State(app): State<Arc<App>>, me: Login) -> Result<Json<Vec<Value>>
                 let g = store::guild(cx, id)?.ok_or(Error::UNKNOWN_GUILD)?;
                 Ok(json!({
                     "id": id, "name": g.name, "icon": g.icon, "banner": g.banner, "owner": state.owner == me.user,
-                    "permissions": state.permissions(me.user), "features": [],
+                    "permissions": state.permissions(me.user), "features": g.features,
                     "approximate_member_count": g.member_count,
                 }))
             })
@@ -141,6 +178,10 @@ struct EditGuild {
     #[serde(deserialize_with = "double_option")]
     rules_channel_id: Option<Option<Snowflake>>,
     owner_id: Option<Snowflake>,
+    default_message_notifications: Option<NotificationLevel>,
+    verification_level: Option<u8>,
+    /// Only [`store::LISTED`] can be there or not.
+    features: Option<Vec<String>>,
 }
 
 async fn edit(
@@ -154,6 +195,13 @@ async fn edit(
     app.read(move |cx| cx.guild_with(user, id, Permissions::MANAGE_GUILD).map(|_| ())).await?;
     let new_name = e.name.map(|n| name("name", &n, 100)).transpose()?;
     let description = e.description.map(|d| text("description", d, 300)).transpose()?;
+    if e.default_message_notifications.is_some_and(|l| l.code() > 1) {
+        return Err(Error::field("default_message_notifications", "BASE_TYPE_CHOICES", "Must be 0 or 1."));
+    }
+    // Neither e-mail addresses nor phone numbers are verified here.
+    if e.verification_level.is_some_and(|l| ![0, 2, 3].contains(&l)) {
+        return Err(Error::field("verification_level", "BASE_TYPE_CHOICES", "Must be 0, 2 or 3 on this server."));
+    }
     let icon = app.read_picture_change("icon", e.icon).await?;
     let banner = app.read_picture_change("banner", e.banner).await?;
     app.write(move |tx| {
@@ -177,6 +225,16 @@ async fn edit(
             if let Some(picture) = picture {
                 tx.set_picture("guilds", column, id, picture.as_ref())?;
             }
+        }
+        if let Some(level) = e.default_message_notifications {
+            tx.run("UPDATE guilds SET notifications = ? WHERE id = ?", (level.code(), id.db()))?;
+        }
+        if let Some(level) = e.verification_level {
+            tx.run("UPDATE guilds SET verification = ? WHERE id = ?", (level, id.db()))?;
+        }
+        if let Some(features) = &e.features {
+            let listed = features.iter().any(|f| f == store::LISTED);
+            tx.run("UPDATE guilds SET listed = ? WHERE id = ?", (listed, id.db()))?;
         }
         if let Some(owner) = e.owner_id.filter(|o| *o != guild.owner) {
             if guild.owner != me.user {
@@ -208,6 +266,7 @@ async fn delete(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> 
         tx.run(
             "DELETE FROM images WHERE owner_id = ?1 OR owner_id IN
              (SELECT id FROM emojis WHERE guild_id = ?1 UNION ALL SELECT id FROM webhooks WHERE guild_id = ?1
+              UNION ALL SELECT id FROM roles WHERE guild_id = ?1 UNION ALL SELECT id FROM stickers WHERE guild_id = ?1
               UNION ALL SELECT id FROM scheduled_events WHERE guild_id = ?1)",
             [id.db()],
         )?;

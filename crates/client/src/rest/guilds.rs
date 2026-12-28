@@ -1,6 +1,6 @@
 //! Guilds and what administers them: roles, invites, emojis, stickers, webhooks.
 
-use super::{ImageData, Rest, Upload, edit, encode, upload::Form};
+use super::{ImageData, Rest, Upload, answer, edit, encode, upload::Form};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -24,6 +24,10 @@ edit! {
         default_message_notifications: u8,
         /// From 0, none, to 4, a verified phone number.
         verification_level: u8,
+        /// 0 nobody, 1 members without a role, 2 everyone. Official Discord only.
+        explicit_content_filter: u8,
+        /// All of them, known or not.
+        features: Vec<String>,
     }
 
     RoleEdit {
@@ -85,6 +89,24 @@ edit! {
         image: Option<ImageData>,
         /// 2 starts it, 3 ends it, 4 cancels it.
         status: u8,
+    }
+}
+
+answer! {
+    /// A guild of the directory.
+    ListedGuild {
+        id: Snowflake,
+        name: String,
+        icon: Option<String>,
+        banner: Option<String>,
+        description: Option<String>,
+        approximate_member_count: u64,
+        approximate_presence_count: u64,
+    }
+
+    Directory {
+        guilds: Vec<ListedGuild>,
+        total: u32,
     }
 }
 
@@ -191,6 +213,17 @@ impl Rest {
         let call = self.get("/users/@me/scheduled-events").query("guild_ids", guild);
         let followed: Vec<Followed> = call.receive("events").await?;
         Ok(followed.into_iter().map(|f| f.guild_scheduled_event_id).collect())
+    }
+
+    /// The guilds that anyone may join, by 24.
+    pub async fn discover_guilds(&self, query: &str, offset: u32) -> Result<Directory> {
+        let call = self.get("/discoverable-guilds").query("offset", offset).query("limit", 24);
+        call.query_some("query", Some(query).filter(|q| !q.is_empty())).receive("directory").await
+    }
+
+    /// Joins one of them, without an invitation.
+    pub async fn join_guild(&self, guild: Snowflake) -> Result<()> {
+        self.put(format!("/guilds/{guild}/members/@me")).json(&json!({})).done().await
     }
 
     // ---- Roles ----

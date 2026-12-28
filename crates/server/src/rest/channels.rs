@@ -70,6 +70,16 @@ struct Fields {
     rate_limit_per_user: Option<u32>,
     permission_overwrites: Option<Vec<Overwrite>>,
     available_tags: Option<Vec<ForumTag>>,
+    /// For the threads to come.
+    #[serde(deserialize_with = "double_option")]
+    default_auto_archive_duration: Option<Option<u32>>,
+    default_thread_rate_limit_per_user: Option<u32>,
+    #[serde(deserialize_with = "double_option")]
+    default_sort_order: Option<Option<u8>>,
+    default_forum_layout: Option<u8>,
+    #[serde(deserialize_with = "double_option")]
+    default_reaction_emoji: Option<Option<DefaultReaction>>,
+    flags: Option<ChannelFlags>,
     // Threads
     applied_tags: Option<Vec<Snowflake>>,
     archived: Option<bool>,
@@ -148,6 +158,45 @@ fn apply(tx: &Tx, guild: &GuildState, id: Snowflake, kind: ChannelKind, f: Field
     }
     if let Some(v) = f.available_tags.filter(|_| kind.is_forum()) {
         tx.run("UPDATE channels SET available_tags = ? WHERE id = ?", (tag_list(tx, v)?, row))?;
+    }
+    if let Some(v) = f.default_auto_archive_duration {
+        let v = v.map(super::threads::archive_after).transpose()?;
+        tx.run("UPDATE channels SET thread_archive_after = ? WHERE id = ?", (v, row))?;
+    }
+    if let Some(v) = f.default_thread_rate_limit_per_user {
+        tx.run("UPDATE channels SET thread_slowmode = ? WHERE id = ?", (v.min(MAX_SLOWMODE), row))?;
+    }
+    if kind.is_forum() {
+        apply_forum(tx, row, f.default_sort_order, f.default_forum_layout, f.default_reaction_emoji, f.flags)?;
+    }
+    Ok(())
+}
+
+fn apply_forum(
+    tx: &Tx,
+    row: i64,
+    order: Option<Option<u8>>,
+    layout: Option<u8>,
+    reaction: Option<Option<DefaultReaction>>,
+    flags: Option<ChannelFlags>,
+) -> Result<()> {
+    if let Some(v) = order {
+        tx.run("UPDATE channels SET sort_order = ? WHERE id = ?", (v.map(|v| v.min(1)), row))?;
+    }
+    if let Some(v) = layout {
+        tx.run("UPDATE channels SET layout = ? WHERE id = ?", (v.min(2), row))?;
+    }
+    if let Some(v) = reaction {
+        let known = v.filter(|r| r.emoji_id.is_some() || r.emoji_name.is_some());
+        if known.as_ref().and_then(|r| r.emoji_name.as_ref()).is_some_and(|n| n.len() > 64) {
+            return Err(Error::field("default_reaction_emoji", "INVALID_EMOJI", "Must be an emoji."));
+        }
+        let known = known.map(|r| serde_json::to_string(&r)).transpose()?;
+        tx.run("UPDATE channels SET default_reaction = ? WHERE id = ?", (known, row))?;
+    }
+    if let Some(v) = flags {
+        let v = v & (ChannelFlags::REQUIRE_TAG | ChannelFlags::HIDE_MEDIA_DOWNLOAD_OPTIONS);
+        tx.run("UPDATE channels SET flags = ? WHERE id = ?", (v.bits().db(), row))?;
     }
     Ok(())
 }

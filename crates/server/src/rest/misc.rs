@@ -26,7 +26,6 @@ pub fn router() -> Router<Arc<App>> {
         ("/users/@me/application-command-index", json!({"applications": [], "application_commands": []})),
         ("/guilds/{id}/application-command-index", json!({"applications": [], "application_commands": []})),
         ("/channels/{id}/application-command-index", json!({"applications": [], "application_commands": []})),
-        ("/guilds/{id}/stickers", json!([])),
         ("/guilds/{id}/integrations", json!([])),
         ("/sticker-packs", json!({"sticker_packs": []})),
         ("/gifs/trending", json!({"categories": [], "gifs": []})),
