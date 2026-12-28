@@ -328,9 +328,14 @@ impl RichText {
             }
             Kind::Timestamp(seconds, time_style) => {
                 let time = resolver.time(*seconds, *time_style, cx);
-                pill = Some(tint(ColorRole::ON_SURFACE, 0.08));
-                part = Some(Part::Hint(time.full));
-                time.text
+                if time.text.is_empty() {
+                    // A date that does not exist: what was written.
+                    source
+                } else {
+                    pill = Some(tint(ColorRole::ON_SURFACE, 0.08));
+                    part = Some(Part::Hint(time.full));
+                    time.text
+                }
             }
             kind => {
                 let found = match kind {

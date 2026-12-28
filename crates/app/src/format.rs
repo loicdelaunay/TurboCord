@@ -205,6 +205,31 @@ mod tests {
         assert_eq!((duration(5), duration(200), duration(7200)), ("5 s".into(), "3 min 20 s".into(), "2 h".into()));
     }
 
+    /// Whoever writes a message chooses the number.
+    #[test]
+    fn no_timestamp_is_too_far() {
+        let styles = [
+            TimeStyle::ShortTime,
+            TimeStyle::LongTime,
+            TimeStyle::ShortDate,
+            TimeStyle::LongDate,
+            TimeStyle::ShortDateTime,
+            TimeStyle::LongDateTime,
+            TimeStyle::Relative,
+        ];
+        let limits = [Timestamp::MIN.as_second(), Timestamp::MAX.as_second(), 8_210_266_876_799, -8_334_601_228_800];
+        let around = limits.into_iter().flat_map(|l| (-200_000..=200_000).step_by(3600).map(move |d| l + d));
+        for unix in around.chain([i64::MIN, i64::MAX, i64::MIN + 1, 0]) {
+            for style in styles {
+                timestamp(French, unix, style);
+                timestamp(English, unix, style);
+            }
+        }
+        for ms in [0, i64::MAX as u64, u64::MAX, 253_402_300_799_999] {
+            full(French, &local(ms));
+        }
+    }
+
     #[test]
     fn sizes() {
         assert_eq!(bytes(English, 12), "12 B");

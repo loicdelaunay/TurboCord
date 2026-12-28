@@ -268,7 +268,10 @@ impl Gateway {
         }
     }
 
+    /// Leaves properly. Windows throws away what was sent, the reason included,
+    /// when a connection is dropped with something left to read.
     pub async fn close(mut self) {
         self.socket.close(None).await.unwrap();
+        while timeout(Duration::from_secs(10), self.socket.next()).await.expect("no answer").is_some() {}
     }
 }

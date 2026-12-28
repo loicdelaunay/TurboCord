@@ -451,7 +451,7 @@ async fn a_custom_status_ends() {
         expires_at: Some(clock::to_iso(clock::now_ms().saturating_add_signed(delay))),
         ..Default::default()
     };
-    app.core.set_status(id, Status::Idle, Some(set(300))).await.unwrap();
+    app.core.set_status(id, Status::Idle, Some(set(2000))).await.unwrap();
     assert_eq!(status(&app.core).as_deref(), Some("Lunch"));
     app.until(|c| status(c).is_none()).await;
     // The others are told too, and the rest stays as it was.

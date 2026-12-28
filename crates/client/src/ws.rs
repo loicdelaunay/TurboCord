@@ -1,4 +1,5 @@
 use crate::{Error, Result, endpoints::is_encrypted, tls};
+use futures::StreamExt;
 use reqwest::{
     StatusCode, Upgraded,
     header::{
@@ -68,5 +69,12 @@ pub(crate) async fn connect(url: &Url, origin: Option<&'static str>) -> Result<S
 /// Says goodbye without waiting for the answer for long.
 pub(crate) async fn close(mut socket: Socket, code: u16) {
     let frame = CloseFrame { code: CloseCode::from(code), reason: Utf8Bytes::from_static("") };
-    let _ = tokio::time::timeout(Duration::from_secs(2), socket.close(Some(frame))).await;
+    // To the end of what the other side sends: Windows throws away what has just been
+    // sent, this reason included, when a socket goes with something left to read.
+    let leave = async {
+        if socket.close(Some(frame)).await.is_ok() {
+            while let Some(Ok(_)) = socket.next().await {}
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(2), leave).await;
 }
