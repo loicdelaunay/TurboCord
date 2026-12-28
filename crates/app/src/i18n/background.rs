@@ -12,13 +12,13 @@ texts! {
     MARK_READ = "Mark as read" | "Marquer comme lu";
 
     STILL_TITLE = "TurboCord is still connected" | "TurboCord reste connecté";
-    STILL_TRAY = "Its icon is next to the clock. Settings › Notifications and start-up changes what closing the window does." | "Son icône est près de l’horloge. Paramètres › Notifications et démarrage change ce que fait la fermeture de la fenêtre.";
+    STILL_TRAY = "Its icon is next to the clock. Settings › Notifications changes what closing the window does." | "Son icône est près de l’horloge. Paramètres › Notifications change ce que fait la fermeture de la fenêtre.";
     KEEP_TITLE = "Keep TurboCord connected?" | "Garder TurboCord connecté ?";
     KEEP_TEXT = "It can go on receiving messages without its window. This desktop shows no icon for such applications: start TurboCord again to find its window, or to quit from there." | "Il peut continuer à recevoir les messages sans sa fenêtre. Ce bureau n’affiche pas d’icône pour ces applications : relancez TurboCord pour retrouver sa fenêtre, ou pour le quitter.";
     KEEP = "Keep connected" | "Garder connecté";
     STOP = "Quit" | "Quitter";
 
-    PAGE = "Notifications and start-up" | "Notifications et démarrage";
+    PAGE = "Notifications" | "Notifications";
     WINDOW_GROUP = "Window" | "Fenêtre";
     RUN = "Stay connected when the window is closed" | "Rester connecté quand la fenêtre est fermée";
     RUN_DETAIL = "The window gives its memory back, messages keep arriving." | "La fenêtre rend sa mémoire, les messages continuent d’arriver.";
