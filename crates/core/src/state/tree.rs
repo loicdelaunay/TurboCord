@@ -97,7 +97,7 @@ impl State {
         let nobody = Snowflake(0);
         let everyone = state.base_permissions(nobody);
         let allowed = |c: &Channel| state.permissions_from(base, c.id, me);
-        let shown = self.tabs().active().location.channel();
+        let shown = |key: Key| self.laid_out().any(|p| p.active().location.channel() == Some(key));
         let hide_muted = !everything && self.saved.hide_muted.contains(&guild);
 
         let mut threads: Vec<&Channel> = state
@@ -105,7 +105,7 @@ impl State {
             .values()
             .filter(|t| {
                 let archived = t.thread_metadata.as_ref().is_some_and(|m| m.archived);
-                (instance.follows(t.id) && !archived) || shown == Some(guild.with(t.id))
+                (instance.follows(t.id) && !archived) || shown(guild.with(t.id))
             })
             .collect();
         threads.sort_unstable_by_key(|t| Reverse(t.id));
@@ -140,14 +140,14 @@ impl State {
             for channel in channels.iter().filter(|c| known(c.parent_id) == category.map(|c| c.id)) {
                 children += 1;
                 let line = row(channel, RowKind::Channel);
-                let current = shown == Some(line.key);
+                let current = shown(line.key);
                 let calling = line.badge.mentions > 0 || (line.badge.unread && !line.muted);
                 if current || ((open || calling) && !(hide_muted && line.muted && line.badge.mentions == 0)) {
                     rows.push(line);
                 }
                 for thread in threads.iter().filter(|t| t.parent_id == Some(channel.id)) {
                     let line = row(thread, RowKind::Thread);
-                    if open || shown == Some(line.key) || line.badge.mentions > 0 {
+                    if open || shown(line.key) || line.badge.mentions > 0 {
                         rows.push(line);
                     }
                 }

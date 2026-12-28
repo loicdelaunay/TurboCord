@@ -1,10 +1,10 @@
 //! Turns gateway events into state, and tells what has to be drawn again.
 
 use super::{
-    Connection, GuildState, Instance, Item, LoadFailure, MemberRow, State, Typist, badge::Notification,
+    Connection, GuildState, Instance, Item, LoadFailure, MemberRow, Shown, State, Typist, badge::Notification,
     badge::NotificationKind, members, window::Delivery,
 };
-use crate::{Change, DeleteDecision, Form, Notice, clock};
+use crate::{Change, DeleteDecision, Form, Notice, clock, tabs::Pane};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -274,13 +274,14 @@ impl State {
         fx.work.extend([Work::Sync, Work::Mutes]);
         fx.changes.extend([Change::Instances, Change::Guilds, Change::PrivateChannels, Change::Relationships]);
         fx.changes.extend([Change::Presence, Change::Tabs]);
-        fx.changes.extend(self.shown_guild().filter(|g| g.instance == id).map(Change::Channels));
-        fx.changes.extend(self.shown_channel().filter(|c| c.instance == id).map(Change::Messages));
+        let shown = self.shown(id);
+        fx.changes.extend(shown.guilds.iter().map(|g| Change::Channels(Key::new(id, *g))));
+        fx.changes.extend(shown.channels.iter().map(|c| Change::Messages(Key::new(id, *c))));
         self.settle(id, fx);
     }
 
     pub(crate) fn set_connection(&mut self, id: InstanceId, connection: Connection, fx: &mut Fx) {
-        let shown = self.shown_channel();
+        let shown = self.shown(id);
         let Some(instance) = self.instance_mut(id) else { return };
         if instance.connection == connection {
             return;
@@ -290,7 +291,7 @@ impl State {
         if connection != Connection::Online && !instance.typing.is_empty() {
             let typing = instance.typing.drain().flat_map(|(c, list)| list.into_iter().map(move |t| (c, t.user)));
             fx.stopped.extend(typing.map(|(channel, user)| (Key::new(id, channel), user)));
-            fx.changes.extend(shown.map(Change::Typing));
+            fx.changes.extend(shown.channels.iter().map(|c| Change::Typing(Key::new(id, *c))));
         }
     }
 
@@ -302,9 +303,7 @@ impl State {
     /// Applies an event other than `READY` and those needing a decision:
     /// [`Self::delete_message`] and [`Self::edit_message`].
     pub(crate) fn apply(&mut self, id: InstanceId, event: Event, fx: &mut Fx) {
-        let shown_guild = self.shown_guild().filter(|g| g.instance == id).map(|g| g.id);
-        let shown_channel = self.shown_channel().filter(|c| c.instance == id).map(|c| c.id);
-        let private_shown = self.shows_private_channels();
+        let shown = self.shown(id);
         let Some(instance) = self.instance_mut(id) else { return };
         let key = |of: Snowflake| Key::new(id, of);
         match event {
@@ -338,7 +337,7 @@ impl State {
                 instance.homes.extend(state.channels.keys().chain(state.threads.keys()).map(|c| (*c, guild_id)));
                 instance.guilds.insert(guild_id, state);
                 fx.changes.extend([Change::Guilds, Change::Guild(key(guild_id))]);
-                if shown_guild == Some(guild_id) || new {
+                if shown.guild(guild_id) || new {
                     fx.change(Change::Channels(key(guild_id)));
                     fx.work.push(Work::Sync);
                 }
@@ -375,7 +374,7 @@ impl State {
                 let guild_id = info.id;
                 fx.changes.extend([Change::Guilds, Change::Guild(key(guild_id))]);
                 fx.dirty.insert(guild_id);
-                if shown_guild == Some(guild_id) {
+                if shown.guild(guild_id) {
                     fx.change(Change::Channels(key(guild_id)));
                 }
             }
@@ -399,13 +398,13 @@ impl State {
                     Some(own) => *own = r.role,
                     None => guild.info.roles.push(r.role),
                 }
-                instance.permissions_changed(r.guild_id, shown_guild, fx);
+                instance.permissions_changed(r.guild_id, &shown, fx);
             }
             Event::GuildRoleDelete(r) => {
                 let Some(guild) = instance.guilds.get_mut(&r.guild_id) else { return };
                 guild.info.roles.retain(|own| own.id != r.role_id);
                 guild.members.values_mut().for_each(|m| m.roles.retain(|id| *id != r.role_id));
-                instance.permissions_changed(r.guild_id, shown_guild, fx);
+                instance.permissions_changed(r.guild_id, &shown, fx);
             }
             Event::GuildEmojisUpdate(e) => {
                 let Some(guild) = instance.guilds.get_mut(&e.guild_id) else { return };
@@ -460,10 +459,10 @@ impl State {
                 if who == Some(instance.me.id)
                     && guild.members.get(&instance.me.id).map(|m| &m.roles) != before.as_ref()
                 {
-                    instance.permissions_changed(m.guild_id, shown_guild, fx);
-                } else if shown_guild == Some(m.guild_id) {
+                    instance.permissions_changed(m.guild_id, &shown, fx);
+                } else if shown.guild(m.guild_id) {
                     fx.change(Change::Members(key(m.guild_id)));
-                    fx.changes.extend(shown_channel.map(|c| Change::Messages(key(c))));
+                    fx.changes.extend(shown.channels.iter().map(|c| Change::Messages(key(*c))));
                 }
             }
             Event::GuildMemberRemove(m) => {
@@ -478,15 +477,15 @@ impl State {
                 }
                 let presences = chunk.presences.into_iter().filter_map(|p| Some((p.id()?, p)));
                 instance.presences.extend(presences);
-                if shown_guild == Some(chunk.guild_id) {
+                if shown.guild(chunk.guild_id) {
                     // Names and colours of the authors, and suggestions.
                     fx.change(Change::Members(key(chunk.guild_id)));
-                    fx.changes.extend(shown_channel.map(|c| Change::Messages(key(c))));
+                    fx.changes.extend(shown.channels.iter().map(|c| Change::Messages(key(*c))));
                 }
             }
             Event::GuildMemberListUpdate(update) => {
                 let guild_id = update.guild_id;
-                if instance.member_list(update, shown_channel) {
+                if instance.member_list(update, shown.active) {
                     fx.change(Change::Members(key(guild_id)));
                 }
             }
@@ -494,12 +493,12 @@ impl State {
 
             // ---- Channels ----
             Event::ChannelCreate(c) | Event::ChannelUpdate(c) => {
-                if shown_channel == Some(c.id) && instance.channel(c.id).is_none() {
+                if shown.channel(c.id) && instance.channel(c.id).is_none() {
                     // It was not there a moment ago: nothing was loaded for it.
                     fx.work.push(Work::Sync);
                     fx.change(Change::Tabs);
                 }
-                instance.channel_changed(*c, shown_guild, fx);
+                instance.channel_changed(*c, &shown, fx);
             }
             Event::ChannelDelete(c) => {
                 let mut gone = vec![c.id];
@@ -516,7 +515,7 @@ impl State {
                             gone.extend(orphans);
                         }
                         fx.dirty.insert(guild_id);
-                        if shown_guild == Some(guild_id) {
+                        if shown.guild(guild_id) {
                             fx.change(Change::Channels(key(guild_id)));
                         }
                     }
@@ -527,10 +526,11 @@ impl State {
                 }
                 instance.windows.remove(&c.id);
                 instance.typing.remove(&c.id);
-                self.vanished(id, shown_channel.filter(|c| gone.contains(c)), fx);
+                gone.retain(|c| shown.channel(*c));
+                self.vanished(id, gone, fx);
             }
             Event::ChannelPinsUpdate(pins) => {
-                if shown_channel == Some(pins.channel_id) {
+                if shown.channel(pins.channel_id) {
                     fx.change(Change::Messages(key(pins.channel_id)));
                 }
             }
@@ -556,11 +556,11 @@ impl State {
                 {
                     guild.followed.insert(t.id);
                 }
-                instance.thread_changed(*t, shown_guild, shown_channel, fx);
+                instance.thread_changed(*t, &shown, fx);
             }
             Event::ThreadCreate(t) => {
                 let new = !instance.homes.contains_key(&t.id);
-                if shown_channel == Some(t.id) && new {
+                if shown.channel(t.id) && new {
                     fx.work.push(Work::Sync);
                     fx.change(Change::Tabs);
                 }
@@ -577,7 +577,7 @@ impl State {
                         }
                     }
                 }
-                instance.thread_changed(*t, shown_guild, shown_channel, fx);
+                instance.thread_changed(*t, &shown, fx);
             }
             Event::ThreadDelete(t) => {
                 if let Some(guild_id) = instance.homes.remove(&t.id) {
@@ -587,7 +587,7 @@ impl State {
                     }
                     instance.windows.remove(&t.id);
                     fx.dirty.insert(guild_id);
-                    if shown_guild == Some(guild_id) {
+                    if shown.guild(guild_id) {
                         fx.change(Change::Channels(key(guild_id)));
                     }
                 }
@@ -597,25 +597,27 @@ impl State {
                     m.flags.remove(MessageFlags::HAS_THREAD);
                 };
                 if let Some(parent) = t.parent_id {
-                    instance.change_message(parent, t.id, shown_channel, fx, unlink);
+                    instance.change_message(parent, t.id, &shown, fx, unlink);
                     if let Some(item) = self.recent.get_mut(key(parent), t.id) {
                         unlink(&mut item.message);
                     }
                 }
-                self.vanished(id, shown_channel.filter(|c| *c == t.id), fx);
+                if shown.channel(t.id) {
+                    self.vanished(id, vec![t.id], fx);
+                }
             }
             Event::ThreadListSync(sync) => {
                 let guild_id = sync.guild_id;
-                instance.sync_threads(sync, shown_channel);
+                instance.sync_threads(sync, &shown);
                 fx.dirty.insert(guild_id);
-                if shown_guild == Some(guild_id) {
+                if shown.guild(guild_id) {
                     fx.change(Change::Channels(key(guild_id)));
                 }
             }
 
             Event::ThreadMemberUpdate(u) => {
                 let thread = u.member.id.unwrap_or_default();
-                instance.membership_changed(u.guild_id, thread, Some(u.member), shown_guild, fx);
+                instance.membership_changed(u.guild_id, thread, Some(u.member), &shown, fx);
             }
             Event::ThreadMembersUpdate(u) => {
                 if let Some(thread) = instance.channel_mut(u.id) {
@@ -623,9 +625,9 @@ impl State {
                 }
                 let me = Some(instance.me.id);
                 if u.removed_member_ids.iter().any(|id| Some(*id) == me) {
-                    instance.membership_changed(u.guild_id, u.id, None, shown_guild, fx);
+                    instance.membership_changed(u.guild_id, u.id, None, &shown, fx);
                 } else if let Some(own) = u.added_members.into_iter().find(|m| m.user_id == me) {
-                    instance.membership_changed(u.guild_id, u.id, Some(own), shown_guild, fx);
+                    instance.membership_changed(u.guild_id, u.id, Some(own), &shown, fx);
                 }
             }
             Event::ChannelUnreadUpdate(u) => {
@@ -664,9 +666,9 @@ impl State {
                 // Not said means unchanged, unless everything was read.
                 let left = if last <= Some(ack.message_id) { 0 } else { state.mention_count };
                 state.mention_count = ack.mention_count.unwrap_or(left);
-                instance.unread_changed(ack.channel_id, shown_guild, private_shown, fx);
+                instance.unread_changed(ack.channel_id, &shown, fx);
             }
-            Event::MessageReactionAdd(r) => instance.react(&r, true, shown_channel, fx),
+            Event::MessageReactionAdd(r) => instance.react(&r, true, &shown, fx),
             Event::MessageReactionAddMany(many) => {
                 for group in many.reactions {
                     for user_id in group.users {
@@ -677,21 +679,21 @@ impl State {
                             guild_id: many.guild_id,
                             emoji: group.emoji.clone(),
                         };
-                        instance.react(&one, true, shown_channel, fx);
+                        instance.react(&one, true, &shown, fx);
                     }
                 }
             }
-            Event::MessageReactionRemove(r) => instance.react(&r, false, shown_channel, fx),
+            Event::MessageReactionRemove(r) => instance.react(&r, false, &shown, fx),
             Event::MessageReactionRemoveAll(r) => {
-                instance.change_message(r.channel_id, r.message_id, shown_channel, fx, |m| m.reactions.clear());
+                instance.change_message(r.channel_id, r.message_id, &shown, fx, |m| m.reactions.clear());
             }
             Event::MessageReactionRemoveEmoji(r) => {
-                instance.change_message(r.channel_id, r.message_id, shown_channel, fx, |m| {
+                instance.change_message(r.channel_id, r.message_id, &shown, fx, |m| {
                     m.reactions.retain(|own| !own.emoji.same(&r.emoji));
                 });
             }
-            Event::MessagePollVoteAdd(v) => instance.vote(&v, true, shown_channel, fx),
-            Event::MessagePollVoteRemove(v) => instance.vote(&v, false, shown_channel, fx),
+            Event::MessagePollVoteAdd(v) => instance.vote(&v, true, &shown, fx),
+            Event::MessagePollVoteRemove(v) => instance.vote(&v, false, &shown, fx),
 
             // ---- People ----
             Event::TypingStart(t) => return self.typing_started(id, *t, fx),
@@ -724,7 +726,7 @@ impl State {
             Event::UserGuildSettingsUpdate(settings) => {
                 let guild = settings.guild_id;
                 instance.set_guild_settings(settings);
-                instance.settings_changed(guild, shown_guild, fx);
+                instance.settings_changed(guild, &shown, fx);
                 fx.work.push(Work::Mutes);
             }
             Event::UserSettingsUpdate(patch) => {
@@ -758,7 +760,7 @@ impl State {
                     Some(_) => _ = guild.voice.insert(voice.user_id, voice),
                     None => _ = guild.voice.remove(&voice.user_id),
                 }
-                if shown_guild == Some(guild_id) {
+                if shown.guild(guild_id) {
                     fx.change(Change::Channels(key(guild_id)));
                 }
             }
@@ -766,9 +768,9 @@ impl State {
         self.settle(id, fx);
     }
 
-    /// The server just said that the channel on screen exists no more: no need to ask.
-    fn vanished(&mut self, id: InstanceId, shown: Option<Snowflake>, fx: &mut Fx) {
-        if let Some(channel) = shown.map(|c| Key::new(id, c)) {
+    /// The server just said that channels on screen exist no more: no need to ask.
+    fn vanished(&mut self, id: InstanceId, shown: Vec<Snowflake>, fx: &mut Fx) {
+        for channel in shown.into_iter().map(|c| Key::new(id, c)) {
             self.sought.insert(channel, true);
             fx.changes.extend([Change::Tabs, Change::Messages(channel)]);
         }
@@ -798,10 +800,9 @@ impl State {
     pub(crate) fn message_received(&mut self, id: InstanceId, message: Message, remember: bool, fx: &mut Fx) {
         let channel = Key::new(id, message.channel_id);
         let attended = self.is_attended(channel);
-        let shown = self.shown_channel() == Some(channel);
-        let shown_guild = self.shown_guild().filter(|g| g.instance == id).map(|g| g.id);
-        let private_shown = self.shows_private_channels();
-        let anchored = shown && !self.view.at_bottom;
+        let on_screen = self.shown(id);
+        let shown = on_screen.channel(channel.id);
+        let anchored = self.is_scrolled(channel);
         // Decided before the read state moves.
         let notification = self.notification(channel, &message);
         let Some(instance) = self.instance_mut(id) else { return };
@@ -879,10 +880,10 @@ impl State {
             }
         }
         if !known || ours {
-            instance.unread_changed(channel.id, shown_guild, private_shown, fx);
+            instance.unread_changed(channel.id, &on_screen, fx);
         }
         let private = !instance.homes.contains_key(&channel.id);
-        if private && private_shown {
+        if private && on_screen.private {
             fx.change(Change::PrivateChannels);
         }
         let item = Item::new(message);
@@ -907,7 +908,7 @@ impl State {
         if let Some(item) = self.recent.get_mut(channel, patch.id) {
             item.edit(patch.clone(), keep, now);
         }
-        let shown = self.shown_channel() == Some(channel);
+        let shown = self.shows(channel);
         let Some(instance) = self.instance_mut(channel.instance) else { return };
         if let Some(item) = instance.windows.get_mut(&channel.id).and_then(|w| w.get_mut(patch.id)) {
             item.edit(patch, keep, now);
@@ -918,7 +919,7 @@ impl State {
     }
 
     pub(crate) fn delete_message(&mut self, channel: Key, id: Snowflake, decision: DeleteDecision, fx: &mut Fx) {
-        let shown = self.shown_channel() == Some(channel);
+        let shown = self.shows(channel);
         let known = self.known_message(channel, id);
         if decision == DeleteDecision::Keep
             && let Some(item) = known
@@ -953,7 +954,7 @@ impl State {
         fx: &mut Fx,
     ) -> Vec<Snowflake> {
         let ghosts: Vec<_> = self.ghosts.of(channel).collect();
-        let shown = self.shown_channel() == Some(channel);
+        let shown = self.shows(channel);
         let Some(instance) = self.instance_mut(channel.instance) else { return Vec::new() };
         if let Ok(History::Page(messages)) = &answer {
             messages.iter().for_each(|m| instance.learn_author(m));
@@ -985,9 +986,9 @@ impl State {
     /// Moves the read marker back, and keeps it there although the channel may
     /// be on screen.
     pub(crate) fn unread_from(&mut self, channel: Key, last_read: Snowflake, mentions: Option<u32>, fx: &mut Fx) {
-        if self.shown_channel() == Some(channel) {
-            self.view.at_bottom = false;
-        }
+        let there = |p: &&Pane| p.active().location.channel() == Some(channel);
+        let panes: Vec<_> = self.tabs().panes().iter().filter(there).map(|p| p.id).collect();
+        self.view.at_bottom.retain(|p| !panes.contains(p));
         if let Some(window) = self.instance_mut(channel.instance).and_then(|i| i.window_mut(channel.id)) {
             window.divider = Some(last_read);
         }
@@ -1004,8 +1005,7 @@ impl State {
     /// Marks a channel read, up to its last message. Returns that message when
     /// the server has to be told.
     pub(crate) fn read(&mut self, channel: Key, fx: &mut Fx) -> Option<Snowflake> {
-        let shown_guild = self.shown_guild().filter(|g| g.instance == channel.instance).map(|g| g.id);
-        let private_shown = self.shows_private_channels();
+        let shown = self.shown(channel.instance);
         let instance = self.instance_mut(channel.instance)?;
         let last = instance.channel(channel.id)?.last_message_id?;
         if instance.read_state(channel.id) >= last && instance.mentions(channel.id) == 0 {
@@ -1013,22 +1013,21 @@ impl State {
         }
         let read = ReadState { id: channel.id, last_message_id: last, ..Default::default() };
         instance.read_states.insert(channel.id, read);
-        instance.unread_changed(channel.id, shown_guild, private_shown, fx);
+        instance.unread_changed(channel.id, &shown, fx);
         self.settle(channel.instance, fx);
         Some(last)
     }
 
     /// Channels moved on in a guild whose messages we do not receive.
     pub(crate) fn channels_moved(&mut self, id: InstanceId, guild: Snowflake, moved: Vec<ChannelUnread>, fx: &mut Fx) {
-        let shown_guild = self.shown_guild().filter(|g| g.instance == id).map(|g| g.id);
-        let shown = self.shown_channel();
+        let shown = self.shown(id);
         let Some(instance) = self.instance_mut(id) else { return };
         for unread in moved {
             if let Some(channel) = instance.channel_mut(unread.id) {
                 channel.last_message_id = channel.last_message_id.max(unread.last_message_id);
-                instance.unread_changed(unread.id, shown_guild, false, fx);
+                instance.unread_changed(unread.id, &shown, fx);
             }
-            if shown == Some(Key::new(id, unread.id)) {
+            if shown.channel(unread.id) {
                 fx.work.push(Work::Sync);
             }
         }
@@ -1040,7 +1039,7 @@ impl State {
 
     fn typing_started(&mut self, id: InstanceId, typing: TypingStart, fx: &mut Fx) {
         let channel = Key::new(id, typing.channel_id);
-        let displayed = self.shown_channel() == Some(channel) || (self.typing_everywhere && self.view.visible);
+        let displayed = self.shows(channel) || (self.typing_everywhere && self.view.visible);
         let Some(instance) = self.instance_mut(id) else { return };
         if typing.user_id == instance.me.id
             || instance.is_blocked(typing.user_id)
@@ -1070,7 +1069,7 @@ impl State {
     /// Forgets who stopped typing. Returns when to look again.
     pub(crate) fn expire_typing(&mut self, fx: &mut Fx) -> Option<Instant> {
         let now = Instant::now();
-        let shown = self.shown_channel();
+        let shown = self.shown_channels();
         let everywhere = self.typing_everywhere && self.view.visible;
         let mut next: Option<Instant> = None;
         for instance in &mut self.instances {
@@ -1080,7 +1079,7 @@ impl State {
                 let key = Key::new(id, *channel);
                 fx.stopped.extend(list.extract_if(.., |t| t.until <= now).map(|t| (key, t.user)));
                 next = list.iter().map(|t| t.until).chain(next).min();
-                if list.len() != before && (everywhere || shown == Some(key)) {
+                if list.len() != before && (everywhere || shown.contains(&key)) {
                     fx.change(Change::Typing(key));
                 }
                 !list.is_empty()
@@ -1091,7 +1090,7 @@ impl State {
 
     fn presence_changed(&mut self, id: InstanceId, presence: Presence, fx: &mut Fx) {
         let Some(user) = presence.id() else { return };
-        let private_shown = self.shows_private_channels();
+        let private_shown = self.shown(id).private;
         let shown_guild = self.shown_guild().filter(|g| g.instance == id);
         let watched = self.view.visible && self.view.watched.contains(&Key::new(id, user));
         let Some(instance) = self.instance_mut(id) else { return };
@@ -1145,7 +1144,7 @@ impl State {
 
     /// Shows a message at once, before the server has it.
     pub(crate) fn add_pending(&mut self, channel: Key, mut message: Message, fx: &mut Fx) -> bool {
-        let shown = self.shown_channel() == Some(channel);
+        let shown = self.shows(channel);
         let Some(instance) = self.instance_mut(channel.instance) else { return false };
         message.author = instance.me.clone();
         if instance.channel(channel.id).is_none() {
@@ -1165,7 +1164,7 @@ impl State {
     }
 
     pub(crate) fn set_delivery(&mut self, channel: Key, nonce: &str, delivery: Delivery, fx: &mut Fx) {
-        let shown = self.shown_channel() == Some(channel);
+        let shown = self.shows(channel);
         let window = self.instance_mut(channel.instance).and_then(|i| i.window_mut(channel.id));
         if window.is_some_and(|w| w.set_delivery(nonce, delivery)) && shown {
             fx.change(Change::Messages(channel));
@@ -1173,7 +1172,7 @@ impl State {
     }
 
     pub(crate) fn drop_pending(&mut self, channel: Key, nonce: &str, fx: &mut Fx) -> bool {
-        let shown = self.shown_channel() == Some(channel);
+        let shown = self.shows(channel);
         let window = self.instance_mut(channel.instance).and_then(|i| i.window_mut(channel.id));
         let found = window.is_some_and(|w| w.drop_pending(nonce));
         if found && shown {
@@ -1184,9 +1183,9 @@ impl State {
 
     /// Counts everything again after the user changed something here.
     pub(crate) fn recount(&mut self, id: InstanceId, guild: Option<Snowflake>, fx: &mut Fx) {
-        let shown_guild = self.shown_guild().filter(|g| g.instance == id).map(|g| g.id);
+        let shown = self.shown(id);
         if let Some(instance) = self.instance_mut(id) {
-            instance.settings_changed(guild, shown_guild, fx);
+            instance.settings_changed(guild, &shown, fx);
         }
         self.settle(id, fx);
     }
@@ -1228,7 +1227,7 @@ impl Instance {
         guild_id: Snowflake,
         thread: Snowflake,
         member: Option<ThreadMember>,
-        shown: Option<Snowflake>,
+        shown: &Shown,
         fx: &mut Fx,
     ) {
         let Some(guild) = self.guilds.get_mut(&guild_id) else { return };
@@ -1241,26 +1240,26 @@ impl Instance {
             thread.member = member.map(Box::new);
         }
         fx.dirty.insert(guild_id);
-        if shown == Some(guild_id) {
+        if shown.guild(guild_id) {
             fx.change(Change::Channels(self.key(guild_id)));
         }
     }
 
-    fn permissions_changed(&mut self, guild: Snowflake, shown: Option<Snowflake>, fx: &mut Fx) {
+    fn permissions_changed(&mut self, guild: Snowflake, shown: &Shown, fx: &mut Fx) {
         fx.dirty.insert(guild);
         fx.change(Change::Guild(self.key(guild)));
-        if shown == Some(guild) {
+        if shown.guild(guild) {
             fx.change(Change::Channels(self.key(guild)));
             fx.change(Change::Members(self.key(guild)));
         }
     }
 
-    fn settings_changed(&mut self, guild: Option<Snowflake>, shown: Option<Snowflake>, fx: &mut Fx) {
+    fn settings_changed(&mut self, guild: Option<Snowflake>, shown: &Shown, fx: &mut Fx) {
         match guild {
             Some(guild) => {
                 fx.dirty.insert(guild);
                 fx.change(Change::Guild(self.key(guild)));
-                if shown == Some(guild) {
+                if shown.guild(guild) {
                     fx.change(Change::Channels(self.key(guild)));
                 }
             }
@@ -1269,16 +1268,16 @@ impl Instance {
     }
 
     /// After the read state or the last message of a channel moved.
-    fn unread_changed(&self, channel: Snowflake, shown: Option<Snowflake>, private_shown: bool, fx: &mut Fx) {
+    fn unread_changed(&self, channel: Snowflake, shown: &Shown, fx: &mut Fx) {
         match self.homes.get(&channel) {
             Some(guild) => {
                 fx.dirty.insert(*guild);
-                if shown == Some(*guild) {
+                if shown.guild(*guild) {
                     fx.change(Change::Unread(self.key(channel)));
                 }
             }
             // The rail shows them wherever we are.
-            None if private_shown || self.mentions(channel) > 0 || !self.is_unread(channel) => {
+            None if shown.private || self.mentions(channel) > 0 || !self.is_unread(channel) => {
                 fx.change(Change::Unread(self.key(channel)));
             }
             None => {}
@@ -1335,7 +1334,7 @@ impl Instance {
         }
     }
 
-    fn channel_changed(&mut self, channel: Channel, shown: Option<Snowflake>, fx: &mut Fx) {
+    fn channel_changed(&mut self, channel: Channel, shown: &Shown, fx: &mut Fx) {
         if channel.kind.is_dm() {
             let mut channel = private(channel, &mut self.users, self.me.id);
             if let Some(former) = self.private_channels.get(&channel.id) {
@@ -1357,24 +1356,18 @@ impl Instance {
         self.homes.insert(channel.id, guild_id);
         guild.channels.insert(channel.id, channel);
         fx.dirty.insert(guild_id);
-        if shown == Some(guild_id) {
+        if shown.guild(guild_id) {
             fx.change(Change::Channels(self.key(guild_id)));
         }
     }
 
-    pub(crate) fn thread_changed(
-        &mut self,
-        thread: Channel,
-        shown_guild: Option<Snowflake>,
-        shown_channel: Option<Snowflake>,
-        fx: &mut Fx,
-    ) {
+    pub(crate) fn thread_changed(&mut self, thread: Channel, shown: &Shown, fx: &mut Fx) {
         let home = thread.guild_id.or_else(|| self.homes.get(&thread.parent_id?).copied());
         let Some(guild) = home.and_then(|g| self.guilds.get_mut(&g)) else { return };
         let guild_id = guild.info.id;
         let archived = thread.thread_metadata.as_ref().is_some_and(|m| m.archived);
         // An archived thread stays only as long as it is open.
-        if archived && shown_channel != Some(thread.id) && !self.windows.contains_key(&thread.id) {
+        if archived && !shown.channel(thread.id) && !self.windows.contains_key(&thread.id) {
             guild.threads.remove(&thread.id);
             self.homes.remove(&thread.id);
         } else {
@@ -1388,13 +1381,13 @@ impl Instance {
             guild.threads.insert(thread.id, thread);
         }
         fx.dirty.insert(guild_id);
-        if shown_guild == Some(guild_id) {
+        if shown.guild(guild_id) {
             fx.change(Change::Channels(self.key(guild_id)));
         }
     }
 
     /// The list of active threads of a guild, or of some of its channels.
-    fn sync_threads(&mut self, sync: ThreadListSync, shown_channel: Option<Snowflake>) {
+    fn sync_threads(&mut self, sync: ThreadListSync, shown: &Shown) {
         let Some(guild) = self.guilds.get_mut(&sync.guild_id) else { return };
         let concerned = |t: &Channel| {
             sync.channel_ids.as_ref().is_none_or(|ids| t.parent_id.is_some_and(|parent| ids.contains(&parent)))
@@ -1402,7 +1395,7 @@ impl Instance {
         let active: HashSet<_> = sync.threads.iter().map(|t| t.id).collect();
         let ended = guild
             .threads
-            .extract_if(|id, t| concerned(t) && !active.contains(id) && shown_channel != Some(*id))
+            .extract_if(|id, t| concerned(t) && !active.contains(id) && !shown.channel(*id))
             .map(|(id, _)| id);
         for id in ended {
             self.homes.remove(&id);
@@ -1464,13 +1457,13 @@ impl Instance {
         &mut self,
         channel: Snowflake,
         message: Snowflake,
-        shown: Option<Snowflake>,
+        shown: &Shown,
         fx: &mut Fx,
         f: impl FnOnce(&mut Message),
     ) {
         if let Some(item) = self.windows.get_mut(&channel).and_then(|w| w.get_mut(message)) {
             f(&mut item.message);
-            if shown == Some(channel) {
+            if shown.channel(channel) {
                 fx.change(Change::Messages(self.key(channel)));
             }
         }
@@ -1478,7 +1471,7 @@ impl Instance {
 
     /// Adds or removes a reaction. Ours may come twice: done here at once, then
     /// confirmed by the server.
-    pub(crate) fn react(&mut self, r: &ReactionEvent, add: bool, shown: Option<Snowflake>, fx: &mut Fx) {
+    pub(crate) fn react(&mut self, r: &ReactionEvent, add: bool, shown: &Shown, fx: &mut Fx) {
         let me = r.user_id == self.me.id;
         self.change_message(r.channel_id, r.message_id, shown, fx, |m| {
             match m.reactions.iter_mut().find(|own| own.emoji.same(&r.emoji)) {
@@ -1498,7 +1491,7 @@ impl Instance {
         });
     }
 
-    fn vote(&mut self, v: &gateway::PollVote, add: bool, shown: Option<Snowflake>, fx: &mut Fx) {
+    fn vote(&mut self, v: &gateway::PollVote, add: bool, shown: &Shown, fx: &mut Fx) {
         let me = v.user_id == self.me.id;
         self.change_message(v.channel_id, v.message_id, shown, fx, |m| {
             let Some(poll) = &mut m.poll else { return };

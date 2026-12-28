@@ -387,9 +387,9 @@ impl Core {
     fn follow(&self, thread: Key, follow: bool) {
         self.0.update(|state, fx| {
             let Some(guild) = state.guild_of(thread) else { return };
-            let shown = state.shown_guild().filter(|g| *g == guild).map(|g| g.id);
+            let shown = state.shown(thread.instance);
             if let Some(instance) = state.instance_mut(thread.instance) {
-                instance.membership_changed(guild.id, thread.id, follow.then(ThreadMember::default), shown, fx);
+                instance.membership_changed(guild.id, thread.id, follow.then(ThreadMember::default), &shown, fx);
             }
             state.settle(thread.instance, fx);
         });

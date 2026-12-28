@@ -31,6 +31,9 @@ pub struct Metrics {
     pub members_width: f32,
     /// The chat never gets narrower than this because of a docked panel.
     pub chat_min_width: f32,
+    /// The smallest pane when conversations share the window.
+    pub pane_min_width: f32,
+    pub pane_min_height: f32,
 
     pub header_height: f32,
     pub channel_row: f32,
@@ -90,6 +93,8 @@ impl Density {
                 sidebar_width: 176.0,
                 members_width: 160.0,
                 chat_min_width: 280.0,
+                pane_min_width: 200.0,
+                pane_min_height: 130.0,
                 header_height: 32.0,
                 channel_row: 20.0,
                 member_row: 22.0,
@@ -113,6 +118,8 @@ impl Density {
                 sidebar_width: 208.0,
                 members_width: 192.0,
                 chat_min_width: 340.0,
+                pane_min_width: 240.0,
+                pane_min_height: 170.0,
                 header_height: 40.0,
                 channel_row: 26.0,
                 member_row: 32.0,
@@ -136,6 +143,8 @@ impl Density {
                 sidebar_width: 248.0,
                 members_width: 240.0,
                 chat_min_width: 400.0,
+                pane_min_width: 280.0,
+                pane_min_height: 210.0,
                 header_height: 48.0,
                 channel_row: 34.0,
                 member_row: 42.0,
@@ -159,6 +168,8 @@ impl Density {
                 sidebar_width: 304.0,
                 members_width: 288.0,
                 chat_min_width: 480.0,
+                pane_min_width: 340.0,
+                pane_min_height: 260.0,
                 header_height: 64.0,
                 channel_row: 48.0,
                 member_row: 56.0,
@@ -227,6 +238,8 @@ mod tests {
                 (a.avatar_message, b.avatar_message),
                 (a.touch_target, b.touch_target),
                 (a.group_gap, b.group_gap),
+                (a.pane_min_width, b.pane_min_width),
+                (a.pane_min_height, b.pane_min_height),
             ] {
                 assert!(small < big, "{:?}", pair);
             }
@@ -239,6 +252,10 @@ mod tests {
             }
             assert!(m.avatar_list < m.member_row && m.rail_item < m.rail_width && m.icon < m.channel_row);
             assert_eq!(m.message_layout == MessageLayout::Inline, m.avatar_message == 0.0);
+            // Two panes fit where one conversation is comfortable, and a pane always
+            // has some messages between its tabs, its header and its field.
+            assert!(m.pane_min_width < m.chat_min_width);
+            assert!(m.pane_min_height > m.header_height * 2.0 + m.composer_height + m.list_row);
         }
     }
 }

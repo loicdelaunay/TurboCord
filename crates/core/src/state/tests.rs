@@ -94,6 +94,8 @@ impl World {
     fn with(endpoints: Endpoints, ready: Value) -> Self {
         let mut state = State::default();
         state.instances.push(Instance::new(config(ONE, endpoints), Connection::Online));
+        // The interface said that it shows the end of the conversation.
+        state.view.set_at_bottom(PaneId(0), true);
         let mut world = Self { state, fx: Fx::default() };
         world.ready(ready);
         world
@@ -392,7 +394,7 @@ fn an_attended_channel_is_read_as_it_goes() {
     assert_eq!((world.badge(), world.notified()), ((false, 0), None));
     assert_eq!(world.fx.work, [Work::Ack(key(GENERAL), nth(4))]);
     // Reading something older.
-    world.state.view.at_bottom = false;
+    world.state.view.at_bottom.clear();
     world.receive("MESSAGE_CREATE", calling(5, GENERAL));
     assert_eq!((world.badge(), world.notified().is_some()), ((true, 1), true));
     // The window is behind others.
@@ -404,6 +406,45 @@ fn an_attended_channel_is_read_as_it_goes() {
     assert_eq!(world.badge(), (false, 0));
     assert_eq!(world.state.read(key(GENERAL), &mut fx), None);
     assert_eq!(world.state.mentions_since(key(GENERAL), nth(5)), 2);
+}
+
+#[test]
+fn what_any_pane_shows_is_read_and_told() {
+    let mut world = World::new();
+    world.open(DM, vec![]);
+    let left = world.state.tabs().active_pane().id;
+    world.state.saved.tabs.open_split(left, crate::Side::Right, Location::Channel(key(GENERAL))).unwrap();
+    let right = world.state.tabs().active_pane().id;
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, vec![plain(3), plain(2)]);
+    world.state.saved.tabs.focus(left);
+    // Nobody said yet that its end is on screen.
+    world.receive("MESSAGE_CREATE", calling(4, GENERAL));
+    assert!(world.notified().is_some() && world.badge().0);
+    assert!(world.fx.changes.contains(&Change::Messages(key(GENERAL))));
+    world.state.view.set_at_bottom(right, true);
+    assert!(world.state.read(key(GENERAL), &mut Fx::default()).is_some());
+    world.receive("MESSAGE_CREATE", calling(5, GENERAL));
+    assert_eq!((world.badge(), world.notified()), ((false, 0), None));
+    assert_eq!(world.fx.work, [Work::Ack(key(GENERAL), nth(5))]);
+    // The list of the conversations follows, although the guild is on screen too.
+    world.receive("MESSAGE_CREATE", message(6, DM, FRIEND, json!({})));
+    assert!(world.fx.changes.contains(&Change::PrivateChannels));
+    assert_eq!(world.notified(), None);
+    // Only the active pane has room.
+    world.state.view.alone = true;
+    world.receive("MESSAGE_CREATE", calling(7, GENERAL));
+    assert!(world.notified().is_some());
+    assert!(!world.fx.changes.contains(&Change::Messages(key(GENERAL))));
+    world.state.view.alone = false;
+    // The same conversation twice: read at its end in one of them, it is read.
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    world.state.view.set_at_bottom(left, false);
+    world.receive("MESSAGE_CREATE", calling(8, GENERAL));
+    assert_eq!(world.badge(), (false, 0));
+    // Marked unread, it stays so in both.
+    world.state.unread_from(key(GENERAL), nth(7), Some(1), &mut Fx::default());
+    assert!(!world.state.is_attended(key(GENERAL)));
 }
 
 #[test]
@@ -614,7 +655,7 @@ fn a_new_session_does_not_move_who_reads_something_old() {
     let mut world = World::new();
     world.open(GENERAL, page(100..150));
     world.answer(GENERAL, Page::Around(nth(20)), page(0..50));
-    world.state.view.at_bottom = false;
+    world.state.view.at_bottom.clear();
     world.ready(ready());
     assert!(!world.state.open_window(key(GENERAL)));
     assert_eq!((world.ids(GENERAL), world.window(GENERAL).target), (ids(0..50), Some(nth(20))));
@@ -752,7 +793,7 @@ fn a_window_is_bounded_and_does_not_move_under_the_reader() {
     assert_eq!(world.window(GENERAL).len(), MAX_MESSAGES);
     world.receive("MESSAGE_CREATE", plain(1050));
     assert_eq!(world.window(GENERAL).oldest(), Some(nth(751)), "following the conversation");
-    world.state.view.at_bottom = false;
+    world.state.view.at_bottom.clear();
     world.receive("MESSAGE_CREATE", plain(1051));
     assert_eq!(world.window(GENERAL).oldest(), Some(nth(751)), "reading older messages");
     assert!(world.window(GENERAL).has_newer);

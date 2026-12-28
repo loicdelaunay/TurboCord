@@ -5,7 +5,7 @@ use serde_json::json;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use turbocord_core::{
     ChangeReceiver, Core, CoreConfig, Error, InstanceId, Key, Location, LoginStep, MemoryStore, NoHooks, Notice,
-    Outgoing, RailEntry, RailFolder, State,
+    Outgoing, PaneId, RailEntry, RailFolder, State,
     client::{
         self, AuditQuery, GuildEdit, ImageData, MemberEdit, MemberOrder, MemberQuery, MfaMethod, NewInstanceInvite,
         NewThread, OwnMemberEdit, Password, ScheduledEventEdit, SettingsEdit, WebhookEdit, auth,
@@ -115,7 +115,7 @@ impl Device {
         let channel = self.core.read(|s| s.shown_channel()).expect("a channel");
         self.until("history", |s| s.messages(channel).is_some_and(|w| w.ready)).await;
         // What the interface says once the end is on screen.
-        self.core.view(|v| v.at_bottom = true);
+        self.core.view(|v| v.set_at_bottom(PaneId(0), true));
         channel
     }
 }
