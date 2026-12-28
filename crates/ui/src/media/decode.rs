@@ -26,8 +26,9 @@ struct Budget {
 const BUDGET: Budget = Budget {
     frames: 5000,
     pixels: 1 << 30,
-    // Decoders are many times slower without optimisation.
-    time: Duration::from_secs(if cfg!(debug_assertions) { 20 } else { 2 }),
+    // Of the clock, whatever else runs: 150 ordinary frames of 800 by 600 take two seconds
+    // on a busy computer. Decoders are many times slower without optimisation.
+    time: Duration::from_secs(if cfg!(debug_assertions) { 40 } else { 10 }),
 };
 /// Browsers slow down animations faster than this too.
 const MIN_DELAY: Duration = Duration::from_millis(33);
