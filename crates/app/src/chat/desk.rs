@@ -1,7 +1,10 @@
 //! What a pane leaves for the next one that shows the same conversation: tabs move
 //! from one to another, and close.
 
-use super::{rows::RowKey, uploads::Pending};
+use super::{
+    rows::RowKey,
+    uploads::{MAX_FILES, Pending},
+};
 use gpui_kit::Pixels;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use turbocord_core::{Key, PaneId, Snowflake};
@@ -24,6 +27,8 @@ struct Kept {
     /// What is in the field of each pane. A channel has a single draft, and may be
     /// open twice.
     written: HashMap<PaneId, (Key, String)>,
+    /// The panes in the order they were last used, scrolled ones included.
+    used: Vec<PaneId>,
 }
 
 /// Shared by the panes of the window.
@@ -32,8 +37,16 @@ pub struct Desk(Rc<RefCell<Kept>>);
 
 impl Desk {
     pub fn park(&self, channel: Key, reply: Option<Snowflake>, files: Vec<Pending>) {
-        if reply.is_some() || !files.is_empty() {
-            self.0.borrow_mut().parked.push(Parked { channel, reply, files });
+        let parked = &mut self.0.borrow_mut().parked;
+        match parked.iter_mut().find(|p| p.channel == channel) {
+            // Open twice: a second one would come up after the message, from nowhere.
+            Some(former) => {
+                former.reply = former.reply.or(reply);
+                let room = MAX_FILES.saturating_sub(former.files.len());
+                former.files.extend(files.into_iter().take(room));
+            }
+            None if reply.is_some() || !files.is_empty() => parked.push(Parked { channel, reply, files }),
+            None => {}
         }
     }
 
@@ -83,6 +96,31 @@ impl Desk {
         others.find(|(_, (_, text))| !text.trim().is_empty()).map(|(_, (_, text))| text.clone())
     }
 
+    /// Someone goes to a pane, or scrolls in it.
+    pub fn takes(&self, pane: PaneId) {
+        let used = &mut self.0.borrow_mut().used;
+        if used.last() != Some(&pane) {
+            used.retain(|p| *p != pane);
+            used.push(pane);
+        }
+    }
+
+    /// Whether a pane is, of those that show the same thing, the last one used.
+    pub fn leads(&self, pane: PaneId, all: &[PaneId]) -> bool {
+        let used = &self.0.borrow().used;
+        let place = |p: &PaneId| used.iter().position(|u| u == p);
+        all.iter().max_by_key(|p| place(p)).is_none_or(|last| *last == pane)
+    }
+
+    /// Panes are gone, and accounts, with what was prepared for them.
+    pub fn forget(&self, panes: &[PaneId], known: impl Fn(Key) -> bool) {
+        let kept = &mut *self.0.borrow_mut();
+        kept.used.retain(|p| panes.contains(p));
+        kept.written.retain(|p, (c, _)| panes.contains(p) && known(*c));
+        kept.parked.retain(|p| known(p.channel));
+        kept.positions.retain(|(c, ..)| known(*c));
+    }
+
     /// The field of a pane shows something else.
     pub fn leave(&self, pane: PaneId) {
         self.0.borrow_mut().written.remove(&pane);
@@ -108,5 +146,34 @@ mod tests {
         desk.leave(right);
         assert_eq!((desk.written(right, general), desk.elsewhere(left, general)), (None, None));
         assert_eq!(desk.written(left, Key::new(InstanceId(2), Snowflake(5))), None, "another server");
+    }
+
+    #[test]
+    fn the_last_pane_used_leads() {
+        let desk = Desk::default();
+        let [one, two, three] = [PaneId(0), PaneId(1), PaneId(2)];
+        assert!(desk.leads(one, &[one]));
+        desk.takes(one);
+        desk.takes(two);
+        desk.takes(three);
+        assert!(desk.leads(two, &[one, two]) && !desk.leads(one, &[one, two]));
+        desk.takes(one);
+        assert!(desk.leads(one, &[one, two]) && !desk.leads(two, &[one, two]));
+        desk.forget(&[two, three], |_| true);
+        assert!(desk.leads(two, &[one, two]));
+    }
+
+    #[test]
+    fn nothing_remains_of_a_removed_account() {
+        let desk = Desk::default();
+        let pane = PaneId(0);
+        let [gone, here] = [InstanceId(1), InstanceId(2)].map(|i| Key::new(i, Snowflake(5)));
+        for channel in [gone, here] {
+            desk.park(channel, Some(Snowflake(1)), Vec::new());
+        }
+        desk.write(pane, gone, "secret".into());
+        desk.forget(&[pane], |c| c.instance == here.instance);
+        assert!(desk.unpark(gone).is_none() && desk.unpark(here).is_some());
+        assert_eq!(desk.written(pane, gone), None);
     }
 }

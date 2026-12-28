@@ -111,6 +111,10 @@ pub struct Messages {
 impl Messages {
     pub fn new(pane: PaneId, desk: Desk, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(0, ListAlignment::Bottom, px(400.0));
+        list.set_scroll_handler({
+            let desk = desk.clone();
+            move |_, _, _| desk.takes(pane)
+        });
         let focus = cx.focus_handle();
         let hub = cx.hub();
         let subscriptions = [
@@ -240,6 +244,12 @@ impl Messages {
             cx.core().load_latest(channel);
         }
         cx.notify();
+    }
+
+    /// Where the list was drawn.
+    #[cfg(test)]
+    pub fn viewport(&self) -> Bounds<Pixels> {
+        self.rows.list.viewport_bounds()
     }
 
     /// Scrolls by a part of the height, from the keyboard.
@@ -527,13 +537,16 @@ impl Messages {
                 && list.bounds_for_item(count - 1).is_some_and(|b| b.bottom() <= viewport.bottom() + px(1.0));
         let at_end = at_bottom && !self.progress.has_newer && self.progress.ready;
         let core = cx.core().clone();
-        // Open twice, a channel follows the pane in use: both would pull it their way.
+        // Another tab was just chosen: what is drawn says nothing of the place it shows.
+        if self.place(cx) != (self.channel, self.moves) {
+            return;
+        }
+        // Open twice, a channel follows the pane in use, even if it is only scrolled:
+        // both would pull it their way.
         let pane = self.pane;
-        let mine = core.read(|s| {
-            let tabs = s.tabs();
-            let shows = |p: &turbocord_core::Pane| p.active().location.channel() == Some(channel);
-            pane == tabs.active_pane().id || tabs.panes().iter().filter(|p| shows(p)).count() < 2
-        });
+        let shows = |p: &&turbocord_core::Pane| p.active().location.channel() == Some(channel);
+        let there: Vec<_> = core.read(|s| s.laid_out().filter(shows).map(|p| p.id).collect());
+        let mine = self.desk.leads(pane, &there);
         let failed = self.progress.failure.is_some();
         let idle = mine && !self.progress.loading && !failed && self.progress.ready && !self.opening;
         if idle && self.progress.has_older && first <= MARGIN {

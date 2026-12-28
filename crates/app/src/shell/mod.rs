@@ -15,6 +15,8 @@ mod rows;
 mod sidebar;
 mod split;
 mod tabs;
+#[cfg(test)]
+mod tests;
 mod title;
 mod user_panel;
 pub mod window;
@@ -249,6 +251,7 @@ impl Shell {
             .context_stack()
             .iter()
             .any(|c| c.contains("Input") || c.contains(keys::MESSAGES) || c.contains(keys::COMPOSER));
+        self.catch_up(window, cx);
         if let Some(letter) = letter
             && !elsewhere
             && self.page.is_none()
@@ -264,17 +267,32 @@ impl Shell {
         self.active(cx).clone().update(cx, |pane, cx| pane.focus_content(window, cx));
     }
 
+    /// Follows the tabs before the core tells of their change, for what is typed right
+    /// after a shortcut to go where it leads.
+    fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let there = cx.core().read(|s| {
+            let active = s.tabs().active_pane();
+            active.id == self.here.0 && active.active().location == self.here.1
+        });
+        if !there {
+            self.relocate(window, cx);
+        }
+    }
+
     /// Follows the panes and their tabs.
     fn relocate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (wanted, here) = cx.core().read(|s| {
+        let (wanted, here, room, accounts) = cx.core().read(|s| {
             let active = s.tabs().active_pane();
-            (s.tabs().layout().panes(), (active.id, active.active().location.clone()))
+            let room: Vec<_> = s.laid_out().map(|p| p.id).collect();
+            let accounts: Vec<_> = s.instances.iter().map(|i| i.id()).collect();
+            (s.tabs().layout().panes(), (active.id, active.active().location.clone()), room, accounts)
         });
         // Conversations leave their panes before others show them.
         for (_, pane) in &self.panes {
             pane.update(cx, |pane, cx| pane.leave(cx));
         }
         self.panes.retain(|(id, _)| wanted.contains(id));
+        self.desk.forget(&wanted, |channel| accounts.contains(&channel.instance));
         for id in wanted {
             match self.pane(id) {
                 Some(pane) => pane.clone().update(cx, |pane, cx| pane.relocate(window, cx)),
@@ -284,10 +302,16 @@ impl Shell {
                 }
             }
         }
+        // The one in use first: a channel open twice has a single draft.
         let active = self.active(cx).clone();
-        for pane in std::iter::once(&active).chain(self.panes.iter().map(|(_, pane)| pane)) {
+        let shown = self.panes.iter().filter(|(id, _)| room.contains(id)).map(|(_, pane)| pane);
+        let shown: Vec<_> = std::iter::once(&active).chain(shown.filter(|p| **p != active)).cloned().collect();
+        for pane in &shown {
+            pane.update(cx, |pane, cx| pane.arrive(window, cx));
+        }
+        for pane in shown {
             let composer = pane.read(cx).composer().clone();
-            composer.update(cx, |c, cx| c.adopt_draft(cx));
+            composer.update(cx, |c, cx| c.adopt_draft(window, cx));
         }
         // A search is about the place where it was asked.
         self.aside.take_if(|aside| {
@@ -298,6 +322,7 @@ impl Shell {
             there != Some(true)
         });
         if self.here != here {
+            self.desk.takes(here.0);
             self.here = here;
             self.drawer = None;
             // A click may have put the keyboard there already.
@@ -522,6 +547,7 @@ impl Shell {
         cx.listener(move |this, action, window, cx| {
             if this.page.is_none() && !overlay::is_open(cx) {
                 f(this, action, window, cx);
+                this.catch_up(window, cx);
             }
         })
     }

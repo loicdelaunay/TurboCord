@@ -16,6 +16,7 @@ use crate::{
     menus, overlay,
     popups::expressions,
     shared::{AppExt, act_and_say},
+    shell::with_composer_of,
 };
 use gpui_kit::{
     base::input::{InputEvent, TextareaState},
@@ -72,8 +73,6 @@ pub struct Composer {
     bounds: Bounds<Pixels>,
     /// Too narrow for every button.
     tight: bool,
-    /// The draft was written in a pane that is gone.
-    stale: bool,
     /// Counts the seconds of the slow mode, only while there are some.
     countdown: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -199,7 +198,6 @@ impl Composer {
             height,
             bounds: Bounds::default(),
             tight: false,
-            stale: false,
             countdown: None,
             _subscriptions: subscriptions,
         }
@@ -208,6 +206,12 @@ impl Composer {
     /// What it needs, measured the last time it was drawn.
     pub fn height(&self) -> Pixels {
         self.height
+    }
+
+    /// The text and the number of files.
+    #[cfg(test)]
+    pub fn content(&self, cx: &App) -> (String, usize) {
+        (self.input.read(cx).value().to_string(), self.files.len())
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,8 +259,8 @@ impl Composer {
         (self.suggestions, self.command) = (None, None);
     }
 
-    /// Its pane may show something else: gives up the former channel at once, for
-    /// another pane to show it, and takes the new one when it is drawn.
+    /// Its pane may show something else: gives up the former channel, for another
+    /// pane to show it. Then comes [`Self::arrive`].
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         if self.channel != self.place(cx) {
             self.give_up(cx);
@@ -264,17 +268,23 @@ impl Composer {
         }
     }
 
+    /// Takes the channel of its pane, without waiting to be drawn: what is typed next
+    /// is for that one.
+    pub fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.place(cx), window, cx);
+    }
+
     /// Takes over a draft that no pane has on screen any more.
-    pub fn adopt_draft(&mut self, cx: &mut Context<Self>) {
+    pub fn adopt_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(channel) = self.channel.filter(|_| self.mode == Mode::Write && self.command.is_none()) else { return };
         let written = !self.input.read(cx).value().trim().is_empty();
         if written || self.desk.elsewhere(self.pane, channel).is_some() {
             return;
         }
         if let Some(draft) = cx.core().read(|s| s.draft(channel).map(str::to_owned)) {
-            // Shown when this is drawn; from now on no other pane takes it.
+            // From now on no other pane takes it.
             self.desk.write(self.pane, channel, draft);
-            self.stale = true;
+            self.restore_draft(window, cx);
             cx.notify();
         }
     }
@@ -285,13 +295,9 @@ impl Composer {
 
     fn move_to(&mut self, channel: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {
         if self.channel == channel {
-            if std::mem::take(&mut self.stale) {
-                self.restore_draft(window, cx);
-            }
             return;
         }
         self.give_up(cx);
-        self.stale = false;
         self.channel = channel;
         if let Some(parked) = channel.and_then(|c| self.desk.unpark(c)) {
             self.files = parked.files;
@@ -511,13 +517,31 @@ impl Composer {
 
     // ---- Files ----
 
-    /// Asks which files to attach.
+    /// Asks which files to attach. The system shows that in a window of its own: this
+    /// one can go elsewhere meanwhile, and the files are still for the same channel.
     pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel) = self.channel else { return };
         let options = PathPromptOptions { files: true, directories: false, multiple: true, prompt: None };
         let chosen = cx.prompt_for_paths(options);
+        let desk = self.desk.clone();
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = chosen.await {
-                let _ = this.update(cx, |this, cx| this.attach(&paths, cx));
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let mut take = |this: &mut Self, cx: &mut Context<Self>| {
+                let here = this.channel == Some(channel);
+                if here {
+                    this.attach(&paths, cx);
+                }
+                here
+            };
+            if this.update(cx, &mut take).is_ok_and(|taken| taken) {
+                return;
+            }
+            let mut taken = false;
+            let elsewhere = cx.update(|window, cx| {
+                with_composer_of(channel, window, cx, |other, _, cx| taken = take(other, cx));
+            });
+            if elsewhere.is_ok() && !taken {
+                desk.park(channel, None, paths.iter().filter_map(|p| Pending::file(p)).take(MAX_FILES).collect());
             }
         })
         .detach();
@@ -635,7 +659,10 @@ impl Composer {
     /// Sends something, as an answer if one was being written.
     fn post(&mut self, channel: Key, outgoing: Outgoing, cx: &mut Context<Self>) {
         let reply_to = if let Mode::Reply(id) = self.mode { Some((id, self.ping)) } else { None };
-        self.mode = Mode::Write;
+        if reply_to.is_some() {
+            // A message being edited, on the other hand, goes on after a GIF.
+            self.mode = Mode::Write;
+        }
         let outgoing = Outgoing { reply_to, ..outgoing };
         let core = cx.core().clone();
         // What becomes of it shows on the message itself.
@@ -705,6 +732,8 @@ impl Composer {
         let this = cx.weak_entity();
         expressions::open(channel, page, at, window, cx, move |chosen, window, cx| {
             let _ = this.update(cx, |this, cx| match chosen {
+                // A notification led this pane elsewhere: it was not for that one.
+                _ if this.channel != Some(channel) => {}
                 expressions::Chosen::Emoji { text, wire } => {
                     let text = this.name(text, wire);
                     this.insert(&text, window, cx);

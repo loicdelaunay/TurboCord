@@ -149,6 +149,13 @@ impl Pane {
         }
     }
 
+    /// Everything else has left: the message field takes its conversation.
+    pub fn arrive(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_chat() {
+            self.composer.update(cx, |c, cx| c.arrive(window, cx));
+        }
+    }
+
     /// First, every pane gives up the conversation that left it: another one may be
     /// about to show it, with what was being written.
     pub fn leave(&self, cx: &mut Context<Self>) {

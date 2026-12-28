@@ -166,7 +166,8 @@ impl Render for Members {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = div().size_full().bg(color(ColorRole::SURFACE_CONTAINER_LOW));
         let found = cx.core().read(|s| {
-            let channel = s.tabs().active().location.channel()?;
+            // Nobody will ever be listed for a channel that was deleted.
+            let channel = s.tabs().active().location.channel().filter(|c| !s.is_gone(*c))?;
             let count = match s.guild_of(channel) {
                 Some(guild) => s.guild(guild)?.member_list.as_ref().map(|l| l.len()),
                 None => s.channel(channel).map(|c| c.recipient_ids.len() + 2),

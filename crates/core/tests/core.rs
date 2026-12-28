@@ -698,7 +698,9 @@ async fn each_pane_lives_on_its_own_server() {
     app.core.read(|s| {
         assert_eq!(s.tabs().pane(right).unwrap().active().location, Location::Channel(key(b, 77)));
         assert_eq!(s.tabs().pane(left).unwrap().active().location, Location::Channel(in_red));
+        assert_eq!(s.tabs().active_pane().id, left, "where one may be writing");
     });
+    app.core.set_draft(in_blue, "not for others");
 
     // Its account gone, a pane goes too.
     app.core.remove_instance(b).await.unwrap();
@@ -706,6 +708,9 @@ async fn each_pane_lives_on_its_own_server() {
         assert_eq!((s.tabs().panes().len(), s.tabs().active_pane().id), (1, left));
         assert_eq!(s.shown_channels(), [in_red]);
     });
+    // The message field that was there gives its text back after that.
+    app.core.set_draft(in_blue, "not for others");
+    assert_eq!(app.core.read(|s| s.draft(in_blue).map(str::to_owned)), None);
 }
 
 #[tokio::test]

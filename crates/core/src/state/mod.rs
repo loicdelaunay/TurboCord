@@ -522,6 +522,10 @@ impl State {
     pub(crate) fn set_draft(&mut self, channel: Key, text: String) {
         const MAX_DRAFTS: usize = 100;
         self.saved.drafts.retain(|(k, _)| *k != channel);
+        // A message field learns that an account was removed after it is.
+        if self.instance(channel.instance).is_none() {
+            return;
+        }
         if !text.trim().is_empty() {
             self.saved.drafts.push((channel, text));
         }

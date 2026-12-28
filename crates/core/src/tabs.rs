@@ -422,11 +422,13 @@ impl Tabs {
         self.current().navigate(location);
     }
 
-    /// Goes somewhere else in the current tab of a pane, which becomes the active
-    /// one. If it is gone, in the one that is.
+    /// Goes somewhere else in the current tab of a pane. The active one stays so:
+    /// the answer of a server must not change where someone is typing. Nothing
+    /// happens when the pane is gone.
     pub fn navigate_in(&mut self, pane: PaneId, location: Location) {
-        self.focus(pane);
-        self.navigate(location);
+        if let Some(pane) = self.pane_mut(pane) {
+            pane.navigate(location);
+        }
     }
 
     pub fn back(&mut self) {
@@ -817,7 +819,9 @@ mod tests {
         tabs.focus(PaneId(99));
         assert_eq!(tabs.active_pane().id, left);
         tabs.navigate_in(right, at(6));
-        assert_eq!(draw(&tabs), "[1] 2 | *[6]*");
+        assert_eq!(draw(&tabs), "*[1] 2* | [6]", "whoever writes on the left goes on");
+        tabs.navigate_in(PaneId(99), at(7));
+        assert_eq!(draw(&tabs), "*[1] 2* | [6]");
     }
 
     #[test]
