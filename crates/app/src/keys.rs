@@ -44,6 +44,8 @@ actions!(
         MoveDown,
         Complete,
         FocusMessages,
+        // In the list of messages.
+        LeaveMessages,
         // Windows over the others.
         QuickSwitch,
         ShowShortcuts,
@@ -123,6 +125,8 @@ fn bindings() -> Vec<KeyBinding> {
     all.push(KeyBinding::new("shift-tab", FocusMessages, Some(&composer)));
     all.push(KeyBinding::new("pageup", ScrollUp, Some(&composer)));
     all.push(KeyBinding::new("pagedown", ScrollDown, Some(&composer)));
+    // Without this one, Escape would be the one of the whole window.
+    all.push(KeyBinding::new("escape", LeaveMessages, Some(MESSAGES)));
     all
 }
 

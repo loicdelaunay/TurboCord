@@ -100,28 +100,37 @@ fn next_channel(step: isize, unread: bool, cx: &App) {
     }
 }
 
-pub fn tabs_shortcuts(content: Div) -> Div {
-    content
-        .on_action(|_: &NewTab, _, cx| open_in_new_tab(Location::Friends, true, cx))
-        .on_action(|_: &CloseTab, _, cx| cx.core().tabs(|t| t.close(t.active().id)))
-        .on_action(|_: &ReopenTab, _, cx| _ = cx.core().tabs(|t| t.reopen()))
-        .on_action(|_: &NextTab, _, cx| cx.core().tabs(|t| t.cycle(1)))
-        .on_action(|_: &PreviousTab, _, cx| cx.core().tabs(|t| t.cycle(-1)))
-        .on_action(|_: &GoBack, _, cx| cx.core().tabs(|t| t.back()))
-        .on_action(|_: &GoForward, _, cx| cx.core().tabs(|t| t.forward()))
-        .on_action(|_: &PreviousChannel, _, cx| next_channel(-1, false, cx))
-        .on_action(|_: &NextChannel, _, cx| next_channel(1, false, cx))
-        .on_action(|_: &PreviousUnread, _, cx| next_channel(-1, true, cx))
-        .on_action(|_: &NextUnread, _, cx| next_channel(1, true, cx))
-        .on_action(|_: &PreviousGuild, _, cx| next_guild(-1, cx))
-        .on_action(|_: &NextGuild, _, cx| next_guild(1, cx))
-        .on_action(|_: &ZoomIn, _, cx| zoom(Some(10), cx))
-        .on_action(|_: &ZoomOut, _, cx| zoom(Some(-10), cx))
-        .on_action(|_: &ZoomReset, _, cx| zoom(None, cx))
-        .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), |_, _, cx| cx.core().tabs(|t| t.back()))
-        .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), |_, _, cx| {
-            cx.core().tabs(|t| t.forward());
-        })
+impl super::Shell {
+    /// Those that change what is behind do nothing while a page or a dialog hides it.
+    pub(super) fn tabs_shortcuts(&self, content: Div, cx: &mut Context<Self>) -> Div {
+        use NavigationDirection::{Back, Forward};
+        content
+            .on_action(self.here(cx, |_, _: &NewTab, _, cx| open_in_new_tab(Location::Friends, true, cx)))
+            .on_action(self.here(cx, |_, _: &CloseTab, _, cx| cx.core().tabs(|t| t.close(t.active().id))))
+            .on_action(self.here(cx, |_, _: &ReopenTab, _, cx| _ = cx.core().tabs(|t| t.reopen())))
+            .on_action(self.here(cx, |_, _: &NextTab, _, cx| cx.core().tabs(|t| t.cycle(1))))
+            .on_action(self.here(cx, |_, _: &PreviousTab, _, cx| cx.core().tabs(|t| t.cycle(-1))))
+            .on_action(self.here(cx, |_, _: &GoBack, _, cx| cx.core().tabs(|t| t.back())))
+            .on_action(self.here(cx, |_, _: &GoForward, _, cx| cx.core().tabs(|t| t.forward())))
+            .on_action(self.here(cx, |_, _: &PreviousChannel, _, cx| next_channel(-1, false, cx)))
+            .on_action(self.here(cx, |_, _: &NextChannel, _, cx| next_channel(1, false, cx)))
+            .on_action(self.here(cx, |_, _: &PreviousUnread, _, cx| next_channel(-1, true, cx)))
+            .on_action(self.here(cx, |_, _: &NextUnread, _, cx| next_channel(1, true, cx)))
+            .on_action(self.here(cx, |_, _: &PreviousGuild, _, cx| next_guild(-1, cx)))
+            .on_action(self.here(cx, |_, _: &NextGuild, _, cx| next_guild(1, cx)))
+            .on_action(self.here(cx, |_, _: &MarkGuildRead, _, cx| crate::menus::guild::mark_shown_read(cx)))
+            .on_action(|_: &ZoomIn, _, cx| zoom(Some(10), cx))
+            .on_action(|_: &ZoomOut, _, cx| zoom(Some(-10), cx))
+            .on_action(|_: &ZoomReset, _, cx| zoom(None, cx))
+            .on_mouse_down(
+                MouseButton::Navigate(Back),
+                self.here(cx, |_, _: &MouseDownEvent, _, cx| cx.core().tabs(|t| t.back())),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(Forward),
+                self.here(cx, |_, _: &MouseDownEvent, _, cx| cx.core().tabs(|t| t.forward())),
+            )
+    }
 }
 
 fn zoom(step: Option<i32>, cx: &App) {

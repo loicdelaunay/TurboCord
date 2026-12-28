@@ -24,7 +24,7 @@ use crate::{
     accounts::Accounts,
     bridge::follow,
     chat::{Composer, Messages},
-    dev, dialogs, keys, look, menus,
+    dev, dialogs, keys, look,
     overlay::{self, Overlays},
     pages::{Forum, Friends},
     plugins, popups, settings,
@@ -130,7 +130,8 @@ impl Shell {
             }),
         ];
         let focused = window.is_window_active();
-        cx.core().view(|v| (v.visible, v.focused) = (true, focused));
+        // The former window may have been closed on a page.
+        cx.core().view(|v| (v.visible, v.focused, v.covered) = (true, focused, false));
         let messages = cx.new(|cx| Messages::new(window, cx));
         let composer = cx.new(|cx| Composer::new(messages.clone(), window, cx));
         let mut this = Self {
@@ -184,6 +185,8 @@ impl Shell {
     pub fn open_page(&mut self, page: impl Into<AnyView>, window: &mut Window, cx: &mut Context<Self>) {
         overlay::hide_tooltip(window);
         self.page = Some(page.into());
+        // What arrives behind it is not read.
+        cx.core().view(|v| v.covered = true);
         self.drawer = None;
         window.focus(&self.focus, cx);
         cx.notify();
@@ -191,10 +194,23 @@ impl Shell {
 
     pub fn close_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page = None;
+        cx.core().view(|v| v.covered = false);
         self.focus_content(window, cx);
         cx.notify();
         // Still no account: back to the welcome page.
         self.welcome(cx);
+    }
+
+    /// Shows what is behind the page that covers the window, if any. Returns whether
+    /// it does: unsaved changes keep the page.
+    pub fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.page.is_some() {
+            if crate::manage::draft::keeps(window, cx) {
+                return false;
+            }
+            self.close_page(window, cx);
+        }
+        true
     }
 
     /// Shows something on the right of the messages, about `place`.
@@ -369,9 +385,7 @@ impl Shell {
             return;
         }
         if self.page.is_some() {
-            if !crate::manage::draft::keeps(window, cx) {
-                self.close_page(window, cx);
-            }
+            self.uncover(window, cx);
         } else if self.drawer.take().is_some() {
             cx.notify();
         } else if self.aside.is_some() {
@@ -564,11 +578,11 @@ impl Shell {
 
     fn shortcuts(&self, content: Div, cx: &mut Context<Self>) -> Div {
         use keys::*;
-        let tabs = navigate::tabs_shortcuts(content);
+        let tabs = self.tabs_shortcuts(content, cx);
         tabs.on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
-            .on_action(cx.listener(|this, _: &ScrollUp, _, cx| this.messages.update(cx, |m, cx| m.scroll(-0.9, cx))))
-            .on_action(cx.listener(|this, _: &ScrollDown, _, cx| this.messages.update(cx, |m, cx| m.scroll(0.9, cx))))
+            .on_action(self.here(cx, |this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
+            .on_action(self.here(cx, |this, _: &ScrollUp, _, cx| this.messages.update(cx, |m, cx| m.scroll(-0.9, cx))))
+            .on_action(self.here(cx, |this, _: &ScrollDown, _, cx| this.messages.update(cx, |m, cx| m.scroll(0.9, cx))))
             .on_action(self.here(cx, |this, _: &AttachFiles, window, cx| {
                 this.composer.update(cx, |c, cx| c.browse(window, cx));
             }))
@@ -591,7 +605,6 @@ impl Shell {
                 }
             })
             .on_action(|_: &OpenSettings, window, cx| settings::open(settings::Page::default(), window, cx))
-            .on_action(|_: &MarkGuildRead, _, cx| menus::guild::mark_shown_read(cx))
             .on_action(|_: &Quit, _, cx| cx.quit())
             .on_action(|_: &ToggleTools, _, cx| {
                 if dev::is_on(cx) {

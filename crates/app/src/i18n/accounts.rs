@@ -22,6 +22,7 @@ texts! {
     ADDRESS_DETAIL = "Whoever runs the server gives you its address." | "La personne qui gère le serveur vous donne son adresse.";
     FIND = "Find" | "Trouver";
 
+    hosted_at(host) = "Address of the server: {host}" | "Adresse du serveur : {host}";
     log_in_to(name) = "Log in to {name}" | "Se connecter à {name}";
     PASSWORD_METHOD = "Password" | "Mot de passe";
     QR_METHOD = "QR code" | "QR code";

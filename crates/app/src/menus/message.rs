@@ -149,7 +149,7 @@ struct Known {
 
 impl Known {
     fn can_pin(&self) -> bool {
-        self.private || self.permissions.contains(Permissions::MANAGE_MESSAGES)
+        self.private || self.permissions.intersects(Permissions::MANAGE_MESSAGES | Permissions::PIN_MESSAGES)
     }
 
     fn can_start_thread(&self) -> bool {

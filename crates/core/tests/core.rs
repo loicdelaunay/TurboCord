@@ -140,7 +140,8 @@ async fn sending_failing_and_trying_again() {
     let sent = app.core.send(general, Outgoing::text("hello")).await;
     assert_eq!(sent, Err(SendFailure::Forbidden));
     let nonce = app.core.read(|s| {
-        assert_eq!(s.draft(general), None);
+        // Whoever sends what was in the field clears it.
+        assert_eq!(s.draft(general), Some("hello"));
         let item = s.messages(general).unwrap().iter().next().unwrap();
         assert_eq!(item.delivery, Delivery::Failed(SendFailure::Forbidden));
         assert_eq!(item.message.author.username, "loic");
@@ -263,6 +264,8 @@ async fn reading_is_told_once_and_echoes_are_ignored() {
     let id = app.join(&server).await;
     let general = key(id, GENERAL);
     app.show(general).await;
+    // What the interface says once the end is on screen.
+    app.core.view(|v| v.at_bottom = true);
     for n in 101..110 {
         server.dispatch("MESSAGE_CREATE", message(GENERAL, n, ANA, "more"));
     }
@@ -513,4 +516,173 @@ fn works_from_any_executor() {
         drop(core);
         while changes.recv().await.is_some() {}
     });
+}
+
+#[tokio::test]
+async fn an_archived_thread_is_found_again_after_a_new_session() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let id = app.join(&server).await;
+    let (old, refused) = (key(id, 77), key(id, 78));
+    app.show(old).await;
+    server.drop_clients();
+    app.until(|c| c.read(|s| s.instance(id).unwrap().connection != Connection::Online)).await;
+    app.until(|c| c.read(|s| s.instance(id).unwrap().connection == Connection::Online)).await;
+    app.until(|c| c.read(|s| s.channel(old).is_some() && s.messages(old).is_some_and(|w| w.ready))).await;
+
+    // What was refused stays so, whatever else happens.
+    app.core.go(Location::Channel(refused));
+    app.until(|core| core.read(|s| s.is_gone(refused))).await;
+    app.core.view(|v| v.focused = false);
+    app.core.view(|v| v.focused = true);
+    assert!(app.core.read(|s| s.is_gone(refused)));
+    assert_eq!(server.count("GET /channels/78"), 1, "asked once");
+}
+
+#[tokio::test]
+async fn a_channel_deleted_on_screen_is_gone() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let general = key(app.join(&server).await, GENERAL);
+    app.show(general).await;
+    let deleted = json!({ "id": GENERAL.to_string(), "guild_id": GUILD.to_string(), "type": 0 });
+    server.dispatch("CHANNEL_DELETE", deleted);
+    app.until(|c| c.read(|s| s.is_gone(general))).await;
+    assert_eq!(server.lines().iter().filter(|l| *l == "GET /channels/11").count(), 0, "{:?}", server.lines());
+}
+
+/// A keyring that waits for the user to unlock it.
+struct Locked(turbocord_core::MemoryStore, std::sync::atomic::AtomicBool);
+
+impl turbocord_core::SecretStore for Locked {
+    fn get(&self, name: &str) -> Result<Option<turbocord_core::client::Token>, Error> {
+        while self.1.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.0.get(name)
+    }
+    fn set(&self, name: &str, secret: &turbocord_core::client::Token) -> Result<(), Error> {
+        self.0.set(name, secret)
+    }
+    fn delete(&self, name: &str) -> Result<(), Error> {
+        self.0.delete(name)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changing_ones_mind_while_the_keyring_is_locked() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let server = Server::start("home").await;
+    let store = Arc::new(Locked(Default::default(), false.into()));
+    let dir = tempfile::tempdir().unwrap();
+    let start = || {
+        let mut config = turbocord_core::CoreConfig::new(dir.path(), "fr");
+        config.runtime = Some(tokio::runtime::Handle::current());
+        config.secrets = store.clone();
+        turbocord_core::Core::start(config, Arc::new(turbocord_core::NoHooks))
+    };
+    let (core, changes) = start().await.unwrap();
+    let id = core.log_in(server.endpoints()).unwrap().token(server.token()).await.unwrap();
+    core.shutdown().await;
+    drop((core, changes));
+
+    store.1.store(true, Relaxed);
+    let (core, _changes) = start().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    core.disconnect(id);
+    store.1.store(false, Relaxed);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let state = |core: &turbocord_core::Core| {
+        core.read(|s| s.instance(id).map(|i| (i.connection, i.config.connect, core.latency(id).is_some())))
+    };
+    assert_eq!(state(&core).map(|s| (s.0, s.1)), Some((Connection::Off, false)), "the user went offline");
+
+    // Removed this time: no connection may be left behind.
+    core.reconnect(id).await.unwrap();
+    core.shutdown().await;
+    store.1.store(true, Relaxed);
+    let core = core.clone();
+    let again = tokio::spawn({
+        let core = core.clone();
+        async move { core.reconnect(id).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let removed = tokio::spawn({
+        let core = core.clone();
+        async move { core.remove_instance(id).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    store.1.store(false, Relaxed);
+    removed.await.unwrap().unwrap();
+    again.await.unwrap().unwrap();
+    assert!(core.read(|s| s.instance(id).is_none()));
+    assert_eq!(core.rate_limits(id), [], "a connection is left");
+}
+
+#[tokio::test]
+async fn opening_a_channel_reads_nothing_until_its_end_is_seen() {
+    let server = Server::start("home").await;
+    for n in 0..60 {
+        server.write(GENERAL, (1000 + n) << 40, ANA, &format!("m{n}"));
+    }
+    let app = App::plain().await;
+    let general = key(app.join(&server).await, GENERAL);
+    app.show(general).await;
+    // Laid out: the line of the new messages is on screen, the end far below.
+    app.core.view(|v| v.at_bottom = false);
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    assert_eq!(server.count("POST /channels/11/messages/"), 0, "{:?}", server.lines());
+    app.core.view(|v| v.at_bottom = true);
+    app.until(|_| server.count("POST /channels/11/messages/") == 1).await;
+
+    // Gone and back before the interface could look: it has to say it again.
+    let moves = app.core.read(|s| s.moves);
+    app.core.go(Location::Friends);
+    app.core.go(Location::Channel(general));
+    app.core.read(|s| assert_eq!((s.moves, s.view.at_bottom), (moves + 2, false)));
+}
+
+#[tokio::test]
+async fn an_answer_that_fails_is_kept_where_the_channel_was_never_opened() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let general = key(app.join(&server).await, GENERAL);
+    server.write(GENERAL, 1000 << 40, ANA, "before");
+    server.refuse_next(403, json!({ "code": 50009, "message": "Channel verification level is too high" }));
+    // As from the field of a notification.
+    let failure = app.core.send(general, Outgoing::text("precious words")).await;
+    assert_eq!(failure, Err(SendFailure::NotVerified));
+    app.show(general).await;
+    assert_eq!(app.texts(general), ["before", "precious words"]);
+}
+
+#[tokio::test]
+async fn sending_leaves_the_draft_alone() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let general = key(app.join(&server).await, GENERAL);
+    app.core.set_draft(general, "a long text under way");
+    // What a notification or an extension does.
+    app.core.send(general, Outgoing::text("ok")).await.unwrap();
+    assert_eq!(app.core.read(|s| s.draft(general).map(str::to_owned)).as_deref(), Some("a long text under way"));
+    let sent = server.body("POST /channels/11/messages");
+    assert_eq!((sent["nonce"].is_string(), &sent["enforce_nonce"]), (true, &json!(true)));
+}
+
+#[tokio::test]
+async fn the_address_of_another_server_does_not_redirect_an_account() {
+    let (good, evil) = (Server::start("good").await, Server::start("evil").await);
+    let app = App::plain().await;
+    let id = app.join(&good).await;
+    let saved = |app: &App| app.core.read(|s| s.instance(id).unwrap().config.endpoints.clone());
+    let before = saved(&app);
+    // The API of the first, the gateway of the second under another host.
+    let mut forged = good.endpoints();
+    forged.gateway = evil.endpoints().gateway;
+    forged.gateway.set_host(Some("localhost")).unwrap();
+    let again = app.core.log_in(forged).unwrap().token(good.token()).await.unwrap();
+    assert_eq!((again, saved(&app)), (id, before));
+    app.until(|c| c.read(|s| s.instance(id).unwrap().connection == Connection::Online)).await;
+    assert_eq!(evil.tokens(), Vec::<String>::new());
+    assert!(evil.commands(2).is_empty(), "the token went to the other server");
 }

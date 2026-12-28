@@ -313,7 +313,7 @@ impl State {
     pub fn slow_mode(&self, channel: Key) -> Option<SlowMode> {
         let instance = self.instance(channel.instance)?;
         let interval = instance.channel(channel.id)?.rate_limit_per_user;
-        let exempt = Permissions::MANAGE_MESSAGES | Permissions::MANAGE_CHANNELS;
+        let exempt = Permissions::MANAGE_MESSAGES | Permissions::MANAGE_CHANNELS | Permissions::BYPASS_SLOWMODE;
         if interval == 0 || instance.permissions(channel.id).intersects(exempt) {
             return None;
         }

@@ -2,7 +2,7 @@ use super::{window::*, *};
 use crate::{Change, DeleteDecision, Notice, clock::to_iso, composer::query_at, config::RailEntry};
 use serde_json::{Value, json};
 use turbocord_client::{Endpoints, Page};
-use turbocord_model::{Event, Message, MessagePatch, NotificationLevel, gateway::Ready};
+use turbocord_model::{Event, Message, MessageFlags, MessagePatch, NotificationLevel, gateway::Ready};
 
 const ONE: InstanceId = InstanceId(1);
 const ME: u64 = 100;
@@ -125,11 +125,20 @@ impl World {
     }
 
     fn answer(&mut self, channel: u64, page: Page, messages: Vec<Value>) -> Vec<Snowflake> {
-        let messages = messages.into_iter().map(|m| serde_json::from_value(m).unwrap()).collect();
+        let epoch = self.begin(channel, page);
+        self.answered(channel, epoch, page, messages)
+    }
+
+    /// Asks for a page, whose answer may come after other things.
+    fn begin(&mut self, channel: u64, page: Page) -> u32 {
         let window = self.state.instance_mut(ONE).unwrap().window_mut(Snowflake(channel)).unwrap();
-        let epoch = window.begin(page).expect("nothing to load");
+        window.begin(page).expect("nothing to load")
+    }
+
+    fn answered(&mut self, channel: u64, epoch: u32, page: Page, messages: Vec<Value>) -> Vec<Snowflake> {
+        let messages = messages.into_iter().map(|m| serde_json::from_value(m).unwrap()).collect();
         self.fx = Fx::default();
-        self.state.history_received(key(channel), epoch, page, Ok(messages), &mut self.fx)
+        self.state.history_received(key(channel), epoch, page, Ok(History::Page(messages)), &mut self.fx)
     }
 
     fn window(&self, channel: u64) -> &Window {
@@ -400,8 +409,6 @@ fn an_attended_channel_is_read_as_it_goes() {
 #[test]
 fn a_window_never_has_a_hole() {
     let mut world = World::new();
-    let page = |range: std::ops::Range<u64>| range.rev().map(plain).collect::<Vec<_>>();
-    let ids = |range: std::ops::Range<u64>| range.map(nth).collect::<Vec<_>>();
     world.open(GENERAL, page(100..150));
     assert!(world.window(GENERAL).has_older && !world.window(GENERAL).has_newer);
     world.answer(GENERAL, Page::Before(nth(100)), page(50..100));
@@ -435,6 +442,306 @@ fn a_window_never_has_a_hole() {
     assert!(world.window(GENERAL).is_live());
 }
 
+/// Messages in a row, as the server lists them.
+fn page(range: std::ops::Range<u64>) -> Vec<Value> {
+    range.rev().map(plain).collect()
+}
+
+fn ids(range: std::ops::Range<u64>) -> Vec<Snowflake> {
+    range.map(nth).collect()
+}
+
+/// The guild only says where a channel is at, as when nobody looks at it.
+fn moved(world: &mut World, to: u64) {
+    let update = json!([{ "id": GENERAL.to_string(), "last_message_id": nth(to) }]);
+    world.receive("CHANNEL_UNREAD_UPDATE", json!({ "guild_id": GUILD.to_string(), "channel_unread_updates": update }));
+}
+
+#[test]
+fn a_message_received_before_the_reload_hides_no_hole() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    world.ready(ready());
+    // 150 to 349 were missed. This one says nothing of them.
+    world.receive("MESSAGE_CREATE", plain(350));
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, page(301..351));
+    assert_eq!(world.ids(GENERAL), ids(301..351));
+    assert!(world.window(GENERAL).has_older && world.window(GENERAL).is_live());
+    assert!(!world.state.open_window(key(GENERAL)), "loaded once");
+
+    // The same while the answer is on its way.
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    let epoch = world.begin(GENERAL, Page::Latest);
+    world.receive("MESSAGE_CREATE", plain(500));
+    world.answered(GENERAL, epoch, Page::Latest, page(450..500));
+    assert_eq!(world.ids(GENERAL), ids(450..501));
+
+    // And when the page joins, nothing is dropped.
+    world.ready(ready());
+    world.receive("MESSAGE_CREATE", plain(510));
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, page(461..511));
+    assert_eq!(world.ids(GENERAL), ids(450..511));
+}
+
+#[test]
+fn nothing_was_in_place_in_an_empty_window() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![]);
+    world.ready(ready());
+    world.receive("MESSAGE_CREATE", plain(350));
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, page(301..351));
+    assert_eq!(world.ids(GENERAL), ids(301..351));
+    assert!(world.window(GENERAL).has_older);
+}
+
+#[test]
+fn an_answer_older_than_the_new_session_is_not_the_last_word() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    let epoch = world.begin(GENERAL, Page::Latest);
+    // Answered, then the connection is replaced before we read it: 150 to 159 were
+    // written in between.
+    world.ready(ready());
+    world.receive("MESSAGE_CREATE", plain(160));
+    world.answered(GENERAL, epoch, Page::Latest, page(100..150));
+    assert!(world.state.open_window(key(GENERAL)), "150 to 159 are missing");
+    world.answer(GENERAL, Page::Latest, page(111..161));
+    assert_eq!(world.ids(GENERAL), ids(100..161));
+    assert!(!world.state.open_window(key(GENERAL)));
+}
+
+#[test]
+fn a_channel_that_moved_on_unseen_is_loaded_again() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    world.state.saved.tabs.navigate(Location::Friends);
+    moved(&mut world, 349);
+    // Back in the guild by another channel: messages come again.
+    world.receive("MESSAGE_CREATE", plain(350));
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    assert!(world.state.open_window(key(GENERAL)), "149 is followed by 350");
+    world.answer(GENERAL, Page::Latest, page(301..351));
+    assert_eq!(world.ids(GENERAL), ids(301..351));
+
+    // On screen too, and whatever is announced during the load.
+    moved(&mut world, 355);
+    world.receive("MESSAGE_CREATE", plain(356));
+    assert!(world.fx.work.contains(&Work::Sync));
+    assert!(world.state.open_window(key(GENERAL)));
+    let epoch = world.begin(GENERAL, Page::Latest);
+    moved(&mut world, 360);
+    world.state.open_window(key(GENERAL));
+    world.answered(GENERAL, epoch, Page::Latest, page(307..357));
+    assert!(world.state.open_window(key(GENERAL)), "357 to 360 are missing");
+    world.answer(GENERAL, Page::Latest, page(311..361));
+    assert_eq!(world.ids(GENERAL), ids(301..361));
+}
+
+#[test]
+fn what_is_only_visible_here_hides_nothing_missing() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    // Dated by this computer, whose clock is ahead.
+    let mut local = plain(900);
+    local["flags"] = json!(MessageFlags::EPHEMERAL.bits());
+    world.receive("MESSAGE_CREATE", local);
+    moved(&mut world, 349);
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, page(300..350));
+    assert_eq!(world.ids(GENERAL), ids(300..350).into_iter().chain([nth(900)]).collect::<Vec<_>>());
+}
+
+#[test]
+fn deleting_the_last_message_does_not_look_like_missing_one() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    world.receive("MESSAGE_DELETE", json!({ "id": nth(149), "channel_id": GENERAL.to_string() }));
+    assert!(!world.state.open_window(key(GENERAL)));
+    world.receive("MESSAGE_CREATE", plain(150));
+    assert!(!world.state.open_window(key(GENERAL)));
+}
+
+#[test]
+fn a_failed_return_to_the_present_leaves_no_hole() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    world.answer(GENERAL, Page::Around(nth(20)), page(0..50));
+    let epoch = world.begin(GENERAL, Page::Latest);
+    world.receive("MESSAGE_CREATE", plain(150));
+    let failure = Err(LoadFailure::Network);
+    world.state.history_received(key(GENERAL), epoch, Page::Latest, failure, &mut world.fx);
+    assert_eq!(world.ids(GENERAL), ids(0..50), "150 does not follow 49");
+    assert!(world.window(GENERAL).has_newer);
+}
+
+#[test]
+fn scrolling_far_away_from_a_hole_removes_it() {
+    let mut world = World::new();
+    world.open(GENERAL, page(1000..1050));
+    for start in [950, 900, 850, 800, 750] {
+        world.answer(GENERAL, Page::Before(nth(start + 50)), page(start..start + 50));
+    }
+    world.ready(ready());
+    world.receive("MESSAGE_CREATE", plain(1200));
+    // The reload did not come yet, and the reader goes up.
+    world.answer(GENERAL, Page::Before(nth(751)), vec![]);
+    let window = world.state.instance_mut(ONE).unwrap().window_mut(Snowflake(GENERAL)).unwrap();
+    window.has_older = true;
+    world.answer(GENERAL, Page::Before(nth(751)), page(749..751));
+    assert_eq!(world.window(GENERAL).newest(), Some(nth(1048)));
+    assert!(world.window(GENERAL).has_newer);
+}
+
+#[test]
+fn an_older_page_is_not_glued_to_a_window_that_moved() {
+    let mut world = World::new();
+    world.open(GENERAL, page(1000..1050));
+    for start in [950, 900, 850, 800, 750] {
+        world.answer(GENERAL, Page::Before(nth(start + 50)), page(start..start + 50));
+    }
+    let epoch = world.begin(GENERAL, Page::Before(nth(750)));
+    world.receive("MESSAGE_CREATE", plain(1050));
+    world.answered(GENERAL, epoch, Page::Before(nth(750)), page(700..750));
+    assert_eq!(world.ids(GENERAL), ids(751..1051), "750 left meanwhile");
+}
+
+#[test]
+fn a_new_session_does_not_move_who_reads_something_old() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    world.answer(GENERAL, Page::Around(nth(20)), page(0..50));
+    world.state.view.at_bottom = false;
+    world.ready(ready());
+    assert!(!world.state.open_window(key(GENERAL)));
+    assert_eq!((world.ids(GENERAL), world.window(GENERAL).target), (ids(0..50), Some(nth(20))));
+    // The rest comes by scrolling, up to what was written during the last page.
+    let epoch = world.begin(GENERAL, Page::After(nth(49)));
+    world.receive("MESSAGE_CREATE", plain(60));
+    world.answered(GENERAL, epoch, Page::After(nth(49)), page(50..60));
+    world.receive("MESSAGE_CREATE", plain(61));
+    assert!(world.state.open_window(key(GENERAL)), "60 is missing");
+    world.answer(GENERAL, Page::Latest, page(12..62));
+    assert_eq!(world.ids(GENERAL), ids(0..62));
+}
+
+#[test]
+fn without_the_right_to_read_history_nothing_was_deleted() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![]);
+    world.receive("MESSAGE_CREATE", plain(4));
+    world.receive("MESSAGE_CREATE", plain(5));
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    let epoch = world.begin(GENERAL, Page::Latest);
+    let hidden = Ok(History::Hidden);
+    let missing = world.state.history_received(key(GENERAL), epoch, Page::Latest, hidden, &mut world.fx);
+    assert_eq!((missing, world.ids(GENERAL)), (vec![], vec![nth(4), nth(5)]));
+    assert!(!world.state.open_window(key(GENERAL)) && world.window(GENERAL).is_live());
+}
+
+#[test]
+fn what_failed_is_what_is_tried_again() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![plain(3), plain(2)]);
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    let epoch = world.begin(GENERAL, Page::Latest);
+    let failure = Err(LoadFailure::Network);
+    world.state.history_received(key(GENERAL), epoch, Page::Latest, failure, &mut world.fx);
+    assert!(!world.state.open_window(key(GENERAL)), "not in a loop");
+    let window = world.window(GENERAL);
+    assert_eq!((window.failure, window.failed), (Some(LoadFailure::Network), Some(Page::Latest)));
+    world.answer(GENERAL, Page::Latest, vec![plain(4), plain(3), plain(2)]);
+    let window = world.window(GENERAL);
+    assert_eq!((window.failure, window.failed, window.len()), (None, None, 3));
+}
+
+#[test]
+fn a_page_over_the_conversation_hides_it() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![plain(3)]);
+    world.state.view.covered = true;
+    world.receive("MESSAGE_CREATE", calling(4, GENERAL));
+    assert!(world.notified().is_some());
+    assert_eq!(world.badge(), (true, 2), "with the one of the read state");
+    world.state.view.covered = false;
+    assert!(world.state.is_attended(key(GENERAL)));
+}
+
+#[test]
+fn leaving_our_own_thread_lasts() {
+    let mut world = World::new();
+    let thread = json!({ "id": "41", "type": 11, "name": "mine", "guild_id": GUILD.to_string(),
+        "parent_id": GENERAL.to_string(), "owner_id": ME.to_string(), "thread_metadata": { "archived": false } });
+    let follows = |world: &World| world.state.instances[0].follows(Snowflake(41));
+    world.receive("THREAD_CREATE", thread.clone());
+    assert!(follows(&world));
+    let left = json!({ "id": "41", "guild_id": GUILD.to_string(), "member_count": 1,
+        "added_members": [], "removed_member_ids": [ME.to_string()] });
+    world.receive("THREAD_MEMBERS_UPDATE", left);
+    for event in ["THREAD_UPDATE", "THREAD_CREATE"] {
+        world.receive(event, thread.clone());
+        assert!(!follows(&world), "followed again by {event}");
+    }
+}
+
+#[test]
+fn a_deleted_channel_on_screen_is_gone_at_once() {
+    let thread = json!({ "id": "40", "guild_id": GUILD.to_string(), "parent_id": GENERAL.to_string(), "type": 11 });
+    let channel = json!({ "id": GENERAL.to_string(), "guild_id": GUILD.to_string(), "type": 0 });
+    let private = json!({ "id": DM.to_string(), "type": 1 });
+    for (shown, event, data) in [
+        (GENERAL, "CHANNEL_DELETE", channel.clone()),
+        (40, "CHANNEL_DELETE", channel.clone()),
+        (40, "THREAD_DELETE", thread),
+        (DM, "CHANNEL_DELETE", private),
+    ] {
+        let mut world = World::new();
+        world.open(shown, vec![]);
+        world.receive(event, data);
+        assert!(world.state.is_gone(key(shown)), "{shown} after {event}");
+        assert!(world.fx.changes.contains(&Change::Tabs), "{shown} after {event}");
+    }
+    // Given back, such as with a role: it has to be loaded.
+    let mut world = World::new();
+    world.open(GENERAL, vec![]);
+    world.receive("CHANNEL_DELETE", channel.clone());
+    world.receive("CHANNEL_CREATE", channel);
+    assert!(!world.state.is_gone(key(GENERAL)) && world.fx.work.contains(&Work::Sync));
+}
+
+#[test]
+fn the_card_of_a_deleted_thread_goes_with_it() {
+    let mut world = World::new();
+    let mut start = plain(3);
+    start["flags"] = json!(MessageFlags::HAS_THREAD.bits());
+    start["thread"] = json!({ "id": nth(3), "type": 11, "name": "Build talk" });
+    world.open(GENERAL, vec![start]);
+    let thread = json!({ "id": nth(3), "guild_id": GUILD.to_string(), "parent_id": GENERAL.to_string(), "type": 11 });
+    world.receive("THREAD_CREATE", thread.clone());
+    world.receive("THREAD_DELETE", thread);
+    let message = &world.window(GENERAL).get(nth(3)).unwrap().message;
+    assert!(message.thread.is_none() && !message.flags.contains(MessageFlags::HAS_THREAD));
+    assert!(world.fx.changes.contains(&Change::Messages(key(GENERAL))));
+}
+
+#[test]
+fn slow_mode_spares_who_may_bypass_it() {
+    let mut world = World::new();
+    let slow = |allowed: Permissions| {
+        json!({ "id": GENERAL.to_string(), "guild_id": GUILD.to_string(), "type": 0, "rate_limit_per_user": 30,
+            "permission_overwrites": [{ "id": ME.to_string(), "type": 1, "allow": allowed.bits().to_string(), "deny": "0" }] })
+    };
+    world.receive("CHANNEL_UPDATE", slow(Permissions::empty()));
+    assert!(world.state.slow_mode(key(GENERAL)).is_some());
+    world.receive("CHANNEL_UPDATE", slow(Permissions::BYPASS_SLOWMODE));
+    assert!(world.state.slow_mode(key(GENERAL)).is_none());
+}
+
 #[test]
 fn a_window_is_bounded_and_does_not_move_under_the_reader() {
     let mut world = World::new();
@@ -464,10 +771,10 @@ fn deletions_during_a_load_are_not_undone() {
     world.receive("MESSAGE_CREATE", plain(5));
     world.receive("MESSAGE_DELETE", json!({ "id": nth(4), "channel_id": GENERAL.to_string() }));
     let answer = [4, 3, 2].map(|n| serde_json::from_value(plain(n)).unwrap()).to_vec();
-    world.state.history_received(key(GENERAL), epoch, Page::Latest, Ok(answer), &mut world.fx);
+    world.state.history_received(key(GENERAL), epoch, Page::Latest, Ok(History::Page(answer)), &mut world.fx);
     assert_eq!(world.ids(GENERAL), [nth(2), nth(3), nth(5)]);
     let late = vec![serde_json::from_value(plain(1)).unwrap()];
-    world.state.history_received(key(GENERAL), epoch - 1, Page::Latest, Ok(late), &mut world.fx);
+    world.state.history_received(key(GENERAL), epoch - 1, Page::Latest, Ok(History::Page(late)), &mut world.fx);
     assert_eq!(world.ids(GENERAL).len(), 3, "an answer for a former window");
 }
 

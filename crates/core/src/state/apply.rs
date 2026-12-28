@@ -53,6 +53,14 @@ pub(crate) enum Work {
     Mutes,
 }
 
+/// An answer to a request for messages.
+#[derive(Debug)]
+pub(crate) enum History {
+    Page(Vec<Message>),
+    /// Reading what was written before is not allowed there: nothing was asked.
+    Hidden,
+}
+
 /// The content of `READY`, sorted out without holding any lock.
 pub(crate) struct Prepared {
     me: User,
@@ -252,12 +260,14 @@ impl State {
         }
         // Whatever happened while we were away is unknown.
         for window in instance.windows.values_mut() {
-            window.stale = true;
+            window.lose_track();
             window.failure = None;
         }
         let (homes, private) = (&instance.homes, &instance.private_channels);
         instance.windows.retain(|id, _| homes.contains_key(id) || private.contains_key(id));
         instance.forget_strangers();
+        // An archived thread is in no `READY`, and what was refused may be allowed now.
+        self.sought.retain(|k, _| k.instance != id);
         if let Some(action) = ready.required_action {
             fx.notices.push(Notice::ActionRequired(id, action));
         }
@@ -483,18 +493,27 @@ impl State {
             Event::GuildBanAdd(_) | Event::GuildBanRemove(_) => return,
 
             // ---- Channels ----
-            Event::ChannelCreate(c) | Event::ChannelUpdate(c) => instance.channel_changed(*c, shown_guild, fx),
+            Event::ChannelCreate(c) | Event::ChannelUpdate(c) => {
+                if shown_channel == Some(c.id) && instance.channel(c.id).is_none() {
+                    // It was not there a moment ago: nothing was loaded for it.
+                    fx.work.push(Work::Sync);
+                    fx.change(Change::Tabs);
+                }
+                instance.channel_changed(*c, shown_guild, fx);
+            }
             Event::ChannelDelete(c) => {
+                let mut gone = vec![c.id];
                 match instance.homes.remove(&c.id) {
                     Some(guild_id) => {
                         if let Some(guild) = instance.guilds.get_mut(&guild_id) {
                             guild.channels.remove(&c.id);
                             let orphans: Vec<_> =
                                 guild.threads.extract_if(|_, t| t.parent_id == Some(c.id)).map(|(id, _)| id).collect();
-                            for thread in orphans {
-                                instance.homes.remove(&thread);
-                                instance.windows.remove(&thread);
+                            for thread in &orphans {
+                                instance.homes.remove(thread);
+                                instance.windows.remove(thread);
                             }
+                            gone.extend(orphans);
                         }
                         fx.dirty.insert(guild_id);
                         if shown_guild == Some(guild_id) {
@@ -508,9 +527,7 @@ impl State {
                 }
                 instance.windows.remove(&c.id);
                 instance.typing.remove(&c.id);
-                if shown_channel == Some(c.id) {
-                    fx.change(Change::Messages(key(c.id)));
-                }
+                self.vanished(id, shown_channel.filter(|c| gone.contains(c)), fx);
             }
             Event::ChannelPinsUpdate(pins) => {
                 if shown_channel == Some(pins.channel_id) {
@@ -532,14 +549,28 @@ impl State {
             }
 
             // ---- Threads ----
-            Event::ThreadCreate(t) | Event::ThreadUpdate(t) => {
-                let ours = t.owner_id == Some(instance.me.id);
+            Event::ThreadUpdate(t) => {
+                // Written by us or not, whether we follow it only depends on our membership.
+                if t.member.is_some()
+                    && let Some(guild) = t.guild_id.and_then(|g| instance.guilds.get_mut(&g))
+                {
+                    guild.followed.insert(t.id);
+                }
+                instance.thread_changed(*t, shown_guild, shown_channel, fx);
+            }
+            Event::ThreadCreate(t) => {
+                let new = !instance.homes.contains_key(&t.id);
+                if shown_channel == Some(t.id) && new {
+                    fx.work.push(Work::Sync);
+                    fx.change(Change::Tabs);
+                }
+                let ours = new && t.owner_id == Some(instance.me.id);
                 if (ours || t.member.is_some())
                     && let Some(guild) = t.guild_id.and_then(|g| instance.guilds.get_mut(&g))
                 {
                     guild.followed.insert(t.id);
                     // Our own post does not make its forum unread.
-                    if let Some(forum) = t.parent_id.filter(|_| ours && !instance.homes.contains_key(&t.id)) {
+                    if let Some(forum) = t.parent_id.filter(|_| ours) {
                         instance.read_states.entry(forum).or_insert(ReadState { id: forum, ..Default::default() });
                         if let Some(read) = instance.read_states.get_mut(&forum) {
                             read.last_message_id = read.last_message_id.max(t.id);
@@ -560,6 +591,18 @@ impl State {
                         fx.change(Change::Channels(key(guild_id)));
                     }
                 }
+                // Started from a message, it has its identifier: the card below it leads nowhere.
+                let unlink = |m: &mut Message| {
+                    m.thread = None;
+                    m.flags.remove(MessageFlags::HAS_THREAD);
+                };
+                if let Some(parent) = t.parent_id {
+                    instance.change_message(parent, t.id, shown_channel, fx, unlink);
+                    if let Some(item) = self.recent.get_mut(key(parent), t.id) {
+                        unlink(&mut item.message);
+                    }
+                }
+                self.vanished(id, shown_channel.filter(|c| *c == t.id), fx);
             }
             Event::ThreadListSync(sync) => {
                 let guild_id = sync.guild_id;
@@ -723,6 +766,14 @@ impl State {
         self.settle(id, fx);
     }
 
+    /// The server just said that the channel on screen exists no more: no need to ask.
+    fn vanished(&mut self, id: InstanceId, shown: Option<Snowflake>, fx: &mut Fx) {
+        if let Some(channel) = shown.map(|c| Key::new(id, c)) {
+            self.sought.insert(channel, true);
+            fx.changes.extend([Change::Tabs, Change::Messages(channel)]);
+        }
+    }
+
     /// Counts again the badges that may have changed, and tidies up.
     pub(crate) fn settle(&mut self, id: InstanceId, fx: &mut Fx) {
         let Some(instance) = self.instance_mut(id) else { return };
@@ -769,6 +820,19 @@ impl State {
         let counts = !ours && !ephemeral && !known && instance.counts_as_mention(info, &message);
         let slow = info.rate_limit_per_user > 0;
         let thread = info.kind.is_thread();
+        // A guild without subscription only announces that its channels moved on.
+        // Once this one is received the window would look up to date.
+        let last = info.last_message_id;
+        if !ephemeral
+            && !known
+            && let Some(window) = instance.windows.get_mut(&channel.id).filter(|w| w.ready && w.is_behind(last))
+        {
+            window.lose_track();
+            window.checked = last;
+            if shown {
+                fx.work.push(Work::Sync);
+            }
+        }
         if !ephemeral && let Some(info) = instance.channel_mut(channel.id) {
             info.last_message_id = info.last_message_id.max(Some(message.id));
         }
@@ -885,23 +949,27 @@ impl State {
         channel: Key,
         epoch: u32,
         page: Page,
-        answer: Result<Vec<Message>, LoadFailure>,
+        answer: Result<History, LoadFailure>,
         fx: &mut Fx,
     ) -> Vec<Snowflake> {
         let ghosts: Vec<_> = self.ghosts.of(channel).collect();
         let shown = self.shown_channel() == Some(channel);
         let Some(instance) = self.instance_mut(channel.instance) else { return Vec::new() };
-        if let Ok(messages) = &answer {
+        if let Ok(History::Page(messages)) = &answer {
             messages.iter().for_each(|m| instance.learn_author(m));
         }
         let Some(window) = instance.windows.get_mut(&channel.id).filter(|w| w.epoch == epoch) else {
             return Vec::new();
         };
         let missing = match answer {
-            Ok(messages) => {
+            Ok(History::Page(messages)) => {
                 let missing = window.merge(page, messages);
                 window.restore(ghosts.into_iter());
                 missing
+            }
+            Ok(History::Hidden) => {
+                window.without_history();
+                Vec::new()
             }
             Err(failure) => {
                 window.fail(page, failure);
@@ -1080,7 +1148,12 @@ impl State {
         let shown = self.shown_channel() == Some(channel);
         let Some(instance) = self.instance_mut(channel.instance) else { return false };
         message.author = instance.me.clone();
-        let Some(window) = instance.windows.get_mut(&channel.id) else { return false };
+        if instance.channel(channel.id).is_none() {
+            return false;
+        }
+        // Never opened, or not for long: it is where a message that does not leave is
+        // found again. Its history is loaded when it opens.
+        let window = instance.windows.entry(channel.id).or_default();
         // Its place is at the end, whatever the clock of this computer says.
         let last = window.iter().next_back().map(|i| i.message.id).unwrap_or_default();
         message.id = Snowflake::from_timestamp_ms(clock::now_ms()).max(next_id(last));

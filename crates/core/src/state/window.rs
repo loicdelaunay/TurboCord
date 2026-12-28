@@ -64,6 +64,8 @@ pub enum SendFailure {
     Network,
     /// Writing, or attaching files, is not allowed there.
     Forbidden,
+    /// The guild makes newcomers wait, or wants an address or a number checked first.
+    NotVerified,
     /// This person does not accept private messages from us.
     PrivateMessagesRefused,
     /// Slow mode. In milliseconds.
@@ -142,6 +144,8 @@ pub struct Window {
     pub has_newer: bool,
     pub loading: Loading,
     pub failure: Option<LoadFailure>,
+    /// What was asked when it failed, to ask for it again.
+    pub(crate) failed: Option<Page>,
     /// Loaded at least once.
     pub ready: bool,
     /// The last message read when the channel was opened, below which to draw
@@ -151,6 +155,11 @@ pub struct Window {
     pub target: Option<Snowflake>,
     /// Something may have been missed since the last load.
     pub(super) stale: bool,
+    /// The end of the run without a hole, when messages received later may not
+    /// follow it. Zero when nothing is known to be in place.
+    joined: Option<Snowflake>,
+    /// Something was missed during the load under way: its answer may be older.
+    interrupted: bool,
     /// Last message of the channel when it was last found to be ahead.
     pub(super) checked: Option<Snowflake>,
     /// Answers for a former window are ignored.
@@ -192,14 +201,49 @@ impl Window {
         self.items.front().map(|i| i.message.id)
     }
 
-    /// The newest message the server knows of.
+    /// The newest message the server knows of. Those only visible here are dated by
+    /// the clock of this computer: they would hide that something was missed.
     pub fn newest(&self) -> Option<Snowflake> {
+        let known = |i: &&Arc<Item>| !i.message.flags.contains(MessageFlags::EPHEMERAL);
+        self.items.iter().rfind(known).map(|i| i.message.id)
+    }
+
+    /// The end of what is in memory, whoever knows of it.
+    pub(crate) fn end_id(&self) -> Option<Snowflake> {
         self.items.back().map(|i| i.message.id)
     }
 
     /// Follows the channel as messages arrive.
     pub fn is_live(&self) -> bool {
         self.ready && !self.has_newer
+    }
+
+    /// Messages may have been missed after the last one: those received from now
+    /// on do not follow it, until the window is loaded again.
+    pub(super) fn lose_track(&mut self) {
+        self.stale = true;
+        self.interrupted = self.loading.all;
+        self.mark_joined();
+    }
+
+    fn mark_joined(&mut self) {
+        let newest = self.newest().unwrap_or_default();
+        self.joined.get_or_insert(newest);
+    }
+
+    /// The window stops before the end of the channel from now on. What follows
+    /// a hole leaves with the rest: it all comes back by scrolling.
+    pub(super) fn stop_short(&mut self) {
+        self.has_newer = true;
+        if let Some(joined) = self.joined.take() {
+            self.items.retain(|i| i.message.id <= joined);
+        }
+    }
+
+    /// Whether the channel went further than what was received, `last` being its
+    /// last message.
+    pub(super) fn is_behind(&self, last: Option<Snowflake>) -> bool {
+        !self.has_newer && last > self.newest() && last > self.checked
     }
 
     pub(super) fn is_unsent(&self) -> bool {
@@ -231,7 +275,7 @@ impl Window {
             return false;
         }
         if anchored && self.items.len() >= MAX_MESSAGES {
-            self.has_newer = true;
+            self.stop_short();
             return false;
         }
         let added = self.insert(item);
@@ -243,7 +287,17 @@ impl Window {
         while self.items.len() > MAX_MESSAGES {
             self.items.pop_front();
             self.has_older = true;
+            if self.loading.older {
+                self.abandon();
+            }
         }
+    }
+
+    /// Ignores the answers under way: they follow a message that just left.
+    fn abandon(&mut self) {
+        self.epoch += 1;
+        self.loading.older = false;
+        self.loading.newer = false;
     }
 
     /// Starts loading; `None` when it is already under way or pointless.
@@ -269,14 +323,24 @@ impl Window {
             self.loading.older = false;
             self.loading.newer = false;
             self.epoch += 1;
+            self.interrupted = false;
+            if self.has_newer {
+                // Messages arriving meanwhile are kept for the answer, far from these.
+                self.mark_joined();
+            }
         }
         self.failure = None;
+        self.failed = None;
         Some(self.epoch)
     }
 
     pub(super) fn fail(&mut self, page: Page, failure: LoadFailure) {
         self.end(page);
         self.failure = Some(failure);
+        self.failed = Some(page);
+        if self.has_newer {
+            self.stop_short();
+        }
     }
 
     fn end(&mut self, page: Page) {
@@ -296,15 +360,19 @@ impl Window {
         let mut incoming: Vec<_> = messages.into_iter().filter(|m| !deleted.contains(&m.id)).collect();
         incoming.sort_by_key(|m| m.id);
         let mut missing = Vec::new();
+        let joined = match page {
+            Page::Latest | Page::Around(_) => self.joined.take(),
+            Page::Before(_) | Page::After(_) => None,
+        };
+        let interrupted = std::mem::take(&mut self.interrupted);
         match page {
             Page::Latest => {
-                self.stale = false;
+                self.stale = interrupted;
                 let full = count >= PAGE;
                 let first = incoming.first().map(|m| m.id);
                 let last = incoming.last().map(|m| m.id);
-                let overlaps = self.ready
-                    && !self.has_newer
-                    && (!full || self.newest().is_some_and(|newest| first.is_some_and(|first| first <= newest)));
+                let known_end = joined.or_else(|| self.newest());
+                let overlaps = self.ready && !self.has_newer && (!full || (first.is_some() && first <= known_end));
                 if overlaps {
                     // Within what the server just listed, it is right about what exists.
                     let known: Vec<_> = incoming.iter().map(|m| m.id).collect();
@@ -324,6 +392,7 @@ impl Window {
                 if !full {
                     self.has_older = false;
                 }
+                self.joined = interrupted.then(|| last.max(joined).unwrap_or_default());
             }
             Page::Around(target) => {
                 self.stale = false;
@@ -334,7 +403,10 @@ impl Window {
                 if self.has_newer {
                     self.items.clear();
                 } else {
-                    self.keep_after(incoming.last().map(|m| m.id));
+                    let last = incoming.last().map(|m| m.id);
+                    self.keep_after(last);
+                    self.stale = interrupted;
+                    self.joined = interrupted.then(|| last.unwrap_or_default());
                 }
                 self.target = Some(target);
             }
@@ -349,16 +421,31 @@ impl Window {
                 None => _ = self.insert(Item::new(message)),
             }
         }
-        while self.items.len() > MAX_MESSAGES {
-            if matches!(page, Page::Before(_)) {
-                self.items.pop_back();
-                self.has_newer = true;
-            } else {
-                self.items.pop_front();
-                self.has_older = true;
+        if matches!(page, Page::Before(_)) {
+            if self.items.len() > MAX_MESSAGES {
+                self.items.truncate(MAX_MESSAGES);
+                self.stop_short();
+                if self.loading.newer {
+                    self.abandon();
+                }
             }
+        } else {
+            self.trim_oldest();
         }
         missing
+    }
+
+    /// Ends a load in a channel whose history may not be read: what arrived live
+    /// is all there will be, and nothing says that it was deleted.
+    pub(super) fn without_history(&mut self) {
+        self.loading = Loading::default();
+        self.ready = true;
+        self.has_older = false;
+        self.has_newer = false;
+        self.stale = false;
+        self.interrupted = false;
+        self.joined = None;
+        self.deleted.clear();
     }
 
     /// Messages received while waiting for an answer follow what it contains.
@@ -370,10 +457,12 @@ impl Window {
         if self.loading != Loading::default() {
             self.deleted.push(id);
         }
-        match self.index_of(id) {
-            Some(index) => self.items.remove(index).is_some(),
-            None => false,
+        let Some(index) = self.index_of(id) else { return false };
+        if self.newest() == Some(id) {
+            // Still the last one of the channel as far as it is told, and we had it.
+            self.checked = self.checked.max(Some(id));
         }
+        self.items.remove(index).is_some()
     }
 
     /// Puts deleted messages back where they were, if that is within the window.
@@ -381,7 +470,7 @@ impl Window {
         for ghost in ghosts {
             let id = ghost.message.id;
             let after = !self.has_older || self.oldest().is_some_and(|oldest| id > oldest);
-            let before = !self.has_newer || self.newest().is_some_and(|newest| id < newest);
+            let before = !self.has_newer || self.end_id().is_some_and(|end| id < end);
             if after && before {
                 match self.index_of(id) {
                     Some(index) => self.items[index] = ghost,

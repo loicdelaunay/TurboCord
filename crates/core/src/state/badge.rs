@@ -322,6 +322,7 @@ impl State {
     pub(crate) fn is_attended(&self, channel: Key) -> bool {
         self.view.focused
             && self.view.at_bottom
+            && !self.view.covered
             && self.shown_channel() == Some(channel)
             && self.messages(channel).is_some_and(|w| w.is_live())
     }

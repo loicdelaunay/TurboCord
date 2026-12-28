@@ -10,7 +10,7 @@ use crate::{
     format,
     i18n::{Translate, chat as t, common},
     interactions, menus, plugins,
-    shared::{AppExt, act},
+    shared::AppExt,
     shell::{Rows, with_composer},
 };
 use gpui_kit::{prelude::*, *};
@@ -60,6 +60,16 @@ struct Progress {
     unread_above: Option<Snowflake>,
 }
 
+/// Where a jump leads. It says nothing of the other channels, which may be on
+/// screen before this one is, or after.
+#[derive(Clone, Copy)]
+struct Wanted {
+    channel: Key,
+    message: Snowflake,
+    /// What surrounds it was asked for: once it came, there is nothing to wait for.
+    asked: bool,
+}
+
 pub struct Messages {
     channel: Option<Key>,
     rows: Rows<RowKey>,
@@ -71,7 +81,7 @@ pub struct Messages {
     /// Not scrolled to its place yet, since the channel was opened.
     opening: bool,
     /// A message to go to, once it is in memory.
-    wanted: Option<Snowflake>,
+    wanted: Option<Wanted>,
     marked: Option<(Snowflake, Task<()>)>,
     /// Of the list, measured just before its rows are drawn.
     width: f32,
@@ -80,6 +90,9 @@ pub struct Messages {
     drawn: Option<(usize, usize)>,
     /// What the core was told about the end of the list.
     at_end: Option<bool>,
+    /// Whether the core knows, and since which move: it forgets at the next one.
+    told: bool,
+    moves: u64,
     /// The line of the new messages has been on screen, or was dismissed.
     unread_seen: bool,
     positions: Vec<(Key, RowKey, Pixels)>,
@@ -123,6 +136,8 @@ impl Messages {
             width: 0.0,
             drawn: None,
             at_end: None,
+            told: false,
+            moves: 0,
             unread_seen: false,
             positions: Vec::new(),
             choices: HashMap::new(),
@@ -174,8 +189,24 @@ impl Messages {
 
     /// Goes to a message, loading it when needed.
     pub fn jump(&mut self, channel: Key, message: Snowflake, cx: &mut Context<Self>) {
-        self.wanted = Some(message);
-        act(cx, |core| async move { core.go_to_message(channel, message).await });
+        self.wanted = Some(Wanted { channel, message, asked: false });
+        let core = cx.core().clone();
+        cx.spawn(async move |this, cx| {
+            let gone = core.go_to_message(channel, message).await;
+            let _ = this.update(cx, |this, cx| {
+                match &mut this.wanted {
+                    // Another jump replaced it meanwhile.
+                    Some(w) if (w.channel, w.message) != (channel, message) => {}
+                    Some(wanted) if gone.is_ok() => wanted.asked = true,
+                    wanted => *wanted = None,
+                }
+                if let Err(e) = gone {
+                    crate::overlay::toast(crate::errors::describe(&e, cx.lang()), cx);
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
     }
 
     /// Back to the last message.
@@ -240,7 +271,7 @@ impl Messages {
             return self.point(row, cx);
         }
         let Some(message) = self.cursor else { return };
-        if keys.key == "escape" || keys.key == "tab" {
+        if keys.key == "tab" {
             cx.stop_propagation();
             return window.defer(cx, |window, cx| with_composer(window, cx, |c, window, cx| c.focus(window, cx)));
         }
@@ -267,6 +298,13 @@ impl Messages {
         window.defer(cx, move |window, cx| menus::message::quick(channel, message, action, at, window, cx));
     }
 
+    /// Escape would first be the one of the window, which marks the channel read.
+    fn release_keyboard(&mut self, _: &crate::keys::LeaveMessages, window: &mut Window, cx: &mut Context<Self>) {
+        self.cursor = None;
+        cx.notify();
+        window.defer(cx, |window, cx| with_composer(window, cx, |c, window, cx| c.focus(window, cx)));
+    }
+
     /// Our last message that can still be edited, for the Up key.
     pub fn last_own(&self, cx: &App) -> Option<Snowflake> {
         let me = self.channel.and_then(|c| cx.core().read(|s| s.instance(c.instance).map(|i| i.me.id)))?;
@@ -284,7 +322,9 @@ impl Messages {
 
     /// Reads the messages again.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let channel = cx.core().read(|s| s.tabs().active().location.channel());
+        let (channel, moves) = cx.core().read(|s| (s.tabs().active().location.channel(), s.moves));
+        self.told &= moves == self.moves;
+        self.moves = moves;
         if channel != self.channel {
             self.leave();
             self.channel = channel;
@@ -354,6 +394,8 @@ impl Messages {
                 self.positions.drain(..excess);
             }
         }
+        // Leaving before it came is giving up. One that leads elsewhere goes on.
+        self.wanted.take_if(|w| Some(w.channel) == self.channel);
         self.lines.clear();
         self.parsed.clear();
         self.unfolded.clear();
@@ -399,7 +441,8 @@ impl Messages {
             // With a little of what comes before.
             list.scroll_to(ListOffset { item_ix: index.saturating_sub(1).max(1), offset_in_item: px(0.0) });
         };
-        if let Some(wanted) = self.wanted
+        let wanted = self.wanted.filter(|w| Some(w.channel) == self.channel);
+        if let Some(Wanted { message: wanted, .. }) = wanted
             && let Some(index) = self.position(wanted)
         {
             self.wanted = None;
@@ -414,7 +457,19 @@ impl Messages {
                 });
             });
             self.marked = Some((wanted, unmark));
-        } else if self.opening && self.wanted.is_none() && !self.lines.is_empty() {
+        } else if let Some(wanted) = wanted {
+            // After a failure, it can still come when the user tries again.
+            if !wanted.asked || self.progress.loading || self.progress.failure.is_some() {
+                return;
+            }
+            // It exists no more, or never did: a read marker is not always a message.
+            self.wanted = None;
+            self.opening = false;
+            match self.lines.iter().position(|l| l.item.message.id >= wanted.message) {
+                Some(line) => show(line + 1),
+                None => list.scroll_to_end(),
+            }
+        } else if self.opening && !self.lines.is_empty() {
             self.opening = false;
             let saved = self.channel.and_then(|c| {
                 let i = self.positions.iter().position(|(k, ..)| *k == c)?;
@@ -455,9 +510,12 @@ impl Messages {
             self.unread_seen = true;
             self.notify_later(window, cx);
         }
+        if !self.told || self.at_end != Some(at_end) {
+            self.told = true;
+            core.view(|v| v.at_bottom = at_end);
+        }
         if self.at_end != Some(at_end) {
             self.at_end = Some(at_end);
-            core.view(|v| v.at_bottom = at_end);
             self.notify_later(window, cx);
         }
     }
@@ -713,6 +771,7 @@ impl Render for Messages {
             .when(self.cursor.is_some(), |d| d.key_context(crate::keys::MESSAGES))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_action(cx.listener(Self::release_keyboard))
             .relative()
             .flex()
             .flex_col()
@@ -729,7 +788,7 @@ impl Render for Messages {
             let text = if forbidden { t::CANNOT_READ } else { t::CANNOT_LOAD };
             let glyph = if forbidden { Glyph::Lock } else { Glyph::CloudOff };
             let retry = button("retry", cx.t(common::RETRY), Emphasis::Tonal, cx)
-                .on_click(move |_, _, cx| cx.core().load_latest(channel));
+                .on_click(move |_, _, cx| cx.core().retry_load(channel));
             return area.child(EmptyState::new(glyph, cx.t(text)).action(retry));
         }
         self.drawn = None;
@@ -742,7 +801,7 @@ impl Render for Messages {
             |_, (), _, _| (),
         );
         let list = list(self.rows.list.clone(), cx.processor(|this, i: usize, _, cx| this.row(i, cx))).size_full();
-        // Older or newer pages failed: the rest can still be read.
+        // Something failed to load: the rest can still be read.
         let failed = self.progress.failure.map(|_| {
             div()
                 .flex()
@@ -755,7 +814,7 @@ impl Render for Messages {
                 .child(cx.t(t::CANNOT_LOAD))
                 .child(
                     button("retry", cx.t(common::RETRY), Emphasis::Text, cx)
-                        .on_click(move |_, _, cx| cx.core().load_older(channel)),
+                        .on_click(move |_, _, cx| cx.core().retry_load(channel)),
                 )
         });
         area.children(failed)

@@ -20,7 +20,7 @@ pub use window::{
     Window,
 };
 
-pub(crate) use apply::{Fx, Prepared, Work};
+pub(crate) use apply::{Fx, History, Prepared, Work};
 pub(crate) use members::ranges;
 
 use crate::{
@@ -283,8 +283,11 @@ pub struct View {
     pub visible: bool,
     /// Whether the window has the keyboard: messages arriving are read.
     pub focused: bool,
-    /// Whether the end of the conversation is on screen.
+    /// Whether the end of the conversation is on screen. Unknown, hence false, from
+    /// the moment another one opens until the interface has laid it out.
     pub at_bottom: bool,
+    /// Whether a page, such as the settings, hides the conversation.
+    pub covered: bool,
     /// Lines of the member list on screen, or `None` when it is hidden.
     pub members: Option<[u32; 2]>,
     /// People whose status matters, such as the one of an open profile.
@@ -293,7 +296,7 @@ pub struct View {
 
 impl Default for View {
     fn default() -> Self {
-        Self { visible: true, focused: true, at_bottom: true, members: None, watched: BTreeSet::new() }
+        Self { visible: true, focused: true, at_bottom: true, covered: false, members: None, watched: BTreeSet::new() }
     }
 }
 
@@ -309,6 +312,9 @@ pub struct State {
     /// GIF providers whose key the user gave.
     pub gif_keys: BTreeSet<crate::gif::GifSource>,
     pub view: View,
+    /// How many times another place came on screen: each time, the interface has to
+    /// say again whether it shows the end, even when it is back where it was.
+    pub moves: u64,
     /// Receives who is typing everywhere, and not only where we are.
     pub(crate) typing_everywhere: bool,
     ghosts: Ghosts,
@@ -458,12 +464,18 @@ impl State {
             window.divider = Some(read);
         }
         window.restore(ghosts.into_iter());
+        if window.ready && window.has_newer && !window.loading.all {
+            // Stops before the present anyway: whoever reads there stays there, and
+            // scrolling brings the rest.
+            window.stop_short();
+            window.stale = false;
+        }
         // Without a subscription a guild only announces that a channel moved on.
-        let behind = !window.has_newer && last > window.newest() && window.checked < last;
-        if behind {
+        if window.is_behind(last) {
+            window.lose_track();
             window.checked = last;
         }
-        let load = !window.ready || window.stale || behind;
+        let load = !window.ready || window.stale;
         // Until it is done, whatever happens to the request.
         window.stale = load;
         // Not in a loop: a failure waits for the user, or for the next connection.

@@ -406,6 +406,12 @@ impl Composer {
 
     // ---- Answering and editing ----
 
+    /// Answers a message of a channel just gone to, which this does not show yet.
+    pub fn reply_in(&mut self, channel: Key, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(Some(channel), window, cx);
+        self.reply(message, window, cx);
+    }
+
     pub fn reply(&mut self, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.mode, Mode::Edit(_)) {
             self.restore_draft(window, cx);
@@ -542,7 +548,7 @@ impl Composer {
         }
         if self.files.is_empty() && crate::plugins::run_command(&text, channel, cx) {
             self.cancel(window, cx);
-            return self.set_text(String::new(), window, cx);
+            return self.empty(channel, window, cx);
         }
         let quiet = silent(&text).map(str::to_owned);
         let (is_silent, text) = (quiet.is_some(), quiet.unwrap_or(text));
@@ -553,10 +559,17 @@ impl Composer {
             silent: is_silent,
             ..Default::default()
         };
+        self.empty(channel, window, cx);
+        self.post(channel, outgoing, cx);
+    }
+
+    /// What was in the field left: so does the draft, which changes made from here
+    /// do not touch.
+    fn empty(&mut self, channel: Key, window: &mut Window, cx: &mut Context<Self>) {
         self.names.clear();
         self.suggestions = None;
         self.set_text(String::new(), window, cx);
-        self.post(channel, outgoing, cx);
+        cx.core().set_draft(channel, "");
     }
 
     /// Sends something, as an answer if one was being written.
@@ -564,20 +577,9 @@ impl Composer {
         let reply_to = if let Mode::Reply(id) = self.mode { Some((id, self.ping)) } else { None };
         self.mode = Mode::Write;
         let outgoing = Outgoing { reply_to, ..outgoing };
-        let draft = cx.core().read(|s| s.draft(channel).map(str::to_owned));
-        let has_text = !self.input.read(cx).value().is_empty();
         let core = cx.core().clone();
         // What becomes of it shows on the message itself.
-        cx.spawn(async move |_, _| {
-            let sent = core.send(channel, outgoing);
-            // Sending forgets the draft, which a GIF or a sticker leaves alone.
-            if let Some(draft) = draft.filter(|_| has_text) {
-                let (_, ()) = futures::join!(sent, async { core.set_draft(channel, draft) });
-            } else {
-                let _ = sent.await;
-            }
-        })
-        .detach();
+        cx.spawn(async move |_, _| _ = core.send(channel, outgoing).await).detach();
         self.messages.update(cx, |m, cx| m.show_present(cx));
         cx.notify();
     }
@@ -585,9 +587,7 @@ impl Composer {
     /// `/nick`: an empty name goes back to the one of the account.
     fn rename(&mut self, channel: Key, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(guild) = cx.core().read(|s| s.guild_of(channel)) else { return };
-        self.set_text(String::new(), window, cx);
-        cx.core().set_draft(channel, "");
-        self.suggestions = None;
+        self.empty(channel, window, cx);
         let said = cx.t(compose::RENAMED);
         act_and_say(
             cx,

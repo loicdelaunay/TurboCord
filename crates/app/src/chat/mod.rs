@@ -16,7 +16,7 @@ mod uploads;
 
 pub use composer::Composer;
 pub use content::{Medium, names};
-pub use message::{Preview, preview};
+pub use message::{Preview, failure, preview};
 pub use messages::Messages;
 pub use names::Names;
 pub use slash::{application, localized};
