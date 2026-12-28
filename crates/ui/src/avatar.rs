@@ -172,27 +172,6 @@ impl RenderOnce for Avatar {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::initials;
-
-    #[test]
-    fn initials_of_all_sorts_of_names() {
-        for (name, expected) in [
-            ("Loïc Delaunay", "LD"),
-            ("rust", "R"),
-            ("été-indien_2024", "ÉI"),
-            ("🎮 Gaming club", "GC"),
-            ("🎮", "🎮"),
-            ("", "?"),
-            ("日本 語", "日語"),
-        ] {
-            assert_eq!(initials(name, 2), expected, "{name}");
-        }
-        assert_eq!(initials("The Rust Community", 3), "TRC");
-    }
-}
-
 /// The icon of a role, small, next to the names of its members.
 #[derive(IntoElement, Clone)]
 pub struct RoleBadge {
@@ -205,5 +184,26 @@ impl RenderOnce for RoleBadge {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let side = cx.ui().metrics().icon_small - 2.0;
         div().id("role").flex_none().tooltip(tip(self.name.clone())).child(Picture::square("icon", self.icon, side))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::initials;
+
+    #[test]
+    fn initials_of_all_sorts_of_names() {
+        for (name, expected) in [
+            ("Zoé Lambert", "ZL"),
+            ("rust", "R"),
+            ("été-indien_2024", "ÉI"),
+            ("🎮 Gaming club", "GC"),
+            ("🎮", "🎮"),
+            ("", "?"),
+            ("日本 語", "日語"),
+        ] {
+            assert_eq!(initials(name, 2), expected, "{name}");
+        }
+        assert_eq!(initials("The Rust Community", 3), "TRC");
     }
 }

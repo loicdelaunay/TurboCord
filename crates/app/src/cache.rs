@@ -56,7 +56,8 @@ impl Cache {
         let path = self.path(url)?;
         let bytes = fs::read(&path).ok()?;
         // The date tells which ones are still of use.
-        if let Ok(file) = fs::File::open(&path) {
+        // Windows wants the right to write for that.
+        if let Ok(file) = fs::File::options().write(true).open(&path) {
             let _ = file.set_modified(SystemTime::now());
         }
         Some(bytes)
@@ -194,7 +195,7 @@ mod tests {
         assert_eq!(cache.measure(), 0, "not from a server of the user");
         for i in 0..10 {
             cache.write(&url(i), &[i as u8; 100]);
-            let file = fs::File::open(cache.path(&url(i)).unwrap()).unwrap();
+            let file = fs::File::options().write(true).open(cache.path(&url(i)).unwrap()).unwrap();
             file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(u64::from(i))).unwrap();
         }
         assert_eq!(cache.read(&url(0)), Some(vec![0; 100]), "the date of its last use is now");

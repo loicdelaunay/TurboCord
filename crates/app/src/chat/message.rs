@@ -181,7 +181,7 @@ fn state_of(item: &Item, lang: Lang) -> MessageState {
         Delivery::Failed(reason) => MessageState::Failed(failure(reason, lang)),
         Delivery::Sending(transfer) => {
             let (sent, total) = transfer.get();
-            MessageState::Pending((total > 0).then(|| sent as f32 / total as f32))
+            MessageState::Pending((total > 0).then_some(sent as f32 / total as f32))
         }
     }
 }

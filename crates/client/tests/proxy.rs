@@ -124,7 +124,10 @@ async fn everything_goes_through_the_proxy() {
         let output = tokio::task::spawn_blocking(move || child.output().unwrap()).await.unwrap();
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success() && text.contains("1 passed"), "{text}");
-        assert_eq!(std::mem::take(&mut *seen.lock()), expected);
+        let mut asked = std::mem::take(&mut *seen.lock());
+        // Where the certificate is refused, it was asked for again.
+        asked.dedup();
+        assert_eq!(asked, expected);
     }
     std::fs::remove_file(dir).unwrap();
 }
@@ -135,16 +138,24 @@ async fn behind_a_proxy() {
     let endpoints = endpoints(&format!("https://{API}"), &format!("wss://{GATEWAY}/"));
     let token = Token::new(TOKEN).unwrap();
     let rest = Rest::new(endpoints.clone(), Some(token.clone()), RestOptions::default()).unwrap();
-    assert_eq!(rest.me().await.unwrap().username, "loic");
+    // Elsewhere the system alone says which authorities it trusts, and ours is not
+    // among them: what is asked of the proxy is then all there is to see.
+    let trusted = cfg!(target_os = "linux");
+    match rest.me().await {
+        Ok(me) => assert_eq!((me.username.as_str(), trusted), ("loic", true)),
+        Err(e) => assert!(!trusted, "{e}"),
+    }
     let runtime = tokio::runtime::Handle::current();
     let (_handle, mut events) = GatewayHandle::spawn(&runtime, &endpoints, token, GatewayOptions::default());
     let online = async {
         while let Some(event) = events.recv().await {
-            if matches!(event, GatewayEvent::Status(Status::Online { .. })) {
-                return true;
+            match event {
+                GatewayEvent::Status(Status::Online { .. }) => return true,
+                GatewayEvent::Status(Status::Waiting { .. }) => return false,
+                _ => {}
             }
         }
         false
     };
-    assert!(tokio::time::timeout(Duration::from_secs(10), online).await.unwrap());
+    assert_eq!(tokio::time::timeout(Duration::from_secs(10), online).await.unwrap(), trusted);
 }
