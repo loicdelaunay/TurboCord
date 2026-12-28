@@ -12,6 +12,8 @@ pub struct Interface {
     pub window: Option<SavedWindow>,
     /// Tone of the emoji of people, from 0 (yellow) to 5.
     pub skin_tone: u8,
+    /// Where GIFs were last searched.
+    pub gif_source: Option<turbocord_core::gif::GifSource>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

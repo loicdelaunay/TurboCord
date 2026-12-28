@@ -1,33 +1,56 @@
 use super::panel;
 use crate::{
     bridge::follow,
-    i18n::{Translate, popups as t},
+    chat::{Preview, preview},
+    i18n::{Translate, find, popups as t},
     images, overlay,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
-use turbocord_core::{Change, Key, Location, state::Badge};
+use std::collections::HashMap;
+use turbocord_core::{Change, InstanceId, Key, Location, Snowflake, state::Badge};
 use turbocord_ui::{
     base::IconBtn,
     channels::{ChannelIcon, ChannelRow},
+    controls::{Emphasis, button, chip},
     icons::Glyph,
     media::Source,
-    page::EmptyState,
+    page::{EmptyState, message_skeletons, search_result},
 };
 
-/// Everything unread, on every server.
+/// What calls us and what is unread, on every server.
 pub fn open(at: Option<Point<Pixels>>, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| Inbox {
-        _follow: follow(cx, |_, batch, cx| {
+    let view = cx.new(|cx| {
+        let follow = follow(cx, |_, batch, cx| {
             if batch.any(|c| matches!(c, Change::Unread(_) | Change::Guilds | Change::PrivateChannels)) {
                 cx.notify();
             }
-        }),
+        });
+        let mut this =
+            Inbox { page: Page::Mentions, mentions: Vec::new(), before: HashMap::new(), loading: 0, _follow: follow };
+        let servers = cx.core().read(|s| s.instances.iter().filter(|i| i.ready).map(|i| i.id()).collect::<Vec<_>>());
+        for server in servers {
+            this.load(server, None, cx);
+        }
+        this
     });
     panel::open(view, at, window, cx);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Mentions,
+    Unreads,
+}
+
 struct Inbox {
+    page: Page,
+    /// Of every server, most recent first.
+    mentions: Vec<Preview>,
+    /// The oldest one received from each server that may have more.
+    before: HashMap<InstanceId, Snowflake>,
+    /// Servers that did not answer yet.
+    loading: usize,
     _follow: Subscription,
 }
 
@@ -61,34 +84,132 @@ fn unread(cx: &App) -> Vec<Unread> {
     })
 }
 
+impl Inbox {
+    fn load(&mut self, server: InstanceId, before: Option<Snowflake>, cx: &mut Context<Self>) {
+        self.loading += 1;
+        let core = cx.core().clone();
+        cx.spawn(async move |this, cx| {
+            // A server without this list has nothing to add; the others still show.
+            let found = core.mentions(server, before).await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.loading -= 1;
+                const PAGE: usize = 25;
+                match found.last().filter(|_| found.len() >= PAGE) {
+                    Some(last) => _ = this.before.insert(server, last.id),
+                    None => _ = this.before.remove(&server),
+                }
+                let shown = found.into_iter().filter_map(|m| preview(Key::new(server, m.channel_id), m, cx));
+                this.mentions.extend(shown);
+                // Every server counts time from the same day.
+                this.mentions.sort_by_key(|p| std::cmp::Reverse(p.message.id));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn mentions(&self, cx: &Context<Self>) -> AnyElement {
+        if self.mentions.is_empty() {
+            return if self.loading > 0 {
+                message_skeletons(4, cx).into_any_element()
+            } else {
+                EmptyState::new(Glyph::At, cx.t(find::NO_MENTIONS))
+                    .detail(cx.t(find::NO_MENTIONS_DETAIL))
+                    .into_any_element()
+            };
+        }
+        let rows = self.mentions.iter().map(|found| {
+            let (channel, id) = (found.channel, found.message.id);
+            search_result(
+                ("mention", id.0),
+                panel::place(channel, cx),
+                found.render(cx),
+                move |_, window, cx| {
+                    overlay::close(window, cx);
+                    crate::shell::jump(channel, id, window, cx);
+                },
+                cx,
+            )
+            .flex_none()
+        });
+        let more = (!self.before.is_empty()).then(|| {
+            div().flex().flex_none().justify_center().child(
+                button("more", cx.t(find::LOAD_MORE), Emphasis::Tonal, cx).disabled(self.loading > 0).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        for (server, before) in this.before.clone() {
+                            this.load(server, Some(before), cx);
+                        }
+                        cx.notify();
+                    }),
+                ),
+            )
+        });
+        panel::list("mentions").children(rows.collect::<Vec<_>>()).children(more).into_any_element()
+    }
+
+    fn unreads(&self, unread: Vec<Unread>, cx: &App) -> AnyElement {
+        if unread.is_empty() {
+            return EmptyState::new(Glyph::Inbox, cx.t(t::NOTHING_NEW))
+                .detail(cx.t(t::NOTHING_NEW_DETAIL))
+                .into_any_element();
+        }
+        let rows = unread.into_iter().map(|u| {
+            let key = u.key;
+            let id = ElementId::Name(format!("{}-{}", key.instance.0, key.id).into());
+            let name = panel::place(key, cx);
+            let row = match u.person {
+                Some(picture) => ChannelRow::conversation(id, name, picture, None),
+                None => ChannelRow::new(id, name, u.icon),
+            };
+            row.unread(u.badge.unread)
+                .mentions(u.badge.mentions)
+                .actions(move |cx| {
+                    let read = IconBtn::new("read", Glyph::Check, cx.t(crate::i18n::chat::MARK_READ));
+                    vec![read.on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        cx.core().mark_read(key);
+                    })]
+                })
+                .on_click(move |_, window, cx| {
+                    overlay::close(window, cx);
+                    crate::shell::go(Location::Channel(key), cx);
+                })
+        });
+        panel::list("inbox").children(rows.collect::<Vec<_>>()).into_any_element()
+    }
+}
+
 impl Render for Inbox {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let unread = unread(cx);
-        let title = if unread.is_empty() { cx.t(t::INBOX) } else { t::unread(cx.lang(), unread.len() as u64).into() };
         let read = (!unread.is_empty()).then(|| {
             let keys: Vec<_> = unread.iter().map(|u| u.key).collect();
             IconBtn::new("read", Glyph::MarkRead, cx.t(t::MARK_ALL_READ))
                 .on_click(move |_, _, cx| keys.iter().for_each(|k| cx.core().mark_read(*k)))
                 .into_any_element()
         });
-        let content = if unread.is_empty() {
-            EmptyState::new(Glyph::Inbox, cx.t(t::NOTHING_NEW)).detail(cx.t(t::NOTHING_NEW_DETAIL)).into_any_element()
-        } else {
-            let rows = unread.into_iter().map(|u| {
-                let key = u.key;
-                let id = ElementId::Name(format!("{}-{}", key.instance.0, key.id).into());
-                let name = panel::place(key, cx);
-                let row = match u.person {
-                    Some(picture) => ChannelRow::conversation(id, name, picture, None),
-                    None => ChannelRow::new(id, name, u.icon),
-                };
-                row.unread(u.badge.unread).mentions(u.badge.mentions).on_click(move |_, window, cx| {
-                    overlay::close(window, cx);
-                    crate::shell::go(Location::Channel(key), cx);
-                })
-            });
-            panel::list("inbox").children(rows.collect::<Vec<_>>()).into_any_element()
+        let unreads = match unread.len() {
+            0 => cx.t(find::UNREADS),
+            n => format!("{} ({n})", cx.t(find::UNREADS)).into(),
         };
-        panel::frame(title, Glyph::Inbox, read.into_iter().collect(), content, cx)
+        let tabs = [(Page::Mentions, cx.t(find::TAB_MENTIONS)), (Page::Unreads, unreads)];
+        let tabs = tabs.into_iter().enumerate().map(|(i, (page, label))| {
+            chip(
+                ("tab", i),
+                label,
+                self.page == page,
+                cx.listener(move |this, _: &bool, _, cx| {
+                    this.page = page;
+                    cx.notify();
+                }),
+            )
+        });
+        let tabs = div().flex().flex_none().gap(px(8.0)).px(px(12.0)).pb(px(4.0)).children(tabs.collect::<Vec<_>>());
+        let content = match self.page {
+            Page::Mentions => self.mentions(cx),
+            Page::Unreads => self.unreads(unread, cx),
+        };
+        let body = div().flex().flex_col().flex_1().min_h_0().child(tabs).child(content);
+        panel::frame(cx.t(t::INBOX), Glyph::Inbox, read.into_iter().collect(), body.into_any_element(), cx)
     }
 }

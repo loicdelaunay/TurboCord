@@ -55,6 +55,10 @@ pub enum Label {
     Emoji,
     Send,
     RemoveAttachment,
+    EditAttachment,
+    /// Whether the person answered is notified.
+    ReplyPing(bool),
+    Switch(bool),
     ReplyingTo(SharedString),
     EditingMessage,
     Cancel,

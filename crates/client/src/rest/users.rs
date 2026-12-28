@@ -70,6 +70,19 @@ answer! {
         nick: Option<String>,
     }
 
+    ProfileBadge {
+        id: String,
+        description: String,
+    }
+
+    ConnectedAccount {
+        /// Name of the other site, such as `github`.
+        #[serde(rename = "type")]
+        kind: String,
+        name: String,
+        verified: bool,
+    }
+
     ProfileMetadata {
         bio: Option<String>,
         pronouns: Option<String>,
@@ -86,6 +99,8 @@ answer! {
         mutual_friends: Vec<User>,
         mutual_friends_count: Option<u32>,
         premium_since: Option<String>,
+        badges: Vec<ProfileBadge>,
+        connected_accounts: Vec<ConnectedAccount>,
     }
 }
 

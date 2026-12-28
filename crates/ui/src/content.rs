@@ -283,6 +283,116 @@ impl RenderOnce for FileCard {
     }
 }
 
+/// A sound: it is listened to outside, with the shape of a voice message when known.
+#[derive(IntoElement)]
+pub struct AudioCard {
+    id: ElementId,
+    name: SharedString,
+    detail: SharedString,
+    /// Loudness over time, from 0 to 255.
+    wave: Vec<u8>,
+    hint: SharedString,
+    on_open: Option<OnClick>,
+    on_download: Option<OnClick>,
+}
+
+impl AudioCard {
+    /// `hint` tells what the button does.
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        detail: impl Into<SharedString>,
+        hint: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            detail: detail.into(),
+            wave: Vec::new(),
+            hint: hint.into(),
+            on_open: None,
+            on_download: None,
+        }
+    }
+
+    pub fn wave(mut self, wave: Vec<u8>) -> Self {
+        self.wave = wave;
+        self
+    }
+
+    pub fn on_open(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_open = Some(Box::new(f));
+        self
+    }
+
+    pub fn on_download(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_download = Some(Box::new(f));
+        self
+    }
+}
+
+/// The loudest value of each of `count` equal parts.
+fn bars(wave: &[u8], count: usize) -> Vec<u8> {
+    let part = |i: usize| {
+        let (from, to) = (i * wave.len() / count, ((i + 1) * wave.len()).div_ceil(count));
+        wave[from..to.max(from + 1).min(wave.len())].iter().copied().max().unwrap_or(0)
+    };
+    if wave.is_empty() { Vec::new() } else { (0..count).map(part).collect() }
+}
+
+impl RenderOnce for AudioCard {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        const BARS: usize = 48;
+        let m = *cx.ui().metrics();
+        let height = m.touch_target * 0.7;
+        let bars = bars(&self.wave, BARS).into_iter().map(|v| {
+            let bar = (height * f32::from(v) / 255.0).max(3.0);
+            div().flex_1().max_w(px(3.0)).h(px(bar)).rounded_full().bg(color(ColorRole::PRIMARY))
+        });
+        let bars: Vec<_> = bars.collect();
+        let mut play = IconBtn::new("open", Glyph::Play, self.hint).tone(crate::base::Tone::Filled);
+        if let Some(f) = self.on_open {
+            play = play.on_click(f);
+        }
+        div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .w_full()
+            .max_w(px(CARD_WIDTH))
+            .gap(px(m.gap * 1.25))
+            .px(px(m.padding * 0.85))
+            .py(px(m.gap))
+            .rounded(cx.ui().radius(12.0))
+            .bg(color(ColorRole::SURFACE_CONTAINER))
+            .child(play)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .map(|d| {
+                        if bars.is_empty() {
+                            d.child(div().truncate().type_scale(Type::Label).child(self.name))
+                        } else {
+                            d.child(div().flex().items_center().gap(px(2.0)).h(px(height)).children(bars))
+                        }
+                    })
+                    .child(
+                        div()
+                            .truncate()
+                            .type_scale(Type::Small)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(self.detail),
+                    ),
+            )
+            .children(
+                self.on_download.map(|f| IconBtn::new("download", Glyph::Download, cx.tr(Label::Download)).on_click(f)),
+            )
+    }
+}
+
 /// Name, link and icon of an author, provider or footer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmbedCredit {
@@ -641,8 +751,15 @@ impl RenderOnce for Poll {
 
 #[cfg(test)]
 mod tests {
-    use super::{Glyph, fitted, glyph_for, grid_rows};
+    use super::{Glyph, bars, fitted, glyph_for, grid_rows};
     use gpui_kit::{px, size};
+
+    #[test]
+    fn waves_have_as_many_bars_as_asked() {
+        assert_eq!(bars(&[1, 9, 2, 3], 2), [9, 3]);
+        assert_eq!(bars(&[1, 2], 4), [1, 1, 2, 2]);
+        assert!(bars(&[], 4).is_empty());
+    }
 
     #[test]
     fn grids_hold_every_image() {

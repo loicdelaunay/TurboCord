@@ -18,6 +18,7 @@ turbocord-update.workspace = true
 turbocord-theme.workspace = true
 turbocord-ui.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 futures.workspace = true
@@ -28,6 +29,7 @@ reqwest.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sys-locale = "0.3"
 tempfile.workspace = true
 tokio.workspace = true
@@ -37,6 +39,7 @@ gpui-kit.workspace = true
 gpui-kit-material.workspace = true
 
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 turbocord-server = { path = "../server" }

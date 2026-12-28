@@ -63,36 +63,70 @@ fn recent(state: &State, sections: &[EmojiSection]) -> Vec<EmojiChoice> {
         .collect()
 }
 
+/// The picker itself, to put in a pop-up. With `custom`, it also has the emoji of
+/// the guilds.
+pub fn picker(channel: Key, custom: bool, window: &mut Window, cx: &mut App) -> Entity<EmojiPicker> {
+    let (sections, recent) = cx.core().read(|s| {
+        let sections = if custom { sections(s, channel) } else { Vec::new() };
+        let recent = recent(s, &sections);
+        (sections, recent)
+    });
+    let tone = interface::read(cx.core()).skin_tone;
+    cx.new(|cx| EmojiPicker::new(sections, recent, tone, window, cx))
+}
+
+/// What every use of the picker has in common. Returns the choice, and whether the
+/// pop-up stays.
+pub fn chosen(event: &EmojiPickerEvent, cx: &App) -> Option<(EmojiChoice, bool)> {
+    match event.clone() {
+        EmojiPickerEvent::ToneChanged(tone) => {
+            interface::update(cx, |i| i.skin_tone = tone);
+            None
+        }
+        EmojiPickerEvent::Pick { choice, keep_open } => {
+            cx.core().used_emoji(&remembered(&choice));
+            Some((choice, keep_open))
+        }
+    }
+}
+
 fn open(
     channel: Key,
+    custom: bool,
     at: Point<Pixels>,
     window: &mut Window,
     cx: &mut App,
     picked: impl Fn(EmojiChoice, &mut Window, &mut App) + 'static,
 ) {
-    let (sections, recent) = cx.core().read(|s| {
-        let sections = sections(s, channel);
-        let recent = recent(s, &sections);
-        (sections, recent)
-    });
-    let tone = interface::read(cx.core()).skin_tone;
-    let picker = cx.new(|cx| EmojiPicker::new(sections, recent, tone, window, cx));
+    let picker = picker(channel, custom, window, cx);
     let handle = window.window_handle();
-    let events = cx.subscribe(&picker, move |_, event: &EmojiPickerEvent, cx| match event.clone() {
-        EmojiPickerEvent::ToneChanged(tone) => interface::update(cx, |i| i.skin_tone = tone),
-        EmojiPickerEvent::Pick { choice, keep_open } => {
-            cx.core().used_emoji(&remembered(&choice));
-            let _ = handle.update(cx, |_, window, cx| {
-                if !keep_open {
-                    overlay::close(window, cx);
-                }
-                picked(choice, window, cx);
-            });
-        }
+    let events = cx.subscribe(&picker, move |_, event: &EmojiPickerEvent, cx| {
+        let Some((choice, keep_open)) = chosen(event, cx) else { return };
+        let _ = handle.update(cx, |_, window, cx| {
+            if !keep_open {
+                overlay::close(window, cx);
+            }
+            picked(choice, window, cx);
+        });
     });
     let view = cx.new(|_| Framed { picker: picker.clone(), _events: events });
     overlay::popup(view, at, Anchor::BottomRight, window, cx);
     picker.focus_handle(cx).focus(window, cx);
+}
+
+/// A Unicode emoji alone, for what cannot hold the others.
+pub fn pick_unicode(
+    channel: Key,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    picked: impl Fn(SharedString, &mut App) + 'static,
+) {
+    open(channel, false, at, window, cx, move |choice, _, cx| {
+        if let EmojiChoice::Unicode(emoji) = choice {
+            picked(emoji, cx);
+        }
+    });
 }
 
 /// Keeps the subscription as long as the picker is on screen.
@@ -109,7 +143,7 @@ impl Render for Framed {
 
 /// Adds a reaction to a message.
 pub fn react(channel: Key, message: Snowflake, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    open(channel, at, window, cx, move |choice, _, cx| {
+    open(channel, true, at, window, cx, move |choice, _, cx| {
         let emoji = match choice {
             EmojiChoice::Unicode(emoji) => Emoji { name: Some(emoji.to_string()), ..Default::default() },
             EmojiChoice::Custom(c) => {
@@ -127,26 +161,18 @@ pub fn react(channel: Key, message: Snowflake, at: Point<Pixels>, window: &mut W
     });
 }
 
-/// Gives the text to write for an emoji.
-pub fn pick(
-    channel: Key,
-    at: Point<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-    write: impl Fn(String, &mut Window, &mut App) + 'static,
-) {
-    open(channel, at, window, cx, move |choice, window, cx| {
-        let text = match &choice {
-            EmojiChoice::Unicode(emoji) => emoji.to_string(),
-            EmojiChoice::Custom(custom) => {
-                let animated = cx.core().read(|s| {
-                    let guilds = s.instance(channel.instance).into_iter().flat_map(|i| i.guilds.values());
-                    let mut emoji = guilds.flat_map(|g| &g.info.emojis);
-                    emoji.any(|e| e.animated && e.id == Some(Snowflake(custom.id)))
-                });
-                format!("<{}:{}:{}>", if animated { "a" } else { "" }, custom.name, custom.id)
-            }
-        };
-        write(text, window, cx);
-    });
+/// How to write an emoji in a message, and what it stands for.
+pub fn written(channel: Key, choice: &EmojiChoice, cx: &App) -> (String, Option<String>) {
+    match choice {
+        EmojiChoice::Unicode(emoji) => (emoji.to_string(), None),
+        EmojiChoice::Custom(custom) => {
+            let animated = cx.core().read(|s| {
+                let guilds = s.instance(channel.instance).into_iter().flat_map(|i| i.guilds.values());
+                let mut emoji = guilds.flat_map(|g| &g.info.emojis);
+                emoji.any(|e| e.animated && e.id == Some(Snowflake(custom.id)))
+            });
+            let wire = format!("<{}:{}:{}>", if animated { "a" } else { "" }, custom.name, custom.id);
+            (format!(":{}:", custom.name), Some(wire))
+        }
+    }
 }

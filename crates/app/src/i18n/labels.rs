@@ -53,6 +53,15 @@ pub fn text(lang: Lang, label: Label) -> String {
         Label::Emoji => t("Emoji", "Émojis"),
         Label::Send => t("Send", "Envoyer"),
         Label::RemoveAttachment => t("Remove", "Retirer"),
+        Label::EditAttachment => t("Name and description", "Nom et description"),
+        Label::ReplyPing(true) => {
+            t("Notifies the person. Click to stop.", "Notifie la personne. Cliquez pour ne plus le faire.")
+        }
+        Label::ReplyPing(false) => {
+            t("Does not notify the person. Click to do it.", "Ne notifie pas la personne. Cliquez pour le faire.")
+        }
+        Label::Switch(true) => t("ON", "ACTIVÉ"),
+        Label::Switch(false) => t("OFF", "DÉSACTIVÉ"),
         Label::ReplyingTo(name) => {
             if fr {
                 format!("Réponse à {name}")

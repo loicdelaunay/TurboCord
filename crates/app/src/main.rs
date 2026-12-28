@@ -11,6 +11,7 @@
 mod accounts;
 mod assets;
 mod bridge;
+mod cache;
 mod chat;
 mod dialogs;
 mod errors;
@@ -19,9 +20,11 @@ mod format;
 mod http;
 mod i18n;
 mod images;
+mod interactions;
 mod interface;
 mod keys;
 mod look;
+mod lookup;
 mod menus;
 mod notices;
 mod overlay;
@@ -112,10 +115,13 @@ fn run(
     cx.set_global(Shared { core, hub: hub.clone(), data_dir, window: None });
     look::init(themes, cx);
     keys::init(cx);
-    match http::Downloads::new(runtime) {
+    interactions::init(cx);
+    let pictures = cache::Cache::new(cx.shared().data_dir.join("cache").join("pictures"));
+    match http::Downloads::new(runtime, pictures.clone()) {
         Ok(downloads) => {
             turbocord_ui::Media::init(Arc::new(downloads.clone()), PICTURES, cx);
-            cx.set_global(files::Downloader(downloads));
+            files::init(downloads, cx);
+            cache::follow(pictures, &hub, cx);
         }
         Err(e) => {
             eprintln!("TurboCord cannot use the network: {e:#}");

@@ -3,7 +3,7 @@
 mod forum;
 mod friends;
 
-pub use forum::Forum;
+pub use forum::{Forum, tag_name};
 pub use friends::Friends;
 
 use crate::{

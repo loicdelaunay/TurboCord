@@ -5,11 +5,15 @@
 //! cargo run -p turbocord --example demo -- serve 3080 "Demo" [folder]
 //! cargo run -p turbocord --example demo -- say 3080 amelie general "Hello!"
 //! cargo run -p turbocord --example demo -- type 3080 omar general
+//! cargo run -p turbocord --example demo -- bots 3090      # pretends to have applications
 //! ```
 //!
 //! Every account has the password `turbocord`. The server slows down whoever logs
 //! in too often, so `serve` also leaves the token of each person in a file, for
 //! `say`, `type` and `TURBOCORD_DEV_LOGIN`. Nothing leaves the loopback.
+
+#[path = "demo/bots.rs"]
+mod bots;
 
 use anyhow::{Context, Result, bail};
 use image::{ImageFormat, Rgb, RgbImage};
@@ -45,6 +49,10 @@ async fn main() -> Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
         ["serve", port, name, ref folder @ ..] => serve(port.parse()?, name, folder.first().map(PathBuf::from)).await,
+        ["bots", port] => {
+            leave(&left(port, "tokens"), std::iter::once(format!("loic {}", bots::TOKEN)))?;
+            bots::serve(port.parse()?).await
+        }
         ["say", port, person, channel, ref words @ ..] => {
             let rest = known(port, person).await?;
             let channel = find(&rest, channel).await?;
@@ -55,7 +63,9 @@ async fn main() -> Result<()> {
             let rest = known(port, person).await?;
             Ok(rest.typing(find(&rest, channel).await?).await?)
         }
-        _ => bail!("usage: demo serve PORT NAME [FOLDER] | say PORT PERSON CHANNEL TEXT | type PORT PERSON CHANNEL"),
+        _ => bail!(
+            "usage: demo serve PORT NAME [FOLDER] | bots PORT | say PORT PERSON CHANNEL TEXT | type PORT PERSON CHANNEL"
+        ),
     }
 }
 
@@ -354,6 +364,9 @@ async fn seed(port: &str, server: &str) -> Result<HashMap<String, Snowflake>> {
     say("amelie", direct, "Perfect 🙂").await?;
     let group = loic.open_dm(&[ids["omar"], ids["kenji"], ids["amelie"]]).await?.id;
     say("kenji", group, "Shall we play on Saturday?").await?;
+    for (i, name) in ["hills", "dunes", "ferris_party"].into_iter().enumerate() {
+        loic.create_emoji(guild.id, name, &ImageData::new(&picture(40 + i as u32, 128, 128))?).await?;
+    }
     loic.edit_guild(
         guild.id,
         &GuildEdit { description: Some(Some("The French Rust community".into())), ..Default::default() },

@@ -1,6 +1,7 @@
 use super::{copy_id, notifications, open_in_tab};
 use crate::{
-    i18n::{Translate, menus as t},
+    dialogs::group,
+    i18n::{Translate, menus as t, social},
     overlay, popups,
     shared::{AppExt, act},
 };
@@ -9,7 +10,7 @@ use turbocord_core::{Key, Location};
 use turbocord_model::ChannelKind;
 use turbocord_ui::{icons::Glyph, overlay::MenuEntry};
 
-/// Takes a conversation out of the list, or leaves a group.
+/// Takes a conversation out of the list. Groups are left, see [`group::leave`].
 pub fn close(channel: Key, cx: &mut App) {
     act(cx, |core| async move {
         core.delete_channel(channel).await?;
@@ -45,10 +46,31 @@ fn entries(channel: Key, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
                 .separated(),
         );
     }
-    let label = if person.is_some() { t::CLOSE_CONVERSATION } else { t::LEAVE_GROUP };
-    let closing = MenuEntry::new(cx.t(label), move |_, cx| close(channel, cx)).icon(Glyph::Close);
-    entries.push(if person.is_some() { closing } else { closing.danger().separated() });
-    entries.push(notifications::mute(channel, muted, cx).separated());
+    if person.is_some() {
+        entries.push(MenuEntry::new(cx.t(t::CLOSE_CONVERSATION), move |_, cx| close(channel, cx)).icon(Glyph::Close));
+        entries.push(
+            MenuEntry::new(cx.t(social::ADD_PEOPLE_DM), move |window, cx| group::add(channel, window, cx))
+                .icon(Glyph::GroupAdd),
+        );
+        entries.push(notifications::mute(channel, muted, cx).separated());
+    } else {
+        entries.push(
+            MenuEntry::new(cx.t(social::EDIT_GROUP), move |window, cx| group::edit(channel, window, cx))
+                .icon(Glyph::Edit)
+                .separated(),
+        );
+        entries.push(
+            MenuEntry::new(cx.t(social::ADD_PEOPLE), move |window, cx| group::add(channel, window, cx))
+                .icon(Glyph::GroupAdd),
+        );
+        entries.push(notifications::mute(channel, muted, cx).separated());
+        entries.push(
+            MenuEntry::new(cx.t(t::LEAVE_GROUP), move |window, cx| group::leave(channel, window, cx))
+                .icon(Glyph::Logout)
+                .danger()
+                .separated(),
+        );
+    }
     entries.extend(copy_id(t::COPY_CHANNEL_ID, channel.id, cx));
     entries
 }

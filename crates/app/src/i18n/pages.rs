@@ -5,11 +5,6 @@ texts! {
     ALL = "All" | "Tous";
     PENDING = "Pending" | "En attente";
     BLOCKED = "Blocked" | "Bloqués";
-    ADD_FRIEND = "Add friend" | "Ajouter";
-    ADD_FIELD = "Username" | "Nom d’utilisateur";
-    ADD_TITLE = "Add a friend" | "Ajouter un ami";
-    ADD_TEXT = "Write their username, not the name they show." | "Écrivez son nom d’utilisateur, pas le nom affiché.";
-    ADD_ACTION = "Send request" | "Envoyer la demande";
     RECEIVED = "Received" | "Reçue";
     SENT = "Sent" | "Envoyée";
     ACCEPT = "Accept" | "Accepter";

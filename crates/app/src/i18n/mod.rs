@@ -11,16 +11,22 @@
 //! Both languages are written side by side: one cannot be forgotten.
 
 pub mod accounts;
+pub mod bots;
 pub mod chat;
 pub mod common;
+pub mod compose;
 pub mod dialogs;
 pub mod errors;
+pub mod find;
 pub mod labels;
+pub mod media;
 pub mod menus;
 pub mod pages;
 pub mod popups;
+pub mod preferences;
 pub mod settings;
 pub mod shell;
+pub mod social;
 pub mod system;
 
 use gpui_kit::{App, SharedString};
@@ -125,7 +131,13 @@ mod tests {
     type Area = (&'static str, &'static [(&'static str, &'static str, &'static str)]);
     const AREAS: &[Area] = &[
         ("accounts", accounts::TEXTS),
+        ("bots", bots::TEXTS),
         ("chat", chat::TEXTS),
+        ("compose", compose::TEXTS),
+        ("find", find::TEXTS),
+        ("media", media::TEXTS),
+        ("preferences", preferences::TEXTS),
+        ("social", social::TEXTS),
         ("common", common::TEXTS),
         ("dialogs", dialogs::TEXTS),
         ("errors", errors::TEXTS),

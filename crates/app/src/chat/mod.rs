@@ -1,11 +1,15 @@
 //! Conversations: the list of messages and the field to write in.
 
+mod command;
+mod complete;
+mod components;
 mod composer;
 mod content;
 mod message;
 mod messages;
 mod names;
 mod rows;
+mod slash;
 mod system;
 mod uploads;
 
@@ -14,3 +18,5 @@ pub use content::{Medium, names};
 pub use message::{Preview, preview};
 pub use messages::Messages;
 pub use names::Names;
+pub use slash::{application, localized};
+pub use uploads::Pending;

@@ -289,7 +289,21 @@ impl Sidebar {
                         .on_middle_click(|_, _, cx| open_in_new_tab(Location::Friends, false, cx)),
                 ),
             )
-            .child(turbocord_ui::channels::section_title(cx.t(t::DIRECT_MESSAGES), cx).px(px(m.gap * 2.0)))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .px(px(m.gap * 2.0))
+                    .child(turbocord_ui::channels::section_title(cx.t(t::DIRECT_MESSAGES), cx).px_0())
+                    .child(
+                        IconBtn::new("new-group", Glyph::Add, cx.t(crate::i18n::social::NEW_GROUP))
+                            .size(m.icon * 1.2)
+                            .icon_size(m.icon_small)
+                            .on_click(|_, window, cx| dialogs::group::create(window, cx)),
+                    ),
+            )
             .child(div().flex_1().min_h_0().children(empty).child(rows))
             .into_any_element()
     }
@@ -413,9 +427,14 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
     .muted(c.muted)
     .actions(move |cx| {
         let close = IconBtn::new("close", Glyph::Close, cx.t(t::CLOSE_CONVERSATION));
-        vec![close.on_click(move |_, _, cx| {
+        vec![close.on_click(move |_, window, cx| {
             cx.stop_propagation();
-            menus::conversation::close(key, cx);
+            // Closing a group is leaving it.
+            if cx.core().read(|s| s.channel(key).is_some_and(|c| c.kind == ChannelKind::GroupDm)) {
+                dialogs::group::leave(key, window, cx);
+            } else {
+                menus::conversation::close(key, cx);
+            }
         })]
     })
     .on_click(move |e, _, cx| follow_click(Location::Channel(key), e, cx))

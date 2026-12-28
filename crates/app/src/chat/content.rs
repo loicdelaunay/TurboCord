@@ -1,18 +1,24 @@
 //! What a message contains, read once and kept as long as it does not change.
 
-use super::{Names, names::follow};
+use super::{
+    Names,
+    components::{self, Layout},
+    names::follow,
+};
 use crate::{
     files, format,
-    i18n::{Translate, chat as t},
+    i18n::{Translate, chat as t, media},
     images, popups,
 };
+use base64::prelude::*;
 use gpui_kit::{prelude::*, *};
 use std::rc::Rc;
-use turbocord_core::{Key, clock, state::Instance};
-use turbocord_model::{Attachment, Embed as Received, EmbedMedia, Message, MessageFlags, Sticker};
+use turbocord_core::{ChatSettings, Key, Snowflake, clock, state::Instance};
+use turbocord_model::{Attachment, Embed as Received, EmbedMedia, Message, MessageFlags, Sticker, component::Media};
 use turbocord_ui::{
     UiExt,
-    content::{Embed, EmbedCredit, EmbedData, EmbedField, FileCard, ImageGrid, MediaItem},
+    content::{AudioCard, Embed, EmbedCredit, EmbedData, EmbedField, FileCard, ImageGrid, MediaItem, glyph_for},
+    icons::Glyph,
     markdown::{Document, TextResolver, parse, parse_inline, render},
     media::{Fit, Picture, Source},
     theme::{ColorRole, Type, TypeExt, color},
@@ -29,11 +35,13 @@ pub struct Medium {
 }
 
 pub struct Content {
+    message: Snowflake,
     text: Option<Document>,
     media: Rc<Vec<Medium>>,
     files: Vec<Attachment>,
     embeds: Vec<(Rc<EmbedData>, Option<Medium>)>,
     stickers: Vec<(Sticker, Option<Source>)>,
+    layout: Layout,
 }
 
 /// Largest side of a picture in a message.
@@ -53,7 +61,7 @@ fn size_of(media: &EmbedMedia) -> Option<(u32, u32)> {
 }
 
 impl Content {
-    pub fn new(instance: &Instance, message: &Message) -> Self {
+    pub fn new(instance: &Instance, message: &Message, wanted: &ChatSettings) -> Self {
         let official = instance.config.endpoints.quirks.official;
         let medium = |file: &Attachment| {
             let video = is_video(file);
@@ -75,19 +83,19 @@ impl Content {
         };
         let (mut media, mut files) = (Vec::new(), Vec::new());
         for file in &message.attachments {
-            match medium(file).filter(|_| is_picture(file) || is_video(file)) {
+            match medium(file).filter(|_| wanted.show_media && (is_picture(file) || is_video(file))) {
                 Some(medium) => media.push(medium),
                 None => files.push(file.clone()),
             }
         }
         let mut embeds = Vec::new();
         let mut link_only = false;
-        if !message.flags.contains(MessageFlags::SUPPRESS_EMBEDS) {
+        if wanted.show_embeds && !message.flags.contains(MessageFlags::SUPPRESS_EMBEDS) {
             for received in &message.embeds {
                 // The link of a picture or a GIF: the picture alone says it all.
                 let bare = matches!(received.kind.as_deref(), Some("image" | "gifv"));
                 let picture = received.image.as_ref().or(received.thumbnail.as_ref()).filter(|_| bare);
-                match picture.and_then(|p| linked(instance, received, p)) {
+                match picture.filter(|_| wanted.show_media).and_then(|p| linked(instance, received, p)) {
                     Some(medium) => {
                         link_only |= received.url.as_deref() == Some(message.content.trim());
                         media.push(medium);
@@ -98,6 +106,8 @@ impl Content {
         }
         let has_text = !message.content.trim().is_empty() && !(link_only && message.embeds.len() == 1);
         Self {
+            message: message.id,
+            layout: Layout::new(instance, message),
             text: has_text.then(|| parse(&message.content)),
             media: Rc::new(media),
             files,
@@ -127,7 +137,7 @@ impl Content {
             parts.push(grid.on_open(move |i, window, cx| open_medium(&media, i, window, cx)).into_any_element());
         }
         for (i, file) in self.files.iter().enumerate() {
-            parts.push(file_card(i, file, cx).into_any_element());
+            parts.push(file_card(i, file, cx));
         }
         for (i, (data, picture)) in self.embeds.iter().enumerate() {
             let embed = Embed::new(("embed", i), data.clone(), names.clone())
@@ -158,8 +168,24 @@ impl Content {
                     .into_any_element(),
             });
         }
+        if !self.layout.is_empty() {
+            let around = components::Around { channel, message: self.message, names, width };
+            parts.extend(self.layout.elements(&around, cx));
+        }
         parts
     }
+}
+
+/// A picture placed by an application.
+pub fn linked_media(instance: &Instance, media: &Media, description: Option<&str>, spoiler: bool) -> Option<Medium> {
+    let copy =
+        EmbedMedia { url: Some(media.url.clone()), proxy_url: media.proxy_url.clone(), width: None, height: None };
+    let source = images::embed(instance, &copy)?;
+    let mut item = MediaItem::new(source.clone(), media.width.zip(media.height));
+    item.description = description.map(|d| d.to_owned().into());
+    item.spoiler = spoiler;
+    item.video = media.content_type.as_deref().is_some_and(|t| t.starts_with("video/"));
+    Some(Medium { item, name: file_name(&media.url).into(), url: media.url.clone().into(), full: source })
 }
 
 fn linked(instance: &Instance, embed: &Received, picture: &EmbedMedia) -> Option<Medium> {
@@ -234,7 +260,7 @@ fn file_name(url: &str) -> String {
 }
 
 /// Videos play in the browser, pictures in the viewer.
-fn open_medium(media: &Rc<Vec<Medium>>, index: usize, window: &mut Window, cx: &mut App) {
+pub fn open_medium(media: &Rc<Vec<Medium>>, index: usize, window: &mut Window, cx: &mut App) {
     let Some(medium) = media.get(index) else { return };
     if medium.item.video {
         turbocord_ui::open_link(&medium.url, cx);
@@ -249,18 +275,37 @@ fn open_attachment(file: &Attachment, cx: &App) {
     turbocord_ui::open_link(&file.url, cx);
 }
 
-fn file_card(index: usize, file: &Attachment, cx: &App) -> FileCard {
+fn file_card(index: usize, file: &Attachment, cx: &App) -> AnyElement {
     let lang = cx.lang();
-    let voice = file.duration_secs.is_some();
-    let name = if voice { t::VOICE_MESSAGE.get(lang).to_owned() } else { file.filename.clone() };
+    let name = file.filename.trim_start_matches("SPOILER_").to_owned();
     let mut detail = format::bytes(lang, file.size);
-    if let Some(seconds) = file.duration_secs {
-        detail = format!("{} · {detail}", format::duration(seconds.max(1.0) as u64));
+    if let Some(seconds) = file.duration_secs.filter(|s| s.is_finite()) {
+        detail = format!("{} · {detail}", format::duration(seconds.clamp(1.0, 1e6) as u64));
     }
-    let (opened, saved) = (file.clone(), (file.url.clone(), file.filename.clone()));
-    FileCard::new(("file", index), name, detail)
-        .on_open(move |_, _, cx| open_attachment(&opened, cx))
-        .on_download(move |_, _, cx| files::save_as(saved.0.clone(), &saved.1, cx))
+    let (opened, saved) = (file.clone(), (file.url.clone(), name.clone()));
+    let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| open_attachment(&opened, cx);
+    let download = move |_: &ClickEvent, _: &mut Window, cx: &mut App| files::save_as(saved.0.clone(), &saved.1, cx);
+    let sound = file.content_type.as_deref().is_some_and(|t| t.starts_with("audio/"));
+    if sound || file.duration_secs.is_some() || glyph_for(&name) == Glyph::Audio {
+        let voice = file.duration_secs.is_some();
+        let name = if voice { t::VOICE_MESSAGE.get(lang).to_owned() } else { name };
+        if voice {
+            detail = format!("{name} · {detail}");
+        }
+        let wave = file.waveform.as_deref().map(waveform).unwrap_or_default();
+        return AudioCard::new(("file", index), name, detail, cx.t(media::OPEN_OUTSIDE))
+            .wave(wave)
+            .on_open(open)
+            .on_download(download)
+            .into_any_element();
+    }
+    FileCard::new(("file", index), name, detail).on_open(open).on_download(download).into_any_element()
+}
+
+/// The shape of a voice message, or nothing if it is something else.
+fn waveform(text: &str) -> Vec<u8> {
+    const MAX: usize = 1024;
+    if text.len() > MAX { Vec::new() } else { BASE64_STANDARD.decode(text).unwrap_or_default() }
 }
 
 /// The resolver of a channel, ready to be given to the components.
@@ -270,13 +315,20 @@ pub fn names(channel: Key) -> Rc<dyn TextResolver> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Attachment, file_name, is_picture, is_video};
+    use super::{Attachment, file_name, is_picture, is_video, waveform};
 
     #[test]
     fn names_of_linked_files() {
         assert_eq!(file_name("https://x.org/a/cat.png?width=3"), "cat.png");
         assert_eq!(file_name("https://x.org/a/"), "a");
         assert_eq!(file_name(""), "image");
+    }
+
+    #[test]
+    fn shapes_of_voice_messages() {
+        assert_eq!(waveform("AP8Q/w=="), [0, 255, 16, 255]);
+        assert_eq!(waveform("AP8="), [0, 255]);
+        assert!(waveform("not base64!").is_empty() && waveform("").is_empty());
     }
 
     #[test]

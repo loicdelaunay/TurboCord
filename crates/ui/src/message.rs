@@ -55,6 +55,7 @@ pub struct MessageRow {
     own: bool,
     /// The message just jumped to.
     marked: bool,
+    focused: bool,
     state: MessageState,
     reply: Option<ReplyPreview>,
     children: Vec<AnyElement>,
@@ -86,6 +87,7 @@ impl MessageRow {
             mentioned: false,
             own: false,
             marked: false,
+            focused: false,
             state: MessageState::Normal,
             reply: None,
             children: Vec::new(),
@@ -131,6 +133,12 @@ impl MessageRow {
 
     pub fn marked(mut self, marked: bool) -> Self {
         self.marked = marked;
+        self
+    }
+
+    /// Chosen with the keyboard, whose list has the focus.
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
         self
     }
 
@@ -199,7 +207,7 @@ impl RenderOnce for MessageRow {
             (row.hovered, row.focus.clone())
         };
         // A click leaves the focus on the row, but the pointer says enough then.
-        let active = hovered || window.last_input_was_keyboard() && focus.contains_focused(window, cx);
+        let active = hovered || self.focused || window.last_input_was_keyboard() && focus.contains_focused(window, cx);
 
         let muted = color(ColorRole::ON_SURFACE_VARIANT);
         let ink = match self.state {
@@ -396,6 +404,7 @@ impl RenderOnce for MessageRow {
                     ))
                 })
                 .focus_visible(|s| s.shadow(focus_ring()))
+                .when(self.focused, |d| d.shadow(focus_ring()))
                 .on_hover(move |hovered, _, cx| {
                     row_state.update(cx, |row, cx| {
                         row.hovered = *hovered;

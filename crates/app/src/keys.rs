@@ -21,6 +21,8 @@ actions!(
         ToggleMembers,
         OpenSettings,
         OpenEmoji,
+        OpenGifs,
+        OpenStickers,
         OpenPins,
         OpenSearch,
         ToggleInbox,
@@ -36,12 +38,21 @@ actions!(
         EditLast,
         PasteFiles,
         CancelMode,
+        MoveDown,
+        Complete,
+        FocusMessages,
+        // Windows over the others.
+        QuickSwitch,
+        ShowShortcuts,
     ]
 );
 
 /// The whole window, and a text field inside it.
 pub const WINDOW: &str = "TurboCord";
 pub const COMPOSER: &str = "Composer";
+/// The list of messages, when it has the keyboard: its keys are letters, see
+/// `chat::Messages`.
+pub const MESSAGES: &str = "Messages";
 
 /// Command on macOS and Control elsewhere.
 macro_rules! command {
@@ -83,6 +94,10 @@ fn bindings() -> Vec<KeyBinding> {
         command!("f") => OpenSearch,
         command!("i") => ToggleInbox,
         command!("shift-u") => AttachFiles,
+        command!("k") => QuickSwitch,
+        command!("/") => ShowShortcuts,
+        command!("g") => OpenGifs,
+        command!("s") => OpenStickers,
         "shift-escape" => MarkGuildRead,
         command!("=") => ZoomIn,
         command!("+") => ZoomIn,
@@ -97,6 +112,9 @@ fn bindings() -> Vec<KeyBinding> {
     all.push(KeyBinding::new(command!("v"), PasteFiles, Some(&composer)));
     all.push(KeyBinding::new("shift-insert", PasteFiles, Some(&composer)));
     all.push(KeyBinding::new("escape", CancelMode, Some(&composer)));
+    all.push(KeyBinding::new("down", MoveDown, Some(&composer)));
+    all.push(KeyBinding::new("tab", Complete, Some(&composer)));
+    all.push(KeyBinding::new("shift-tab", FocusMessages, Some(&composer)));
     all.push(KeyBinding::new("pageup", ScrollUp, Some(&composer)));
     all.push(KeyBinding::new("pagedown", ScrollDown, Some(&composer)));
     all

@@ -25,8 +25,8 @@ pub use turbocord_model::{
 };
 pub use upload::{Progress, Upload, UploadSource};
 pub use users::{
-    AccountEdit, ChannelNotificationEdit, MuteConfig, MutualGuild, NotificationEdit, Profile, ProfileEdit,
-    ProfileMetadata, SettingsEdit,
+    AccountEdit, ChannelNotificationEdit, ConnectedAccount, MuteConfig, MutualGuild, NotificationEdit, Profile,
+    ProfileBadge, ProfileEdit, ProfileMetadata, SettingsEdit,
 };
 
 use crate::{

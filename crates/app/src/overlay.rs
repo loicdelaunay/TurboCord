@@ -21,6 +21,8 @@ type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 enum Overlay {
     Menu {
         at: Point<Pixels>,
+        /// The corner of the menu that goes there.
+        anchor: Anchor,
         entries: Entries,
         header: Option<Header>,
     },
@@ -81,7 +83,17 @@ pub fn menu(
     cx: &mut App,
     entries: impl Fn(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
 ) {
-    open(Overlay::Menu { at, entries: Rc::new(entries), header: None }, window, cx);
+    open(Overlay::Menu { at, anchor: Anchor::TopLeft, entries: Rc::new(entries), header: None }, window, cx);
+}
+
+/// A menu that opens upwards, for the buttons at the bottom.
+pub fn menu_above(
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    entries: impl Fn(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
+) {
+    open(Overlay::Menu { at, anchor: Anchor::BottomLeft, entries: Rc::new(entries), header: None }, window, cx);
 }
 
 /// A context menu with something above its entries.
@@ -92,7 +104,8 @@ pub fn menu_with(
     header: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     entries: impl Fn(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
 ) {
-    open(Overlay::Menu { at, entries: Rc::new(entries), header: Some(Rc::new(header)) }, window, cx);
+    let (entries, header) = (Rc::new(entries), Some(Rc::new(header) as Header));
+    open(Overlay::Menu { at, anchor: Anchor::TopLeft, entries, header }, window, cx);
 }
 
 /// A view next to `at`, closed by a press outside or Escape.
@@ -193,18 +206,24 @@ impl Render for Overlays {
         let layers: Vec<_> = self
             .layers
             .iter()
-            .map(|layer| match &layer.overlay {
-                Overlay::Menu { at, entries, header } => {
+            .enumerate()
+            // Each one over the former. Material dialogs draw themselves at 1000 for the
+            // first one, 2000 for the second...
+            .map(|(i, layer)| (1000 * i + 500, layer))
+            .map(|(priority, layer)| match &layer.overlay {
+                Overlay::Menu { at, anchor, entries, header } => {
                     let menu = Menu::new(("menu", layer.id), entries(window, cx), dismiss);
                     let menu = match header {
                         Some(header) => menu.header(header(window, cx)),
                         None => menu,
                     };
-                    menu.at(*at).into_any_element()
+                    menu.at_corner(*at, *anchor).with_priority(priority).into_any_element()
                 }
-                Overlay::Popup { at, anchor, view } => popup_at(*at, *anchor, view.clone(), dismiss).into_any_element(),
+                Overlay::Popup { at, anchor, view } => {
+                    popup_at(*at, *anchor, view.clone(), dismiss).with_priority(priority).into_any_element()
+                }
                 Overlay::Dialog(view) => {
-                    deferred(div().absolute().inset_0().child(view.clone())).with_priority(1).into_any_element()
+                    deferred(div().absolute().inset_0().child(view.clone())).with_priority(priority).into_any_element()
                 }
             })
             .collect();
@@ -218,7 +237,7 @@ impl Render for Overlays {
                     }
                 });
             }))
-            .with_priority(2)
+            .with_priority(usize::MAX / 4)
         });
         // Nothing below reacts any more: no tooltip comes over a menu.
         let shield = (!self.layers.is_empty()).then(|| div().absolute().inset_0().occlude());

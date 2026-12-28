@@ -54,7 +54,9 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
     }
     entries.extend(copy_link(channel, cx));
     entries.push(notifications::mute(channel, k.muted, cx).separated());
-    entries.push(MenuEntry::submenu(cx.t(t::NOTIFICATIONS), notifications::levels(channel, cx)).icon(Glyph::Tune));
+    let mut levels = notifications::levels(channel, cx);
+    levels.push(notifications::options(channel, cx).separated());
+    entries.push(MenuEntry::submenu(cx.t(t::NOTIFICATIONS), levels).icon(Glyph::Tune));
     if k.thread {
         let (label, glyph) = if k.follows { (t::LEAVE_THREAD, Glyph::Logout) } else { (t::JOIN_THREAD, Glyph::Add) };
         let follow = MenuEntry::new(cx.t(label), move |_, cx| {
