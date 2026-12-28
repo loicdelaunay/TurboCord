@@ -106,6 +106,13 @@ impl Shell {
             cx.observe_window_visibility(window, |_, visibility, _, cx| {
                 cx.core().view(|v| v.visible = visibility.is_visible());
             }),
+            // What had the focus is gone, such as the row of a removed account:
+            // without this the shortcuts would stop working.
+            cx.on_focus_lost(window, |this, window, cx| {
+                if !overlay::is_open(cx) {
+                    window.focus(&this.focus, cx);
+                }
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 if cx.core().read(|s| s.settings.appearance == Appearance::System) {
                     look::apply(window, cx);

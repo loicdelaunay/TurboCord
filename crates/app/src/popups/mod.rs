@@ -2,7 +2,7 @@
 
 pub mod emoji;
 pub mod inbox;
-mod panel;
+pub mod panel;
 pub mod pins;
 pub mod profile;
 pub mod search;

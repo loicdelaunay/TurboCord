@@ -364,7 +364,8 @@ fn channel(row: Row, cx: &App) -> AnyElement {
 
 fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: &App) -> AnyElement {
     let key = c.key;
-    let side = cx.ui().metrics().avatar_list;
+    let m = cx.ui().metrics();
+    let (side, one_line) = (m.avatar_list, m.member_row < 32.0);
     struct Shown {
         name: SharedString,
         avatar: Option<Source>,
@@ -385,9 +386,14 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
         };
         // With several accounts, where someone is matters more than what they do.
         let place = several(s).then(|| origin(s, key.instance)).flatten();
+        let name = match &place {
+            // Tight rows have no second line to say it.
+            Some(place) if one_line => format!("{place} · {}", s.channel_name(key)),
+            _ => s.channel_name(key),
+        };
         let detail = [place, detail].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         Some(Shown {
-            name: s.channel_name(key).into(),
+            name: name.into(),
             avatar: images::conversation(instance, channel, side),
             presence: person.map(|_| presence(status.map(|p| p.status))),
             detail: (!detail.is_empty()).then(|| detail.into()),

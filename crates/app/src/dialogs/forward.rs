@@ -3,6 +3,7 @@
 use crate::{
     i18n::{Translate, dialogs as t},
     images, overlay,
+    popups::panel,
     shared::{AppExt, act_and_say},
 };
 use gpui_kit::{
@@ -35,8 +36,7 @@ struct Forward {
 
 struct Place {
     key: Key,
-    name: SharedString,
-    guild: Option<SharedString>,
+    private: bool,
     icon: ChannelIcon,
     avatar: Option<Source>,
 }
@@ -68,13 +68,16 @@ impl Forward {
                 let private = channel.kind.is_dm();
                 Some(Place {
                     key,
-                    name: s.channel_name(key).into(),
-                    guild: s.guild_of(key).and_then(|g| Some(s.guild(g)?.info.name.clone().into())),
+                    private,
                     icon: crate::shell::channel_icon(channel.kind),
                     avatar: private.then(|| images::conversation(instance, channel, 32.0)).flatten(),
                 })
             };
-            found.into_iter().filter(writable).filter_map(place).take(SHOWN).collect()
+            let mut places: Vec<_> = found.into_iter().filter(writable).filter_map(place).collect();
+            // Only the text follows to another server: those come after.
+            places.sort_by_key(|p| p.key.instance != self.from.instance);
+            places.truncate(SHOWN);
+            places
         })
     }
 }
@@ -84,9 +87,11 @@ impl Render for Forward {
         let (from, message) = (self.from, self.message);
         let rows = self.places(cx).into_iter().enumerate().map(|(i, place)| {
             let to = place.key;
-            let row = match place.guild {
-                None => ChannelRow::conversation(("place", i), place.name, place.avatar, None),
-                Some(guild) => ChannelRow::new(("place", i), format!("{} — {guild}", place.name), place.icon),
+            let name = panel::place(to, cx);
+            let row = if place.private {
+                ChannelRow::conversation(("place", i), name, place.avatar, None)
+            } else {
+                ChannelRow::new(("place", i), name, place.icon)
             };
             row.on_click(move |_, window, cx| {
                 overlay::close(window, cx);

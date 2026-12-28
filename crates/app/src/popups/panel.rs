@@ -57,9 +57,16 @@ pub fn place(channel: Key, cx: &App) -> SharedString {
     use crate::shared::AppExt;
     cx.core().read(|s| {
         let name = s.channel_name(channel);
-        match s.guild_of(channel).and_then(|g| s.guild(g)) {
-            Some(guild) => format!("#{name} — {}", guild.info.name).into(),
-            None => name.into(),
+        let place = match s.guild_of(channel).and_then(|g| s.guild(g)) {
+            Some(guild) => format!("#{name} — {}", guild.info.name),
+            None => name,
+        };
+        // The same people and guilds may exist on another server, named first
+        // because the end of a long line is cut.
+        let server = s.instance(channel.instance).filter(|_| s.instances.len() > 1);
+        match server {
+            Some(server) => format!("{} · {place}", server.config.name).into(),
+            None => place.into(),
         }
     })
 }
