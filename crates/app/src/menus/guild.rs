@@ -1,4 +1,4 @@
-use super::{copy_id, notifications, open_in_tab};
+use super::{copy_id, notifications, open_beside, open_in_tab};
 use crate::{
     dialogs,
     i18n::{Translate, dialogs as d, menus as t},
@@ -61,6 +61,7 @@ fn entries(guild: Key, cx: &App) -> Vec<MenuEntry> {
     let mut entries = vec![
         MenuEntry::new(cx.t(t::MARK_READ), move |_, cx| mark_read(guild, cx)).icon(Glyph::MarkRead).disabled(!k.unread),
         open_in_tab(k.entrance.clone(), cx),
+        open_beside(k.entrance.clone(), cx),
     ];
     if let Location::Channel(channel) = k.entrance
         && can(Permissions::CREATE_INSTANT_INVITE)
@@ -142,11 +143,9 @@ fn leave(guild: Key, name: &str, window: &mut Window, cx: &mut App) {
     };
     overlay::confirm(question, window, cx, move |_, cx| {
         act(cx, |core| async move {
+            let shown = core.shown_of(guild);
             core.leave_guild(guild).await?;
-            let there = core.read(|s| s.shown_guild() == Some(guild));
-            if there {
-                core.go(Location::Friends);
-            }
+            core.leave(&shown);
             Ok(())
         });
     });

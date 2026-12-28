@@ -26,10 +26,11 @@ pub fn follow_click(location: Location, event: &ClickEvent, cx: &App) {
 }
 
 /// Goes to a message, wherever it is, and shows which one it is.
-pub fn jump(channel: Key, message: Snowflake, window: &mut Window, cx: &mut App) {
-    super::with_shell(window, cx, |shell, _, cx| {
-        shell.messages().clone().update(cx, |list, cx| list.jump(channel, message, cx));
-    });
+pub fn jump(channel: Key, message: Snowflake, cx: &mut App) {
+    let list = super::shell(cx).map(|shell| shell.active(cx).read(cx).messages().clone());
+    if let Some(list) = list {
+        list.update(cx, |list, cx| list.jump(channel, message, cx));
+    }
 }
 
 /// Every guild, in the order of the rail, folders included.

@@ -1,6 +1,7 @@
-//! The list of messages of the channel on screen.
+//! The list of messages of a pane.
 
 use super::{
+    Desk,
     content::{Content, names},
     message::Around,
     rows::{Row, RowKey, rows},
@@ -11,7 +12,7 @@ use crate::{
     i18n::{Translate, chat as t, common},
     interactions, menus, plugins,
     shared::AppExt,
-    shell::{Rows, with_composer},
+    shell::{Rows, with_composer_of},
 };
 use gpui_kit::{prelude::*, *};
 use std::{
@@ -21,7 +22,7 @@ use std::{
     time::Duration,
 };
 use turbocord_core::{
-    Change, ChatSettings, Key, Snowflake,
+    Change, ChatSettings, Key, PaneId, Snowflake,
     state::{Item, LoadFailure},
 };
 use turbocord_model::{ChannelKind, MessageKind};
@@ -38,8 +39,6 @@ use turbocord_ui::{
 
 /// Rows left to scroll through when the next page is asked for.
 const MARGIN: usize = 15;
-/// Channels whose scroll is remembered.
-const MAX_POSITIONS: usize = 20;
 
 /// What was parsed for a message, valid as long as the message is the same.
 struct Parsed {
@@ -71,6 +70,8 @@ struct Wanted {
 }
 
 pub struct Messages {
+    pane: PaneId,
+    desk: Desk,
     channel: Option<Key>,
     rows: Rows<RowKey>,
     /// One less than in the list, whose first row is the start of the channel.
@@ -95,7 +96,6 @@ pub struct Messages {
     moves: u64,
     /// The line of the new messages has been on screen, or was dismissed.
     unread_seen: bool,
-    positions: Vec<(Key, RowKey, Pixels)>,
     choices: HashMap<Snowflake, Vec<u32>>,
     /// The list has the keyboard, on this message.
     cursor: Option<Snowflake>,
@@ -109,7 +109,7 @@ pub struct Messages {
 }
 
 impl Messages {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(pane: PaneId, desk: Desk, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(0, ListAlignment::Bottom, px(400.0));
         let focus = cx.focus_handle();
         let hub = cx.hub();
@@ -124,6 +124,8 @@ impl Messages {
             }),
         ];
         let mut this = Self {
+            pane,
+            desk,
             channel: None,
             rows: Rows::new(list),
             lines: Vec::new(),
@@ -139,7 +141,6 @@ impl Messages {
             told: false,
             moves: 0,
             unread_seen: false,
-            positions: Vec::new(),
             choices: HashMap::new(),
             cursor: None,
             focus,
@@ -162,15 +163,35 @@ impl Messages {
             self.rows.list.remeasure();
             return self.refresh(cx);
         }
-        if messages || batch.has(Change::Tabs) || batch.has(Change::Relationships) {
+        if messages || batch.has(Change::Relationships) {
             self.refresh(cx);
         } else if let Some(channel) = self.channel {
             let guild = cx.core().read(|s| s.guild_of(channel));
-            if batch.names(guild) || batch.connection(channel.instance) {
+            // With the tabs come the names of the channels.
+            if batch.names(guild) || batch.connection(channel.instance) || batch.has(Change::Tabs) && self.is_short() {
                 // Names and colours are read while drawing.
                 cx.notify();
             }
         }
+    }
+
+    /// Whether the start of the channel may be on screen, which says its name.
+    fn is_short(&self) -> bool {
+        self.progress.ready && !self.progress.has_older && self.drawn.is_none_or(|(first, _)| first == 0)
+    }
+
+    /// Follows its pane, whose tab may have changed.
+    pub fn relocate(&mut self, cx: &mut Context<Self>) {
+        let (channel, moves) = self.place(cx);
+        if channel != self.channel || moves != self.moves {
+            self.refresh(cx);
+        }
+    }
+
+    /// The channel of its pane, and how many times another one came there.
+    fn place(&self, cx: &App) -> (Option<Key>, u64) {
+        let pane = self.pane;
+        cx.core().read(|s| (s.tabs().pane(pane).and_then(|p| p.active().location.channel()), s.moves(pane)))
     }
 
     /// Extensions wrote something on messages, or took it away.
@@ -190,9 +211,9 @@ impl Messages {
     /// Goes to a message, loading it when needed.
     pub fn jump(&mut self, channel: Key, message: Snowflake, cx: &mut Context<Self>) {
         self.wanted = Some(Wanted { channel, message, asked: false });
-        let core = cx.core().clone();
+        let (core, pane) = (cx.core().clone(), self.pane);
         cx.spawn(async move |this, cx| {
-            let gone = core.go_to_message(channel, message).await;
+            let gone = core.go_to_message(pane, channel, message).await;
             let _ = this.update(cx, |this, cx| {
                 match &mut this.wanted {
                     // Another jump replaced it meanwhile.
@@ -266,14 +287,14 @@ impl Messages {
             cx.stop_propagation();
             // Past the last message is the message field.
             if keys.key == "down" && place == Some(last) {
-                return window.defer(cx, |window, cx| with_composer(window, cx, |c, window, cx| c.focus(window, cx)));
+                return self.back_to_field(channel, window, cx);
             }
             return self.point(row, cx);
         }
         let Some(message) = self.cursor else { return };
         if keys.key == "tab" {
             cx.stop_propagation();
-            return window.defer(cx, |window, cx| with_composer(window, cx, |c, window, cx| c.focus(window, cx)));
+            return self.back_to_field(channel, window, cx);
         }
         let action = match keys.key.as_str() {
             "backspace" | "delete" if !held => menus::message::Quick::Delete,
@@ -298,11 +319,17 @@ impl Messages {
         window.defer(cx, move |window, cx| menus::message::quick(channel, message, action, at, window, cx));
     }
 
+    fn back_to_field(&self, channel: Key, window: &mut Window, cx: &mut Context<Self>) {
+        window.defer(cx, move |window, cx| with_composer_of(channel, window, cx, |c, window, cx| c.focus(window, cx)));
+    }
+
     /// Escape would first be the one of the window, which marks the channel read.
     fn release_keyboard(&mut self, _: &crate::keys::LeaveMessages, window: &mut Window, cx: &mut Context<Self>) {
         self.cursor = None;
         cx.notify();
-        window.defer(cx, |window, cx| with_composer(window, cx, |c, window, cx| c.focus(window, cx)));
+        if let Some(channel) = self.channel {
+            self.back_to_field(channel, window, cx);
+        }
     }
 
     /// Our last message that can still be edited, for the Up key.
@@ -322,11 +349,11 @@ impl Messages {
 
     /// Reads the messages again.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (channel, moves) = cx.core().read(|s| (s.tabs().active().location.channel(), s.moves));
+        let (channel, moves) = self.place(cx);
         self.told &= moves == self.moves;
         self.moves = moves;
         if channel != self.channel {
-            self.leave();
+            self.give_up();
             self.channel = channel;
             self.names = channel.map(names);
         }
@@ -381,21 +408,25 @@ impl Messages {
         cx.notify();
     }
 
-    /// Forgets the channel that was shown, and remembers where it was.
-    fn leave(&mut self) {
-        if let Some(channel) = self.channel {
-            self.positions.retain(|(c, ..)| *c != channel);
-            let top = self.rows.list.logical_scroll_top();
-            if self.at_end == Some(false)
-                && let Some(line) = top.item_ix.checked_sub(1).and_then(|i| self.lines.get(i))
-            {
-                self.positions.push((channel, line.key.clone(), top.offset_in_item));
-                let excess = self.positions.len().saturating_sub(MAX_POSITIONS);
-                self.positions.drain(..excess);
-            }
+    /// Its pane may show something else, and another pane this channel.
+    pub fn leave(&mut self, cx: &App) {
+        if self.place(cx).0 != self.channel {
+            self.give_up();
         }
-        // Leaving before it came is giving up. One that leads elsewhere goes on.
-        self.wanted.take_if(|w| Some(w.channel) == self.channel);
+    }
+
+    /// Forgets the channel that was shown, and remembers where it was.
+    fn give_up(&mut self) {
+        if let Some(channel) = self.channel.take() {
+            let top = self.rows.list.logical_scroll_top();
+            let line = top.item_ix.checked_sub(1).and_then(|i| self.lines.get(i));
+            match line.filter(|_| self.at_end == Some(false)) {
+                Some(line) => self.desk.scrolled(channel, line.key.clone(), top.offset_in_item),
+                None => self.desk.forget_position(channel),
+            }
+            // Leaving before it came is giving up. One that leads elsewhere goes on.
+            self.wanted.take_if(|w| w.channel == channel);
+        }
         self.lines.clear();
         self.parsed.clear();
         self.unfolded.clear();
@@ -471,12 +502,9 @@ impl Messages {
             }
         } else if self.opening && !self.lines.is_empty() {
             self.opening = false;
-            let saved = self.channel.and_then(|c| {
-                let i = self.positions.iter().position(|(k, ..)| *k == c)?;
-                Some(self.positions.remove(i))
-            });
+            let saved = self.channel.and_then(|c| self.desk.position(c));
             let unread = self.lines.iter().position(|l| l.unread).map(|i| i + 1);
-            if let Some((_, key, offset)) = saved
+            if let Some((key, offset)) = saved
                 && let Some(index) = self.rows.position(&key)
             {
                 list.scroll_to(ListOffset { item_ix: index, offset_in_item: offset });
@@ -499,7 +527,15 @@ impl Messages {
                 && list.bounds_for_item(count - 1).is_some_and(|b| b.bottom() <= viewport.bottom() + px(1.0));
         let at_end = at_bottom && !self.progress.has_newer && self.progress.ready;
         let core = cx.core().clone();
-        let idle = !self.progress.loading && self.progress.failure.is_none() && self.progress.ready && !self.opening;
+        // Open twice, a channel follows the pane in use: both would pull it their way.
+        let pane = self.pane;
+        let mine = core.read(|s| {
+            let tabs = s.tabs();
+            let shows = |p: &turbocord_core::Pane| p.active().location.channel() == Some(channel);
+            pane == tabs.active_pane().id || tabs.panes().iter().filter(|p| shows(p)).count() < 2
+        });
+        let failed = self.progress.failure.is_some();
+        let idle = mine && !self.progress.loading && !failed && self.progress.ready && !self.opening;
         if idle && self.progress.has_older && first <= MARGIN {
             core.load_older(channel);
         }
@@ -512,7 +548,7 @@ impl Messages {
         }
         if !self.told || self.at_end != Some(at_end) {
             self.told = true;
-            core.view(|v| v.at_bottom = at_end);
+            core.view(|v| v.set_at_bottom(pane, at_end));
         }
         if self.at_end != Some(at_end) {
             self.at_end = Some(at_end);

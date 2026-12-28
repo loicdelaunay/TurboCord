@@ -1,4 +1,4 @@
-use super::{copy_id, copy_link, notifications, open_in_tab};
+use super::{copy_id, copy_link, notifications, open_beside, open_in_tab};
 use crate::{
     dialogs::{self, form::Form},
     i18n::{Translate, dialogs as d, menus as t},
@@ -56,6 +56,7 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
             .icon(Glyph::MarkRead)
             .disabled(!k.unread),
         open_in_tab(Location::Channel(channel), cx),
+        open_beside(Location::Channel(channel), cx),
     ];
     if k.permissions.contains(Permissions::CREATE_INSTANT_INVITE) && !k.thread {
         let invite = MenuEntry::new(cx.t(t::INVITE), move |window, cx| dialogs::invite::open(channel, window, cx));

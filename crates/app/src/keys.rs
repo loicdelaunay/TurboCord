@@ -1,4 +1,5 @@
-//! Keyboard shortcuts: Discord's own, plus those of the tabs, which are a browser's.
+//! Keyboard shortcuts: Discord's own, plus those of the tabs, which are a browser's,
+//! and those of the panes, which are an editor's.
 
 use gpui_kit::{App, KeyBinding, actions};
 
@@ -10,6 +11,13 @@ actions!(
         ReopenTab,
         NextTab,
         PreviousTab,
+        SplitRight,
+        SplitDown,
+        ClosePane,
+        FocusLeft,
+        FocusRight,
+        FocusUp,
+        FocusDown,
         GoBack,
         GoForward,
         PreviousChannel,
@@ -66,6 +74,14 @@ macro_rules! command {
     };
 }
 
+/// From a pane to another. Alt+Shift with the arrows up and down is Discord's, and
+/// desktops take Ctrl+Alt with the others; on macOS Option+Shift selects words.
+macro_rules! toward {
+    ($keys:literal) => {
+        if cfg!(target_os = "macos") { concat!("cmd-alt-", $keys) } else { concat!("alt-shift-", $keys) }
+    };
+}
+
 fn bindings() -> Vec<KeyBinding> {
     let mut all = Vec::new();
     // Text fields use some of these keys for themselves: ours win there too.
@@ -84,6 +100,16 @@ fn bindings() -> Vec<KeyBinding> {
         "ctrl-shift-tab" => PreviousTab,
         "ctrl-pagedown" => NextTab,
         "ctrl-pageup" => PreviousTab,
+        command!("\\") => SplitRight,
+        command!("shift-\\") => SplitDown,
+        // With the key as it is typed: Shift makes it another one.
+        command!("|") => SplitDown,
+        command!("shift-|") => SplitDown,
+        command!("shift-w") => ClosePane,
+        toward!("left") => FocusLeft,
+        toward!("right") => FocusRight,
+        toward!("pageup") => FocusUp,
+        toward!("pagedown") => FocusDown,
         "alt-left" => GoBack,
         "alt-right" => GoForward,
         "alt-up" => PreviousChannel,

@@ -33,10 +33,14 @@ texts! {
     INBOX = "Inbox" | "Boîte de réception";
     BACK = "Go back" | "Page précédente";
     FORWARD = "Go forward" | "Page suivante";
+    DIVIDER = "Drag to resize, double-click to share equally" | "Glisser pour redimensionner, double-cliquer pour égaliser";
+    NO_ROOM = "The window has no room for another pane." | "La fenêtre n’a pas la place pour un autre volet.";
+    too_many_panes(count) = "{count} panes at most." | "{count} volets au maximum.";
     OPEN_MENU = "Channels and servers" | "Salons et serveurs";
 
     MEMBERS_ONLINE = "Online" | "En ligne";
     MEMBERS_OFFLINE = "Offline" | "Hors ligne";
+    NO_MEMBERS = "Nobody is listed here" | "Personne à lister ici";
     MEMBERS = "Members" | "Membres";
     group(name, count) = "{name} — {count}" | "{name} — {count}";
     OWNER = "Server owner" | "Propriétaire du serveur";

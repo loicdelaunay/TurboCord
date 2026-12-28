@@ -493,14 +493,13 @@ impl Render for Leave {
             .action(button("leave", cx.t(t::LEAVE), Emphasis::Danger, cx).on_click(move |_, window, cx| {
                 overlay::close(window, cx);
                 act(cx, |core| async move {
+                    let shown = core.shown_of(channel);
                     if quietly {
                         core.leave_group_silently(channel).await?;
                     } else {
                         core.delete_channel(channel).await?;
                     }
-                    if core.read(|s| s.tabs().active().location == Location::Channel(channel)) {
-                        core.go(Location::Friends);
-                    }
+                    core.leave(&shown);
                     Ok(())
                 });
             }))

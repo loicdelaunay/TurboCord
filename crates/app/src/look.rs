@@ -109,6 +109,8 @@ pub fn panel_metrics(cx: &App) -> theme::Metrics {
         sidebar_width: m.sidebar_width * zoom,
         members_width: m.members_width * zoom,
         chat_min_width: m.chat_min_width * zoom,
+        pane_min_width: m.pane_min_width * zoom,
+        pane_min_height: m.pane_min_height * zoom,
         ..m
     }
 }

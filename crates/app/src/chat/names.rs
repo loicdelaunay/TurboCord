@@ -82,7 +82,7 @@ pub fn follow(from: Key, url: SharedString, masked: bool, window: &mut Window, c
         Some(endpoints.api.origin().ascii_serialization())
     });
     match site.and_then(|site| place(&url, &site)) {
-        Some((channel, Some(message))) => crate::shell::jump(from.with(channel), message, window, cx),
+        Some((channel, Some(message))) => crate::shell::jump(from.with(channel), message, cx),
         Some((channel, None)) => {
             let known = cx.core().read(|s| s.channel(from.with(channel)).is_some());
             if known {

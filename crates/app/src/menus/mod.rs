@@ -18,7 +18,7 @@ use crate::{
     shared::{AppExt, copy},
 };
 use gpui_kit::App;
-use turbocord_core::{Key, Location, Snowflake};
+use turbocord_core::{Key, Location, Side, Snowflake};
 use turbocord_ui::{icons::Glyph, overlay::MenuEntry};
 
 /// Adds entries that go together, below a line.
@@ -47,6 +47,17 @@ fn open_in_tab(location: Location, cx: &App) -> MenuEntry {
         crate::shell::open_in_new_tab(location.clone(), false, cx);
     })
     .icon(Glyph::Tab)
+}
+
+/// In another pane: the one on the right, or a new one while there is room.
+fn open_beside(location: Location, cx: &App) -> MenuEntry {
+    MenuEntry::new(cx.t(t::OPEN_BESIDE), move |_, cx| {
+        let may_split = crate::shell::may_split(Side::Right, cx).is_ok();
+        cx.core().tabs(|t| t.open_beside(location.clone(), may_split));
+    })
+    .icon(Glyph::SplitRight)
+    // It would only be one more tab.
+    .disabled(cx.core().read(|s| s.tabs().panes().len()) == 1 && crate::shell::may_split(Side::Right, cx).is_err())
 }
 
 /// The address of a channel or a message, which official and other clients open.

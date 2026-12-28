@@ -271,7 +271,7 @@ impl Row {
             row = row.on_author_menu(move |at, window, cx| menus::user::open(channel, author_id, at, window, cx));
         }
         if let Some((channel, message)) = known.replied {
-            row = row.on_reply(move |_, window, cx| crate::shell::jump(channel, message, window, cx));
+            row = row.on_reply(move |_, _, cx| crate::shell::jump(channel, message, cx));
         }
         match &self.key {
             RowKey::Unsent(nonce) => {
@@ -305,7 +305,7 @@ impl Row {
         let sentence =
             InteractiveText::new("sentence", line).on_click(parts, move |part, window, cx| match (part, target) {
                 (0, _) => popups::profile::open(channel, author, window.mouse_position(), window, cx),
-                (_, Some((place, Some(message)))) => crate::shell::jump(place, message, window, cx),
+                (_, Some((place, Some(message)))) => crate::shell::jump(place, message, cx),
                 (_, Some((place, None))) => act(cx, |core| async move { core.go_to_channel(place).await }),
                 (_, None) => {}
             });
@@ -364,7 +364,7 @@ impl Row {
 
 /// The buttons over a message, in the order of Discord.
 fn toolbar(channel: Key, id: Snowflake, mine: bool, react: bool, send: bool, cx: &mut App) -> Vec<IconBtn> {
-    use crate::i18n::menus as m;
+    use crate::{i18n::menus as m, shell::with_composer_of};
     let mut buttons = Vec::new();
     if react {
         buttons.push(
@@ -373,15 +373,13 @@ fn toolbar(channel: Key, id: Snowflake, mine: bool, react: bool, send: bool, cx:
         );
     }
     if mine {
-        buttons.push(
-            IconBtn::new("edit", Glyph::Edit, cx.t(m::EDIT))
-                .on_click(move |_, window, cx| crate::shell::with_composer(window, cx, |c, w, cx| c.edit(id, w, cx))),
-        );
+        buttons.push(IconBtn::new("edit", Glyph::Edit, cx.t(m::EDIT)).on_click(move |_, window, cx| {
+            with_composer_of(channel, window, cx, |c, w, cx| c.edit(channel, id, w, cx))
+        }));
     } else if send {
-        buttons.push(
-            IconBtn::new("reply", Glyph::Reply, cx.t(m::REPLY))
-                .on_click(move |_, window, cx| crate::shell::with_composer(window, cx, |c, w, cx| c.reply(id, w, cx))),
-        );
+        buttons.push(IconBtn::new("reply", Glyph::Reply, cx.t(m::REPLY)).on_click(move |_, window, cx| {
+            with_composer_of(channel, window, cx, |c, w, cx| c.reply(channel, id, w, cx))
+        }));
     }
     buttons.push(
         IconBtn::new("forward", Glyph::Forward, cx.t(m::FORWARD))

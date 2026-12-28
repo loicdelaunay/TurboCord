@@ -1,18 +1,18 @@
-//! Above the messages: where we are, and what the place offers.
+//! Above the messages of a pane: where it is, and what the place offers.
 
 use super::{Drawer, members, sidebar::channel_icon, with_shell};
 use crate::{
     bridge::follow,
     dialogs,
     i18n::{Translate, shell as t},
-    images, menus,
+    images, menus, overlay,
     people::presence,
     plugins::shown as added,
     popups,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
-use turbocord_core::{Change, Key, Location, State, markup};
+use turbocord_core::{Change, Key, Location, PaneId, State, Tab, markup, state::Instance};
 use turbocord_model::ChannelKind;
 use turbocord_plugin_host::Target;
 use turbocord_ui::{
@@ -21,14 +21,18 @@ use turbocord_ui::{
     base::IconBtn,
     icons::{Glyph, icon},
     media::Source,
+    overlay::MenuEntry,
     theme::{ColorRole, Type, TypeExt, color, tint},
 };
 
 pub struct Header {
+    pane: PaneId,
     narrow: bool,
     members_docked: bool,
     /// Wide enough for the topic and the search field.
     roomy: bool,
+    /// Without room for the buttons: a menu holds them.
+    tight: bool,
     _follow: Subscription,
 }
 
@@ -41,6 +45,8 @@ struct Shown {
     channel: Option<Key>,
     leading: Leading,
     name: SharedString,
+    /// The guild and the server, next to panes of others.
+    origin: Option<SharedString>,
     topic: Option<SharedString>,
     muted: bool,
     /// In a guild, as opposed to a private conversation.
@@ -50,19 +56,26 @@ struct Shown {
     threads: bool,
 }
 
-fn shown(state: &State, side: f32, lang: crate::i18n::Lang) -> Shown {
+fn origin(state: &State, instance: &Instance, channel: Key) -> String {
+    let guild = instance.guild_of(channel.id).map(|g| g.info.name.as_str());
+    let server = (state.instances.len() > 1).then_some(instance.config.name.as_str());
+    [guild, server].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown {
+    let several = state.laid_out().count() > 1;
     let nowhere = |glyph, name: SharedString| Shown {
         channel: None,
         leading: Leading::Icon(glyph),
         name,
+        origin: None,
         topic: None,
         muted: false,
         guild: false,
         messages: false,
         threads: false,
     };
-    let location = &state.tabs().active().location;
-    let key = match location {
+    let key = match &tab.location {
         Location::Channel(key) => *key,
         Location::Guild(key) => {
             let name = state.guild(*key).map(|g| g.info.name.clone()).unwrap_or_default();
@@ -72,7 +85,7 @@ fn shown(state: &State, side: f32, lang: crate::i18n::Lang) -> Shown {
     };
     let known = state.instance(key.instance).and_then(|i| Some((i, i.channel(key.id)?)));
     let Some((instance, channel)) = known else {
-        return nowhere(Glyph::Text, state.tabs().active().title.clone().into());
+        return nowhere(Glyph::Text, tab.title.clone().into());
     };
     let leading = match channel.kind {
         ChannelKind::Dm => {
@@ -88,6 +101,7 @@ fn shown(state: &State, side: f32, lang: crate::i18n::Lang) -> Shown {
         channel: Some(key),
         leading,
         name: state.channel_name(key).into(),
+        origin: several.then(|| origin(state, instance, key)).filter(|o| !o.is_empty()).map(SharedString::from),
         topic: topic.map(SharedString::from),
         muted: instance.channel_settings(key.id).muted,
         guild: !channel.kind.is_dm(),
@@ -98,7 +112,7 @@ fn shown(state: &State, side: f32, lang: crate::i18n::Lang) -> Shown {
 }
 
 impl Header {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(pane: PaneId, cx: &mut Context<Self>) -> Self {
         let follow = follow(cx, |_, batch, cx| {
             let mine = |c: &Change| {
                 matches!(
@@ -118,15 +132,16 @@ impl Header {
         });
         let ornaments = added::follow(cx, |_, t| matches!(t, Target::Channel(_)));
         let follow = Subscription::join(follow, ornaments);
-        Self { narrow: false, members_docked: true, roomy: true, _follow: follow }
+        Self { pane, narrow: false, members_docked: true, roomy: true, tight: false, _follow: follow }
     }
 
     /// Without a docked sidebar, a button opens it.
     pub fn set_layout(&mut self, narrow: bool, members_docked: bool, width: f32, cx: &mut Context<Self>) {
         const ROOMY: f32 = 560.0;
-        let layout = (narrow, members_docked, width >= ROOMY);
-        if layout != (self.narrow, self.members_docked, self.roomy) {
-            (self.narrow, self.members_docked, self.roomy) = layout;
+        const TIGHT: f32 = 380.0;
+        let layout = (narrow, members_docked, width >= ROOMY, width < TIGHT);
+        if layout != (self.narrow, self.members_docked, self.roomy, self.tight) {
+            (self.narrow, self.members_docked, self.roomy, self.tight) = layout;
             cx.notify();
         }
     }
@@ -136,17 +151,21 @@ impl Render for Header {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *cx.ui().metrics();
         let lang = cx.lang();
-        let (shown, members_open, waiting) = cx.core().read(|s| {
-            let waiting = s.total_badge().mentions;
-            (shown(s, m.avatar_list, lang), s.settings.show_member_list && self.members_docked, waiting)
+        let pane = self.pane;
+        let found = cx.core().read(|s| {
+            let tab = s.tabs().pane(pane)?.active();
+            let members = (members::applies(s, &tab.location), s.settings.show_member_list && self.members_docked);
+            Some((shown(s, tab, m.avatar_list, lang), members, s.total_badge().mentions))
         });
-        let has_members = members::applies(cx);
+        let Some((shown, (has_members, members_open), waiting)) = found else { return div() };
         let small = !self.roomy;
         let menu = self.narrow.then(|| {
             IconBtn::new("drawer", Glyph::Menu, cx.t(t::OPEN_MENU)).on_click(|_, window, cx| {
                 with_shell(window, cx, |shell, _, cx| shell.toggle_drawer(Drawer::Channels, cx));
             })
         });
+        // For when there is no room for the buttons: the same, one below the other.
+        let offered = Offered { members: has_members.then_some(members_open), ..Offered::of(&shown) };
         let leading = match shown.leading {
             Leading::Icon(glyph) => {
                 icon(glyph, px(m.icon)).text_color(color(ColorRole::ON_SURFACE_VARIANT)).into_any_element()
@@ -214,7 +233,7 @@ impl Render for Header {
             if shown.messages {
                 actions.push(
                     IconBtn::new("pins", Glyph::Pin, cx.t(t::PINS))
-                        .on_click(|e, window, cx| popups::pins::open(Some(e.position()), window, cx)),
+                        .on_click(move |e, window, cx| popups::pins::open(channel, Some(e.position()), window, cx)),
                 );
             }
         }
@@ -226,10 +245,10 @@ impl Render for Header {
                     .on_click(|_, window, cx| with_shell(window, cx, |shell, _, cx| shell.toggle_members(cx))),
             );
         }
-        let search = shown.messages.then(|| {
+        let search = channel.filter(|_| shown.messages).map(|channel| {
             if small {
                 return IconBtn::new("search", Glyph::Search, cx.t(t::SEARCH))
-                    .on_click(|_, window, cx| popups::search::open(window, cx))
+                    .on_click(move |_, window, cx| popups::search::open(channel, window, cx))
                     .into_any_element();
             }
             // Looks like the field it opens: the text is typed in the panel of results.
@@ -254,12 +273,16 @@ impl Render for Header {
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .child(cx.t(t::SEARCH))
                 .child(icon(Glyph::Search, px(m.icon_small)))
-                .on_click(|_, window, cx| popups::search::open(window, cx))
+                .on_click(move |_, window, cx| popups::search::open(channel, window, cx))
                 .into_any_element()
         });
         let inbox = IconBtn::new("inbox", Glyph::Inbox, cx.t(t::INBOX))
             .badge(waiting)
             .on_click(|e, window, cx| popups::inbox::open(Some(e.position()), window, cx));
+        let more = self.tight.then(|| {
+            let button = IconBtn::new("more", Glyph::More, cx.t(crate::i18n::menus::MORE)).badge(waiting);
+            button.on_click(move |e, window, cx| offered.open(e.position(), window, cx))
+        });
         div()
             .flex()
             .size_full()
@@ -276,11 +299,85 @@ impl Render for Header {
                     .type_scale(Type::Title)
                     .child(shown.name),
             )
+            .children(shown.origin.map(|origin| {
+                let line = div().min_w_0().flex_shrink_1().truncate().type_scale(Type::Small);
+                line.text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(origin)
+            }))
             .children(ornaments)
             .children(topic.into_iter().flatten())
             .child(div().flex_1())
-            .child(div().flex().flex_none().items_center().gap(px(m.gap * 0.5)).children(actions))
-            .children(search)
-            .child(inbox)
+            .map(|d| match more {
+                Some(more) => d.child(more),
+                None => d
+                    .child(div().flex().flex_none().items_center().gap(px(m.gap * 0.5)).children(actions))
+                    .children(search)
+                    .child(inbox),
+            })
+    }
+}
+
+/// What the buttons lead to, for the menu that replaces them.
+#[derive(Clone, Copy)]
+struct Offered {
+    channel: Option<Key>,
+    threads: bool,
+    guild: bool,
+    messages: bool,
+    muted: bool,
+    /// Whether they are listed, for a place that has some.
+    members: Option<bool>,
+}
+
+impl Offered {
+    fn of(shown: &Shown) -> Self {
+        let Shown { channel, threads, guild, messages, muted, .. } = *shown;
+        Self { channel, threads, guild, messages, muted, members: None }
+    }
+
+    fn open(self, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        overlay::menu(at, window, cx, move |_, cx| {
+            let mut entries = Vec::new();
+            if let Some(channel) = self.channel {
+                if self.threads {
+                    let threads = MenuEntry::new(cx.t(t::THREADS), move |window, cx| {
+                        popups::threads::open(channel, at, window, cx);
+                    });
+                    entries.push(threads.icon(Glyph::Thread));
+                }
+                if self.guild {
+                    let bell = MenuEntry::new(cx.t(t::NOTIFICATIONS), move |window, cx| {
+                        menus::notifications::open(channel, at, window, cx);
+                    });
+                    entries.push(bell.icon(if self.muted { Glyph::BellOff } else { Glyph::Bell }));
+                } else {
+                    let add = MenuEntry::new(cx.t(crate::i18n::social::ADD_PEOPLE), move |window, cx| {
+                        dialogs::group::add(channel, window, cx);
+                    });
+                    entries.push(add.icon(Glyph::GroupAdd));
+                }
+                if self.messages {
+                    let pins = MenuEntry::new(cx.t(t::PINS), move |window, cx| {
+                        popups::pins::open(channel, Some(at), window, cx);
+                    });
+                    entries.push(pins.icon(Glyph::Pin));
+                    let search = MenuEntry::new(cx.t(t::SEARCH), move |window, cx| {
+                        popups::search::open(channel, window, cx);
+                    });
+                    entries.push(search.icon(Glyph::Search));
+                }
+            }
+            if let Some(open) = self.members {
+                let label = if open { t::HIDE_MEMBERS } else { t::SHOW_MEMBERS };
+                let members = MenuEntry::new(cx.t(label), |window, cx| {
+                    with_shell(window, cx, |shell, _, cx| shell.toggle_members(cx));
+                });
+                entries.push(members.icon(Glyph::Members));
+            }
+            let inbox = MenuEntry::new(cx.t(t::INBOX), move |window, cx| {
+                popups::inbox::open(Some(at), window, cx);
+            });
+            entries.push(inbox.icon(Glyph::Inbox).separated());
+            entries
+        });
     }
 }
