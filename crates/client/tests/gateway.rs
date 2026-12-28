@@ -257,18 +257,20 @@ async fn another_compression_is_tried_when_one_is_refused() {
 #[tokio::test]
 async fn resumes_where_told_from_the_last_sequence() {
     let (server, elsewhere) = (Server::new().await, Server::new().await);
-    let (_handle, mut events) = server.connect(GatewayOptions::default()).await;
+    let (handle, mut events) = server.connect(GatewayOptions::default()).await;
     let mut peer = server.accept(30_000).await;
     peer.ready(json!({ "resume_gateway_url": elsewhere.url() })).await;
     peer.dispatch(7, "MESSAGE_CREATE", message(9, "before")).await;
     assert_eq!(content(&mut events).await, "before");
+    // Renewed meanwhile, by changing the password for instance.
+    handle.set_token(Token::new("renewed").unwrap());
     peer.send(json!({ "op": 7, "d": null })).await;
     // Leaving with 1000 or 1001 would end the session.
     assert_eq!(peer.left().await, Some(4000));
     assert_eq!(dropped(&mut events).await, DropReason::Moved);
 
     let mut peer = elsewhere.accept(30_000).await;
-    assert_eq!(peer.expect(6).await, json!({ "token": TOKEN, "session_id": "the-session", "seq": 7 }));
+    assert_eq!(peer.expect(6).await, json!({ "token": "renewed", "session_id": "the-session", "seq": 7 }));
     peer.dispatch(8, "MESSAGE_CREATE", message(10, "missed")).await;
     peer.dispatch(9, "RESUMED", json!({})).await;
     assert_eq!(content(&mut events).await, "missed");

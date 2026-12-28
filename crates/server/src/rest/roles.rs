@@ -1,6 +1,6 @@
 //! Roles of a guild.
 
-use super::{In, P, name};
+use super::{In, P, audit, name};
 use crate::{
     app::{App, Tx},
     auth::Login,
@@ -17,7 +17,7 @@ use axum::{
 };
 use serde::Deserialize;
 use std::sync::Arc;
-use turbocord_model::*;
+use turbocord_model::{audit as action, *};
 
 const MAX_ROLES: usize = 250;
 
@@ -95,7 +95,9 @@ async fn create(
         let role = tx.app.ids.next();
         tx.run("INSERT INTO roles (id, guild_id, name, position) VALUES (?, ?, 'new role', 1)", [role.db(), id.db()])?;
         apply(tx, role, &fields)?;
-        announce(tx, id, role, "GUILD_ROLE_CREATE").map(Json)
+        let created = announce(tx, id, role, "GUILD_ROLE_CREATE")?;
+        tx.audit_change(&me, id, (action::ROLE_CREATE, audit::ROLE), role, None, Some(&created))?;
+        Ok(Json(created))
     })
     .await
 }
@@ -127,7 +129,9 @@ async fn edit(
             fields = RoleFields { permissions: fields.permissions, ..Default::default() };
         }
         apply(tx, role, &fields)?;
-        announce(tx, id, role, "GUILD_ROLE_UPDATE").map(Json)
+        let new = announce(tx, id, role, "GUILD_ROLE_UPDATE")?;
+        tx.audit_change(&me, id, (action::ROLE_UPDATE, audit::ROLE), role, Some(old), Some(&new))?;
+        Ok(Json(new))
     })
     .await
 }
@@ -174,7 +178,7 @@ async fn delete(
 ) -> Result<StatusCode> {
     app.write(move |tx| {
         let guild = tx.guild_of(me.user, id)?;
-        editable(&guild, me.user, role)?;
+        let old = editable(&guild, me.user, role)?;
         if role == id {
             return Err(Error::MISSING_PERMISSIONS);
         }
@@ -183,6 +187,7 @@ async fn delete(
         tx.touch(id);
         let event = gateway::GuildRoleDelete { guild_id: id, role_id: role };
         tx.emit(Audience::Guild(id), "GUILD_ROLE_DELETE", &event)?;
+        tx.audit_change(&me, id, (action::ROLE_DELETE, audit::ROLE), role, Some(old), None)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

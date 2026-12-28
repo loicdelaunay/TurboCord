@@ -1,6 +1,6 @@
 //! Members: joining, leaving, moderation.
 
-use super::{In, P, Q, text};
+use super::{In, MAX_PICTURE_BODY, P, Q, audit, text};
 use crate::{
     app::{App, Tx},
     auth::Login,
@@ -15,13 +15,14 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::StatusCode,
     routing::{delete, get, patch, put},
 };
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::sync::Arc;
-use turbocord_model::{double_option, *};
+use turbocord_model::{audit as action, double_option, *};
 
 const MAX_TIMEOUT_MS: u64 = 28 * 86_400_000;
 
@@ -30,7 +31,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/users/@me/guilds/{id}", delete(leave))
         .route("/guilds/{id}/members", get(list))
         .route("/guilds/{id}/members/search", get(search))
-        .route("/guilds/{id}/members/@me", patch(edit_own))
+        .route("/guilds/{id}/members/@me", patch(edit_own).layer(DefaultBodyLimit::max(MAX_PICTURE_BODY)))
         .route("/guilds/{id}/members/{user}", get(read).patch(edit).delete(kick))
         .route("/guilds/{id}/members/{user}/roles/{role}", put(add_role).delete(remove_role))
         .route("/guilds/{id}/bans", get(bans))
@@ -73,7 +74,7 @@ impl Tx<'_> {
         Ok(true)
     }
 
-    fn remove_member(&mut self, guild: &GuildState, user: Snowflake) -> Result<()> {
+    pub fn remove_member(&mut self, guild: &GuildState, user: Snowflake) -> Result<()> {
         self.run("DELETE FROM members WHERE guild_id = ? AND user_id = ?", [guild.id.db(), user.db()])?;
         for table in ["thread_members", "read_states"] {
             self.run(
@@ -88,6 +89,7 @@ impl Tx<'_> {
              (SELECT id FROM channels WHERE guild_id = ?)",
             [user.db(), guild.id.db()],
         )?;
+        self.tidy_pictures(user)?;
         self.touch(guild.id);
         let gone = gateway::GuildDelete { id: guild.id, unavailable: false };
         self.emit(Audience::user(user), "GUILD_DELETE", &gone)?;
@@ -102,6 +104,25 @@ impl Tx<'_> {
         let event = gateway::GuildMember { guild_id, member: member.clone() };
         self.emit(Audience::Guild(guild_id), "GUILD_MEMBER_UPDATE", &event)?;
         Ok(member)
+    }
+
+    fn audit_member(&mut self, me: &Login, guild: Snowflake, old: Option<&Member>, new: &Member) -> Result<()> {
+        let user = new.id().unwrap_or_default();
+        self.audit_change(me, guild, (action::MEMBER_UPDATE, audit::MEMBER), user, old, Some(new))?;
+        let before = old.map_or(&[][..], |m| &m.roles);
+        let named = |ids: Vec<&Snowflake>, roles: &[Role]| -> Vec<Value> {
+            let name = |id: &Snowflake| roles.iter().find(|r| r.id == *id).map(|r| r.name.clone());
+            ids.into_iter().map(|id| json!({"id": id, "name": name(id)})).collect()
+        };
+        let roles = store::roles(self, guild)?;
+        let added = named(new.roles.iter().filter(|r| !before.contains(r)).collect(), &roles);
+        let removed = named(before.iter().filter(|r| !new.roles.contains(r)).collect(), &roles);
+        let lists = [("$add", added), ("$remove", removed)].into_iter().filter(|(_, list)| !list.is_empty());
+        let changes: Vec<_> = lists.map(|(key, list)| json!({"key": key, "new_value": list})).collect();
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.audit(me, guild, action::MEMBER_ROLES, user, changes, Value::Null)
     }
 }
 
@@ -176,6 +197,8 @@ async fn read(
 struct EditOwn {
     #[serde(deserialize_with = "double_option")]
     nick: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    avatar: Option<Option<String>>,
 }
 
 async fn edit_own(
@@ -185,8 +208,12 @@ async fn edit_own(
     In(e): In<EditOwn>,
 ) -> Result<Json<Member>> {
     let nick = e.nick.map(|n| text("nick", n, 32)).transpose()?;
+    let user = me.user;
+    app.read(move |cx| cx.guild_of(user, id).map(|_| ())).await?;
+    let avatar = app.read_picture_change("avatar", e.avatar).await?;
     app.write(move |tx| {
         let perms = tx.guild_of(me.user, id)?.permissions(me.user);
+        let old = store::member(tx, id, me.user)?;
         if let Some(nick) = nick {
             if !perms.intersects(Permissions::CHANGE_NICKNAME | Permissions::MANAGE_NICKNAMES) {
                 return Err(Error::MISSING_PERMISSIONS);
@@ -194,7 +221,17 @@ async fn edit_own(
             let sql = "UPDATE members SET nick = ? WHERE guild_id = ? AND user_id = ?";
             tx.run(sql, (nick, id.db(), me.user.db()))?;
         }
-        tx.member_changed(id, me.user).map(Json)
+        if let Some(picture) = avatar {
+            if let Some(picture) = &picture {
+                tx.store_picture(me.user, &picture.hash, picture)?;
+            }
+            let sql = "UPDATE members SET avatar = ? WHERE guild_id = ? AND user_id = ?";
+            tx.run(sql, (picture.map(|p| p.hash), id.db(), me.user.db()))?;
+            tx.tidy_pictures(me.user)?;
+        }
+        let new = tx.member_changed(id, me.user)?;
+        tx.audit_member(&me, id, old.as_ref(), &new)?;
+        Ok(Json(new))
     })
     .await
 }
@@ -239,6 +276,7 @@ async fn edit(
     app.write(move |tx| {
         let guild = tx.guild_of(me.user, id)?;
         let member = guild.members.get(&user).ok_or(Error::UNKNOWN_MEMBER)?;
+        let old = store::member(tx, id, user)?;
         if let Some(nick) = nick {
             if user != me.user || !guild.permissions(me.user).contains(Permissions::CHANGE_NICKNAME) {
                 require_authority(&guild, me.user, user, Permissions::MANAGE_NICKNAMES)?;
@@ -268,7 +306,9 @@ async fn edit(
                 tx.run("INSERT OR IGNORE INTO member_roles VALUES (?, ?, ?)", [id.db(), user.db(), role.db()])?;
             }
         }
-        tx.member_changed(id, user).map(Json)
+        let new = tx.member_changed(id, user)?;
+        tx.audit_member(&me, id, old.as_ref(), &new)?;
+        Ok(Json(new))
     })
     .await
 }
@@ -304,8 +344,10 @@ async fn set_role(
             return Err(Error::UNKNOWN_MEMBER);
         }
         require_grantable(&guild, me.user, role)?;
+        let old = store::member(tx, id, user)?;
         if tx.run(sql, [id.db(), user.db(), role.db()])? > 0 {
-            tx.member_changed(id, user)?;
+            let new = tx.member_changed(id, user)?;
+            tx.audit_member(&me, id, old.as_ref(), &new)?;
         }
         Ok(StatusCode::NO_CONTENT)
     })
@@ -317,6 +359,7 @@ async fn kick(State(app): State<Arc<App>>, me: Login, P((id, user)): P<(Snowflak
         let guild = tx.guild_of(me.user, id)?;
         require_authority(&guild, me.user, user, Permissions::KICK_MEMBERS)?;
         tx.remove_member(&guild, user)?;
+        tx.audit(&me, id, action::MEMBER_KICK, user, Vec::new(), Value::Null)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -360,11 +403,14 @@ struct NewBan {
 
 async fn ban(
     State(app): State<Arc<App>>,
-    me: Login,
+    mut me: Login,
     P((id, user)): P<(Snowflake, Snowflake)>,
     In(b): In<NewBan>,
 ) -> Result<StatusCode> {
-    let reason = text("reason", b.reason, 512)?;
+    // Given either way.
+    if let Some(reason) = text("reason", b.reason, 512)? {
+        me.reason = Some(reason.into());
+    }
     let erase = b.delete_message_seconds.max(b.delete_message_days.saturating_mul(86_400)).min(7 * 86_400);
     app.write(move |tx| {
         let guild = tx.guild_with(me.user, id, Permissions::BAN_MEMBERS)?;
@@ -376,14 +422,15 @@ async fn ban(
         tx.run(
             "INSERT INTO bans (guild_id, user_id, reason) VALUES (?, ?, ?)
              ON CONFLICT DO UPDATE SET reason = excluded.reason",
-            (id.db(), user.db(), reason),
+            (id.db(), user.db(), me.reason.as_deref()),
         )?;
         let event = gateway::GuildBan { guild_id: id, user: target };
         tx.emit(moderators(id), "GUILD_BAN_ADD", &event)?;
+        tx.audit(&me, id, action::MEMBER_BAN, user, Vec::new(), Value::Null)?;
         if erase > 0 {
             let since = Snowflake::from_timestamp_ms(now_ms() - erase * 1000);
             let sql = "SELECT m.id, m.channel_id FROM messages m JOIN channels c ON c.id = m.channel_id
-                       WHERE m.author_id = ? AND c.guild_id = ? AND m.id > ? ORDER BY m.channel_id";
+                       WHERE m.author_id = ? AND m.webhook_id IS NULL AND c.guild_id = ? AND m.id > ? ORDER BY m.channel_id";
             let recent = tx.all(sql, [user.db(), id.db(), since.db()], |r| Ok((r.id(1)?, r.id(0)?)))?;
             for batch in recent.chunk_by(|a, b| a.0 == b.0) {
                 let ids = batch.iter().map(|(_, m)| *m).collect::<Vec<_>>();
@@ -403,6 +450,7 @@ async fn unban(State(app): State<Arc<App>>, me: Login, P((id, user)): P<(Snowfla
         }
         let event = gateway::GuildBan { guild_id: id, user: store::user(tx, user)?.unwrap_or_default() };
         tx.emit(moderators(id), "GUILD_BAN_REMOVE", &event)?;
+        tx.audit(&me, id, action::MEMBER_UNBAN, user, Vec::new(), Value::Null)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

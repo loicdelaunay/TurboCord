@@ -64,6 +64,8 @@ struct Mute {
     muted: bool,
     /// Milliseconds since the Unix epoch; without an end when absent.
     until: Option<u64>,
+    /// What the user chose, in seconds.
+    window: Option<i64>,
 }
 
 impl Mute {
@@ -72,9 +74,10 @@ impl Mute {
         self.muted && self.until.is_none_or(|t| t > now_ms())
     }
 
-    fn apply(&mut self, muted: Option<bool>, config: Option<Option<MuteConfig>>) {
+    fn apply(&mut self, muted: Option<bool>, config: Option<Option<MuteEnd>>) {
         self.muted = muted.unwrap_or(self.muted);
         if let Some(config) = config {
+            self.window = config.as_ref().and_then(|c| c.selected_time_window);
             self.until = config.and_then(|c| parse_iso(&c.end_time?));
         }
     }
@@ -82,34 +85,26 @@ impl Mute {
 
 impl Stored {
     fn shown(&self) -> GuildNotificationSettings {
+        // Older versions of this server did not keep what the user chose.
+        let end = |m: &Mute| {
+            let until = m.until.filter(|_| m.now())?;
+            Some(MuteEnd { end_time: Some(iso(until)), selected_time_window: m.window })
+        };
+        let channel = |c: &StoredChannel| ChannelNotificationSettings {
+            channel_id: c.id,
+            message_notifications: c.level,
+            muted: c.mute.now(),
+            mute_config: end(&c.mute),
+        };
         GuildNotificationSettings {
             guild_id: self.guild_id,
             muted: self.mute.now(),
+            mute_config: end(&self.mute),
             message_notifications: self.level,
             suppress_everyone: self.suppress_everyone,
             suppress_roles: self.suppress_roles,
-            channel_overrides: self
-                .channels
-                .iter()
-                .map(|c| ChannelNotificationSettings {
-                    channel_id: c.id,
-                    message_notifications: c.level,
-                    muted: c.mute.now(),
-                })
-                .collect(),
+            channel_overrides: self.channels.iter().map(channel).collect(),
         }
-    }
-
-    /// With the end of each mute, which the shared types do not have.
-    fn payload(&self) -> Result<Value> {
-        let end =
-            |m: &Mute| m.until.filter(|_| m.now()).map(|t| json!({"end_time": iso(t), "selected_time_window": null}));
-        let mut value = serde_json::to_value(self.shown())?;
-        value["mute_config"] = json!(end(&self.mute));
-        for (i, channel) in self.channels.iter().enumerate() {
-            value["channel_overrides"][i]["mute_config"] = json!(end(&channel.mute));
-        }
-        Ok(value)
     }
 }
 
@@ -125,16 +120,10 @@ pub fn notifications(conn: &Connection, user: Snowflake) -> anyhow::Result<Vec<G
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct MuteConfig {
-    end_time: Option<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
 struct Edit {
     muted: Option<bool>,
     #[serde(deserialize_with = "double_option")]
-    mute_config: Option<Option<MuteConfig>>,
+    mute_config: Option<Option<MuteEnd>>,
     message_notifications: Option<NotificationLevel>,
     suppress_everyone: Option<bool>,
     suppress_roles: Option<bool>,
@@ -148,7 +137,7 @@ struct EditChannel {
     channel_id: Snowflake,
     muted: Option<bool>,
     #[serde(deserialize_with = "double_option")]
-    mute_config: Option<Option<MuteConfig>>,
+    mute_config: Option<Option<MuteEnd>>,
     message_notifications: Option<NotificationLevel>,
 }
 
@@ -168,7 +157,7 @@ fn overrides<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<EditChannel>, D::Err
 }
 
 /// `guild` is absent for direct messages.
-fn apply(tx: &mut Tx, me: Snowflake, guild: Option<Snowflake>, e: Edit) -> Result<Value> {
+fn apply(tx: &mut Tx, me: Snowflake, guild: Option<Snowflake>, e: Edit) -> Result<GuildNotificationSettings> {
     if let Some(id) = guild {
         tx.guild_of(me, id)?;
     }
@@ -197,9 +186,9 @@ fn apply(tx: &mut Tx, me: Snowflake, guild: Option<Snowflake>, e: Edit) -> Resul
          ON CONFLICT DO UPDATE SET settings = excluded.settings",
         (me.db(), guild.unwrap_or_default().db(), serde_json::to_string(&s)?),
     )?;
-    let payload = s.payload()?;
-    tx.emit(Audience::user(me), "USER_GUILD_SETTINGS_UPDATE", &payload)?;
-    Ok(payload)
+    let shown = s.shown();
+    tx.emit(Audience::user(me), "USER_GUILD_SETTINGS_UPDATE", &shown)?;
+    Ok(shown)
 }
 
 fn guild_key(key: &str) -> Result<Option<Snowflake>> {
@@ -214,7 +203,7 @@ async fn edit_notifications(
     me: Login,
     P(id): P<String>,
     In(e): In<Edit>,
-) -> Result<Json<Value>> {
+) -> Result<Json<GuildNotificationSettings>> {
     let guild = guild_key(&id)?;
     app.write(move |tx| apply(tx, me.user, guild, e).map(Json)).await
 }
@@ -228,7 +217,7 @@ async fn edit_all_notifications(
     State(app): State<Arc<App>>,
     me: Login,
     In(e): In<EditAll>,
-) -> Result<Json<Vec<Value>>> {
+) -> Result<Json<Vec<GuildNotificationSettings>>> {
     app.write(move |tx| {
         let edit = |(key, e): (String, Edit)| apply(tx, me.user, guild_key(&key)?, e);
         e.guilds.into_iter().map(edit).collect::<Result<_>>().map(Json)

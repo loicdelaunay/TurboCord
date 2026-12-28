@@ -54,6 +54,8 @@ pub fn router() -> Router<Arc<App>> {
         .route("/banners/{owner}/{file}", get(picture))
         .route("/icons/{owner}/{file}", get(picture))
         .route("/channel-icons/{owner}/{file}", get(picture))
+        .route("/guild-events/{owner}/{file}", get(picture))
+        .route("/guilds/{guild}/users/{owner}/avatars/{file}", get(member_avatar))
         .route("/emojis/{file}", get(emoji))
         .route("/uploads/{blob}", put(upload).layer(DefaultBodyLimit::disable()))
 }
@@ -272,14 +274,22 @@ impl Tx<'_> {
             self.store_picture(owner, &p.hash, p)?;
         }
         self.run(&format!("UPDATE {table} SET {column} = ? WHERE id = ?"), (picture.map(|p| &p.hash), owner.db()))?;
-        // The previous one may still serve elsewhere on the same row.
-        let banner = if table == "channels" { "NULL" } else { "banner" };
-        let icon = if table == "users" { "avatar" } else { "icon" };
+        self.tidy_pictures(owner)
+    }
+
+    /// Deletes the pictures of `owner` that nothing refers to any more.
+    pub fn tidy_pictures(&self, owner: Snowflake) -> Result<()> {
         self.run(
-            &format!(
-                "DELETE FROM images WHERE owner_id = ?1 AND NOT EXISTS
-                 (SELECT 1 FROM {table} WHERE id = ?1 AND (hash = {icon} OR hash = {banner}))"
-            ),
+            "DELETE FROM images WHERE owner_id = ?1 AND NOT EXISTS (SELECT 1 FROM (
+                 SELECT avatar AS used FROM users WHERE id = ?1
+                 UNION ALL SELECT banner FROM users WHERE id = ?1
+                 UNION ALL SELECT avatar FROM members WHERE user_id = ?1
+                 UNION ALL SELECT icon FROM guilds WHERE id = ?1
+                 UNION ALL SELECT banner FROM guilds WHERE id = ?1
+                 UNION ALL SELECT icon FROM channels WHERE id = ?1
+                 UNION ALL SELECT avatar FROM webhooks WHERE id = ?1
+                 UNION ALL SELECT image FROM scheduled_events WHERE id = ?1
+             ) WHERE used = hash)",
             [owner.db()],
         )?;
         Ok(())
@@ -301,6 +311,15 @@ async fn picture(
     let (hash, extension) = file.rsplit_once('.').unwrap_or((&file, "png"));
     let animated = extension == "gif";
     serve_picture(&app, owner, hash.to_owned(), animated, sizes.size).await
+}
+
+/// Kept with the other pictures of the user.
+async fn member_avatar(
+    app: State<Arc<App>>,
+    Path((_, owner, file)): Path<(Snowflake, Snowflake, String)>,
+    sizes: Query<Sizes>,
+) -> Result<Response> {
+    picture(app, Path((owner, file)), sizes).await
 }
 
 async fn emoji(State(app): State<Arc<App>>, Path(file): Path<String>, Query(sizes): Query<Sizes>) -> Result<Response> {

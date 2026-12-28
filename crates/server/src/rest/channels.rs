@@ -1,6 +1,6 @@
 //! Channels of a guild; also closing conversations, and editing any of them.
 
-use super::{In, MAX_PICTURE_BODY, P, name, text};
+use super::{In, MAX_PICTURE_BODY, P, audit, name, text};
 use crate::{
     app::{Access, App, Tx},
     auth::Login,
@@ -20,8 +20,9 @@ use axum::{
     routing::{get, post, put},
 };
 use serde::Deserialize;
+use serde_json::json;
 use std::sync::Arc;
-use turbocord_model::{double_option, *};
+use turbocord_model::{audit as action, double_option, *};
 
 const MAX_CHANNELS: usize = 500;
 const MAX_SLOWMODE: u32 = 21_600;
@@ -197,7 +198,9 @@ async fn create(
             write_overwrite(tx, channel, o)?;
         }
         tx.touch(id);
-        Ok((StatusCode::CREATED, Json(store::channel(tx, channel)?.ok_or(Error::UNKNOWN_CHANNEL)?)))
+        let created = store::channel(tx, channel)?.ok_or(Error::UNKNOWN_CHANNEL)?;
+        tx.audit_change(&me, id, (action::CHANNEL_CREATE, audit::CHANNEL), channel, None, Some(&created))?;
+        Ok((StatusCode::CREATED, Json(created)))
     })
     .await
 }
@@ -252,7 +255,8 @@ async fn reorder(
                     write_overwrite(tx, p.id, o)?;
                 }
             }
-            channel_changed(tx, id, p.id)?;
+            let new = channel_changed(tx, id, p.id)?;
+            tx.audit_change(&me, id, (action::CHANNEL_UPDATE, audit::CHANNEL), p.id, Some(channel), Some(&new))?;
         }
         Ok(StatusCode::NO_CONTENT)
     })
@@ -276,7 +280,12 @@ async fn edit(
                 }
                 return edit_group(tx, me.user, &access, f).map(Json);
             }
-            kind if kind.is_thread() => return edit_thread(tx, me.user, &access, f).map(Json),
+            kind if kind.is_thread() => {
+                let new = edit_thread(tx, me.user, &access, f)?;
+                let kind = (action::THREAD_UPDATE, audit::THREAD);
+                tx.audit_change(&me, access.guild()?.id, kind, id, Some(&access.channel), Some(&new))?;
+                return Ok(Json(new));
+            }
             _ => {}
         }
         access.require(Permissions::MANAGE_CHANNELS)?;
@@ -285,7 +294,10 @@ async fn edit(
             replace_overwrites(tx, &access, &overwrites)?;
         }
         apply(tx, guild, id, access.channel.kind, f)?;
-        channel_changed(tx, guild.id, id).map(Json)
+        let new = channel_changed(tx, guild.id, id)?;
+        let kind = (action::CHANNEL_UPDATE, audit::CHANNEL);
+        tx.audit_change(&me, guild.id, kind, id, Some(&access.channel), Some(&new))?;
+        Ok(Json(new))
     })
     .await
 }
@@ -384,7 +396,11 @@ async fn delete(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> 
                 channel_changed(tx, guild.id, child.id)?;
             }
         }
+        let kind =
+            if thread { (action::THREAD_DELETE, audit::THREAD) } else { (action::CHANNEL_DELETE, audit::CHANNEL) };
+        tx.audit_change(&me, guild.id, kind, id, Some(&access.channel), None)?;
         let blobs = tx.blobs("m.channel_id IN (SELECT id FROM channels WHERE id = ?1 OR parent_id = ?1)", [id.db()])?;
+        tx.run("DELETE FROM images WHERE owner_id IN (SELECT id FROM webhooks WHERE channel_id = ?)", [id.db()])?;
         tx.run("DELETE FROM channels WHERE id = ?", [id.db()])?;
         tx.release(blobs)?;
         if thread {
@@ -411,6 +427,27 @@ struct NewOverwrite {
     deny: Permissions,
 }
 
+fn audit_overwrite(
+    tx: &mut Tx,
+    me: &Login,
+    access: &Access,
+    old: Option<&Overwrite>,
+    new: Option<&Overwrite>,
+) -> Result<()> {
+    let Some(overwrite) = new.or(old) else { return Ok(()) };
+    let guild = access.guild()?;
+    let action = match (old, new) {
+        (None, _) => action::OVERWRITE_CREATE,
+        (_, Some(_)) => action::OVERWRITE_UPDATE,
+        (_, None) => action::OVERWRITE_DELETE,
+    };
+    let read = |o: Option<&Overwrite>| o.map(serde_json::to_value).transpose();
+    let changes = audit::changes(read(old)?, read(new)?, audit::OVERWRITE);
+    let role = guild.roles.iter().find(|r| r.id == overwrite.id).map(|r| &r.name);
+    let options = json!({"id": overwrite.id, "type": overwrite.kind.code().to_string(), "role_name": role});
+    tx.audit(me, guild.id, action, access.channel.id, changes, options)
+}
+
 async fn set_overwrite(
     State(app): State<Arc<App>>,
     me: Login,
@@ -428,6 +465,7 @@ async fn set_overwrite(
         check_overwrite(guild, access.perms, old, &new)?;
         write_overwrite(tx, id, &new)?;
         channel_changed(tx, guild.id, id)?;
+        audit_overwrite(tx, &me, &access, old, Some(&new))?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -446,6 +484,7 @@ async fn delete_overwrite(
         access.require(old.allow | old.deny)?;
         tx.run("DELETE FROM overwrites WHERE channel_id = ? AND target_id = ?", [id.db(), target.db()])?;
         channel_changed(tx, guild.id, id)?;
+        audit_overwrite(tx, &me, &access, Some(old), None)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

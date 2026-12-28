@@ -486,6 +486,9 @@ impl Driver {
         link.login_at = None;
         link.deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
         link.resuming = self.session.is_some();
+        if let Some(token) = self.shared.outbox.lock().token.take() {
+            self.token = token;
+        }
         if let Some(session) = &self.session {
             let resume = json!({ "token": self.token.expose(), "session_id": session.id, "seq": self.sequence });
             return self.send(socket, link, Opcode::Resume, &resume).await;

@@ -44,7 +44,7 @@ fn write(tx: &mut Tx, user: Snowflake, other: Snowflake, kind: RelationshipKind)
     tx.emit(Audience::user(user), "RELATIONSHIP_ADD", &store::relationship(tx, user, other)?)
 }
 
-fn erase(tx: &mut Tx, user: Snowflake, other: Snowflake) -> Result<()> {
+pub fn erase(tx: &mut Tx, user: Snowflake, other: Snowflake) -> Result<()> {
     let sql = "DELETE FROM relationships WHERE user_id = ? AND other_id = ? RETURNING kind";
     let Some(kind) = tx.one(sql, [user.db(), other.db()], |r| r.get::<_, u8>(0))? else { return Ok(()) };
     tx.touch_friends(user);
@@ -56,6 +56,9 @@ fn erase(tx: &mut Tx, user: Snowflake, other: Snowflake) -> Result<()> {
 fn befriend(tx: &mut Tx, me: Snowflake, other: Snowflake) -> Result<bool> {
     if me == other {
         return Err(Error::FRIEND_SELF);
+    }
+    if store::is_deleted(tx, other)? {
+        return Err(Error::FRIEND_UNKNOWN);
     }
     if store::blocked(tx, me, other)? {
         return Err(Error::FRIEND_REQUEST_BLOCKED);

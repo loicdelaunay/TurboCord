@@ -25,6 +25,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 argon2 = "0.6"
+# The implementation rustls already brings in.
+aws-lc-rs = { version = "1.13", default-features = false, features = ["aws-lc-sys", "alloc"] }
 axum = { version = "0.8", features = ["ws", "multipart"] }
 axum-server = "0.9"
 clap = { version = "4.5", features = ["derive", "env"] }

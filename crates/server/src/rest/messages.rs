@@ -108,6 +108,9 @@ pub struct NewMessage {
     allowed_mentions: Option<AllowedMentions>,
     attachments: Option<Vec<NewAttachment>>,
     poll: Option<NewPoll>,
+    /// For webhooks only, as is the next one.
+    pub username: Option<String>,
+    pub embeds: Option<Vec<Embed>>,
 }
 
 impl NewMessage {
@@ -117,7 +120,7 @@ impl NewMessage {
         Ok(Draft { id: Some(thread), ..alone.into_draft()? })
     }
 
-    fn into_draft(self) -> Result<Draft> {
+    pub fn into_draft(self) -> Result<Draft> {
         let settable =
             MessageFlags::SUPPRESS_EMBEDS | MessageFlags::SUPPRESS_NOTIFICATIONS | MessageFlags::IS_VOICE_MESSAGE;
         let nonce = match self.nonce {
@@ -165,7 +168,7 @@ pub fn send(tx: &mut Tx, me: Snowflake, access: &Access, draft: Draft) -> Result
     }
     if access.channel.kind == ChannelKind::Dm
         && let Some(other) = access.people.iter().find(|u| **u != me)
-        && store::blocked(tx, me, *other)?
+        && (store::blocked(tx, me, *other)? || store::is_deleted(tx, *other)?)
     {
         return Err(Error::CANNOT_MESSAGE_USER);
     }
@@ -180,7 +183,10 @@ async fn create(
     request: Request,
 ) -> Result<Json<Message>> {
     app.limits.check(limit::MESSAGE, (me.user, id))?;
-    let new: NewMessage = read_message(&app, me, id, request).await?;
+    if is_form(&request) {
+        app.read(move |cx| cx.access_with(me.user, id, Permissions::ATTACH_FILES).map(|_| ())).await?;
+    }
+    let new = read_message(&app, me.user, request).await?;
     app.write(move |tx| {
         let access = tx.access(me.user, id)?;
         send(tx, me.user, &access, new.into_draft()?).map(Json)
@@ -188,18 +194,17 @@ async fn create(
     .await
 }
 
+fn is_form(request: &Request) -> bool {
+    let kind = request.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
+    kind.is_some_and(|t| t.starts_with("multipart/form-data"))
+}
+
 /// A message as JSON, or as a form with its files. These are stored first, as
-/// if they had been uploaded separately.
-async fn read_message(app: &Arc<App>, me: Login, channel: Snowflake, request: Request) -> Result<NewMessage> {
-    let multipart = request
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|t| t.starts_with("multipart/form-data"));
-    if !multipart {
+/// if `uploader` had sent them separately.
+pub async fn read_message(app: &Arc<App>, uploader: Snowflake, request: Request) -> Result<NewMessage> {
+    if !is_form(&request) {
         return read_json(&super::in_time(to_bytes(request.into_body(), super::MAX_BODY)).await?);
     }
-    app.read(move |cx| cx.access_with(me.user, channel, Permissions::ATTACH_FILES).map(|_| ())).await?;
     let invalid = |_: MultipartError| Error::INVALID_FORM;
     let mut form = Multipart::from_request(request, &()).await.map_err(|_| Error::INVALID_FORM)?;
     let mut message = NewMessage::default();
@@ -228,7 +233,7 @@ async fn read_message(app: &Arc<App>, me: Login, channel: Snowflake, request: Re
         // The size is unknown until the end: book the maximum meanwhile.
         let max = app.config.limits.file_mb << 20;
         let upload = Upload { filename, size: max };
-        let blobs = app.write(move |tx| media::reserve(tx, me.user, &[upload])).await?;
+        let blobs = app.write(move |tx| media::reserve(tx, uploader, &[upload])).await?;
         for blob in blobs {
             media::receive(app, &blob, max, &mut field).await?;
             files.push(blob);
@@ -326,8 +331,13 @@ async fn delete_one(
             access.require(Permissions::MANAGE_MESSAGES)?;
         }
         remove(tx, id, &[message])?;
-        let event = gateway::MessageDelete { id: message, channel_id: id, guild_id: access.channel.guild_id };
+        let guild_id = access.channel.guild_id;
+        let event = gateway::MessageDelete { id: message, channel_id: id, guild_id };
         tx.emit(access.audience(), "MESSAGE_DELETE", &event)?;
+        if let Some(guild) = guild_id.filter(|_| old.author.id != me.user) {
+            let options = json!({"channel_id": id, "count": "1"});
+            tx.audit(&me, guild, audit::MESSAGE_DELETE, old.author.id, Vec::new(), options)?;
+        }
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -349,15 +359,18 @@ fn remove(tx: &mut Tx, channel: Snowflake, messages: &[Snowflake]) -> Result<Vec
 }
 
 /// Deletes messages of one guild channel or thread and announces it once.
-pub fn delete_many(tx: &mut Tx, channel_id: Snowflake, messages: &[Snowflake]) -> Result<()> {
+/// Returns how many there were.
+pub fn delete_many(tx: &mut Tx, channel_id: Snowflake, messages: &[Snowflake]) -> Result<usize> {
     let ids = remove(tx, channel_id, messages)?;
-    let Some(channel) = store::channel(tx, channel_id)? else { return Ok(()) };
-    let Some(guild_id) = channel.guild_id else { return Ok(()) };
+    let count = ids.len();
+    let Some(channel) = store::channel(tx, channel_id)? else { return Ok(count) };
+    let Some(guild_id) = channel.guild_id else { return Ok(count) };
     let only =
         (channel.kind == ChannelKind::PrivateThread).then(|| store::thread_members(tx, channel_id)).transpose()?;
     let anchor = channel.parent_id.filter(|_| channel.kind.is_thread()).unwrap_or(channel_id);
     let event = gateway::MessageDeleteBulk { ids, channel_id, guild_id: Some(guild_id) };
-    tx.emit(Audience::Channel { guild: guild_id, channel: anchor, only }, "MESSAGE_DELETE_BULK", &event)
+    tx.emit(Audience::Channel { guild: guild_id, channel: anchor, only }, "MESSAGE_DELETE_BULK", &event)?;
+    Ok(count)
 }
 
 #[derive(Deserialize)]
@@ -376,9 +389,13 @@ async fn delete_bulk(
     }
     app.write(move |tx| {
         let access = tx.access(me.user, id)?;
-        access.guild()?;
+        let guild = access.guild()?.id;
         access.require(Permissions::MANAGE_MESSAGES)?;
-        delete_many(tx, id, &d.messages)?;
+        let count = delete_many(tx, id, &d.messages)?;
+        if count > 0 {
+            let options = json!({"count": count.to_string()});
+            tx.audit(&me, guild, audit::MESSAGE_BULK_DELETE, id, Vec::new(), options)?;
+        }
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -407,7 +424,7 @@ fn mark_read(tx: &mut Tx, user: Snowflake, channel_id: Snowflake, message_id: Sn
     if changed == 0 {
         return Ok(());
     }
-    let event = gateway::MessageAck { channel_id, message_id, mention_count: Some(mentions) };
+    let event = gateway::MessageAck { channel_id, message_id, mention_count: Some(mentions), manual };
     tx.emit(Audience::user(user), "MESSAGE_ACK", &event)
 }
 
@@ -466,7 +483,7 @@ async fn mentions(State(app): State<Arc<App>>, me: Login, Q(page): Q<MentionsPag
         let (user, before) = (me.user.db(), page.before.map_or(i64::MAX, ToDb::db));
         let recent = cx.messages(
             me.user,
-            "m.id < ?2 AND m.id > ?3 AND m.author_id <> ?1 AND m.mentions IS NOT NULL
+            "m.id < ?2 AND m.id > ?3 AND (m.author_id <> ?1 OR m.webhook_id IS NOT NULL) AND m.mentions IS NOT NULL
              AND EXISTS (SELECT 1 FROM json_each(m.mentions) WHERE value = CAST(?1 AS TEXT))
              ORDER BY m.id DESC LIMIT 200",
             [user, before, Snowflake::from_timestamp_ms(now_ms() - 14 * 86_400_000).db()],

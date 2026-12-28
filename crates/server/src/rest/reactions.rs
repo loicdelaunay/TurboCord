@@ -125,7 +125,10 @@ async fn unreact(
     me: Login,
     P((id, message, emoji)): P<(Snowflake, Snowflake, String)>,
 ) -> Result<StatusCode> {
-    remove_reaction(app, me, id, message, emoji, me.user).await
+    {
+        let user = me.user;
+        remove_reaction(app, me, id, message, emoji, user).await
+    }
 }
 
 async fn unreact_kind(
@@ -133,7 +136,10 @@ async fn unreact_kind(
     me: Login,
     P((id, message, emoji, _kind)): P<(Snowflake, Snowflake, String, u8)>,
 ) -> Result<StatusCode> {
-    remove_reaction(app, me, id, message, emoji, me.user).await
+    {
+        let user = me.user;
+        remove_reaction(app, me, id, message, emoji, user).await
+    }
 }
 
 async fn remove(
@@ -301,7 +307,8 @@ async fn pin(
     app.write(move |tx| {
         let access = tx.access(me.user, id)?;
         may_pin(&access)?;
-        if tx.message(me.user, id, message)?.pinned {
+        let old = tx.message(me.user, id, message)?;
+        if old.pinned {
             return Ok(StatusCode::NO_CONTENT);
         }
         let sql = "SELECT count(*) FROM messages WHERE channel_id = ? AND pinned_at > 0";
@@ -314,9 +321,16 @@ async fn pin(
         let reference = MessageReference { message_id: Some(message), ..Default::default() };
         let draft = Draft { kind: MessageKind::ChannelPinnedMessage, reference: Some(reference), ..Default::default() };
         tx.post(me.user, &access, draft)?;
+        audit_pin(tx, &me, &access, audit::MESSAGE_PIN, &old)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
+}
+
+fn audit_pin(tx: &mut Tx, me: &Login, access: &Access, action: u32, message: &Message) -> Result<()> {
+    let Some(guild) = access.channel.guild_id else { return Ok(()) };
+    let options = json!({"channel_id": access.channel.id, "message_id": message.id});
+    tx.audit(me, guild, action, message.author.id, Vec::new(), options)
 }
 
 async fn unpin(
@@ -327,10 +341,13 @@ async fn unpin(
     app.write(move |tx| {
         let access = tx.access(me.user, id)?;
         may_pin(&access)?;
-        tx.message(me.user, id, message)?;
+        let old = tx.message(me.user, id, message)?;
         tx.run("UPDATE messages SET pinned_at = NULL WHERE id = ?", [message.db()])?;
         tx.updated(me.user, &access, message)?;
         pins_changed(tx, &access)?;
+        if old.pinned {
+            audit_pin(tx, &me, &access, audit::MESSAGE_UNPIN, &old)?;
+        }
         Ok(StatusCode::NO_CONTENT)
     })
     .await

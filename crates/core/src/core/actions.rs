@@ -1,7 +1,7 @@
 //! What the user can ask a server. Each method goes to the instance of its
 //! [`Key`], and to no other: identifiers next to it are on the same server.
 
-use super::Core;
+use super::{Core, Inner};
 use crate::state::Work;
 use crate::{Change, Error, Form, InstanceId, Key, Location, Result, clock};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -180,14 +180,20 @@ impl Core {
         self.request(instance, move |rest| async move { rest.request_friend(&name).await }).await
     }
 
-    /// Keeps the token that replaces the current one, already in use for requests.
+    /// Keeps the token that replaces the current one, already in use for requests,
+    /// and stays connected.
     async fn renew_token(&self, instance: InstanceId, token: Token) -> Result<()> {
         let Some(name) = self.read(|s| s.instance(instance).map(|i| i.config.secret_name())) else { return Ok(()) };
         let inner = self.0.clone();
         self.run(async move {
-            let secrets = inner.secrets.clone();
-            let _ = tokio::task::spawn_blocking(move || secrets.set(&name, &token)).await;
+            let (secrets, copy) = (inner.secrets.clone(), token.clone());
+            let _ = tokio::task::spawn_blocking(move || secrets.set(&name, &copy)).await;
             inner.check_secrets();
+            let connected = inner.links.lock().get(&instance).map(|link| link.gateway.set_token(token)).is_some();
+            if !connected {
+                // The server was quicker to close the connection of the former token.
+                Inner::connect(inner, instance).await;
+            }
         })
         .await
     }

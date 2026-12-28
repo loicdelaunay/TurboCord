@@ -69,7 +69,7 @@ impl TestServer {
 
 #[derive(Clone)]
 pub struct Client {
-    url: String,
+    pub url: String,
     http: reqwest::Client,
     pub token: Option<String>,
     pub id: String,

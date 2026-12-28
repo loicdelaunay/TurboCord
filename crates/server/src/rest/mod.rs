@@ -1,8 +1,10 @@
 //! The HTTP API, under `/api`, `/api/v9` and `/api/v10` alike.
 
 mod account;
+mod audit;
 mod channels;
 mod dms;
+mod events;
 mod guilds;
 mod instance;
 mod invites;
@@ -13,11 +15,15 @@ mod reactions;
 mod relationships;
 mod roles;
 mod search;
+mod security;
 mod settings;
 mod threads;
+mod webhooks;
 
+pub use events::current as current_events;
 pub use guilds::create_guild;
 pub use instance::{NewInvite, insert_invite};
+pub use security::forget as forget_second_factor;
 pub use settings::{notifications, preferences, proto};
 
 use crate::{
@@ -52,8 +58,10 @@ const BODY_WITHIN: Duration = Duration::from_secs(60);
 pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .merge(account::router())
+        .merge(audit::router())
         .merge(channels::router())
         .merge(dms::router())
+        .merge(events::router())
         .merge(guilds::router())
         .merge(instance::router())
         .merge(invites::router())
@@ -64,8 +72,10 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(relationships::router())
         .merge(roles::router())
         .merge(search::router())
+        .merge(security::router())
         .merge(settings::router())
         .merge(threads::router())
+        .merge(webhooks::router())
         .fallback(async || Error::NOT_FOUND)
         .method_not_allowed_fallback(async || Error::Known(405, 0, "405: Method Not Allowed"))
         .layer(middleware::from_fn_with_state(app.clone(), limit_address));
@@ -167,22 +177,23 @@ fn read_json<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     })
 }
 
+pub fn percent_decode(text: &str) -> String {
+    let (mut out, mut rest) = (Vec::with_capacity(text.len()), text.as_bytes());
+    while let [b, tail @ ..] = rest {
+        let hex = tail.get(..2).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        let (byte, next) = match (b, hex) {
+            (b'%', Some(h)) => (h, &tail[2..]),
+            _ => (*b, tail),
+        };
+        out.push(byte);
+        rest = next;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// The pairs of a query string where keys may be repeated.
 fn query_pairs(raw: &str) -> impl Iterator<Item = (String, String)> + '_ {
-    let decode = |s: &str| {
-        let (mut out, mut rest) = (Vec::with_capacity(s.len()), s.as_bytes());
-        while let [b, tail @ ..] = rest {
-            let hex = tail.get(..2).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
-            let (byte, next) = match (b, hex) {
-                (b'%', Some(h)) => (h, &tail[2..]),
-                (b'+', _) => (b' ', tail),
-                _ => (*b, tail),
-            };
-            out.push(byte);
-            rest = next;
-        }
-        String::from_utf8_lossy(&out).into_owned()
-    };
+    let decode = |s: &str| percent_decode(&s.replace('+', " "));
     raw.split('&').filter_map(|p| p.split_once('=')).take(100).map(move |(k, v)| (decode(k), decode(v)))
 }
 

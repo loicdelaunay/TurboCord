@@ -209,6 +209,8 @@ struct Outbox {
     subscriptions: BTreeMap<Snowflake, GuildSubscription>,
     subscriptions_changed: BTreeSet<Snowflake>,
     members: VecDeque<MemberRequest>,
+    /// Replaces the current one from the next connection on.
+    token: Option<Token>,
     poked: bool,
     closed: bool,
 }
@@ -277,6 +279,12 @@ impl GatewayHandle {
             out.presence_changed |= out.presence.as_ref() != Some(&presence);
             out.presence = Some(presence);
         });
+    }
+
+    /// To call when the server gave another token through [`crate::Rest`]: the
+    /// connection lives on, and the next one will need it.
+    pub fn set_token(&self, token: Token) {
+        self.change(|out| out.token = Some(token));
     }
 
     /// To call when the network changed or the computer woke up: checks the

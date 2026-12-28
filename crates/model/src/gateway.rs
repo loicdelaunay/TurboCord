@@ -161,6 +161,7 @@ pub struct Ready {
     pub read_state: Versioned<ReadState>,
     pub user_guild_settings: Versioned<GuildNotificationSettings>,
     /// Absent where they have to be asked with a request.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub user_settings: Option<UserSettings>,
     /// Every connection of the account, this one included.
     #[serde(deserialize_with = "null_default")]

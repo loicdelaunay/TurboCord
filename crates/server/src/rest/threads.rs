@@ -396,11 +396,13 @@ fn thread(cx: &Ctx, me: Snowflake, id: Snowflake) -> Result<Access> {
 }
 
 async fn join(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Result<StatusCode> {
-    set_member(app, me, id, me.user, true).await
+    let user = me.user;
+    set_member(app, me, id, user, true).await
 }
 
 async fn leave(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Result<StatusCode> {
-    set_member(app, me, id, me.user, false).await
+    let user = me.user;
+    set_member(app, me, id, user, false).await
 }
 
 async fn add(State(app): State<Arc<App>>, me: Login, P((id, user)): P<(Snowflake, Snowflake)>) -> Result<StatusCode> {
@@ -443,6 +445,9 @@ async fn set_member(app: Arc<App>, me: Login, id: Snowflake, user: Snowflake, pr
         if !changed {
             return Ok(StatusCode::NO_CONTENT);
         }
+        if !present {
+            tx.run("DELETE FROM read_states WHERE channel_id = ? AND user_id = ?", [id.db(), user.db()])?;
+        }
         let channel = store::channel(tx, id)?.ok_or(Error::UNKNOWN_CHANNEL)?;
         if present {
             access.people.push(user);
@@ -450,16 +455,8 @@ async fn set_member(app: Arc<App>, me: Login, id: Snowflake, user: Snowflake, pr
                 tx.emit(crate::hub::Audience::user(user), "THREAD_CREATE", &channel)?;
             }
         }
-        let (added, removed): (&[_], &[_]) = if present {
-            (&[json!({"id": id, "user_id": user, "join_timestamp": iso(now_ms()), "flags": 0})], &[])
-        } else {
-            (&[], &[user])
-        };
-        let event = json!({
-            "id": id, "guild_id": channel.guild_id, "member_count": channel.member_count,
-            "added_members": added, "removed_member_ids": removed,
-        });
-        tx.emit(access.audience(), "THREAD_MEMBERS_UPDATE", &event)?;
+        let (added, removed): (&[_], &[_]) = if present { (&[user], &[]) } else { (&[], &[user]) };
+        tx.thread_members_changed(&access, added, removed)?;
         if !present && channel.kind == ChannelKind::PrivateThread {
             let gone =
                 json!({"id": id, "guild_id": channel.guild_id, "parent_id": channel.parent_id, "type": channel.kind});

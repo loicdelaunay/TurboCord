@@ -26,6 +26,8 @@ const MAX_POLL_HOURS: u64 = 32 * 24;
 struct Stored {
     message: Message,
     author: Snowflake,
+    /// Shown as the author instead.
+    webhook: Option<User>,
     mentions: Vec<Snowflake>,
     reference: Option<MessageReference>,
     snapshot: Option<Message>,
@@ -53,7 +55,8 @@ impl Ctx<'_> {
         let sql = format!(
             "SELECT id, channel_id, author_id, kind, content, flags, edited_at, pinned_at IS NOT NULL,
                     mention_everyone, mentions, mention_roles, ref_kind, ref_message, ref_channel, ref_guild,
-                    snapshot, poll
+                    snapshot, poll, webhook_id, webhook_name, embeds,
+                    (SELECT avatar FROM webhooks WHERE id = m.webhook_id)
              FROM messages m WHERE {filter}"
         );
         let rows = self.all(&sql, params, |r| {
@@ -64,6 +67,17 @@ impl Ctx<'_> {
                     message_id: r.opt_id(12)?,
                     channel_id: r.opt_id(13)?,
                     guild_id: r.opt_id(14)?,
+                }),
+                None => None,
+            };
+            let webhook = match r.opt_id(17)? {
+                Some(id) => Some(User {
+                    id,
+                    username: r.get::<_, Option<String>>(18)?.unwrap_or_default(),
+                    discriminator: Some("0000".into()),
+                    avatar: r.get(20)?,
+                    bot: true,
+                    ..Default::default()
                 }),
                 None => None,
             };
@@ -80,8 +94,11 @@ impl Ctx<'_> {
                     mention_everyone: r.get(8)?,
                     mention_roles: r.json(10)?.unwrap_or_default(),
                     poll: r.json(16)?,
+                    embeds: r.json(19)?.unwrap_or_default(),
+                    webhook_id: webhook.as_ref().map(|w| w.id),
                     ..Default::default()
                 },
+                webhook,
                 author: r.id(2)?,
                 mentions: r.json(9)?.unwrap_or_default(),
                 reference,
@@ -99,8 +116,11 @@ impl Ctx<'_> {
         };
         rows.into_iter()
             .map(|stored| {
-                let Stored { mut message, author, mentions, reference, snapshot } = stored;
-                message.author = user(author)?.context("message without an author")?;
+                let Stored { mut message, author, webhook, mentions, reference, snapshot } = stored;
+                message.author = match webhook {
+                    Some(webhook) => webhook,
+                    None => user(author)?.context("message without an author")?,
+                };
                 message.mentions =
                     mentions.into_iter().filter_map(|u| user(u).transpose()).collect::<Result<_, _>>()?;
                 message.attachments = self.attachments(message.id)?;
@@ -185,7 +205,7 @@ pub fn poll_ended(poll: &Poll) -> bool {
 
 /// Reactions store the identifier of a custom emoji, or a Unicode emoji itself.
 pub fn stored_emoji(key: &str, name: String, animated: bool) -> Emoji {
-    Emoji { id: key.parse().ok(), name: Some(name), animated, available: None }
+    Emoji { id: key.parse().ok(), name: Some(name), animated, ..Default::default() }
 }
 
 /// What `MESSAGE_UPDATE` carries: everything but what depends on the viewer.
@@ -247,6 +267,9 @@ pub struct Draft {
     pub poll: Option<NewPoll>,
     /// Users a system message is about.
     pub about: Vec<Snowflake>,
+    /// The webhook writing on behalf of the author, and the name it takes.
+    pub webhook: Option<(Snowflake, String)>,
+    pub embeds: Vec<Embed>,
 }
 
 /// Who and what a text refers to, once permissions are taken into account.
@@ -290,9 +313,9 @@ impl Ctx<'_> {
     }
 
     /// Whom a new message is for: their unread counter goes up.
-    fn notified(&self, author: Snowflake, access: &Access, mentions: &Mentions) -> Vec<Snowflake> {
+    fn notified(&self, author: Option<Snowflake>, access: &Access, mentions: &Mentions) -> Vec<Snowflake> {
         let Some(guild) = &access.guild else {
-            return access.people.iter().copied().filter(|u| *u != author).collect();
+            return access.people.iter().copied().filter(|u| Some(*u) != author).collect();
         };
         let named = |id: &Snowflake, roles: &[Snowflake]| {
             mentions.everyone || mentions.users.contains(id) || mentions.roles.iter().any(|r| roles.contains(r))
@@ -302,7 +325,7 @@ impl Ctx<'_> {
         guild
             .members
             .iter()
-            .filter(|(id, m)| **id != author && named(id, &m.roles) && (!private || access.people.contains(id)))
+            .filter(|(id, m)| Some(**id) != author && named(id, &m.roles) && (!private || access.people.contains(id)))
             .map(|(id, _)| *id)
             .filter(|id| guild.channel_permissions(*id, anchor).contains(Permissions::VIEW_CHANNEL))
             .collect()
@@ -315,7 +338,8 @@ impl Ctx<'_> {
             return Ok(());
         }
         let last = self.one(
-            "SELECT id FROM messages WHERE author_id = ? AND channel_id = ? AND kind IN (0, 19) ORDER BY id DESC LIMIT 1",
+            "SELECT id FROM messages WHERE author_id = ? AND channel_id = ? AND kind IN (0, 19) AND webhook_id IS NULL
+             ORDER BY id DESC LIMIT 1",
             [user.db(), access.channel.id.db()],
             |r| r.id(0),
         )?;
@@ -389,6 +413,7 @@ impl Tx<'_> {
                     edited_timestamp: m.edited_timestamp,
                     kind: m.kind,
                     flags: m.flags - MessageFlags::HAS_THREAD,
+                    embeds: m.embeds,
                     ..Default::default()
                 });
                 snapshot = Some(serde_json::to_string(&Message { attachments: Vec::new(), ..original })?);
@@ -400,7 +425,9 @@ impl Tx<'_> {
                 let from = channel_id.unwrap_or(channel.id);
                 if draft.kind == MessageKind::Reply {
                     let target = message_id.filter(|_| from == channel.id).ok_or(Error::UNKNOWN_MESSAGE)?;
-                    let sql = "SELECT author_id FROM messages WHERE id = ? AND channel_id = ?";
+                    // Nobody is behind the messages of a webhook.
+                    let sql =
+                        "SELECT iif(webhook_id IS NULL, author_id, 0) FROM messages WHERE id = ? AND channel_id = ?";
                     let replied =
                         self.one(sql, [target.db(), from.db()], |r| r.id(0))?.ok_or(Error::UNKNOWN_MESSAGE)?;
                     let ping = draft.allowed_mentions.as_ref().and_then(|a| a.replied_user).unwrap_or(true);
@@ -421,6 +448,7 @@ impl Tx<'_> {
             && draft.attachments.is_empty()
             && poll.is_none()
             && snapshot.is_none()
+            && draft.embeds.is_empty()
             && matches!(draft.kind, MessageKind::Default | MessageKind::Reply)
         {
             return Err(Error::EMPTY_MESSAGE);
@@ -428,8 +456,9 @@ impl Tx<'_> {
 
         self.prepare_cached(
             "INSERT INTO messages (id, channel_id, author_id, kind, content, flags, mention_everyone, mentions,
-                                   mention_roles, ref_kind, ref_message, ref_channel, ref_guild, snapshot, poll)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   mention_roles, ref_kind, ref_message, ref_channel, ref_guild, snapshot, poll,
+                                   webhook_id, webhook_name, embeds)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )?
         .execute(rusqlite::params![
             id.db(),
@@ -447,6 +476,9 @@ impl Tx<'_> {
             reference.as_ref().and_then(|r| r.guild_id).map(ToDb::db),
             snapshot,
             poll,
+            draft.webhook.as_ref().map(|(id, _)| id.db()),
+            draft.webhook.as_ref().map(|(_, name)| name),
+            (!draft.embeds.is_empty()).then(|| serde_json::to_string(&draft.embeds)).transpose()?,
         ])?;
         for (i, attachment) in draft.attachments.into_iter().take(10).enumerate() {
             self.attach(author, channel.id, id, i, attachment)?;
@@ -461,13 +493,14 @@ impl Tx<'_> {
                 )?;
             }
         }
-        self.after_post(author, access, id, &mentions)?;
+        let person = Some(author).filter(|_| draft.webhook.is_none());
+        self.after_post(person, access, id, &mentions)?;
 
         let mut message = self.message(author, channel.id, id)?;
         message.nonce = draft.nonce;
         let mut event = message.clone();
         event.guild_id = guild_id;
-        if let Some(guild) = guild_id {
+        if let Some(guild) = guild_id.filter(|_| person.is_some()) {
             event.member = store::member(self, guild, author)?.map(|m| Member { user: None, ..m });
         }
         self.emit(access.audience(), "MESSAGE_CREATE", &event)?;
@@ -519,17 +552,25 @@ impl Tx<'_> {
     }
 
     /// Unread counters, and the conversations and threads a message revives.
-    fn after_post(&mut self, author: Snowflake, access: &Access, id: Snowflake, mentions: &Mentions) -> Result<()> {
+    fn after_post(
+        &mut self,
+        author: Option<Snowflake>,
+        access: &Access,
+        id: Snowflake,
+        mentions: &Mentions,
+    ) -> Result<()> {
         let channel = &access.channel;
         self.run(
             "UPDATE channels SET last_message_id = ?1, message_count = message_count + (id <> ?1) WHERE id = ?2",
             [id.db(), channel.id.db()],
         )?;
-        self.run(
-            "INSERT INTO read_states (user_id, channel_id, last_message_id) VALUES (?, ?, ?)
-             ON CONFLICT DO UPDATE SET last_message_id = excluded.last_message_id, mention_count = 0",
-            [author.db(), channel.id.db(), id.db()],
-        )?;
+        if let Some(author) = author {
+            self.run(
+                "INSERT INTO read_states (user_id, channel_id, last_message_id) VALUES (?, ?, ?)
+                 ON CONFLICT DO UPDATE SET last_message_id = excluded.last_message_id, mention_count = 0",
+                [author.db(), channel.id.db(), id.db()],
+            )?;
+        }
         for user in self.notified(author, access, mentions) {
             self.run(
                 "INSERT INTO read_states (user_id, channel_id, last_message_id, mention_count) VALUES (?, ?, 0, 1)
@@ -545,7 +586,11 @@ impl Tx<'_> {
             }
         }
         if channel.kind.is_thread() {
-            self.join_thread(channel.id, author)?;
+            if let Some(author) = author
+                && self.join_thread(channel.id, author)?
+            {
+                self.thread_members_changed(access, &[author], &[])?;
+            }
             if channel.thread_metadata.as_ref().is_some_and(|m| m.archived) {
                 let sql = "UPDATE channels SET archived = 0, archive_changed = ? WHERE id = ?";
                 self.run(sql, [now_ms().db(), channel.id.db()])?;
@@ -559,6 +604,30 @@ impl Tx<'_> {
     pub fn join_thread(&self, thread: Snowflake, user: Snowflake) -> Result<bool> {
         let sql = "INSERT OR IGNORE INTO thread_members (channel_id, user_id, joined_at) VALUES (?, ?, ?)";
         Ok(self.run(sql, [thread.db(), user.db(), now_ms().db()])? > 0)
+    }
+
+    /// Tells who came into a thread, or left it.
+    pub fn thread_members_changed(
+        &mut self,
+        access: &Access,
+        added: &[Snowflake],
+        removed: &[Snowflake],
+    ) -> Result<()> {
+        let thread = store::channel(self, access.channel.id)?.ok_or(Error::UNKNOWN_CHANNEL)?;
+        let joined = |user: &Snowflake| ThreadMember {
+            id: Some(thread.id),
+            user_id: Some(*user),
+            join_timestamp: Some(iso(now_ms())),
+            ..Default::default()
+        };
+        let event = gateway::ThreadMembersUpdate {
+            id: thread.id,
+            guild_id: thread.guild_id.unwrap_or_default(),
+            member_count: thread.member_count,
+            added_members: added.iter().map(joined).collect(),
+            removed_member_ids: removed.to_vec(),
+        };
+        self.emit(access.audience(), "THREAD_MEMBERS_UPDATE", &event)
     }
 
     /// Changes the text of a message, without notifying anyone again.
@@ -617,6 +686,7 @@ impl Ctx<'_> {
         let mut people = store::recipients(self, id)?;
         people.retain(|u| *u != viewer);
         channel.recipients = store::users(self, &people)?;
+        channel.nicks = store::nicks(self, id)?;
         Ok(channel)
     }
 }

@@ -6,8 +6,8 @@ use crate::{
     config::Config,
     error::Error,
     id::now_ms,
-    rest::{NewInvite, create_guild, insert_invite},
-    store::Sql,
+    rest::{NewInvite, create_guild, forget_second_factor, insert_invite},
+    store::{RowExt, Sql},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use std::{fs, path::Path, sync::Arc};
@@ -44,14 +44,36 @@ impl Admin {
         auth::check_password_strength("password", password).map_err(explain)?;
         let hash = auth::hash(password).map_err(explain)?;
         let changed = self.0.write_now(|tx| {
-            let changed = tx.run("UPDATE users SET password = ? WHERE username = ?", (&hash, username))?;
+            let changed =
+                tx.run("UPDATE users SET password = ? WHERE username = ? AND state <> 2", (&hash, username))?;
             tx.run("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)", [username])?;
             Ok(changed)
         });
-        if changed.map_err(explain)? == 0 {
-            bail!("no user named {username:?}");
-        }
-        Ok(())
+        found(changed, username)
+    }
+
+    /// Keeps someone out without touching what they wrote, or lets them in again.
+    /// Connected devices are signed out within a minute.
+    pub fn set_disabled(&self, username: &str, disabled: bool) -> Result<()> {
+        let changed = self.0.write_now(|tx| {
+            let sql = "UPDATE users SET state = ? WHERE username = ? AND state <> 2";
+            let changed = tx.run(sql, (u8::from(disabled), username))?;
+            if disabled {
+                tx.run("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)", [username])?;
+            }
+            Ok(changed)
+        });
+        found(changed, username)
+    }
+
+    /// For someone who lost both their authenticator application and their backup codes.
+    pub fn reset_second_factor(&self, username: &str) -> Result<()> {
+        let changed = self.0.write_now(|tx| {
+            let user = tx.one("SELECT id FROM users WHERE username = ?", [username], |r| r.id(0))?;
+            user.map(|user| forget_second_factor(tx, user)).transpose()?;
+            Ok(usize::from(user.is_some()))
+        });
+        found(changed, username)
     }
 
     /// `max_age` is in seconds; 0 means no limit, for `max_uses` too.
@@ -106,11 +128,19 @@ impl Admin {
     }
 }
 
+fn found(changed: crate::error::Result<usize>, username: &str) -> Result<()> {
+    match changed.map_err(explain)? {
+        0 => bail!("no user named {username:?}"),
+        _ => Ok(()),
+    }
+}
+
 fn explain(e: Error) -> anyhow::Error {
     match e {
         Error::Known(_, _, message) => anyhow!(message),
         Error::Field(field, _, message) => anyhow!("{field}: {message}"),
         Error::RateLimited(_) => anyhow!("too many attempts"),
+        Error::Mfa(_) => anyhow!("a second factor is needed"),
         Error::Internal(e) => e,
     }
 }
