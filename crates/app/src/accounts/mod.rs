@@ -405,7 +405,7 @@ impl Render for Accounts {
                 .w_full()
                 .truncate()
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .child(t::hosted_at(cx.lang(), &endpoints.address()))
+                .child(t::hosted_at(cx.lang(), endpoints.address()))
         });
         let back = (!first).then(|| {
             IconBtn::new("back", Glyph::ArrowBack, cx.t(common::BACK))

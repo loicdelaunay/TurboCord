@@ -537,6 +537,9 @@ async fn an_archived_thread_is_found_again_after_a_new_session() {
     app.core.view(|v| v.focused = true);
     assert!(app.core.read(|s| s.is_gone(refused)));
     assert_eq!(server.count("GET /channels/78"), 1, "asked once");
+    // A new session may bring the right to see it.
+    server.drop_clients();
+    app.until(|_| server.count("GET /channels/78") == 2).await;
 }
 
 #[tokio::test]

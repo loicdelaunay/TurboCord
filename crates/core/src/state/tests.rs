@@ -559,9 +559,10 @@ fn what_is_only_visible_here_hides_nothing_missing() {
 fn deleting_the_last_message_does_not_look_like_missing_one() {
     let mut world = World::new();
     world.open(GENERAL, page(100..150));
-    world.receive("MESSAGE_DELETE", json!({ "id": nth(149), "channel_id": GENERAL.to_string() }));
-    assert!(!world.state.open_window(key(GENERAL)));
     world.receive("MESSAGE_CREATE", plain(150));
+    world.receive("MESSAGE_DELETE", json!({ "id": nth(150), "channel_id": GENERAL.to_string() }));
+    assert!(!world.state.open_window(key(GENERAL)));
+    world.receive("MESSAGE_CREATE", plain(151));
     assert!(!world.state.open_window(key(GENERAL)));
 }
 
@@ -586,13 +587,12 @@ fn scrolling_far_away_from_a_hole_removes_it() {
         world.answer(GENERAL, Page::Before(nth(start + 50)), page(start..start + 50));
     }
     world.ready(ready());
-    world.receive("MESSAGE_CREATE", plain(1200));
+    for n in 1200..1210 {
+        world.receive("MESSAGE_CREATE", plain(n));
+    }
     // The reload did not come yet, and the reader goes up.
-    world.answer(GENERAL, Page::Before(nth(751)), vec![]);
-    let window = world.state.instance_mut(ONE).unwrap().window_mut(Snowflake(GENERAL)).unwrap();
-    window.has_older = true;
-    world.answer(GENERAL, Page::Before(nth(751)), page(749..751));
-    assert_eq!(world.window(GENERAL).newest(), Some(nth(1048)));
+    world.answer(GENERAL, Page::Before(nth(760)), page(755..760));
+    assert_eq!(world.ids(GENERAL), ids(755..1050), "1200 does not follow 1049");
     assert!(world.window(GENERAL).has_newer);
 }
 
