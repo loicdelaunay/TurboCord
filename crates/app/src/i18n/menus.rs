@@ -60,7 +60,7 @@ texts! {
     CREATE_CATEGORY = "Create category" | "Créer une catégorie";
     GUILD_SETTINGS = "Server settings" | "Paramètres du serveur";
     CREATE_EVENT = "Create event" | "Créer un événement";
-    GUILD_PROFILE = "Edit per-server profile" | "Modifier le profil du serveur";
+    GUILD_PROFILE = "Edit per-server profile" | "Modifier mon profil sur ce serveur";
     GUILD_PRIVACY = "Direct messages from members" | "Messages privés des membres";
     DELETE_GUILD = "Delete server" | "Supprimer le serveur";
     COPY_EVENT_ID = "Copy event ID" | "Copier l’identifiant de l’événement";
