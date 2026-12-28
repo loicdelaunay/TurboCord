@@ -8,8 +8,12 @@ use axum::{
     http::{HeaderMap, StatusCode, header::HOST, request::Parts},
     response::{IntoResponse, Redirect},
 };
-use axum_server::{Handle, accept::Accept};
+use axum_server::{
+    Handle, Server,
+    accept::{Accept, DefaultAcceptor},
+};
 use futures::{StreamExt, future::BoxFuture};
+use parking_lot::Mutex;
 use rustls_acme::{
     AcmeConfig,
     caches::DirCache,
@@ -19,17 +23,29 @@ use rustls_acme::{
     },
 };
 use std::{
-    io,
+    collections::HashMap,
+    io::{self, IoSlice},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
     path::Path,
+    pin::Pin,
     sync::Arc,
+    task::{self, Poll},
     time::Duration,
 };
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    net::TcpStream,
+};
 use turbocord_model::gateway::close;
 
 const HANDSHAKE_WITHIN: Duration = Duration::from_secs(10);
 const FIRST_REQUEST_WITHIN: Duration = Duration::from_secs(30);
+/// How long a connection may stay open between two requests. Longer than clients
+/// and proxies keep theirs, for them to be the ones that close.
+const IDLE_WITHIN: Duration = Duration::from_secs(75);
+/// Each connection takes one of the few files a process may open. Generous all the
+/// same: a client opens one for each picture of a page, and a household shares an address.
+const MAX_CONNECTIONS: usize = 256;
 const STOP_WITHIN: Duration = Duration::from_secs(5);
 
 /// The address of the client, reduced to its network for IPv6. A header is only
@@ -113,19 +129,21 @@ pub async fn serve(
         }
     });
     let service = rest::router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
-    let server = axum_server::from_tcp(listener)?.handle(handle.clone()).first_request_timeout(FIRST_REQUEST_WITHIN);
+    let seats = Seats::default();
+    let server = hurried(listener, &handle)?;
     if !app.config.automatic_https() {
         if app.config.domain.is_some() && app.config.trusted_proxies.is_empty() {
-            tracing::warn!("`trusted_proxies` is empty: everyone behind the reverse proxy shares the same rate limits");
+            tracing::warn!("`trusted_proxies` is empty: everyone behind the reverse proxy shares the same limits");
         }
-        return server.serve(service).await.context("HTTP server");
+        let acceptor = Seated { seats, app, inner: DefaultAcceptor };
+        return server.acceptor(acceptor).serve(service).await.context("HTTP server");
     }
 
     if let Some(listener) = redirects {
         let target = Arc::<str>::from(app.urls.http.as_str());
         let redirect = Router::new().fallback(async move |request: Request| redirect(&target, &request));
-        let server =
-            axum_server::from_tcp(listener)?.handle(handle.clone()).first_request_timeout(FIRST_REQUEST_WITHIN);
+        let acceptor = Seated { seats: seats.clone(), app: app.clone(), inner: DefaultAcceptor };
+        let server = hurried(listener, &handle)?.acceptor(acceptor);
         tokio::spawn(server.serve(redirect.into_make_service()));
     }
     let acme = &app.config.acme;
@@ -150,9 +168,19 @@ pub async fn serve(
             }
         }
     });
-    let served = server.acceptor(Patient(acceptor)).serve(service).await;
+    let acceptor = Seated { seats, app, inner: Patient(acceptor) };
+    let served = server.acceptor(acceptor).serve(service).await;
     renewal.abort();
     served.context("HTTPS server")
+}
+
+/// A server that closes the connections on which nothing happens.
+fn hurried(listener: TcpListener, handle: &Handle<SocketAddr>) -> io::Result<Server<SocketAddr>> {
+    let mut server = axum_server::from_tcp(listener)?.handle(handle.clone());
+    let http = server.http_builder();
+    http.http1().header_read_timeout(IDLE_WITHIN);
+    http.http2().keep_alive_interval(IDLE_WITHIN).keep_alive_timeout(HANDSHAKE_WITHIN);
+    Ok(server.first_request_timeout(FIRST_REQUEST_WITHIN))
 }
 
 fn trust_only(file: &Path) -> Result<Arc<ClientConfig>> {
@@ -196,9 +224,174 @@ where
     }
 }
 
+/// Connections open from each address.
+#[derive(Clone, Default)]
+struct Seats(Arc<Mutex<HashMap<IpAddr, usize>>>);
+
+impl Seats {
+    fn take(&self, address: IpAddr) -> Option<Seat> {
+        let mut taken = self.0.lock();
+        let count = taken.entry(address).or_default();
+        if *count >= MAX_CONNECTIONS {
+            return None;
+        }
+        *count += 1;
+        Some(Seat { seats: self.clone(), address })
+    }
+}
+
+/// Given back when dropped.
+struct Seat {
+    seats: Seats,
+    address: IpAddr,
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let mut taken = self.seats.0.lock();
+        if let Some(count) = taken.get_mut(&self.address) {
+            *count -= 1;
+            if *count == 0 {
+                taken.remove(&self.address);
+            }
+        }
+    }
+}
+
+/// Turns away an address that already has too many connections. Those of a trusted
+/// proxy are for many people: counting them is its business.
+#[derive(Clone)]
+struct Seated<A> {
+    seats: Seats,
+    app: Arc<App>,
+    inner: A,
+}
+
+impl<S, A: Accept<Occupied, S>> Accept<TcpStream, S> for Seated<A>
+where
+    A::Future: Send + 'static,
+{
+    type Stream = A::Stream;
+    type Service = A::Service;
+    type Future = BoxFuture<'static, io::Result<(Self::Stream, Self::Service)>>;
+
+    fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
+        let peer = match stream.peer_addr() {
+            Ok(peer) => peer.ip().to_canonical(),
+            Err(e) => return Box::pin(async { Err(e) }),
+        };
+        let trusted = self.app.config.trusted_proxies.iter().any(|net| net.contains(&peer));
+        let seat = if trusted { None } else { self.seats.take(address_key(peer)) };
+        if seat.is_none() && !trusted {
+            return Box::pin(async { Err(io::Error::other("too many connections from this address")) });
+        }
+        Box::pin(self.inner.accept(Occupied { stream, _seat: seat }, service))
+    }
+}
+
+/// A connection and its seat, kept together even once it became a WebSocket.
+struct Occupied {
+    stream: TcpStream,
+    _seat: Option<Seat>,
+}
+
+impl AsyncRead for Occupied {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Occupied {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut task::Context<'_>,
+        bufs: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
+    }
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        time::Instant,
+    };
+
+    /// A server on this machine, with its address and the directory of its data.
+    fn server(change: impl FnOnce(&mut Config)) -> (SocketAddr, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config {
+            data_dir: dir.path().join("data"),
+            bind: Some("127.0.0.1:0".parse().unwrap()),
+            ..Default::default()
+        };
+        change(&mut config);
+        let server = crate::Server::bind(config).unwrap();
+        let address = server.address();
+        tokio::spawn(server.run(std::future::pending()));
+        (address, dir)
+    }
+
+    /// Asks for a page and tells whether an answer came; the connection stays open.
+    async fn ask(stream: &mut TcpStream) -> bool {
+        let sent = stream.write_all(b"GET /api/ping HTTP/1.1\r\nhost: x\r\n\r\n").await;
+        let mut answer = [0; 1024];
+        sent.is_ok() && stream.read(&mut answer).await.is_ok_and(|n| answer[..n].ends_with(b"}"))
+    }
+
+    // Time jumps to the next timer whenever everyone waits.
+    #[tokio::test(start_paused = true)]
+    async fn idle_connections_are_closed() {
+        let (address, _dir) = server(|_| {});
+        let start = Instant::now();
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        assert!(ask(&mut stream).await);
+        assert!(ask(&mut stream).await, "kept for the next request");
+        let end = tokio::time::timeout(Duration::from_secs(600), stream.read(&mut [0; 16])).await;
+        assert_eq!(end.expect("still open").unwrap_or(0), 0);
+        assert!(start.elapsed() >= IDLE_WITHIN);
+    }
+
+    // Elsewhere, a process may not open that many files by default.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn one_address_cannot_take_every_connection() {
+        let (address, _dir) = server(|_| {});
+        let mut open = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            open.push(TcpStream::connect(address).await.unwrap());
+        }
+        // The last one was accepted once it has an answer.
+        assert!(ask(open.last_mut().unwrap()).await);
+        assert!(!ask(&mut TcpStream::connect(address).await.unwrap()).await);
+        open.truncate(MAX_CONNECTIONS / 2);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ask(&mut TcpStream::connect(address).await.unwrap()).await {
+            assert!(Instant::now() < deadline, "the places of closed connections are not free again");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let (address, _dir) = server(|c| c.trusted_proxies = vec!["127.0.0.0/8".parse().unwrap()]);
+        open.clear();
+        for _ in 0..=MAX_CONNECTIONS {
+            open.push(TcpStream::connect(address).await.unwrap());
+        }
+        assert!(ask(open.last_mut().unwrap()).await, "a proxy speaks for many people");
+    }
 
     #[test]
     fn forwarded_addresses_are_only_believed_from_a_trusted_proxy() {
