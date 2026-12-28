@@ -344,14 +344,15 @@ impl Shell {
         let size = window.bounds().size;
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         let gap = split::gap(cx);
-        let needed = layout.min_size((metrics.pane_min_width, metrics.pane_min_height), gap);
+        let least = (metrics.pane_min_width, metrics.pane_min_height);
+        let needed = layout.min_size(least, gap);
         let content = needed.0.max(metrics.chat_min_width);
         let panels = Panels::fit_around(content, width, &metrics, open, self.panels);
         self.panels = Some(panels);
         let docked = |place, width| if place == Placement::Docked { width } else { 0.0 };
         let left = docked(panels.rail, metrics.rail_width) + docked(panels.sidebar, metrics.sidebar_width);
         let narrow = panels.sidebar == Placement::Overlay;
-        self.split.room = if narrow { (0.0, 0.0) } else { (width - left, height) };
+        self.split.room = if narrow { (0.0, 0.0) } else { (width - left, height - self.split.taken) };
         self.split.needed = content;
         // As for the panels, a small margin before they come back.
         let margin = if alone { MARGIN } else { 0.0 };
@@ -366,12 +367,13 @@ impl Shell {
         let several = several && !crowded;
         let beside = self.beside(panels, cx);
         let taken: f32 = beside.iter().map(|(_, width)| width).sum();
-        for (id, part) in layout.widths() {
+        let whole = width - left;
+        for (id, width) in layout.widths(whole - taken, least, gap) {
             let setting = Setting {
                 narrow,
                 members_docked: panels.members != Placement::Overlay,
                 // Alone, its header goes over what is beside it.
-                width: if several { (width - left - taken) * part } else { width - left },
+                width: if several { width } else { whole },
                 several,
                 active: id == active,
                 beside: if several { Vec::new() } else { beside.clone() },
@@ -501,8 +503,10 @@ impl Render for Shell {
                         div().flex().flex_col().flex_1().min_w_0().h_full().child(self.banners.clone()).child(
                             div()
                                 .flex()
+                                .relative()
                                 .flex_1()
                                 .min_h_0()
+                                .child(self.measured(cx))
                                 .child(div().flex_1().min_w_0().h_full().child(self.arranged(cx)))
                                 .children(beside.collect::<Vec<_>>()),
                         ),

@@ -29,6 +29,8 @@ pub struct Split {
     pub room: (f32, f32),
     /// The width under which they are too small.
     pub needed: f32,
+    /// The height that banners and the tools of developers take from them.
+    pub taken: f32,
     /// The divider being moved, and the sizes it gives to the parts of its split.
     moving: Option<(Divider, Vec<f32>)>,
     /// Size of each part along its axis, as it was drawn.
@@ -108,6 +110,24 @@ impl Shell {
     }
 
     // ---- Drawing ----
+
+    /// Over the place of the panes: tells how much of the window is left to them.
+    pub(super) fn measured(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (this, known) = (cx.weak_entity(), self.split.taken);
+        let measure = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+            let taken = f32::from(window.bounds().size.height - bounds.size.height).max(0.0);
+            if (taken - known).abs() >= 1.0 {
+                // The panes that have room are chosen before they are drawn.
+                window.defer(cx, move |_, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.split.taken = taken;
+                        cx.notify();
+                    });
+                });
+            }
+        };
+        canvas(measure, |_, (), _, _| ()).absolute().size_full()
+    }
 
     /// Every pane in its place, or only the active one when there is no room.
     pub(super) fn arranged(&mut self, cx: &mut Context<Self>) -> AnyElement {

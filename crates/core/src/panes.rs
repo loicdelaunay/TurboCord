@@ -98,9 +98,31 @@ impl Layout {
         }
     }
 
-    /// The part of the whole width that each pane takes, before any minimum.
-    pub fn widths(&self) -> Vec<(PaneId, f32)> {
-        self.places().into_iter().map(|(id, area)| (id, area.right - area.left)).collect()
+    /// The width of each pane in `room`: its share, or its minimum when that is more,
+    /// as in [`Self::min_size`].
+    pub fn widths(&self, room: f32, pane: (f32, f32), gap: f32) -> Vec<(PaneId, f32)> {
+        let split = match self {
+            Self::Pane(id) => return vec![(*id, room)],
+            Self::Split(split) => split,
+        };
+        if split.axis == Axis::Column {
+            return split.parts.iter().flat_map(|p| p.place.widths(room, pane, gap)).collect();
+        }
+        let least: Vec<_> = split.parts.iter().map(|p| p.place.min_size(pane, gap).0).collect();
+        let mut held = vec![false; least.len()];
+        let mut left = room - gap * (least.len() - 1) as f32;
+        let mut shares: f32 = split.parts.iter().map(|p| p.share).sum();
+        // Those held at their minimum leave less to the others, which may then reach theirs.
+        while let Some(index) =
+            (0..least.len()).find(|i| !held[*i] && left * split.parts[*i].share < least[*i] * shares)
+        {
+            held[index] = true;
+            left -= least[index];
+            shares -= split.parts[index].share;
+        }
+        let width = |i: usize| if held[i] { least[i] } else { left * split.parts[i].share / shares };
+        let parts = split.parts.iter().enumerate();
+        parts.flat_map(|(i, p)| p.place.widths(width(i), pane, gap)).collect()
     }
 
     fn places(&self) -> Vec<(PaneId, Area)> {
@@ -155,7 +177,7 @@ impl Layout {
         let mut parts = Vec::with_capacity(split.parts.len());
         for mut part in std::mem::take(&mut split.parts) {
             part.place.tidy();
-            part.share = if part.share.is_finite() { part.share.max(MIN_SHARE) } else { MIN_SHARE };
+            part.share = if part.share.is_finite() { part.share.clamp(MIN_SHARE, 1.0) } else { MIN_SHARE };
             match part.place {
                 Self::Split(inner) if inner.axis == axis => {
                     parts.extend(inner.parts.into_iter().map(|p| Part { share: p.share * part.share, ..p }));
@@ -358,6 +380,15 @@ mod tests {
     fn the_room_a_layout_needs() {
         assert_eq!(three().min_size((280.0, 200.0), 4.0), (564.0, 404.0));
         assert_eq!(Layout::Pane(A).min_size((280.0, 200.0), 4.0), (280.0, 200.0));
-        assert_eq!(three().widths(), [(A, 0.5), (B, 0.5), (C, 0.5)]);
+        let widths = |layout: &Layout, room| -> Vec<_> {
+            layout.widths(room, (280.0, 200.0), 4.0).into_iter().map(|(_, width)| width.round()).collect()
+        };
+        let mut layout = three();
+        assert_eq!(widths(&layout, 1004.0), [500.0, 500.0, 500.0]);
+        layout.resize(&[], &[1.0, 9.0]);
+        assert_eq!(widths(&layout, 1004.0), [280.0, 720.0, 720.0], "one is as small as it can be");
+        layout.insert(A, Side::Left, D);
+        layout.resize(&[], &[1.0, 3.0, 6.0]);
+        assert_eq!(widths(&layout, 908.0), [280.0, 280.0, 340.0, 340.0], "which leaves less to the next");
     }
 }

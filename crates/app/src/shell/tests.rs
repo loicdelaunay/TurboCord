@@ -4,7 +4,7 @@
 use super::{Shell, window};
 use crate::{bridge, cache, files, http, interactions, keys, look, shared::AppExt, shared::Shared};
 use gpui_kit::{
-    AppContext, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+    AppContext, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::runtime::Runtime;
@@ -108,6 +108,17 @@ impl<'a> App<'a> {
         (app, [left, right])
     }
 
+    /// Keys one after the other, without a pause, named as outside of macOS.
+    fn press(&mut self, keys: &str) {
+        let own = |key: &str| match key.strip_prefix("ctrl-").filter(|k| !k.ends_with("tab")) {
+            Some(key) => format!("cmd-{key}"),
+            None => key.replace("alt-shift-", "cmd-alt-"),
+        };
+        let keys: Vec<_> =
+            keys.split(' ').map(|k| if cfg!(target_os = "macos") { own(k) } else { k.to_owned() }).collect();
+        self.cx.simulate_keystrokes(&keys.join(" "));
+    }
+
     fn pane(&self) -> PaneId {
         self.core.read(|s| s.tabs().active_pane().id)
     }
@@ -181,10 +192,10 @@ impl<'a> App<'a> {
 fn what_is_typed_goes_to_the_pane_just_reached(cx: &mut TestAppContext) {
     let (mut app, [left, right]) = App::side_by_side(cx);
     let [first, second] = app.channels;
-    app.cx.simulate_keystrokes("r i g h t");
+    app.press("r i g h t");
     assert_eq!((app.field(left).0.as_str(), app.field(right).0.as_str()), ("", "right"));
     // Without a pause, as one types: nothing was drawn in between.
-    app.cx.simulate_keystrokes("alt-shift-left l e f t enter alt-shift-right enter");
+    app.press("alt-shift-left l e f t enter alt-shift-right enter");
     app.until(|s| {
         let sent =
             |c: Key| s.messages(c).is_some_and(|w| w.iter().any(|i| !i.is_pending() && !i.message.content.is_empty()));
@@ -192,7 +203,7 @@ fn what_is_typed_goes_to_the_pane_just_reached(cx: &mut TestAppContext) {
     });
     assert_eq!((app.texts(first), app.texts(second)), (vec!["left".into()], vec!["right".into()]));
     // The same goes for a tab, and for a pane that opens.
-    app.cx.simulate_keystrokes("a ctrl-t ctrl-shift-tab b ctrl-\\ c");
+    app.press("a ctrl-t ctrl-shift-tab b ctrl-\\ c");
     let last = app.pane();
     assert_eq!((app.field(right).0.as_str(), app.field(last).0.as_str()), ("ab", "c"));
     assert!(app.core.read(|s| s.draft(first).is_none()));
@@ -210,17 +221,17 @@ fn files_go_where_they_were_asked_for(cx: &mut TestAppContext) {
         app.settle();
     };
     // Nothing keeps the window from going on while the system asks.
-    app.cx.simulate_keystrokes("ctrl-shift-u alt-shift-left");
+    app.press("ctrl-shift-u alt-shift-left");
     choose(&mut app);
     assert_eq!((app.field(left).1, app.field(right).1), (0, 1));
     // Another conversation came there: the file waits for its own.
-    app.cx.simulate_keystrokes("alt-shift-right ctrl-shift-u");
+    app.press("alt-shift-right ctrl-shift-u");
     app.core.go(Location::Channel(first));
     app.settle();
     choose(&mut app);
     assert_eq!((app.field(left).1, app.field(right).1), (0, 0));
     // It joins the one that was put aside, wherever the conversation comes back.
-    app.cx.simulate_keystrokes("alt-shift-left");
+    app.press("alt-shift-left");
     app.core.go(Location::Channel(second));
     app.settle();
     assert_eq!((app.field(left).1, app.field(right).1), (2, 0));
@@ -230,7 +241,7 @@ fn files_go_where_they_were_asked_for(cx: &mut TestAppContext) {
 fn an_account_goes_with_what_was_written_for_it(cx: &mut TestAppContext) {
     let (mut app, [left, _]) = App::side_by_side(cx);
     let [first, second] = app.channels;
-    app.cx.simulate_keystrokes("s e c r e t alt-shift-left k e p t alt-shift-right");
+    app.press("s e c r e t alt-shift-left k e p t alt-shift-right");
     assert_eq!(app.core.read(|s| s.draft(second).map(str::to_owned)).as_deref(), Some("secret"));
     app._runtime.block_on(app.core.remove_instance(second.instance)).unwrap();
     app.settle();
@@ -239,28 +250,28 @@ fn an_account_goes_with_what_was_written_for_it(cx: &mut TestAppContext) {
     let saved = app.core.read(|s| serde_json::to_string(&s.saved)).unwrap();
     assert!(saved.contains("kept") && !saved.contains("secret"), "{saved}");
     // The keyboard is where it can be used.
-    app.cx.simulate_keystrokes("!");
+    app.press("!");
     assert_eq!(app.field(left).0, "kept!");
 }
 
 #[gpui_kit::test]
 fn a_draft_changes_hands_and_panes_leave_nothing(cx: &mut TestAppContext) {
     let (mut app, [left, right]) = App::side_by_side(cx);
-    app.cx.simulate_keystrokes("d r a f t");
+    app.press("d r a f t");
     let mut gone = Vec::new();
     for _ in 0..100 {
         // The same conversation twice: what is written stays where it is.
-        app.cx.simulate_keystrokes("ctrl-\\");
+        app.press("ctrl-\\");
         let copy = app.pane();
         assert_eq!((app.field(right).0.as_str(), app.field(copy).0.as_str()), ("draft", ""));
         gone.push(app.shell.read_with(app.cx, |s, _| s.pane(copy).unwrap().downgrade()));
-        app.cx.simulate_keystrokes("ctrl-shift-w");
+        app.press("ctrl-shift-w");
         app.core.tabs(|t| t.focus(right));
     }
     app.settle();
     assert!(gone.iter().all(|pane| pane.upgrade().is_none()), "closed panes are still in memory");
     // Its pane closes: the draft goes to the other one that shows the conversation.
-    app.cx.simulate_keystrokes("ctrl-\\");
+    app.press("ctrl-\\");
     let copy = app.pane();
     app.core.tabs(|t| t.close_pane(right));
     app.settle();
@@ -274,7 +285,7 @@ fn a_tab_is_dropped_given_up_or_put_back(cx: &mut TestAppContext) {
     let middle = app.middle(left);
     // Given up, then dropped on its own pane, where it is alone.
     app.drag(from, middle);
-    app.cx.simulate_keystrokes("escape");
+    app.press("escape");
     app.drop(middle);
     assert_eq!(app.core.read(|s| s.tabs().panes().len()), 2);
     let own = app.middle(right);
@@ -292,10 +303,31 @@ fn a_tab_is_dropped_given_up_or_put_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_tab_joins_another_pane(cx: &mut TestAppContext) {
     let (mut app, [left, right]) = App::side_by_side(cx);
-    app.cx.simulate_keystrokes("m i n e");
+    app.press("m i n e");
     let (from, middle) = (app.tab(right), app.middle(left));
     app.drag(from, middle);
     app.drop(middle);
     assert_eq!(app.core.read(|s| (s.tabs().panes().len(), s.tabs().list().len())), (1, 2));
     assert_eq!((app.pane(), app.field(left).0.as_str()), (left, "mine"), "with what was being written");
+}
+
+#[gpui_kit::test]
+fn a_hidden_pane_takes_no_draft(cx: &mut TestAppContext) {
+    let (mut app, [left, right]) = App::side_by_side(cx);
+    let [first, second] = app.channels;
+    app.core.tabs(|t| t.navigate(Location::Channel(first)));
+    app.settle();
+    app.press("d r a f t");
+    app.cx.simulate_resize(size(px(500.0), px(600.0)));
+    app.settle();
+    assert!(app.core.read(|s| s.view.alone));
+    // Gone and back: the other pane, which is not on screen, shows the same channel.
+    app.core.go(Location::Channel(second));
+    app.settle();
+    app.core.go(Location::Channel(first));
+    app.settle();
+    assert_eq!(app.field(right).0, "draft");
+    app.cx.simulate_resize(size(px(1280.0), px(800.0)));
+    app.settle();
+    assert_eq!((app.core.read(|s| s.view.alone), app.field(left).0.as_str()), (false, ""));
 }

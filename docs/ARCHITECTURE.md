@@ -144,13 +144,14 @@ same axis in one another). It is pure: splitting, moving, copying, closing and c
 `state.json` all happen there. One pane is active. Methods that name no pane are about it, and
 so are `shown_channel` and `shown_guild`: the sidebar, the members, the plugins. What is loaded,
 subscribed to and read is what *any* pane shows, `shown_channels`: an action that ends later
-goes to the pane it came from, not to the active one. `View::alone` says that there is only
+goes to the pane it came from, not to the active one, and leaves the keyboard where it is.
+`View::alone` says that there is only
 room for the active pane, `View::at_bottom` which panes show the end of their conversation.
 The saved tabs stay one list with the layout beside it, so that a version without panes, or a
 damaged layout, shows them all in one pane.
 
-A channel open in two panes has one window of messages, which follows the pane in use when it
-has to be loaded further, and one draft, the text of one pane.
+A channel open in two panes has one window of messages, which follows the last pane used or
+scrolled when it has to be loaded further, and one draft, the text of one pane.
 
 What the account knows wins over this computer. A mute ends when its date passes,
 wherever it was set, and so does a custom status. A status chosen elsewhere applies here. The order of the
@@ -196,7 +197,8 @@ metrics of each density; `ui` turns it into Material 3 components.
 ### app: the window, and what goes on without it
 
 - `shell` draws the panes of the core, each a `shell::pane::Pane` with its tabs, header, list of
-  messages and message field. What one leaves (a reply, files, a scroll position) waits in
+  messages and message field. A shortcut moves them at once (`Shell::catch_up`), before the core
+  tells: what is typed next is for the pane just reached. What one leaves (a reply, files, a scroll position) waits in
   `chat::Desk` for the next pane that shows the conversation. What is about a message goes
   through `with_composer_of(channel)`, never through the active pane.
 - `plugins::Bridge` is the `Hooks` of the core: it turns events into those of
