@@ -36,7 +36,13 @@ const MAX_PEOPLE: usize = 10;
 
 /// Chooses friends for a new group, on the account of the place on screen.
 pub fn create(window: &mut Window, cx: &mut App) {
-    let Some(instance) = cx.core().read(crate::shell::account) else { return };
+    // An account without friends has nobody to offer.
+    let instance = cx.core().read(|s| {
+        let current = crate::shell::account(s);
+        let others = s.instances.iter().filter(|i| i.ready).map(|i| i.id());
+        current.into_iter().chain(others).find(|id| !s.friends(FriendList::All, Some(*id)).is_empty()).or(current)
+    });
+    let Some(instance) = instance else { return };
     open(instance, None, window, cx);
 }
 

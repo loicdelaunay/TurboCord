@@ -9,13 +9,13 @@ use super::{
 };
 use crate::{
     bridge::{Batch, follow},
-    dialogs, format,
+    dialogs, errors, format,
     i18n::{Lang, Translate, chat as t, compose},
     images,
     keys::{self, CancelMode, Complete, EditLast, FocusMessages, MoveDown, PasteFiles},
     menus, overlay,
     popups::expressions,
-    shared::{AppExt, act, act_and_say},
+    shared::{AppExt, act_and_say},
 };
 use gpui_kit::{
     base::input::{InputEvent, TextareaState},
@@ -515,8 +515,21 @@ impl Composer {
             if text.is_empty() {
                 menus::message::ask_delete(channel, message, window, cx);
             } else if text.chars().count() <= now.message_limit {
-                act(cx, |core| async move { core.edit_message(channel, message, &text).await });
+                let typed = self.input.read(cx).value();
+                let core = cx.core().clone();
                 self.cancel(window, cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    let Err(e) = core.edit_message(channel, message, &text).await else { return };
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        overlay::toast(errors::describe(&e, cx.lang()), cx);
+                        // What was written comes back, unless something else was begun.
+                        if this.channel == Some(channel) && this.input.read(cx).value().is_empty() {
+                            this.edit(message, window, cx);
+                            this.set_text(typed.to_string(), window, cx);
+                        }
+                    });
+                })
+                .detach();
             }
             return;
         }

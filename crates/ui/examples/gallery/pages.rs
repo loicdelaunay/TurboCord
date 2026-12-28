@@ -128,6 +128,7 @@ impl Gallery {
                     "Delete this message?",
                     "It will disappear for everyone. This cannot be undone.",
                     ("Delete".into(), true),
+                    &cx.focus_handle(),
                     back(cx),
                     back(cx),
                     cx,

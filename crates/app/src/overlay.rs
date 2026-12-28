@@ -126,9 +126,11 @@ pub fn dialog(view: impl Into<AnyView>, window: &mut Window, cx: &mut App) {
 /// for itself when it is first drawn: this comes after.
 pub fn focus_field(field: &Entity<InputState>, window: &mut Window) {
     let field = field.clone();
-    window.on_next_frame(move |window, _| {
-        window.on_next_frame(move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
-    });
+    after_dialog(window, move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+}
+
+fn after_dialog(window: &mut Window, run: impl FnOnce(&mut Window, &mut App) + 'static) {
+    window.on_next_frame(move |window, _| window.on_next_frame(run));
 }
 
 /// Closes what is on top. Returns whether there was anything.
@@ -179,6 +181,8 @@ pub struct Confirm {
 struct ConfirmView {
     question: Confirm,
     run: Run,
+    /// Of the button that confirms, for Enter.
+    focus: FocusHandle,
 }
 
 impl Render for ConfirmView {
@@ -189,6 +193,7 @@ impl Render for ConfirmView {
             q.title.clone(),
             q.text.clone(),
             (q.action.clone(), q.danger),
+            &self.focus,
             move |window, cx| {
                 close(window, cx);
                 run(window, cx);
@@ -200,8 +205,10 @@ impl Render for ConfirmView {
 }
 
 pub fn confirm(question: Confirm, window: &mut Window, cx: &mut App, run: impl Fn(&mut Window, &mut App) + 'static) {
-    let view = cx.new(|_| ConfirmView { question, run: Rc::new(run) });
+    let focus = cx.focus_handle();
+    let view = cx.new(|_| ConfirmView { question, run: Rc::new(run), focus: focus.clone() });
     dialog(view, window, cx);
+    after_dialog(window, move |window, cx| window.focus(&focus, cx));
 }
 
 impl Render for Overlays {

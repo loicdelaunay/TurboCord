@@ -366,6 +366,7 @@ pub fn confirm_dialog(
     headline: impl Into<SharedString>,
     text: impl Into<SharedString>,
     (action, danger): (SharedString, bool),
+    focus: &FocusHandle,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
@@ -379,7 +380,11 @@ pub fn confirm_dialog(
             button("cancel", cx.tr(Label::Cancel), Emphasis::Text, cx)
                 .on_click(move |_, window, cx| cancel(window, cx)),
         )
-        .action(button("confirm", action, emphasis, cx).on_click(move |_, window, cx| on_confirm(window, cx)))
+        .action(
+            button("confirm", action, emphasis, cx)
+                .track_focus(focus)
+                .on_click(move |_, window, cx| on_confirm(window, cx)),
+        )
 }
 
 /// A sheet rising from the bottom of the window. Add children to it.
