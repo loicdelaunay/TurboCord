@@ -1,12 +1,7 @@
 //! The live connection: one task per instance, reconnecting by itself.
 
 mod driver;
-mod extra;
 mod inflate;
-mod ready;
-
-pub use extra::{ChannelUnread, Extra, InteractionOutcome};
-pub use ready::ReadyGuild;
 
 use crate::{CustomStatus, Endpoints, Inspector, Token};
 use driver::Driver;
@@ -23,7 +18,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Notify, mpsc};
-use turbocord_model::{self as model, Event, Snowflake, gateway::Ready};
+use turbocord_model::{self as model, Event, Snowflake};
 
 /// Events waiting for the application. When it is full nothing more is read
 /// from the network, while heartbeats go on.
@@ -33,14 +28,7 @@ const MAX_MEMBER_REQUESTS: usize = 64;
 #[derive(Clone, Debug)]
 pub enum GatewayEvent {
     Status(Status),
-    /// The state of a new session, instead of [`Event::Ready`]. Its `guilds` are
-    /// empty: here they are, in the same order as the lists referring to them,
-    /// with `None` for one that could not be read.
-    Ready(Box<Ready>, Vec<Option<ReadyGuild>>),
-    /// Any event but [`Event::Ready`].
     Event(Event),
-    /// What the shared model has no event for.
-    Extra(Extra),
     /// The server replaced the token. Already in use here: store it, and give it
     /// to [`crate::Rest::set_token`].
     TokenRotated(Token),
@@ -49,7 +37,7 @@ pub enum GatewayEvent {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Status {
     Connecting,
-    /// After a resume nothing was missed. Otherwise a new [`GatewayEvent::Ready`] follows.
+    /// After a resume nothing was missed. Otherwise a new [`Event::Ready`] follows.
     Online {
         resumed: bool,
     },
@@ -221,6 +209,8 @@ struct Outbox {
     subscriptions: BTreeMap<Snowflake, GuildSubscription>,
     subscriptions_changed: BTreeSet<Snowflake>,
     members: VecDeque<MemberRequest>,
+    /// Replaces the current one from the next connection on.
+    token: Option<Token>,
     poked: bool,
     closed: bool,
 }
@@ -289,6 +279,12 @@ impl GatewayHandle {
             out.presence_changed |= out.presence.as_ref() != Some(&presence);
             out.presence = Some(presence);
         });
+    }
+
+    /// To call when the server gave another token through [`crate::Rest`]: the
+    /// connection lives on, and the next one will need it.
+    pub fn set_token(&self, token: Token) {
+        self.change(|out| out.token = Some(token));
     }
 
     /// To call when the network changed or the computer woke up: checks the

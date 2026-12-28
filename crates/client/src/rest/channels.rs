@@ -3,7 +3,7 @@
 use super::{NewMessage, Progress, Rest, Upload, answer, edit, upload};
 use crate::{Error, Result};
 use serde::Serialize;
-use turbocord_model::{Channel, ChannelKind, ForumTag, Message, Overwrite, Snowflake};
+use turbocord_model::{Channel, ChannelKind, ForumTag, Message, Overwrite, Snowflake, ThreadMember};
 
 edit! {
     /// Creates or changes a channel, a thread or a group conversation.
@@ -108,6 +108,8 @@ pub struct ThreadQuery {
 answer! {
     ThreadList {
         threads: Vec<Channel>,
+        /// Ours, in those we joined.
+        members: Vec<ThreadMember>,
         /// First message of each thread, in forums only.
         first_messages: Vec<Message>,
         total_results: u32,
@@ -172,6 +174,16 @@ impl Rest {
         self.put(format!("/channels/{channel}/recipients/{user}")).json(&serde_json::json!({})).done().await
     }
 
+    /// Names someone within a group, or goes back to their own name. Official
+    /// Discord has no request for this: [`Error::Unsupported`].
+    pub async fn set_group_nick(&self, channel: Snowflake, user: Snowflake, nick: Option<&str>) -> Result<()> {
+        if self.endpoints().quirks.official {
+            return Err(Error::Unsupported);
+        }
+        let body = serde_json::json!({ "nick": nick });
+        self.put(format!("/channels/{channel}/recipients/{user}")).json(&body).done().await
+    }
+
     pub async fn remove_recipient(&self, channel: Snowflake, user: Snowflake) -> Result<()> {
         self.delete(format!("/channels/{channel}/recipients/{user}")).done().await
     }
@@ -210,9 +222,11 @@ impl Rest {
         if files.is_empty() {
             return self.post(path).json(&post).receive("thread").await;
         }
-        if let Some(uploaded) = self.upload(forum, files, progress.clone()).await? {
-            post.message.attachments = uploaded;
-            return self.post(path).json(&post).receive("thread").await;
+        if let Some(sent) = self.upload(forum, files, progress.clone()).await? {
+            post.message.attachments = sent.files();
+            let thread = self.post(path).json(&post).receive("thread").await?;
+            sent.used();
+            return Ok(thread);
         }
         post.message.attachments = upload::inline(files);
         let form = upload::with_files(&post, files, progress).await?;
@@ -221,6 +235,18 @@ impl Rest {
 
     pub async fn join_thread(&self, thread: Snowflake) -> Result<()> {
         self.put(format!("/channels/{thread}/thread-members/@me")).done().await
+    }
+
+    pub async fn thread_members(&self, thread: Snowflake) -> Result<Vec<ThreadMember>> {
+        self.get(format!("/channels/{thread}/thread-members")).receive("thread members").await
+    }
+
+    pub async fn add_thread_member(&self, thread: Snowflake, user: Snowflake) -> Result<()> {
+        self.put(format!("/channels/{thread}/thread-members/{user}")).done().await
+    }
+
+    pub async fn remove_thread_member(&self, thread: Snowflake, user: Snowflake) -> Result<()> {
+        self.delete(format!("/channels/{thread}/thread-members/{user}")).done().await
     }
 
     pub async fn leave_thread(&self, thread: Snowflake) -> Result<()> {

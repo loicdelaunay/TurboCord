@@ -10,7 +10,7 @@ use std::{
 };
 
 /// Applied in order; `user_version` counts those already applied.
-const MIGRATIONS: &[&str] = &[include_str!("001.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("001.sql"), include_str!("002.sql")];
 const READERS: usize = 3;
 
 pub struct Db {
@@ -106,6 +106,29 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_survives_the_second_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(MIGRATIONS[0]).unwrap();
+        old.execute_batch(
+            "PRAGMA user_version = 1; INSERT INTO users (id, username, password) VALUES (1, 'ana', 'x');
+             INSERT INTO channels (id, kind) VALUES (2, 1);
+             INSERT INTO messages (id, channel_id, author_id, kind, content) VALUES (3, 2, 1, 0, 'hello');",
+        )
+        .unwrap();
+        drop(old);
+        let db = Db::open(&path).unwrap();
+        let (state, webhook): (u8, Option<i64>) = db
+            .reader()
+            .query_row("SELECT u.state, m.webhook_id FROM messages m JOIN users u ON u.id = author_id", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((state, webhook), (0, None));
+    }
 
     #[test]
     fn migrates_from_empty_then_reopens() {

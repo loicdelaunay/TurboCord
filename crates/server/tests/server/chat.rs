@@ -151,8 +151,21 @@ async fn threads_and_forums() {
     assert_eq!((&thread["id"], &thread["type"], &thread["parent_id"]), (&json!(id), &json!(11), &json!(channel)));
     assert_eq!(b.expect("THREAD_CREATE").await["name"], "About it");
     assert_eq!(alice.get(&format!("/channels/{channel}/messages/{id}")).await.ok()["thread"]["id"], id);
+    // Its author is in it; others are once they write there.
+    let own = |ready: &Value| {
+        let threads = ready["guilds"][0]["threads"].as_array().unwrap().clone();
+        threads.into_iter().find(|t| t["id"] == id).unwrap()["member"]["user_id"].clone()
+    };
+    assert_eq!((own(&alice.connect().await.ready), own(&bob.connect().await.ready)), (json!(null), json!(bob.id)));
     alice.say(&id, "inside").await;
     assert_eq!(b.expect("MESSAGE_CREATE").await["type"], 21);
+    let joined = b.expect("THREAD_MEMBERS_UPDATE").await;
+    assert_eq!((&joined["added_members"][0]["user_id"], &joined["member_count"]), (&json!(alice.id), &json!(2)));
+    let read = |ready: &Value| ready["read_state"]["entries"].as_array().unwrap().iter().any(|r| r["id"] == id);
+    assert!(read(&alice.connect().await.ready));
+    alice.delete(&format!("/channels/{id}/thread-members/@me")).await.ok();
+    let again = alice.connect().await.ready;
+    assert!(own(&again).is_null() && !read(&again), "nothing remains of a thread one left");
     assert_eq!(b.expect("MESSAGE_CREATE").await["channel_id"], id);
     alice.patch(&format!("/channels/{id}"), json!({"archived": true, "locked": true})).await.ok();
     bob.post(&format!("/channels/{id}/messages"), json!({"content": "x"})).await.denied(403, 160005);

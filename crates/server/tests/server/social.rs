@@ -81,6 +81,14 @@ async fn group_conversations() {
     alice.patch(&format!("/channels/{group}"), json!({"name": "Trip"})).await.ok();
     assert_eq!(c.expect("CHANNEL_UPDATE").await["name"], "Trip");
 
+    let called = |who: &Client| format!("/channels/{group}/recipients/{}", who.id);
+    alice.put(&called(&bob), json!({"nick": "Captain"})).await.ok();
+    assert_eq!(c.expect("CHANNEL_UPDATE").await["nicks"], json!([{"id": bob.id, "nick": "Captain"}]));
+    bob.put(&called(&carol), json!({"nick": "X"})).await.denied(403, 50013);
+    assert_eq!(carol.connect().await.ready["private_channels"][0]["nicks"][0]["nick"], "Captain");
+    bob.put(&called(&bob), json!({"nick": null})).await.ok();
+    assert_eq!(c.expect("CHANNEL_UPDATE").await["nicks"], json!(null));
+
     bob.delete(&format!("/channels/{group}/recipients/{}", carol.id)).await.denied(403, 50013);
     alice.delete(&format!("/channels/{group}/recipients/{}", carol.id)).await.ok();
     assert_eq!(c.expect("CHANNEL_DELETE").await["id"], group);
@@ -107,6 +115,12 @@ async fn notification_settings_are_kept() {
     assert_eq!((&kept["muted"], &kept["suppress_everyone"]), (&json!(true), &json!(true)));
     assert_eq!(kept["channel_overrides"][0]["muted"], true);
     alice.patch("/users/@me/guilds/1/settings", json!({"muted": true})).await.denied(404, 10004);
+
+    // A mute with an end says when, to the devices that connect later too.
+    let end = json!({"end_time": "2999-01-01T00:00:00.000000+00:00", "selected_time_window": 3600});
+    alice.patch(&path, json!({"channel_overrides": {&channel: {"mute_config": end}}})).await.ok();
+    let ready = alice.connect().await.ready;
+    assert_eq!(ready["user_guild_settings"]["entries"][0]["channel_overrides"][0]["mute_config"], end);
 
     // A mute whose end has passed no longer applies.
     let ended = json!({"muted": true, "mute_config": {"end_time": "2020-01-01T00:00:00.000Z"}});

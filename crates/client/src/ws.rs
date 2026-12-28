@@ -1,42 +1,68 @@
-use crate::{Error, Result, USER_AGENT, endpoints::is_encrypted, tls};
+use crate::{Error, Result, endpoints::is_encrypted, tls};
+use reqwest::{
+    StatusCode, Upgraded,
+    header::{
+        CONNECTION, HeaderValue, ORIGIN, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE,
+    },
+    redirect::Policy,
+};
 use std::time::Duration;
-use tokio::net::TcpStream;
 use tokio_tungstenite::{
-    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
+    WebSocketStream,
     tungstenite::{
-        client::IntoClientRequest,
-        handshake::client::Request,
-        http::{HeaderValue, header},
+        handshake::{client::generate_key, derive_accept_key},
         protocol::{
-            CloseFrame, WebSocketConfig,
+            CloseFrame, Role, WebSocketConfig,
             frame::{Utf8Bytes, coding::CloseCode},
         },
     },
 };
 use url::Url;
 
-pub(crate) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(crate) type Socket = WebSocketStream<Upgraded>;
 
 /// Large enough for the first payload of an account with many guilds.
 pub(crate) const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Opens a WebSocket. The HTTP client does it, for proxies and certificates to
+/// be handled as they are for the API.
 pub(crate) async fn connect(url: &Url, origin: Option<&'static str>) -> Result<Socket> {
-    let mut request: Request = url.as_str().into_client_request()?;
-    request.headers_mut().insert(header::USER_AGENT, HeaderValue::from_static(USER_AGENT));
+    let mut address = url.clone();
+    let scheme = if is_encrypted(url) { "https" } else { "http" };
+    address.set_scheme(scheme).map_err(|()| Error::InvalidAddress)?;
+    let http = tls::http(url, tls::HTTP1)?.http1_only().redirect(Policy::none()).build()?;
+    let key = generate_key();
+    let mut request = http
+        .get(address)
+        .header(CONNECTION, "Upgrade")
+        .header(UPGRADE, "websocket")
+        .header(SEC_WEBSOCKET_VERSION, "13")
+        .header(SEC_WEBSOCKET_KEY, &key);
     if let Some(origin) = origin {
-        request.headers_mut().insert(header::ORIGIN, HeaderValue::from_static(origin));
+        request = request.header(ORIGIN, HeaderValue::from_static(origin));
     }
+    let connecting = async {
+        let answer = request.send().await?;
+        let status = answer.status();
+        if status != StatusCode::SWITCHING_PROTOCOLS {
+            return Err(Error::from_response(status, b"", false));
+        }
+        if answer.headers().get(SEC_WEBSOCKET_ACCEPT).map(HeaderValue::as_bytes)
+            != Some(derive_accept_key(key.as_bytes()).as_bytes())
+        {
+            return Err(Error::Protocol("not a WebSocket"));
+        }
+        Ok(answer.upgrade().await?)
+    };
+    let stream = tokio::time::timeout(CONNECT_TIMEOUT, connecting).await.map_err(|_| Error::Timeout)??;
     let config = WebSocketConfig::default()
         .read_buffer_size(16 * 1024)
         .write_buffer_size(4 * 1024)
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
-    let connector = if is_encrypted(url) { Connector::Rustls(tls::config()?) } else { Connector::Plain };
-    let connecting = connect_async_tls_with_config(request, Some(config), true, Some(connector));
-    let (socket, _) = tokio::time::timeout(CONNECT_TIMEOUT, connecting).await.map_err(|_| Error::Timeout)??;
-    Ok(socket)
+    Ok(WebSocketStream::from_raw_socket(stream, Role::Client, Some(config)).await)
 }
 
 /// Says goodbye without waiting for the answer for long.

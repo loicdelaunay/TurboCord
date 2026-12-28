@@ -8507,11 +8507,7 @@ checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
 dependencies = [
  "futures-util",
  "log",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
  "tokio",
- "tokio-rustls",
  "tungstenite",
 ]
 
@@ -8801,8 +8797,6 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
- "rustls",
- "rustls-pki-types",
  "sha1",
  "thiserror 2.0.27",
 ]
@@ -8851,6 +8845,7 @@ dependencies = [
  "futures",
  "parking_lot",
  "percent-encoding",
+ "rcgen",
  "reqwest 0.13.5",
  "rustls",
  "rustls-platform-verifier",
@@ -8858,6 +8853,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.27",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
  "tokio-util",
  "tracing",
@@ -8871,6 +8867,7 @@ dependencies = [
 name = "turbocord-core"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "futures",
  "keyring",
@@ -8886,6 +8883,7 @@ dependencies = [
  "tracing",
  "turbocord-client",
  "turbocord-model",
+ "turbocord-server",
  "url",
 ]
 
@@ -8935,6 +8933,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "argon2",
+ "aws-lc-rs",
  "axum",
  "axum-server",
  "base64 0.22.1",

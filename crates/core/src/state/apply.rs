@@ -4,17 +4,17 @@ use super::{
     Connection, GuildState, Instance, Item, LoadFailure, MemberRow, State, Typist, badge::Notification,
     badge::NotificationKind, members, window::Delivery,
 };
-use crate::{Change, DeleteDecision, Notice, clock};
+use crate::{Change, DeleteDecision, Form, Notice, clock};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
-use turbocord_client::{ChannelUnread, Page, ReadyGuild};
+use turbocord_client::Page;
 use turbocord_model::{
     gateway::{
-        GuildDelete, MemberListItem, MemberListUpdate, ReactionEvent, Ready, ReadySupplemental, ThreadListSync,
-        TypingStart,
+        ChannelUnread, GuildDelete, MemberListItem, MemberListUpdate, ReactionEvent, Ready, ReadySupplemental, Session,
+        Suggestions, ThreadListSync, TypingStart,
     },
     *,
 };
@@ -30,6 +30,8 @@ pub(crate) struct Fx {
     pub changes: HashSet<Change>,
     pub notices: Vec<Notice>,
     pub work: Vec<Work>,
+    /// People who stopped typing, for the hooks.
+    pub stopped: Vec<(Key, Snowflake)>,
     /// Guilds whose badge has to be counted again.
     dirty: HashSet<Snowflake>,
 }
@@ -47,6 +49,8 @@ pub(crate) enum Work {
     Sync,
     /// Read the settings of the account.
     Account(InstanceId),
+    /// Mutes changed: look at when the next one ends.
+    Mutes,
 }
 
 /// The content of `READY`, sorted out without holding any lock.
@@ -61,11 +65,14 @@ pub(crate) struct Prepared {
     read_states: HashMap<Snowflake, ReadState>,
     notifications: Vec<GuildNotificationSettings>,
     required_action: Option<String>,
+    account: Option<UserSettings>,
+    sessions: Vec<Session>,
     order: Vec<Snowflake>,
 }
 
 impl Prepared {
-    pub fn new(ready: Ready, guilds: Vec<Option<ReadyGuild>>, official: bool) -> Self {
+    pub fn new(ready: Ready, official: bool) -> Self {
+        let guilds = ready.guilds;
         let read_states: HashMap<_, _> = ready
             .read_state
             .into_inner()
@@ -84,25 +91,26 @@ impl Prepared {
             read_states: HashMap::new(),
             notifications: ready.user_guild_settings.into_inner(),
             required_action: ready.required_action,
+            account: ready.user_settings,
+            sessions: ready.sessions,
             me: ready.user,
         };
         let mut own = ready.merged_members.into_iter();
         for guild in guilds {
             let members = own.next().unwrap_or_default();
-            let Some(ReadyGuild { guild, default_message_notifications, voice_states }) = guild else {
+            let Some(guild) = guild else {
                 // Its place counts in the lists of the supplement.
                 out.order.push(Snowflake(0));
                 continue;
             };
             let mut state = GuildState::from_guild(guild, &mut out.users);
-            state.default_level = default_message_notifications.unwrap_or(state.default_level);
-            state.voice = voice_states.into_iter().map(|v| (v.user_id, v)).collect();
             for member in members {
                 state.learn_member(member, &mut out.users);
             }
             let me = out.me.id;
+            // Few servers say which threads we joined, but reading one leaves a trace.
             let followed = |t: &&Channel| official || read_states.contains_key(&t.id) || t.owner_id == Some(me);
-            state.followed = state.threads.values().filter(followed).map(|t| t.id).collect();
+            state.followed.extend(state.threads.values().filter(followed).map(|t| t.id));
             let id = state.info.id;
             out.order.push(id);
             out.homes.extend(state.channels.keys().chain(state.threads.keys()).map(|c| (*c, id)));
@@ -158,12 +166,15 @@ impl GuildState {
         let channels = index(std::mem::take(&mut info.channels), info.id);
         let threads = index(std::mem::take(&mut info.threads), info.id);
         let members = std::mem::take(&mut info.members);
+        let voice = std::mem::take(&mut info.voice_states).into_iter().map(|v| (v.user_id, v)).collect();
+        let followed = threads.values().filter(|t| t.member.is_some()).map(|t| t.id).collect();
         info.presences = Vec::new();
         info.roles.shrink_to_fit();
         info.emojis.shrink_to_fit();
         // What Discord applies to new guilds, unless the server says otherwise.
-        let default_level = if info.large { NotificationLevel::Mentions } else { NotificationLevel::All };
-        let mut guild = Self { info, channels, threads, default_level, ..Self::default() };
+        let usual = if info.large { NotificationLevel::Mentions } else { NotificationLevel::All };
+        info.default_message_notifications.get_or_insert(usual);
+        let mut guild = Self { info, channels, threads, voice, followed, ..Self::default() };
         for member in members {
             guild.learn_member(member, users);
         }
@@ -233,7 +244,12 @@ impl State {
         }
         instance.typing.clear();
         instance.order = ready.order;
+        instance.sessions = ready.sessions;
         instance.ready = true;
+        match ready.account {
+            Some(account) => instance.account = account,
+            None => fx.work.push(Work::Account(id)),
+        }
         // Whatever happened while we were away is unknown.
         for window in instance.windows.values_mut() {
             window.stale = true;
@@ -245,7 +261,7 @@ impl State {
         if let Some(action) = ready.required_action {
             fx.notices.push(Notice::ActionRequired(id, action));
         }
-        fx.work.extend([Work::Sync, Work::Account(id)]);
+        fx.work.extend([Work::Sync, Work::Mutes]);
         fx.changes.extend([Change::Instances, Change::Guilds, Change::PrivateChannels, Change::Relationships]);
         fx.changes.extend([Change::Presence, Change::Tabs]);
         fx.changes.extend(self.shown_guild().filter(|g| g.instance == id).map(Change::Channels));
@@ -262,7 +278,8 @@ impl State {
         instance.connection = connection;
         fx.change(Change::Connection(id));
         if connection != Connection::Online && !instance.typing.is_empty() {
-            instance.typing.clear();
+            let typing = instance.typing.drain().flat_map(|(c, list)| list.into_iter().map(move |t| (c, t.user)));
+            fx.stopped.extend(typing.map(|(channel, user)| (Key::new(id, channel), user)));
             fx.changes.extend(shown.map(Change::Typing));
         }
     }
@@ -282,8 +299,19 @@ impl State {
         let key = |of: Snowflake| Key::new(id, of);
         match event {
             Event::ReadySupplemental(s) => instance.supplement(*s, fx),
-            // The first one goes through [`Prepared`].
-            Event::Ready(_) | Event::Resumed | Event::Unknown(_) => return,
+            // The first one goes through [`Prepared`]. Notes are read when a
+            // profile opens; the answers of applications are messages; members
+            // that were refused keep the name of their account.
+            Event::Ready(_)
+            | Event::Resumed
+            | Event::Unknown(_)
+            | Event::UserNoteUpdate(_)
+            | Event::InteractionCreate(_)
+            | Event::InteractionSuccess(_)
+            | Event::CommandsChanged(_)
+            | Event::RateLimited(_)
+            | Event::WebhooksUpdate(_)
+            | Event::AuditLogEntryCreate(_) => return,
 
             // ---- Guilds ----
             Event::GuildCreate(guild) => {
@@ -292,8 +320,7 @@ impl State {
                 let former = instance.guilds.remove(&guild_id);
                 let new = former.is_none();
                 if let Some(former) = former {
-                    state.default_level = former.default_level;
-                    state.followed = former.followed;
+                    state.followed.extend(former.followed);
                     for (user, member) in former.members {
                         state.members.entry(user).or_insert(member);
                     }
@@ -327,6 +354,12 @@ impl State {
                 if info.stickers.is_empty() {
                     info.stickers = former.stickers;
                 }
+                if info.guild_scheduled_events.is_empty() {
+                    info.guild_scheduled_events = former.guild_scheduled_events;
+                }
+                info.voice_states = Vec::new();
+                info.default_message_notifications =
+                    info.default_message_notifications.or(former.default_message_notifications);
                 info.member_count = info.member_count.max(former.member_count);
                 info.joined_at = info.joined_at.take().or(former.joined_at);
                 info.large |= former.large;
@@ -375,6 +408,30 @@ impl State {
                 guild.info.stickers = s.stickers;
                 fx.change(Change::Guild(key(s.guild_id)));
             }
+
+            Event::ScheduledEventCreate(e) | Event::ScheduledEventUpdate(e) => {
+                let Some(guild) = instance.guilds.get_mut(&e.guild_id) else { return };
+                fx.change(Change::Guild(key(e.guild_id)));
+                let events = &mut guild.info.guild_scheduled_events;
+                match events.iter().position(|own| own.id == e.id) {
+                    // Completed or cancelled.
+                    Some(i) if e.status > 2 => _ = events.remove(i),
+                    Some(i) => {
+                        // Updates do not count the interested people.
+                        let user_count = e.user_count.max(events[i].user_count);
+                        events[i] = ScheduledEvent { user_count, ..*e };
+                    }
+                    None if e.status <= 2 => events.push(*e),
+                    None => {}
+                }
+            }
+            Event::ScheduledEventDelete(e) => {
+                let Some(guild) = instance.guilds.get_mut(&e.guild_id) else { return };
+                guild.info.guild_scheduled_events.retain(|own| own.id != e.id);
+                fx.change(Change::Guild(key(e.guild_id)));
+            }
+            Event::ScheduledEventUserAdd(e) => instance.interest_changed(&e, true, fx),
+            Event::ScheduledEventUserRemove(e) => instance.interest_changed(&e, false, fx),
 
             // ---- Members ----
             Event::GuildMemberAdd(m) => {
@@ -477,12 +534,13 @@ impl State {
 
             // ---- Threads ----
             Event::ThreadCreate(t) | Event::ThreadUpdate(t) => {
-                if t.owner_id == Some(instance.me.id)
+                let ours = t.owner_id == Some(instance.me.id);
+                if (ours || t.member.is_some())
                     && let Some(guild) = t.guild_id.and_then(|g| instance.guilds.get_mut(&g))
                 {
                     guild.followed.insert(t.id);
                     // Our own post does not make its forum unread.
-                    if let Some(forum) = t.parent_id.filter(|_| !instance.homes.contains_key(&t.id)) {
+                    if let Some(forum) = t.parent_id.filter(|_| ours && !instance.homes.contains_key(&t.id)) {
                         instance.read_states.entry(forum).or_insert(ReadState { id: forum, ..Default::default() });
                         if let Some(read) = instance.read_states.get_mut(&forum) {
                             read.last_message_id = read.last_message_id.max(t.id);
@@ -513,6 +571,34 @@ impl State {
                 }
             }
 
+            Event::ThreadMemberUpdate(u) => {
+                let thread = u.member.id.unwrap_or_default();
+                instance.membership_changed(u.guild_id, thread, Some(u.member), shown_guild, fx);
+            }
+            Event::ThreadMembersUpdate(u) => {
+                if let Some(thread) = instance.channel_mut(u.id) {
+                    thread.member_count = u.member_count;
+                }
+                let me = Some(instance.me.id);
+                if u.removed_member_ids.iter().any(|id| Some(*id) == me) {
+                    instance.membership_changed(u.guild_id, u.id, None, shown_guild, fx);
+                } else if let Some(own) = u.added_members.into_iter().find(|m| m.user_id == me) {
+                    instance.membership_changed(u.guild_id, u.id, Some(own), shown_guild, fx);
+                }
+            }
+            Event::ChannelUnreadUpdate(u) => {
+                return self.channels_moved(id, u.guild_id, u.channel_unread_updates, fx);
+            }
+            Event::PassiveUpdate(u) => {
+                let guild_id = Some(u.guild_id);
+                let left =
+                    u.removed_voice_states.into_iter().map(|user_id| VoiceState { user_id, ..Default::default() });
+                for state in u.updated_voice_states.into_iter().chain(left) {
+                    self.apply(id, Event::VoiceStateUpdate(VoiceState { guild_id, ..state }), fx);
+                }
+                return self.channels_moved(id, u.guild_id, u.updated_channels, fx);
+            }
+
             // ---- Messages ----
             Event::MessageCreate(message) => return self.message_received(id, *message, false, fx),
             Event::MessageUpdate(patch) => {
@@ -529,13 +615,30 @@ impl State {
                 return;
             }
             Event::MessageAck(ack) => {
+                let last = instance.channel(ack.channel_id).and_then(|c| c.last_message_id);
                 let state = instance.read_states.entry(ack.channel_id).or_default();
                 state.id = ack.channel_id;
                 state.last_message_id = ack.message_id;
-                state.mention_count = ack.mention_count.unwrap_or(0);
+                // Not said means unchanged, unless everything was read.
+                let left = if last <= Some(ack.message_id) { 0 } else { state.mention_count };
+                state.mention_count = ack.mention_count.unwrap_or(left);
                 instance.unread_changed(ack.channel_id, shown_guild, private_shown, fx);
             }
             Event::MessageReactionAdd(r) => instance.react(&r, true, shown_channel, fx),
+            Event::MessageReactionAddMany(many) => {
+                for group in many.reactions {
+                    for user_id in group.users {
+                        let one = ReactionEvent {
+                            user_id,
+                            channel_id: many.channel_id,
+                            message_id: many.message_id,
+                            guild_id: many.guild_id,
+                            emoji: group.emoji.clone(),
+                        };
+                        instance.react(&one, true, shown_channel, fx);
+                    }
+                }
+            }
             Event::MessageReactionRemove(r) => instance.react(&r, false, shown_channel, fx),
             Event::MessageReactionRemoveAll(r) => {
                 instance.change_message(r.channel_id, r.message_id, shown_channel, fx, |m| m.reactions.clear());
@@ -580,6 +683,26 @@ impl State {
                 let guild = settings.guild_id;
                 instance.set_guild_settings(settings);
                 instance.settings_changed(guild, shown_guild, fx);
+                fx.work.push(Work::Mutes);
+            }
+            Event::UserSettingsUpdate(patch) => {
+                patch.apply(&mut instance.account);
+                fx.changes.extend([Change::Guilds, Change::Instances]);
+            }
+            Event::SessionsReplace(sessions) => {
+                instance.sessions = sessions;
+                fx.change(Change::Instances);
+            }
+
+            // ---- Applications ----
+            Event::AutocompleteResponse(Suggestions { nonce, choices }) => {
+                return fx.notices.push(Notice::Autocomplete { instance: id, nonce, choices });
+            }
+            Event::InteractionModalCreate(modal) => {
+                return fx.notices.push(Notice::Form(Box::new(Form::new(id, *modal))));
+            }
+            Event::InteractionFailure(failed) => {
+                return fx.notices.push(Notice::InteractionFailed { instance: id, nonce: failed.nonce });
             }
             Event::VoiceStateUpdate(voice) => {
                 let Some(guild_id) = voice.guild_id else { return };
@@ -646,7 +769,11 @@ impl State {
             info.last_message_id = info.last_message_id.max(Some(message.id));
         }
         if let Some(typists) = instance.typing.get_mut(&channel.id) {
+            let before = typists.len();
             typists.retain(|t| t.user != message.author.id);
+            if typists.len() < before {
+                fx.stopped.push((channel, message.author.id));
+            }
             if typists.is_empty() {
                 instance.typing.remove(&channel.id);
             }
@@ -783,6 +910,25 @@ impl State {
         missing
     }
 
+    /// Moves the read marker back, and keeps it there although the channel may
+    /// be on screen.
+    pub(crate) fn unread_from(&mut self, channel: Key, last_read: Snowflake, mentions: Option<u32>, fx: &mut Fx) {
+        if self.shown_channel() == Some(channel) {
+            self.view.at_bottom = false;
+        }
+        if let Some(window) = self.instance_mut(channel.instance).and_then(|i| i.window_mut(channel.id)) {
+            window.divider = Some(last_read);
+        }
+        let ack = gateway::MessageAck {
+            channel_id: channel.id,
+            message_id: last_read,
+            mention_count: mentions,
+            manual: true,
+        };
+        self.apply(channel.instance, Event::MessageAck(ack), fx);
+        fx.change(Change::Messages(channel));
+    }
+
     /// Marks a channel read, up to its last message. Returns that message when
     /// the server has to be told.
     pub(crate) fn read(&mut self, channel: Key, fx: &mut Fx) -> Option<Snowflake> {
@@ -859,9 +1005,9 @@ impl State {
             let id = instance.config.id;
             instance.typing.retain(|channel, list| {
                 let before = list.len();
-                list.retain(|t| t.until > now);
-                next = list.iter().map(|t| t.until).chain(next).min();
                 let key = Key::new(id, *channel);
+                fx.stopped.extend(list.extract_if(.., |t| t.until <= now).map(|t| (key, t.user)));
+                next = list.iter().map(|t| t.until).chain(next).min();
                 if list.len() != before && (everywhere || shown == Some(key)) {
                     fx.change(Change::Typing(key));
                 }
@@ -988,6 +1134,39 @@ impl Instance {
             }
         }
         fx.changes.extend([Change::Presence, Change::PrivateChannels]);
+    }
+
+    fn interest_changed(&mut self, e: &gateway::EventUser, added: bool, fx: &mut Fx) {
+        let events = self.guilds.get_mut(&e.guild_id).map(|g| &mut g.info.guild_scheduled_events);
+        if let Some(event) = events.and_then(|l| l.iter_mut().find(|own| own.id == e.guild_scheduled_event_id)) {
+            let count = event.user_count;
+            event.user_count = if added { count.saturating_add(1) } else { count.saturating_sub(1) };
+            fx.change(Change::Guild(self.key(e.guild_id)));
+        }
+    }
+
+    /// We joined a thread, or left it.
+    pub(crate) fn membership_changed(
+        &mut self,
+        guild_id: Snowflake,
+        thread: Snowflake,
+        member: Option<ThreadMember>,
+        shown: Option<Snowflake>,
+        fx: &mut Fx,
+    ) {
+        let Some(guild) = self.guilds.get_mut(&guild_id) else { return };
+        if member.is_some() {
+            _ = guild.followed.insert(thread)
+        } else {
+            _ = guild.followed.remove(&thread)
+        }
+        if let Some(thread) = guild.threads.get_mut(&thread) {
+            thread.member = member.map(Box::new);
+        }
+        fx.dirty.insert(guild_id);
+        if shown == Some(guild_id) {
+            fx.change(Change::Channels(self.key(guild_id)));
+        }
     }
 
     fn permissions_changed(&mut self, guild: Snowflake, shown: Option<Snowflake>, fx: &mut Fx) {
@@ -1125,6 +1304,8 @@ impl Instance {
             let mut thread = compact(Channel { guild_id: Some(guild_id), ..thread });
             if let Some(former) = guild.threads.get(&thread.id) {
                 thread.last_message_id = thread.last_message_id.max(former.last_message_id);
+                // Not repeated in every event.
+                thread.member = thread.member.or_else(|| former.member.clone());
             }
             self.homes.insert(thread.id, guild_id);
             guild.threads.insert(thread.id, thread);
@@ -1149,7 +1330,15 @@ impl Instance {
         for id in ended {
             self.homes.remove(&id);
         }
+        if let Some(members) = sync.members {
+            let joined: HashSet<_> = members.iter().filter_map(|m| m.id).collect();
+            guild.followed.retain(|id| !active.contains(id));
+            guild.followed.extend(joined);
+        }
         for thread in sync.threads {
+            if thread.member.is_some() {
+                guild.followed.insert(thread.id);
+            }
             self.homes.insert(thread.id, sync.guild_id);
             guild.threads.insert(thread.id, compact(Channel { guild_id: Some(sync.guild_id), ..thread }));
         }

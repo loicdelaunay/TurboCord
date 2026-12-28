@@ -14,6 +14,7 @@ mod limit;
 mod media;
 mod member_list;
 mod messages;
+mod mfa;
 mod net;
 mod rest;
 mod store;

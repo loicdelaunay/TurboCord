@@ -73,6 +73,13 @@ enum User {
         #[command(flatten)]
         password: Password,
     },
+    /// Keep someone out: signs an account out and refuses its logins. Its messages stay.
+    Disable { username: String },
+    /// Let a disabled account in again.
+    Enable { username: String },
+    /// Turn two-factor authentication off, for someone who lost their codes.
+    #[command(name = "reset-2fa")]
+    ResetTwoFactor { username: String },
 }
 
 /// A password never goes on the command line, which other users can see.
@@ -152,6 +159,21 @@ fn main() -> Result<()> {
             Admin::open(config)?.reset_password(&username, &password)?;
             println!("New password set for {username}; all its devices are signed out.");
             show_password(&password, show);
+            Ok(())
+        }
+        Command::User(User::Disable { username }) => {
+            Admin::open(config)?.set_disabled(&username, true)?;
+            println!("Account {username} disabled; its devices are signed out within a minute.");
+            Ok(())
+        }
+        Command::User(User::Enable { username }) => {
+            Admin::open(config)?.set_disabled(&username, false)?;
+            println!("Account {username} enabled.");
+            Ok(())
+        }
+        Command::User(User::ResetTwoFactor { username }) => {
+            Admin::open(config)?.reset_second_factor(&username)?;
+            println!("Two-factor authentication is off for {username}.");
             Ok(())
         }
         Command::Invite(Invite::Create { uses, days, guild }) => {

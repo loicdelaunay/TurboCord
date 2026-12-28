@@ -5,10 +5,12 @@ use parking_lot::Mutex;
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
 use turbocord_core::{
-    Change, DeleteDecision, Error, Hooks, InstanceId, Key, Location, Notice, Outgoing, Snowflake,
+    Change, DeleteDecision, Error, Hooks, InstanceId, Key, Location, Notice, Outgoing, RailEntry, RailFolder,
+    Snowflake,
     client::Upload,
+    clock,
     gif::GifSource,
-    state::{Connection, Delivery, SendFailure},
+    state::{Connection, Delivery, RailItem, SendFailure},
 };
 use turbocord_model::{Event, Message};
 
@@ -171,6 +173,12 @@ impl Hooks for Plugin {
     fn on_edit(&self, before: &Message, _: Key) -> bool {
         before.content.contains("keep")
     }
+    fn on_edited(&self, before: &Message, after: &Message, _: Key) {
+        self.0.lock().push(format!("{} -> {}", before.content, after.content));
+    }
+    fn on_typing_stop(&self, channel: Key, user: Snowflake) {
+        self.0.lock().push(format!("{user} stopped in {}", channel.id));
+    }
     fn wants_recent_messages(&self) -> bool {
         true
     }
@@ -186,6 +194,7 @@ async fn plugins_rewrite_and_retain() {
     let id = app.join(&server).await;
     let (general, other) = (key(id, GENERAL), key(id, OTHER));
     // Received while the channel was closed, then deleted.
+    server.dispatch("TYPING_START", json!({ "channel_id": OTHER.to_string(), "user_id": ANA.to_string() }));
     server.dispatch("MESSAGE_CREATE", message(OTHER, 200, ANA, "keep this too"));
     server.dispatch("MESSAGE_DELETE", json!({ "id": "200", "channel_id": OTHER.to_string() }));
     app.show(general).await;
@@ -209,7 +218,10 @@ async fn plugins_rewrite_and_retain() {
     app.core.show_local_message(other, "plugin", "only for you");
     assert_eq!(app.texts(other).last().unwrap(), "only for you");
     assert_eq!(server.count("POST /channels/12"), 1);
-    assert!(plugin.0.lock().iter().any(|e| e == "READY"));
+    let seen = plugin.0.lock();
+    for expected in ["READY", "keep me -> keep it", "2 stopped in 12"] {
+        assert_eq!(seen.iter().filter(|e| *e == expected).count(), 1, "{expected}: {seen:?}");
+    }
 }
 
 #[tokio::test]
@@ -244,6 +256,60 @@ async fn reading_is_told_once_and_echoes_are_ignored() {
     });
     app.core.mark_all_read(id, Some(Snowflake(GUILD)));
     assert!(!app.core.read(|s| s.badge(id, Some(Snowflake(GUILD))).unread));
+
+    // Marked unread on another device, while it is on screen here.
+    app.core.view(|v| v.at_bottom = true);
+    let ack = json!({ "channel_id": GENERAL.to_string(), "message_id": "104", "mention_count": 1, "manual": true });
+    server.dispatch("MESSAGE_ACK", ack);
+    app.until(|c| c.read(|s| s.messages(general).unwrap().divider == Some(Snowflake(104)))).await;
+    // Nothing reads it again on its own.
+    app.core.go(Location::Channel(general));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    app.core.read(|s| assert!(s.instance(id).unwrap().is_unread(general.id)));
+}
+
+#[tokio::test]
+async fn components_know_whom_to_call() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let general = key(app.join(&server).await, GENERAL);
+    app.show(general).await;
+    let mut menu = message(GENERAL, 100, ANA, "");
+    menu["application_id"] = json!("77");
+    menu["flags"] = json!(1 << 15);
+    menu["components"] = json!([{ "type": 17, "components": [
+        { "type": 1, "components": [{ "type": 3, "custom_id": "pick", "options": [{ "label": "A", "value": "a" }] }] },
+    ] }]);
+    server.dispatch("MESSAGE_CREATE", menu);
+    app.until(|c| c.read(|s| s.message(general, Snowflake(100)).is_some())).await;
+    let missing = app.core.interact(general, Snowflake(100), "other".into(), vec![]).await;
+    assert!(matches!(missing, Err(Error::NotFound)));
+    let nonce = app.core.interact(general, Snowflake(100), "pick".into(), vec!["a".into()]).await.unwrap();
+    let sent = server.body("POST /interactions");
+    assert_eq!((&sent["application_id"], &sent["message_flags"]), (&json!("77"), &json!(1 << 15)));
+    assert_eq!(sent["data"], json!({ "component_type": 3, "type": 3, "custom_id": "pick", "values": ["a"] }));
+    assert_eq!((sent["guild_id"].as_str(), sent["nonce"].as_str()), (Some("10"), Some(nonce.as_str())));
+}
+
+#[tokio::test]
+async fn the_account_is_shared_with_other_devices() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let id = app.join(&server).await;
+    let status = |c: &turbocord_core::Core| c.read(|s| s.instance(id).unwrap().account.status);
+    app.until(|c| status(c).is_some()).await;
+    server.dispatch("USER_SETTINGS_UPDATE", json!({ "status": "dnd" }));
+    app.until(|c| status(c) == Some(turbocord_model::Status::Dnd)).await;
+    app.until(|_| server.commands(3).last().is_some_and(|c| c["status"] == "dnd")).await;
+
+    // The order of the guilds goes to the account, which then decides again.
+    let folder = RailFolder { id: 5, name: Some("Work".into()), guilds: vec![Snowflake(GUILD)], ..Default::default() };
+    app.core.edit_rail(id, |entries| *entries = vec![RailEntry::Folder(folder)]);
+    app.until(|c| c.read(|s| s.saved.rail.iter().any(|r| !r.custom))).await;
+    let folders = &server.body("PATCH /users/@me/settings")["guild_folders"];
+    assert_eq!(*folders, json!([{ "id": 5, "name": "Work", "color": null, "guild_ids": ["10"] }]));
+    server.dispatch("USER_SETTINGS_UPDATE", json!({ "guild_folders": [{ "id": null, "guild_ids": ["10"] }] }));
+    app.until(|c| c.read(|s| matches!(s.rail()[0].items[..], [RailItem::Guild { .. }]))).await;
 }
 
 #[tokio::test]
@@ -324,6 +390,21 @@ async fn a_timed_mute_ends() {
     app.until(|c| !muted(c)).await;
     app.core.mute(key(id, OTHER), None).await.unwrap();
     assert!(muted(&app.core) && app.core.read(|s| s.muted_until(key(id, OTHER)).is_none()));
+
+    // Set on another device, for the whole guild. One already over does not count.
+    let guild_muted =
+        |c: &turbocord_core::Core| c.read(|s| s.instance(id).unwrap().channel_settings(Snowflake(GENERAL)).guild_muted);
+    for (delay, expected) in [(300, true), (-1000, false)] {
+        let end = clock::to_iso(clock::now_ms().saturating_add_signed(delay));
+        let settings = json!({ "guild_id": GUILD.to_string(), "muted": true, "suppress_roles": expected,
+            "mute_config": { "end_time": end, "selected_time_window": 900 } });
+        server.dispatch("USER_GUILD_SETTINGS_UPDATE", settings);
+        if expected {
+            app.until(guild_muted).await;
+            assert!(app.core.read(|s| s.muted_until(key(id, GUILD)).is_some()));
+        }
+        app.until(|c| !guild_muted(c)).await;
+    }
 }
 
 #[tokio::test]

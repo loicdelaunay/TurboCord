@@ -8,6 +8,7 @@ use crate::{
     hub::Audience,
     id::iso,
     limit,
+    mfa::{self, Purpose},
     net::ClientIp,
     store::{self, RowExt, Sql, ToDb},
 };
@@ -35,7 +36,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/users/{id}/profile", get(profile))
 }
 
-fn client_name(headers: &HeaderMap) -> String {
+pub fn client_name(headers: &HeaderMap) -> String {
     let agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("unknown");
     agent.chars().take(200).collect()
 }
@@ -55,21 +56,34 @@ async fn login(
     app.limits.check(limit::LOGIN_ADDRESS, ip)?;
     let login = c.login.trim().to_lowercase();
     app.limits.check(limit::LOGIN_NAME, &login)?;
-    let found: Option<(Snowflake, String)> = app
+    let found: Option<(Snowflake, (String, u8))> = app
         .read(move |cx| {
-            let sql = "SELECT id, password FROM users WHERE username = ?1 OR email = ?1";
-            Ok(cx.one(sql, [&login], |r| Ok((r.id(0)?, r.get(1)?)))?)
+            let sql = "SELECT id, password, state FROM users WHERE (username = ?1 OR email = ?1) AND state <> 2";
+            Ok(cx.one(sql, [&login], |r| Ok((r.id(0)?, (r.get(1)?, r.get(2)?))))?)
         })
         .await?;
-    let (user, stored) = found.unzip();
+    let (user, found) = found.unzip();
+    let (stored, state) = found.unzip();
     let valid = c.password.len() <= 256 && app.check_password(c.password, stored.clone()).await?;
     let (Some(user), Some(stored), true) = (user, stored, valid) else {
         return Err(Error::field("login", "INVALID_LOGIN", "Login or password is invalid."));
     };
+    if state != Some(0) {
+        // Only told to those who know the password.
+        let message = "An administrator of this server disabled this account.";
+        return Err(Error::field("login", "ACCOUNT_DISABLED", message));
+    }
+    if app.read(move |cx| cx.has_mfa(user)).await? {
+        let ticket = app.signer.sign(Purpose::Login, user, mfa::fingerprint(&stored));
+        return Ok(Json(json!({
+            "user_id": user, "token": null, "mfa": true, "ticket": ticket,
+            "totp": true, "backup": true, "sms": false, "webauthn": null,
+        })));
+    }
     let client = client_name(&headers);
     app.write(move |tx| {
         // The password may have changed while it was being checked.
-        if !tx.exists("SELECT 1 FROM users WHERE id = ? AND password = ?", (user.db(), stored))? {
+        if !tx.exists("SELECT 1 FROM users WHERE id = ? AND password = ? AND state = 0", (user.db(), stored))? {
             return Err(Error::field("login", "INVALID_LOGIN", "Login or password is invalid."));
         }
         let token = auth::sign_in(tx, user, &client)?;
@@ -208,12 +222,7 @@ struct Edited {
     token: Option<String>,
 }
 
-async fn edit(
-    State(app): State<Arc<App>>,
-    me: Login,
-    headers: HeaderMap,
-    In(e): In<EditAccount>,
-) -> Result<Json<Edited>> {
+async fn edit(State(app): State<Arc<App>>, me: Login, In(e): In<EditAccount>) -> Result<Json<Edited>> {
     if e.username.is_some() || e.email.is_some() || e.new_password.is_some() {
         let known = match e.password {
             Some(p) => app.check_own_password(me.user, p).await?,
@@ -222,6 +231,8 @@ async fn edit(
         if !known {
             return Err(Error::field("password", "PASSWORD_DOES_NOT_MATCH", "Password does not match."));
         }
+        let asking = me.clone();
+        app.read(move |cx| cx.require_mfa(&asking)).await?;
     }
     let password = match e.new_password {
         Some(p) => {
@@ -230,13 +241,12 @@ async fn edit(
         }
         None => None,
     };
-    let client = client_name(&headers);
     let avatar = app.read_picture_change("avatar", e.avatar).await?;
     let banner = app.read_picture_change("banner", e.banner).await?;
     let global_name = e.global_name.map(|n| text("global_name", n, 32)).transpose()?;
     let bio = e.bio.map(|b| text("bio", Some(b), 1000)).transpose()?.map(Option::unwrap_or_default);
     let pronouns = e.pronouns.map(|p| text("pronouns", Some(p), 40)).transpose()?.map(Option::unwrap_or_default);
-    let changed_password = password.is_some();
+    let (user, login, changed_password) = (me.user, me.id, password.is_some());
     let edited = app
         .write(move |tx| {
             let id = me.user.db();
@@ -274,8 +284,7 @@ async fn edit(
             let mut token = None;
             if let Some(hash) = password {
                 tx.run("UPDATE users SET password = ? WHERE id = ?", (hash, id))?;
-                tx.run("DELETE FROM sessions WHERE user_id = ?", [id])?;
-                token = Some(auth::sign_in(tx, me.user, &client)?);
+                token = Some(auth::renew(tx, &me)?);
             }
             let renamed = e.username.is_some() || global_name.is_some();
             let user = store::full_user(tx, me.user, true)?.ok_or(Error::UNAUTHORIZED)?;
@@ -294,7 +303,7 @@ async fn edit(
         })
         .await?;
     if changed_password {
-        app.hub.sign_out(me.user, |_| true);
+        app.hub.sign_out(user, |other| other != login);
     }
     Ok(Json(edited))
 }

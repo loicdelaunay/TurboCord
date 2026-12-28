@@ -25,14 +25,13 @@ pub struct Opened {
     pub supplemental: Arc<Packet>,
 }
 
-/// Fields that the shared types do not have.
+/// Fields that the shared types do not have, or read in part only.
 #[derive(Serialize)]
 struct FullReady {
     #[serde(flatten)]
     ready: Ready,
     user_settings: serde_json::Map<String, serde_json::Value>,
     user_settings_proto: String,
-    sessions: [(); 0],
 }
 
 pub fn open(tx: &mut Tx, token: &str, presence: Option<(Status, Vec<Activity>)>) -> Result<Opened> {
@@ -55,8 +54,10 @@ pub fn open(tx: &mut Tx, token: &str, presence: Option<(Status, Vec<Activity>)>)
     for id in ids {
         let state = tx.guild(id)?;
         let Some(guild) = visible_guild(tx, &state, me)? else { continue };
-        visible.extend(guild.channels.iter().chain(&guild.threads).map(|c| c.id));
-        ready.guilds.push(serde_json::to_value(&guild)?);
+        // What was read in a thread only matters to those who joined it.
+        let threads = guild.threads.iter().filter(|t| t.member.is_some());
+        visible.extend(guild.channels.iter().chain(threads).map(|c| c.id));
+        ready.guilds.push(Some(guild));
         let own = store::member(tx, id, me)?.unwrap_or_default();
         ready.merged_members.push(vec![Member { user: None, user_id: Some(me), ..own }]);
         guilds.push(state);
@@ -83,8 +84,8 @@ pub fn open(tx: &mut Tx, token: &str, presence: Option<(Status, Vec<Activity>)>)
         },
     )?;
     read_states.retain(|r| visible.contains(&r.id));
-    ready.read_state = Versioned::Wrapped { entries: read_states };
-    ready.user_guild_settings = Versioned::Wrapped { entries: rest::notifications(tx, me)? };
+    ready.read_state = Versioned::whole(read_states);
+    ready.user_guild_settings = Versioned::whole(rest::notifications(tx, me)?);
 
     let friends = store::friends(tx, me)?;
     let others = |s: &Arc<crate::guild::GuildState>| s.members.keys().copied().filter(|u| *u != me).collect::<Vec<_>>();
@@ -99,22 +100,19 @@ pub fn open(tx: &mut Tx, token: &str, presence: Option<(Status, Vec<Activity>)>)
 
     let session = Arc::new(Session::new(ready.session_id.clone(), me, login.id));
     let (user_settings, user_settings_proto) = (rest::preferences(tx, me)?, rest::proto(tx, me, 1)?);
-    let ready = serde_json::to_string(&FullReady { ready, user_settings, user_settings_proto, sessions: [] })?;
+    let ready = serde_json::to_string(&FullReady { ready, user_settings, user_settings_proto })?;
     let supplemental = Packet::new("READY_SUPPLEMENTAL", &supplemental)?;
     tx.app.hub.open(session.clone(), guilds, friends, presence);
     Ok(Opened { session, ready, supplemental })
 }
 
 /// A guild with the channels and threads `user` may see.
-pub fn visible_guild(
-    cx: &crate::app::Ctx,
-    state: &crate::guild::GuildState,
-    user: Snowflake,
-) -> anyhow::Result<Option<Guild>> {
+pub fn visible_guild(cx: &crate::app::Ctx, state: &crate::guild::GuildState, user: Snowflake) -> Result<Option<Guild>> {
     let Some(mut guild) = store::guild(cx, state.id)? else { return Ok(None) };
     guild.channels = store::guild_channels(cx, state.id)?;
     guild.channels.retain(|c| state.can_see(user, c.id));
     guild.threads = cx.active_threads(state, user, None)?;
+    guild.guild_scheduled_events = rest::current_events(cx, state.id)?;
     guild.joined_at = store::member(cx, state.id, user)?.and_then(|m| m.joined_at);
     Ok(Some(guild))
 }
@@ -129,6 +127,7 @@ fn conversations(conn: &rusqlite::Connection, user: Snowflake) -> anyhow::Result
     for channel in &mut channels {
         channel.recipient_ids = store::recipients(conn, channel.id)?;
         channel.recipient_ids.retain(|u| *u != user);
+        channel.nicks = store::nicks(conn, channel.id)?;
     }
     Ok(channels)
 }

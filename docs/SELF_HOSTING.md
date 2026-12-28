@@ -13,8 +13,8 @@ invitation.
 
 **Ce qu'il fait** : serveurs, salons, forums et fils, messages privés et de
 groupe, rôles et permissions, fichiers, réactions, emojis, sondages, recherche,
-présence. **Ce qu'il ne fait pas** : voix et vidéo, bots, stickers, aperçu des
-liens, double authentification.
+présence, événements, webhooks, journal de modération, double authentification.
+**Ce qu'il ne fait pas** : voix et vidéo, bots, stickers, aperçu des liens.
 
 ### 1. Ce qu'il faut
 
@@ -105,7 +105,10 @@ Discord. Pour que ces invitations suffisent aussi à créer un compte, mettez
 `guild_invites = true` dans `[registration]`.
 
 Mot de passe oublié : `… user reset-password alice` en affiche un nouveau et
-déconnecte tous les appareils du compte.
+déconnecte tous les appareils du compte. Téléphone et codes de secours perdus :
+`… user reset-2fa alice` retire la double authentification. Quelqu'un à écarter :
+`… user disable bob` ferme son compte sans toucher à ses messages, et
+`… user enable bob` le rouvre.
 
 ### 7. Sauvegarder
 
@@ -142,6 +145,13 @@ sudo systemctl restart turbocord-server
   dans la base. Choisissez vos invités, et dites-leur qui héberge.
 - Un fichier envoyé reste accessible à qui possède son lien, même après avoir
   quitté le salon, jusqu'à la suppression du message.
+- L'adresse d'un webhook permet d'écrire dans son salon sans compte : c'est un
+  secret. Les images des messages qu'il envoie ne sont pas affichées.
+- Un membre peut supprimer son compte dans l'application. Ses messages restent,
+  sans son nom ; il doit d'abord céder ou supprimer les serveurs de discussion
+  qu'il possède.
+- Le journal de modération garde 90 jours d'actions, visibles par qui a la
+  permission « Voir les logs du serveur ».
 - Mettez le VPS à jour (`sudo apt update && sudo apt upgrade`) et préférez une clé
   SSH à un mot de passe.
 
@@ -155,8 +165,8 @@ rent (1 vCPU, 512 MB of memory). Nobody gets in without an invitation.
 
 **What it does**: guilds, channels, forums and threads, direct and group
 messages, roles and permissions, files, reactions, emojis, polls, search,
-presence. **What it does not**: voice and video, bots, stickers, link previews,
-two-factor authentication.
+presence, scheduled events, webhooks, audit log, two-factor authentication.
+**What it does not**: voice and video, bots, stickers, link previews.
 
 ### 1. What you need
 
@@ -246,7 +256,10 @@ invitations to be enough to create an account too, set `guild_invites = true` in
 `[registration]`.
 
 Forgotten password: `… user reset-password alice` prints a new one and signs
-every device of the account out.
+every device of the account out. Lost phone and backup codes: `… user reset-2fa
+alice` turns two-factor authentication off. Someone to keep out: `… user disable
+bob` closes the account without touching its messages, and `… user enable bob`
+opens it again.
 
 ### 7. Back up
 
@@ -283,6 +296,12 @@ sudo systemctl restart turbocord-server
   the database. Choose your guests, and tell them who hosts.
 - A file that was sent stays reachable by whoever has its link, even after
   leaving the channel, until the message is deleted.
+- The address of a webhook lets anyone write in its channel without an account:
+  it is a secret. Pictures in the messages it sends are not shown.
+- Members can delete their account in the application. Their messages stay,
+  without their name; they first have to hand over or delete the guilds they own.
+- The audit log keeps 90 days of actions, visible to whoever has the "View Audit
+  Log" permission.
 - Keep the VPS up to date (`sudo apt update && sudo apt upgrade`) and prefer an
   SSH key to a password.
 
@@ -303,6 +322,8 @@ can also be an environment variable: `TURBOCORD_NAME`, or
 | `init --owner NAME [--domain D] [--email E] [--data-dir DIR] [--guild NAME]` | Write the configuration, create the first account, a guild and an invitation. |
 | `user add NAME [--admin]` | Create an account without an invitation. |
 | `user reset-password NAME` | New password, every device signed out. |
+| `user disable NAME`, `user enable NAME` | Keep someone out, or let them in again. |
+| `user reset-2fa NAME` | Turn two-factor authentication off for someone who lost their codes. |
 | `invite create [--uses N] [--days N] [--guild ID]` | Invitation to register. |
 | `backup DIRECTORY` | Copy all data, even while the server runs. |
 

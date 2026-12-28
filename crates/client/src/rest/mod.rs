@@ -7,30 +7,30 @@ mod limits;
 mod members;
 mod messages;
 mod misc;
+mod security;
 mod upload;
 mod users;
 
 pub use channels::{ArchivedThreads, ChannelEdit, ChannelPosition, ForumPost, NewThread, ThreadList, ThreadQuery};
-pub use guilds::{
-    AuditEntry, AuditLog, AuditQuery, EmojiEdit, GuildEdit, NewInvite, RoleEdit, ScheduledEvent, StickerEdit, Webhook,
-};
-pub use interactions::{
-    AppCommand, AppCommandIndex, Application, Choice, CommandOption, InteractionContext, OptionValue,
-};
-pub use members::MemberEdit;
+pub use guilds::{AuditQuery, EmojiEdit, GuildEdit, NewInvite, RoleEdit, ScheduledEventEdit, StickerEdit, WebhookEdit};
+pub use interactions::{AppCommand, AppCommandIndex, Application, CommandOption, InteractionContext, OptionValue};
+pub use members::{MemberEdit, OwnMemberEdit};
 pub use messages::{
     AllowedMentions, KeptAttachment, MessageEdit, NewMessage, NewPoll, Page, SearchQuery, SearchResults,
 };
 pub use misc::{Gif, GifCategory, GifTrends, ImageData};
+pub use security::BackupCode;
+pub use turbocord_model::{
+    AuditEntry, AuditLog, CustomStatus, GuildFolder, ScheduledEvent, UserSettings, Webhook, gateway::Choice,
+};
 pub use upload::{Progress, Upload, UploadSource};
 pub use users::{
-    AccountEdit, ChannelNotificationEdit, CustomStatus, GuildFolder, MuteConfig, MutualGuild, NotificationEdit,
-    Profile, ProfileEdit, ProfileMetadata, SettingsEdit, UserSettings,
+    AccountEdit, ChannelNotificationEdit, MuteConfig, MutualGuild, NotificationEdit, Profile, ProfileEdit,
+    ProfileMetadata, SettingsEdit,
 };
 
 use crate::{
     Endpoints, Error, Inspector, MfaChallenge, MfaMethod, Record, Result, Token,
-    endpoints::is_local,
     inspect::{is_secret_path, redact, watching},
     tls,
 };
@@ -112,15 +112,12 @@ pub(crate) struct Call<'a> {
 impl Rest {
     /// Without a token, only [`crate::auth`] and public resources are usable.
     pub fn new(endpoints: Endpoints, token: Option<Token>, options: RestOptions) -> Result<Self> {
-        let mut http = tls::http()?
+        let http = tls::http(&endpoints.api, tls::HTTP2)?
             // The API never redirects. Whoever would do it is after the token.
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(15))
             .pool_idle_timeout(Duration::from_secs(60))
             .pool_max_idle_per_host(2);
-        if is_local(&endpoints.api) {
-            http = http.no_proxy();
-        }
         Ok(Self {
             inner: Arc::new(Inner {
                 http: http.build()?,

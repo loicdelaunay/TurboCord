@@ -5,6 +5,8 @@ use crate::{
     error::{Error, Result},
     id::{now_ms, random, sha256},
     limit,
+    mfa::Purpose,
+    rest::percent_decode,
     store::{RowExt, Sql, ToDb},
 };
 use anyhow::anyhow;
@@ -19,10 +21,14 @@ use std::sync::{Arc, LazyLock};
 use turbocord_model::Snowflake;
 
 /// The author of a request: an account, through one of its logins.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Login {
     pub user: Snowflake,
     pub id: Snowflake,
+    /// Given for the audit log.
+    pub reason: Option<Arc<str>>,
+    /// Gave the second factor a moment ago.
+    pub proven: bool,
 }
 
 impl FromRequestParts<Arc<App>> for Login {
@@ -31,15 +37,22 @@ impl FromRequestParts<Arc<App>> for Login {
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
         let token = parts.headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()).ok_or(Error::UNAUTHORIZED)?;
         let token = token.to_owned();
-        let login = app.read(move |cx| verify(cx, &token)).await?;
+        let mut login = app.read(move |cx| verify(cx, &token)).await?;
         app.limits.check(limit::ACCOUNT, login.user)?;
+        let header = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok());
+        if let Some(reason) = header("x-audit-log-reason").map(percent_decode) {
+            let reason = reason.trim().chars().take(512).collect::<String>();
+            login.reason = Some(reason.into()).filter(|r: &Arc<str>| !r.is_empty());
+        }
+        let proof = header("x-discord-mfa-authorization").and_then(|p| app.signer.open(Purpose::Proof, p));
+        login.proven = proof == Some((login.user, login.id.0));
         Ok(login)
     }
 }
 
 pub fn verify(conn: &Connection, token: &str) -> Result<Login> {
     conn.one("SELECT user_id, id FROM sessions WHERE token = ?", [sha256(token.as_bytes())], |r| {
-        Ok(Login { user: r.id(0)?, id: r.id(1)? })
+        Ok(Login { user: r.id(0)?, id: r.id(1)?, reason: None, proven: false })
     })?
     .ok_or(Error::UNAUTHORIZED)
 }
@@ -51,6 +64,14 @@ pub fn sign_in(tx: &Tx, user: Snowflake, client: &str) -> Result<String> {
         "INSERT INTO sessions (id, user_id, token, client, last_used) VALUES (?, ?, ?, ?, ?)",
         (tx.app.ids.next().db(), user.db(), sha256(token.as_bytes()), client, now_ms().db()),
     )?;
+    Ok(token)
+}
+
+/// Gives a login a new token, and ends every other one.
+pub fn renew(tx: &Tx, me: &Login) -> Result<String> {
+    let token = BASE64_URL_SAFE_NO_PAD.encode(random::<32>());
+    tx.run("DELETE FROM sessions WHERE user_id = ? AND id <> ?", [me.user.db(), me.id.db()])?;
+    tx.run("UPDATE sessions SET token = ? WHERE id = ?", (sha256(token.as_bytes()), me.id.db()))?;
     Ok(token)
 }
 
@@ -106,7 +127,8 @@ pub fn check_username(name: &str) -> Result<()> {
         let message = "Must be 2 to 32 characters: lowercase letters, digits, underscores and single periods.";
         return Err(Error::field("username", "USERNAME_INVALID", message));
     }
-    if matches!(name, "everyone" | "here" | "discord" | "system" | "turbocord") {
+    let reserved = matches!(name, "everyone" | "here" | "discord" | "system" | "turbocord");
+    if reserved || name.starts_with("deleted_user_") {
         return Err(Error::field("username", "USERNAME_INVALID_CONTAINS", "This username is reserved."));
     }
     Ok(())

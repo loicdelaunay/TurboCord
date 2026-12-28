@@ -42,6 +42,10 @@ pub const REACTION: Rule = rule(14, 20, 5);
 pub const CREATE_DM: Rule = rule(15, 20, 600);
 pub const EXPENSIVE: Rule = rule(16, 20, 60);
 
+/// Codes of a second factor, whatever the address.
+pub const MFA: Rule = rule(17, 5, 600);
+pub const WEBHOOK: Rule = rule(18, 5, 5);
+
 /// Past this many tracked keys, forget the expired ones, then any.
 const MAX_KEYS: usize = 50_000;
 

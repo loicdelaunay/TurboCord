@@ -1,9 +1,9 @@
-use crate::{Permissions, Snowflake};
+use crate::{Component, Permissions, Snowflake};
 use bitflags::bitflags;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// `null` where a default is expected: several servers send it for empty lists.
-fn null_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+pub fn null_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
     Ok(Option::deserialize(d)?.unwrap_or_default())
 }
 
@@ -77,6 +77,9 @@ pub struct User {
     pub email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub premium_type: Option<u8>,
+    /// Private too: whether logging in takes a second factor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mfa_enabled: Option<bool>,
 }
 
 impl User {
@@ -205,6 +208,9 @@ pub struct Emoji {
     pub animated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub available: Option<bool>,
+    /// Who may use it, everyone when empty.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<Snowflake>,
 }
 
 impl Emoji {
@@ -243,6 +249,9 @@ pub struct Guild {
     pub owner_id: Option<Snowflake>,
     pub system_channel_id: Option<Snowflake>,
     pub rules_channel_id: Option<Snowflake>,
+    /// For members who did not choose.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_message_notifications: Option<NotificationLevel>,
     pub premium_tier: u8,
     #[serde(deserialize_with = "null_default")]
     pub features: Vec<String>,
@@ -267,6 +276,10 @@ pub struct Guild {
     pub members: Vec<Member>,
     #[serde(deserialize_with = "null_default")]
     pub presences: Vec<Presence>,
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub voice_states: Vec<VoiceState>,
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub guild_scheduled_events: Vec<ScheduledEvent>,
 }
 
 impl Guild {
@@ -334,6 +347,44 @@ pub struct ThreadMetadata {
     pub locked: bool,
 }
 
+/// Someone's place in a thread.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThreadMember {
+    /// The thread, absent when it is obvious.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<Snowflake>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<Snowflake>,
+    pub join_timestamp: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub flags: u32,
+    /// Ours only.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
+}
+
+/// A name given to someone within a group conversation.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChannelNick {
+    pub id: Snowflake,
+    pub nick: String,
+}
+
+bitflags! {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+    pub struct ChannelFlags: u64 {
+        /// A post kept at the top of its forum.
+        const PINNED = 1 << 1;
+        /// A forum whose posts need a tag.
+        const REQUIRE_TAG = 1 << 4;
+        const HIDE_MEDIA_DOWNLOAD_OPTIONS = 1 << 15;
+        const _ = !0;
+    }
+}
+wire_flags!(ChannelFlags);
+
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ForumTag {
@@ -370,9 +421,17 @@ pub struct Channel {
     pub recipients: Vec<User>,
     #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
     pub recipient_ids: Vec<Snowflake>,
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub nicks: Vec<ChannelNick>,
     pub icon: Option<String>,
     /// Owner of a group conversation, or author of a thread.
     pub owner_id: Option<Snowflake>,
+    #[serde(skip_serializing_if = "ChannelFlags::is_empty")]
+    pub flags: ChannelFlags,
+    /// Ours in a thread, when we joined it. Not every event says so. Boxed
+    /// because an account can have tens of thousands of channels and few threads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<Box<ThreadMember>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_metadata: Option<ThreadMetadata>,
     #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
@@ -480,6 +539,7 @@ pub struct Embed {
     pub url: Option<String>,
     pub timestamp: Option<String>,
     pub color: Option<u32>,
+    #[serde(serialize_with = "footer")]
     pub footer: Option<EmbedCredit>,
     pub image: Option<EmbedMedia>,
     pub thumbnail: Option<EmbedMedia>,
@@ -488,6 +548,20 @@ pub struct Embed {
     pub author: Option<EmbedCredit>,
     #[serde(deserialize_with = "null_default")]
     pub fields: Vec<EmbedField>,
+}
+
+fn footer<S: Serializer>(footer: &Option<EmbedCredit>, s: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Footer<'a> {
+        text: &'a Option<String>,
+        icon_url: &'a Option<String>,
+        proxy_icon_url: &'a Option<String>,
+    }
+    let EmbedCredit { name: text, icon_url, proxy_icon_url, .. } = match footer {
+        Some(footer) => footer,
+        None => return s.serialize_none(),
+    };
+    Footer { text, icon_url, proxy_icon_url }.serialize(s)
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -604,6 +678,11 @@ pub struct Message {
     pub poll: Option<Poll>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<Box<Channel>>,
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<Component>,
+    /// Who answers the components.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub application_id: Option<Snowflake>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub webhook_id: Option<Snowflake>,
     /// Echoed by the server so that a client can match its own optimistic copy.
@@ -611,7 +690,7 @@ pub struct Message {
     pub nonce: Option<String>,
 }
 
-fn nonce<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+pub(crate) fn nonce<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum N {
@@ -641,6 +720,8 @@ pub struct MessagePatch {
     pub mention_roles: Option<Vec<Snowflake>>,
     pub attachments: Option<Vec<Attachment>>,
     pub embeds: Option<Vec<Embed>>,
+    pub components: Option<Vec<Component>>,
+    pub application_id: Option<Snowflake>,
     pub poll: Option<Poll>,
     pub thread: Option<Box<Channel>>,
 }
@@ -648,13 +729,10 @@ pub struct MessagePatch {
 impl MessagePatch {
     pub fn apply(self, m: &mut Message) {
         macro_rules! set { ($($f:ident),+) => { $(if let Some(v) = self.$f { m.$f = v; })+ } }
+        macro_rules! fill { ($($f:ident),+) => { $(if self.$f.is_some() { m.$f = self.$f; })+ } }
         set!(content, edited_timestamp, flags, pinned, mention_everyone, mentions, mention_roles, attachments, embeds);
-        if self.poll.is_some() {
-            m.poll = self.poll;
-        }
-        if self.thread.is_some() {
-            m.thread = self.thread;
-        }
+        set!(components);
+        fill!(application_id, poll, thread);
     }
 }
 
@@ -711,6 +789,16 @@ pub struct ReadState {
     pub read_state_type: Option<u8>,
 }
 
+/// When a mute ends.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MuteEnd {
+    /// ISO 8601 date, absent for a mute without an end.
+    pub end_time: Option<String>,
+    /// What the user chose, in seconds, or -1.
+    pub selected_time_window: Option<i64>,
+}
+
 int_enum! { NotificationLevel { All = 0, Mentions = 1, Nothing = 2, Inherit = 3 } default Inherit }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -720,6 +808,7 @@ pub struct ChannelNotificationSettings {
     pub message_notifications: NotificationLevel,
     #[serde(deserialize_with = "null_default")]
     pub muted: bool,
+    pub mute_config: Option<MuteEnd>,
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -729,6 +818,7 @@ pub struct GuildNotificationSettings {
     pub guild_id: Option<Snowflake>,
     #[serde(deserialize_with = "null_default")]
     pub muted: bool,
+    pub mute_config: Option<MuteEnd>,
     pub message_notifications: NotificationLevel,
     #[serde(deserialize_with = "null_default")]
     pub suppress_everyone: bool,
@@ -736,6 +826,184 @@ pub struct GuildNotificationSettings {
     pub suppress_roles: bool,
     #[serde(deserialize_with = "null_default")]
     pub channel_overrides: Vec<ChannelNotificationSettings>,
+}
+
+/// An organised event of a guild.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScheduledEvent {
+    pub id: Snowflake,
+    pub guild_id: Snowflake,
+    pub channel_id: Option<Snowflake>,
+    pub creator_id: Option<Snowflake>,
+    pub name: String,
+    pub description: Option<String>,
+    pub scheduled_start_time: String,
+    pub scheduled_end_time: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub privacy_level: u8,
+    /// 1 scheduled, 2 active, 3 completed, 4 canceled.
+    #[serde(deserialize_with = "null_default")]
+    pub status: u8,
+    /// 1 stage, 2 voice, 3 somewhere else.
+    #[serde(deserialize_with = "null_default")]
+    pub entity_type: u8,
+    /// `location` for an event somewhere else.
+    pub entity_metadata: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creator: Option<User>,
+    /// Interested people, 0 where the server does not say.
+    #[serde(deserialize_with = "null_default")]
+    pub user_count: u32,
+    pub image: Option<String>,
+}
+
+/// Lets a program write in a channel.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Webhook {
+    pub id: Snowflake,
+    /// 1 for an ordinary one, 2 for a followed channel, 3 for an application.
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: u8,
+    pub channel_id: Option<Snowflake>,
+    pub guild_id: Option<Snowflake>,
+    pub name: Option<String>,
+    pub avatar: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<User>,
+    /// Whoever knows it can write in the channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// What the entries of an audit log are about, see [`AuditEntry::action_type`].
+pub mod audit {
+    pub const GUILD_UPDATE: u32 = 1;
+    pub const CHANNEL_CREATE: u32 = 10;
+    pub const CHANNEL_UPDATE: u32 = 11;
+    pub const CHANNEL_DELETE: u32 = 12;
+    pub const OVERWRITE_CREATE: u32 = 13;
+    pub const OVERWRITE_UPDATE: u32 = 14;
+    pub const OVERWRITE_DELETE: u32 = 15;
+    pub const MEMBER_KICK: u32 = 20;
+    pub const MEMBER_BAN: u32 = 22;
+    pub const MEMBER_UNBAN: u32 = 23;
+    pub const MEMBER_UPDATE: u32 = 24;
+    pub const MEMBER_ROLES: u32 = 25;
+    pub const ROLE_CREATE: u32 = 30;
+    pub const ROLE_UPDATE: u32 = 31;
+    pub const ROLE_DELETE: u32 = 32;
+    pub const INVITE_CREATE: u32 = 40;
+    pub const INVITE_DELETE: u32 = 42;
+    pub const WEBHOOK_CREATE: u32 = 50;
+    pub const WEBHOOK_UPDATE: u32 = 51;
+    pub const WEBHOOK_DELETE: u32 = 52;
+    pub const EMOJI_CREATE: u32 = 60;
+    pub const EMOJI_UPDATE: u32 = 61;
+    pub const EMOJI_DELETE: u32 = 62;
+    pub const MESSAGE_DELETE: u32 = 72;
+    pub const MESSAGE_BULK_DELETE: u32 = 73;
+    pub const MESSAGE_PIN: u32 = 74;
+    pub const MESSAGE_UNPIN: u32 = 75;
+    pub const EVENT_CREATE: u32 = 100;
+    pub const EVENT_UPDATE: u32 = 101;
+    pub const EVENT_DELETE: u32 = 102;
+    pub const THREAD_CREATE: u32 = 110;
+    pub const THREAD_UPDATE: u32 = 111;
+    pub const THREAD_DELETE: u32 = 112;
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuditEntry {
+    pub id: Snowflake,
+    /// One of [`audit`], or another number of Discord's list.
+    pub action_type: u32,
+    pub user_id: Option<Snowflake>,
+    pub target_id: Option<String>,
+    pub reason: Option<String>,
+    /// Objects with `key`, `old_value` and `new_value`.
+    #[serde(deserialize_with = "null_default")]
+    pub changes: Vec<serde_json::Value>,
+    pub options: Option<serde_json::Value>,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuditLog {
+    /// Most recent first.
+    #[serde(deserialize_with = "null_default")]
+    pub audit_log_entries: Vec<AuditEntry>,
+    /// The people the entries refer to.
+    #[serde(deserialize_with = "null_default")]
+    pub users: Vec<User>,
+    #[serde(deserialize_with = "null_default")]
+    pub webhooks: Vec<Webhook>,
+}
+
+// ---- Settings of the account ----------------------------------------------
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomStatus {
+    pub text: Option<String>,
+    pub emoji_id: Option<Snowflake>,
+    /// Name of the custom emoji, or the Unicode one itself.
+    pub emoji_name: Option<String>,
+    /// ISO 8601 date.
+    pub expires_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GuildFolder {
+    /// Absent for a guild that is not in a folder. A number or a text.
+    pub id: Option<serde_json::Value>,
+    pub name: Option<String>,
+    pub color: Option<u32>,
+    #[serde(deserialize_with = "null_default")]
+    pub guild_ids: Vec<Snowflake>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserSettings {
+    pub status: Option<Status>,
+    pub custom_status: Option<CustomStatus>,
+    pub locale: Option<String>,
+    /// The order of the guilds, chosen by the user.
+    #[serde(deserialize_with = "null_default")]
+    pub guild_folders: Vec<GuildFolder>,
+}
+
+/// `USER_SETTINGS_UPDATE` only carries what changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserSettingsPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<Status>,
+    #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub custom_status: Option<Option<CustomStatus>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guild_folders: Option<Vec<GuildFolder>>,
+}
+
+impl UserSettingsPatch {
+    pub fn apply(self, settings: &mut UserSettings) {
+        settings.status = self.status.or(settings.status);
+        if let Some(status) = self.custom_status {
+            settings.custom_status = status;
+        }
+        if self.locale.is_some() {
+            settings.locale = self.locale;
+        }
+        if let Some(folders) = self.guild_folders {
+            settings.guild_folders = folders;
+        }
+    }
 }
 
 /// An error answered by the REST API.

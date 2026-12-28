@@ -1,21 +1,14 @@
 //! Applications: slash commands, message components and forms.
 //!
-//! Answers come through the gateway, see [`crate::Extra`].
+//! Answers come through the gateway.
 
-use super::{Rest, answer};
+use super::{Progress, Rest, Upload, answer, upload};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use turbocord_model::{MessageFlags, Snowflake};
+use turbocord_model::{MessageFlags, Snowflake, gateway::Choice};
 
 answer! {
-    Choice {
-        name: String,
-        name_localized: Option<String>,
-        /// Text or number, to be sent back as it is.
-        value: Value,
-    }
-
     CommandOption {
         /// 1 sub-command, 2 group, 3 text, 4 integer, 5 boolean, 6 user,
         /// 7 channel, 8 role, 9 mentionable, 10 number, 11 file.
@@ -93,6 +86,19 @@ pub struct OptionValue {
     pub focused: bool,
 }
 
+#[derive(Serialize)]
+struct Interaction<'a> {
+    #[serde(rename = "type")]
+    kind: u8,
+    #[serde(flatten)]
+    context: &'a InteractionContext,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message_id: Option<Snowflake>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message_flags: Option<MessageFlags>,
+    data: Value,
+}
+
 const COMMAND: u8 = 2;
 const COMPONENT: u8 = 3;
 const AUTOCOMPLETE: u8 = 4;
@@ -125,7 +131,29 @@ impl Rest {
         self.interact(COMMAND, context, None, command_data(command, options, target)).await
     }
 
-    /// Asks for suggestions, received as [`crate::Extra::Autocomplete`].
+    /// The same with files, to which the options of kind 11 refer by position,
+    /// their value being 0 for the first one.
+    pub async fn run_command_with_files(
+        &self,
+        context: &InteractionContext,
+        command: &AppCommand,
+        options: &[OptionValue],
+        files: &[Upload],
+        progress: Option<Progress>,
+    ) -> Result<()> {
+        let mut data = command_data(command, options, None);
+        if let Some(sent) = self.upload(context.channel_id, files, progress.clone()).await? {
+            data["attachments"] = json!(sent.files());
+            self.interact(COMMAND, context, None, data).await?;
+            sent.used();
+            return Ok(());
+        }
+        data["attachments"] = json!(upload::inline(files));
+        let body = Interaction { kind: COMMAND, context, message_id: None, message_flags: None, data };
+        self.post("/interactions").form(upload::with_files(&body, files, progress).await?).done().await
+    }
+
+    /// Asks for suggestions, received as [`turbocord_model::Event::AutocompleteResponse`].
     pub async fn autocomplete(
         &self,
         context: &InteractionContext,
@@ -152,7 +180,7 @@ impl Rest {
         self.interact(COMPONENT, context, Some(message), data).await
     }
 
-    /// Answers a form received as [`crate::Extra::Modal`]. `components` mirrors
+    /// Answers a form received as [`turbocord_model::Event::InteractionModalCreate`]. `components` mirrors
     /// the ones received, with the `value` or `values` of each field.
     pub async fn submit_modal(
         &self,
@@ -172,18 +200,6 @@ impl Rest {
         message: Option<(Snowflake, MessageFlags)>,
         data: Value,
     ) -> Result<()> {
-        #[derive(Serialize)]
-        struct Interaction<'a> {
-            #[serde(rename = "type")]
-            kind: u8,
-            #[serde(flatten)]
-            context: &'a InteractionContext,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            message_id: Option<Snowflake>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            message_flags: Option<MessageFlags>,
-            data: Value,
-        }
         let (message_id, message_flags) = message.unzip();
         let body = Interaction { kind, context, message_id, message_flags, data };
         self.post("/interactions").json(&body).done().await

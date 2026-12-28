@@ -59,7 +59,7 @@ impl Endpoints {
         }
         let mut outcome = Error::NotCompatible;
         for origin in &candidates {
-            let probe = Probe::new(is_local(origin))?;
+            let probe = Probe::new(origin)?;
             match probe.run(origin).await {
                 Ok(found) => return Ok(found),
                 // The last candidate is the most likely one: its failure is the one to show.
@@ -156,15 +156,13 @@ struct Based {
 }
 
 impl Probe {
-    fn new(local: bool) -> Result<Self> {
+    fn new(origin: &Url) -> Result<Self> {
+        let local = is_local(origin);
         let follow = Policy::custom(move |attempt| {
             let safe = is_encrypted(attempt.url()) || (local && is_local(attempt.url()));
             if safe && attempt.previous().len() <= 4 { attempt.follow() } else { attempt.stop() }
         });
-        let mut http = tls::http()?.redirect(follow).timeout(Duration::from_secs(10));
-        if local {
-            http = http.no_proxy();
-        }
+        let http = tls::http(origin, tls::HTTP2)?.redirect(follow).timeout(Duration::from_secs(10));
         Ok(Self { http: http.build()?, local })
     }
 
@@ -193,16 +191,22 @@ impl Probe {
         };
 
         #[derive(Deserialize)]
-        struct General {
-            #[serde(rename = "instanceName")]
+        struct Software {
             name: String,
         }
-        // Only decorative, so its failure does not matter.
+        #[derive(Deserialize)]
+        struct General {
+            #[serde(rename = "instanceName", default)]
+            name: String,
+            software: Option<Software>,
+        }
+        // Without it, only a name and smaller images are missing.
         let about = found.url("/policies/instance", &[])?;
-        if let Ok(Some(general)) = self.fetch::<General>(about).await
-            && !general.name.trim().is_empty()
-        {
-            found.name = general.name.trim().chars().take(64).collect();
+        if let Ok(Some(general)) = self.fetch::<General>(about).await {
+            if !general.name.trim().is_empty() {
+                found.name = general.name.trim().chars().take(64).collect();
+            }
+            found.quirks.cdn_resize = general.software.is_some_and(|s| s.name == "turbocord-server");
         }
         Ok(found)
     }
@@ -303,7 +307,7 @@ mod tests {
 
     #[test]
     fn api_addresses_are_normalized() {
-        let probe = Probe::new(false).unwrap();
+        let probe = Probe::new(&constant("https://a.b")).unwrap();
         for raw in [
             "https://a.b",
             "https://a.b/",

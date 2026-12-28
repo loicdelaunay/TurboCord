@@ -3,10 +3,9 @@
 use super::{Core, Inner};
 use crate::{
     Change, DeleteDecision, Error, InstanceConfig, InstanceId, Key, Notice, Result,
-    changes::Form,
     devtools::Probe,
     disk::File,
-    state::{Connection, Fx, Instance, Prepared},
+    state::{Connection, Instance, Prepared},
 };
 use futures::StreamExt;
 use std::{
@@ -16,9 +15,9 @@ use std::{
 };
 use tokio::sync::mpsc;
 use turbocord_client::{
-    AppCommandIndex, CloseReason, Endpoints, Extra, GatewayEvent, GatewayHandle, GatewayOptions, GuildSubscription,
-    InteractionOutcome, MemberRequest, MfaMethod, Password, PresenceUpdate, Rest, RestOptions, SettingsEdit, Status,
-    Token, auth,
+    AppCommandIndex, CloseReason, Endpoints, GatewayEvent, GatewayHandle, GatewayOptions, GuildSubscription,
+    MemberRequest, MfaMethod, Password, PresenceUpdate, Rest, RestOptions, SettingsEdit, Status, Token, UserSettings,
+    auth,
 };
 use turbocord_model::{Event, Snowflake};
 
@@ -272,6 +271,7 @@ impl Core {
 
     /// To call when the network changed or the computer woke up.
     pub fn network_changed(&self) {
+        self.0.mutes.notify_one();
         self.0.links.lock().values().for_each(|l| l.gateway.poke());
     }
 
@@ -328,13 +328,7 @@ impl Inner {
             Arc::new(Probe { tools: self.tools.clone(), instance: id });
         let options = RestOptions { locale: Some(self.locale()), inspector: Some(inspector.clone()) };
         let rest = Rest::new(config.endpoints.clone(), Some(token.clone()), options)?;
-        let presence = {
-            let state = self.state.read();
-            let account = state.instance(id).map(|i| &i.account);
-            account.and_then(|a| {
-                Some(PresenceUpdate { status: a.status?, custom_status: a.custom_status.clone(), idle_since: None })
-            })
-        };
+        let presence = self.state.read().instance(id).and_then(|i| presence(&i.account));
         let options = GatewayOptions { presence, locale: Some(self.locale()), inspector: Some(inspector) };
         self.update(|state, fx| state.set_connection(id, Connection::Connecting, fx));
         let (gateway, events) = GatewayHandle::spawn(&self.rt, &config.endpoints, token, options);
@@ -354,12 +348,15 @@ impl Inner {
     pub(super) async fn fetch_account(self: Arc<Self>, id: InstanceId) {
         let Ok(rest) = self.rest(id) else { return };
         match rest.settings().await {
-            Ok(settings) => self.update(|state, fx| {
-                if let Some(instance) = state.instance_mut(id) {
-                    instance.account = settings;
-                    fx.changes.extend([Change::Guilds, Change::Instances]);
-                }
-            }),
+            Ok(settings) => {
+                self.update(|state, fx| {
+                    if let Some(instance) = state.instance_mut(id) {
+                        instance.account = settings;
+                        fx.changes.extend([Change::Guilds, Change::Instances]);
+                    }
+                });
+                self.show_status(id);
+            }
             // Only the status and the order of the guilds are missing.
             Err(e) => tracing::info!("no account settings: {e}"),
         }
@@ -399,18 +396,7 @@ impl Inner {
     fn receive(self: &Arc<Self>, id: InstanceId, event: GatewayEvent) {
         match event {
             GatewayEvent::Status(status) => self.status_changed(id, status),
-            GatewayEvent::Ready(ready, guilds) => {
-                let event = Event::Ready(ready);
-                self.hooks.on_event(id, &event);
-                let Event::Ready(ready) = event else { return };
-                let official = self.state.read().instance(id).is_some_and(|i| i.config.endpoints.quirks.official);
-                // The long part, done while the interface can still read.
-                let ready = Prepared::new(*ready, guilds, official);
-                self.update(|state, fx| state.apply_ready(id, ready, fx));
-                self.disk.changed(File::Config);
-            }
             GatewayEvent::Event(event) => self.dispatched(id, event),
-            GatewayEvent::Extra(extra) => self.extra(id, extra),
             GatewayEvent::TokenRotated(token) => {
                 if let Some(link) = self.links.lock().get(&id) {
                     link.rest.set_token(Some(token.clone()));
@@ -459,14 +445,26 @@ impl Inner {
     fn dispatched(self: &Arc<Self>, id: InstanceId, event: Event) {
         self.hooks.on_event(id, &event);
         match event {
+            Event::Ready(ready) => {
+                let official = self.state.read().instance(id).is_some_and(|i| i.config.endpoints.quirks.official);
+                // The long part, done while the interface can still read.
+                let ready = Prepared::new(*ready, official);
+                self.update(|state, fx| state.apply_ready(id, ready, fx));
+                self.show_status(id);
+                self.disk.changed(File::Config);
+            }
             Event::MessageDelete(m) => self.deleted(Key::new(id, m.channel_id), &[m.id]),
             Event::MessageDeleteBulk(m) => self.deleted(Key::new(id, m.channel_id), &m.ids),
             Event::MessageUpdate(patch) => {
                 let channel = Key::new(id, patch.channel_id);
                 let known = self.state.read().known_message(channel, patch.id);
                 let changed = |old: &str| patch.content.as_ref().is_some_and(|new| new != old);
-                let keep =
-                    known.is_some_and(|i| changed(&i.message.content) && self.hooks.on_edit(&i.message, channel));
+                let keep = known.filter(|i| changed(&i.message.content)).is_some_and(|item| {
+                    let mut after = item.message.clone();
+                    (*patch).clone().apply(&mut after);
+                    self.hooks.on_edited(&item.message, &after, channel);
+                    self.hooks.on_edit(&item.message, channel)
+                });
                 self.update(|state, fx| state.edit_message(channel, *patch, keep, fx));
             }
             Event::MessageCreate(message) => {
@@ -474,7 +472,31 @@ impl Inner {
                 self.update(|state, fx| state.message_received(id, *message, remember, fx));
             }
             Event::MessageAck(ack) if self.is_echo(Key::new(id, ack.channel_id), ack.message_id) => {}
+            Event::MessageAck(ack) if ack.manual => {
+                let channel = Key::new(id, ack.channel_id);
+                // What was read here in the meantime no longer counts.
+                self.acks.lock().waiting.remove(&channel);
+                self.update(|state, fx| state.unread_from(channel, ack.message_id, ack.mention_count, fx));
+            }
+            Event::CommandsChanged(changed) => {
+                if let Some(link) = self.links.lock().get_mut(&id) {
+                    link.commands.remove(&changed.guild_id);
+                }
+            }
+            Event::UserSettingsUpdate(_) => {
+                self.update(|state, fx| state.apply(id, event, fx));
+                self.show_status(id);
+            }
             event => self.update(|state, fx| state.apply(id, event, fx)),
+        }
+    }
+
+    /// The status of the account, chosen here or on another device, is for this
+    /// connection too.
+    fn show_status(&self, id: InstanceId) {
+        let presence = self.state.read().instance(id).and_then(|i| presence(&i.account));
+        if let Some((link, presence)) = self.links.lock().get(&id).zip(presence) {
+            link.gateway.set_presence(presence);
         }
     }
 
@@ -486,35 +508,10 @@ impl Inner {
             self.update(|state, fx| state.delete_message(channel, *id, decision, fx));
         }
     }
+}
 
-    fn extra(self: &Arc<Self>, id: InstanceId, extra: Extra) {
-        let mut fx = Fx::default();
-        match extra {
-            Extra::ChannelUnreads { guild, channels } => {
-                self.state.write().channels_moved(id, guild, channels, &mut fx);
-            }
-            Extra::Autocomplete { nonce, choices } => {
-                fx.notices.push(Notice::Autocomplete { instance: id, nonce, choices });
-            }
-            Extra::Modal { id: modal, application, channel, custom_id, title, components, .. } => {
-                let channel = Key::new(id, channel);
-                let form = Form { channel, id: modal, application, custom_id, title, components };
-                fx.notices.push(Notice::Form(Box::new(form)));
-            }
-            Extra::Interaction { nonce, outcome: InteractionOutcome::Failed, .. } => {
-                fx.notices.push(Notice::InteractionFailed { instance: id, nonce });
-            }
-            Extra::CommandsChanged { guild } => {
-                if let Some(link) = self.links.lock().get_mut(&id) {
-                    link.commands.remove(&guild);
-                }
-            }
-            // Notes are read when a profile opens; the answers of applications
-            // are messages; members that were refused keep their account's name.
-            Extra::Interaction { .. } | Extra::Note { .. } | Extra::MembersRefused { .. } => {}
-        }
-        self.finish(fx);
-    }
+fn presence(account: &UserSettings) -> Option<PresenceUpdate> {
+    Some(PresenceUpdate { status: account.status?, custom_status: account.custom_status.clone(), idle_since: None })
 }
 
 /// Applies what one connection receives, until it is replaced or closed.

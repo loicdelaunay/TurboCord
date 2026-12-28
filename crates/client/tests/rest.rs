@@ -292,6 +292,30 @@ async fn files_travel_with_the_message_on_simpler_servers() {
 }
 
 #[tokio::test]
+async fn files_of_a_refused_message_are_deleted() {
+    let dir = tempdir("refused");
+    let storage = Mock::new(|_, _| answer(200, "")).await;
+    let address = storage.origin.clone();
+    let mock = Mock::new(move |seen, _| match seen.method.as_str() {
+        "DELETE" => answer(204, ""),
+        _ if seen.path.ends_with("/attachments") => {
+            answer(200, json!({ "attachments": [{ "upload_url": address, "upload_filename": "a/b c" }] }))
+        }
+        _ => answer(403, json!({ "code": 50013, "message": "Missing Permissions" })),
+    })
+    .await;
+    let rest = mock.rest();
+    assert_eq!(rest.send_files(C, &NewMessage::text("x"), &[upload(&dir)], None).await.unwrap_err().api_code(), 50013);
+    for _ in 0..200 {
+        if mock.seen().len() == 3 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(mock.seen()[2].line(), "DELETE /api/v9/attachments/a%2Fb%20c");
+}
+
+#[tokio::test]
 async fn upload_problems_are_reported() {
     let mock = Mock::new(|seen, _| {
         if seen.path.ends_with("/attachments") {
@@ -362,6 +386,57 @@ async fn interactions_and_edits_have_the_expected_shape() {
     );
     assert_eq!(seen[1].json()["message_id"], "2");
     assert_eq!(seen[1].json()["data"], json!({ "component_type": 2, "custom_id": "ok" }));
+
+    // A server without upload addresses gets the files of a command with it.
+    let mock = Mock::new(|seen, _| answer(if seen.path.ends_with("/attachments") { 404 } else { 204 }, "")).await;
+    let file = OptionValue { kind: 11, name: "file".into(), value: Some(0.into()), options: vec![], focused: false };
+    let files = [upload(&tempdir("command"))];
+    mock.rest().run_command_with_files(&context, &command, &[file], &files, None).await.unwrap();
+    let body = String::from_utf8_lossy(&mock.seen()[1].body).into_owned();
+    assert!(body.contains(r#""options":[{"name":"file","type":11,"value":0}]"#), "{}", &body[..900]);
+    assert!(body.contains(r#""attachments":[{"description":"alt","filename":"big file.bin","id":"0"}]"#));
+}
+
+#[tokio::test]
+async fn administration() {
+    let mock = Mock::new(|_, _| answer(200, "{}")).await;
+    let rest = mock.rest();
+    rest.delete_messages(C, &(1..=101).map(Snowflake).collect::<Vec<_>>()).await.unwrap();
+    rest.set_group_nick(C, M, Some("Boss")).await.unwrap();
+    let event = ScheduledEventEdit {
+        name: Some("Party".into()),
+        location: Some("Home".into()),
+        entity_type: Some(3),
+        ..Default::default()
+    };
+    rest.create_scheduled_event(C, &event).await.unwrap();
+    rest.edit_scheduled_event(C, M, &ScheduledEventEdit { status: Some(4), ..Default::default() }).await.unwrap();
+    rest.follow_scheduled_event(C, M, false).await.unwrap();
+    rest.edit_webhook(M, &WebhookEdit { channel_id: Some(C), avatar: Some(None), ..Default::default() }).await.unwrap();
+    let seen = mock.seen();
+    assert_eq!(seen[0].line(), "POST /api/v9/channels/1/messages/bulk-delete");
+    assert_eq!(seen[0].json()["messages"].as_array().unwrap().len(), 100);
+    assert_eq!(seen[1].line(), "DELETE /api/v9/channels/1/messages/101");
+    assert_eq!(
+        (seen[2].line().as_str(), seen[2].json()),
+        ("PUT /api/v9/channels/1/recipients/2", json!({ "nick": "Boss" }))
+    );
+    assert_eq!(
+        seen[3].json(),
+        json!({ "name": "Party", "entity_type": 3, "entity_metadata": { "location": "Home" }, "privacy_level": 2 })
+    );
+    assert_eq!((seen[4].method.as_str(), seen[4].json()), ("PATCH", json!({ "status": 4 })));
+    assert_eq!(seen[5].line(), "DELETE /api/v9/guilds/1/scheduled-events/2/users/@me");
+    assert_eq!(seen[6].json(), json!({ "channel_id": "1", "avatar": null }));
+
+    // What official Discord does not offer to people is not even asked.
+    let mut endpoints = mock.endpoints();
+    endpoints.quirks.official = true;
+    let official = Rest::new(endpoints, None, RestOptions::default()).unwrap();
+    assert!(matches!(official.delete_messages(C, &[M]).await, Err(Error::Unsupported)));
+    assert!(matches!(official.set_group_nick(C, M, None).await, Err(Error::Unsupported)));
+    assert!(matches!(official.delete_account(&Password::new("x")).await, Err(Error::Unsupported)));
+    assert_eq!(mock.seen().len(), 7);
 }
 
 #[tokio::test]
@@ -375,7 +450,9 @@ async fn discovery_understands_every_document() {
                 json!({ "api": { "baseUrl": origin }, "cdn": { "baseUrl": origin },
                         "gateway": { "baseUrl": origin.replace("http", "ws") } }),
             ),
-            "/api/v9/policies/instance" => answer(200, json!({ "instanceName": "Chez nous" })),
+            "/api/v9/policies/instance" => {
+                answer(200, json!({ "instanceName": "Chez nous", "software": { "name": "turbocord-server" } }))
+            }
             _ => answer(404, ""),
         }
     })
@@ -386,7 +463,12 @@ async fn discovery_understands_every_document() {
     assert_eq!(found.name, "Chez nous");
     assert_eq!(found.api.as_str(), format!("{}/api/v9", mock.origin));
     assert_eq!(found.gateway.as_str(), format!("ws://{host}/"));
-    assert!(found.quirks.bulk_subscriptions && !found.quirks.official && found.remote_auth.is_none());
+    assert!(
+        found.quirks.bulk_subscriptions
+            && found.quirks.cdn_resize
+            && !found.quirks.official
+            && found.remote_auth.is_none()
+    );
     let saved = serde_json::to_string(&found).unwrap();
     assert_eq!(serde_json::from_str::<Endpoints>(&saved).unwrap(), found);
 
@@ -407,7 +489,7 @@ async fn discovery_understands_every_document() {
         .await;
         let found = Endpoints::discover(&mock.origin).await.unwrap();
         assert_eq!(found.api.as_str(), format!("{}/api/v9", mock.origin));
-        assert!(!found.quirks.bulk_subscriptions);
+        assert!(!found.quirks.bulk_subscriptions && !found.quirks.cdn_resize);
     }
 
     let empty = Mock::new(|_, _| answer(200, "<html>")).await;

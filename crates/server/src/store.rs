@@ -124,12 +124,13 @@ pub fn user(conn: &Connection, id: Snowflake) -> Result<Option<User>> {
 
 /// With the fields shown on a profile, and the address for the account itself.
 pub fn full_user(conn: &Connection, id: Snowflake, own: bool) -> Result<Option<User>> {
-    Ok(conn.one(&format!("SELECT {USER}, u.email FROM users u WHERE id = ?"), [id.db()], |r| {
+    Ok(conn.one(&format!("SELECT {USER}, u.email, u.totp IS NOT NULL FROM users u WHERE id = ?"), [id.db()], |r| {
         Ok(User {
             bio: r.get(6)?,
             pronouns: r.get(7)?,
             email: if own { r.get(8)? } else { None },
             premium_type: own.then_some(0),
+            mfa_enabled: if own { Some(r.get(9)?) } else { None },
             ..user_row(r, 0)?
         })
     })?)
@@ -190,7 +191,13 @@ pub fn roles(conn: &Connection, guild: Snowflake) -> Result<Vec<Role>> {
 
 pub fn emojis(conn: &Connection, guild: Snowflake) -> Result<Vec<Emoji>> {
     Ok(conn.all("SELECT id, name, animated FROM emojis WHERE guild_id = ? ORDER BY id", [guild.db()], |r| {
-        Ok(Emoji { id: r.opt_id(0)?, name: r.get(1)?, animated: r.get(2)?, available: Some(true) })
+        Ok(Emoji {
+            id: r.opt_id(0)?,
+            name: r.get(1)?,
+            animated: r.get(2)?,
+            available: Some(true),
+            ..Default::default()
+        })
     })?)
 }
 
@@ -203,7 +210,7 @@ pub fn members(conn: &Connection, filter: &str, params: impl Params) -> Result<V
     let sql = format!(
         "SELECT {USER}, m.nick, m.joined_at, m.timeout_until,
                 (SELECT json_group_array(CAST(role_id AS TEXT)) FROM member_roles
-                 WHERE guild_id = m.guild_id AND user_id = m.user_id)
+                 WHERE guild_id = m.guild_id AND user_id = m.user_id), m.avatar
          FROM members m JOIN users u ON u.id = m.user_id WHERE {filter}"
     );
     Ok(conn.all(&sql, params, |r| {
@@ -213,6 +220,7 @@ pub fn members(conn: &Connection, filter: &str, params: impl Params) -> Result<V
             joined_at: r.date(9)?,
             communication_disabled_until: r.date(10)?,
             roles: r.json(11)?.unwrap_or_default(),
+            avatar: r.get(12)?,
             ..Default::default()
         })
     })?)
@@ -296,6 +304,11 @@ pub fn recipients(conn: &Connection, channel: Snowflake) -> Result<Vec<Snowflake
     Ok(conn.all("SELECT user_id FROM recipients WHERE channel_id = ?", [channel.db()], |r| r.id(0))?)
 }
 
+pub fn nicks(conn: &Connection, channel: Snowflake) -> Result<Vec<ChannelNick>> {
+    let sql = "SELECT user_id, nick FROM recipients WHERE channel_id = ? AND nick IS NOT NULL";
+    Ok(conn.all(sql, [channel.db()], |r| Ok(ChannelNick { id: r.id(0)?, nick: r.get(1)? }))?)
+}
+
 pub fn thread_members(conn: &Connection, thread: Snowflake) -> Result<Vec<Snowflake>> {
     Ok(conn.all("SELECT user_id FROM thread_members WHERE channel_id = ?", [thread.db()], |r| r.id(0))?)
 }
@@ -331,6 +344,11 @@ fn relationship_row(r: &Row) -> rusqlite::Result<Relationship> {
 
 pub fn friends(conn: &Connection, user: Snowflake) -> Result<Vec<Snowflake>> {
     Ok(conn.all("SELECT other_id FROM relationships WHERE user_id = ? AND kind = 1", [user.db()], |r| r.id(0))?)
+}
+
+/// Whether an account was deleted, its messages being all that is left.
+pub fn is_deleted(conn: &Connection, user: Snowflake) -> Result<bool> {
+    Ok(conn.exists("SELECT 1 FROM users WHERE id = ? AND state = 2", [user.db()])?)
 }
 
 /// Whether either of them blocked the other.

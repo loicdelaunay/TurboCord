@@ -1,8 +1,7 @@
 //! The task owning a connection: a small state machine around one socket.
 
 use super::{
-    CloseReason, DropReason, GatewayEvent, GatewayOptions, GuildSubscription, Shared, Status, extra::translate,
-    inflate::Inflater, ready,
+    CloseReason, DropReason, GatewayEvent, GatewayOptions, GuildSubscription, Shared, Status, inflate::Inflater,
 };
 use crate::{
     Direction, Endpoints, Error, Inspector, Record, Result, Token,
@@ -23,7 +22,7 @@ use tokio::{
     sync::mpsc,
     time::{Instant, sleep_until, timeout},
 };
-use tokio_tungstenite::tungstenite::{self, Message};
+use tokio_tungstenite::tungstenite::Message;
 use turbocord_model::{
     Event, Opcode, Snowflake,
     gateway::{Frame, RawFrame, close},
@@ -214,10 +213,7 @@ impl Driver {
             Err(e) => {
                 tracing::debug!(error = %e, "gateway connection failed");
                 // A server being restarted has nothing against the compression.
-                if let Error::WebSocket(e) = &e
-                    && let tungstenite::Error::Http(answer) = &**e
-                    && answer.status().is_client_error()
-                {
+                if matches!(e, Error::Api { status: 400..=499, .. }) {
                     self.next_compression();
                 }
                 return e.into();
@@ -395,36 +391,36 @@ impl Driver {
     }
 
     fn dispatch(&mut self, link: &mut Link, name: &str, frame: &RawFrame) {
-        let mut parsed = Ok(());
-        match name {
-            "READY" => match ready::read(frame.d) {
-                Ok((mut ready, guilds)) => {
-                    let url = ready.resume_gateway_url.as_deref().and_then(|raw| self.resume_address(raw));
-                    *self.shared.session.lock() = Some(ready.session_id.clone());
-                    self.session = Some(Session { id: ready.session_id.clone(), url });
-                    // Taken out, so that it stays away from everything handling events.
-                    if let Some(token) = ready.auth_token.take().and_then(|t| Token::new(&t).ok())
-                        && token != self.token
-                    {
-                        self.token = token.clone();
-                        link.pending.push_back(GatewayEvent::TokenRotated(token));
-                    }
-                    self.online(link, false);
-                    link.pending.push_back(GatewayEvent::Ready(ready, guilds));
-                }
-                Err(e) => parsed = Err(e),
-            },
-            "RESUMED" => {
-                self.online(link, true);
-                link.pending.push_back(GatewayEvent::Event(Event::Resumed));
+        let mut event = match Event::parse(name, frame.d) {
+            Ok(event) => event,
+            Err(e) => {
+                // One bad event is no reason to lose the connection. The message
+                // of the error could quote private data.
+                return tracing::warn!(event = name, line = e.line(), column = e.column(), "event not understood");
             }
-            _ => parsed = translate(name, frame.d, &mut |event| link.pending.push_back(event)),
+        };
+        match &mut event {
+            Event::Ready(ready) => {
+                let unread = ready.guilds.iter().filter(|g| g.is_none()).count();
+                if unread > 0 {
+                    tracing::warn!(unread, "guilds not understood");
+                }
+                let url = ready.resume_gateway_url.as_deref().and_then(|raw| self.resume_address(raw));
+                *self.shared.session.lock() = Some(ready.session_id.clone());
+                self.session = Some(Session { id: ready.session_id.clone(), url });
+                // Taken out, so that it stays away from everything handling events.
+                if let Some(token) = ready.auth_token.take().and_then(|t| Token::new(&t).ok())
+                    && token != self.token
+                {
+                    self.token = token.clone();
+                    link.pending.push_back(GatewayEvent::TokenRotated(token));
+                }
+                self.online(link, false);
+            }
+            Event::Resumed => self.online(link, true),
+            _ => {}
         }
-        if let Err(e) = parsed {
-            // One bad event is no reason to lose the connection. The message of
-            // the error could quote private data.
-            tracing::warn!(event = name, line = e.line(), column = e.column(), "event not understood");
-        }
+        link.pending.push_back(GatewayEvent::Event(event));
     }
 
     fn online(&mut self, link: &mut Link, resumed: bool) {
@@ -490,6 +486,9 @@ impl Driver {
         link.login_at = None;
         link.deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
         link.resuming = self.session.is_some();
+        if let Some(token) = self.shared.outbox.lock().token.take() {
+            self.token = token;
+        }
         if let Some(session) = &self.session {
             let resume = json!({ "token": self.token.expose(), "session_id": session.id, "seq": self.sequence });
             return self.send(socket, link, Opcode::Resume, &resume).await;

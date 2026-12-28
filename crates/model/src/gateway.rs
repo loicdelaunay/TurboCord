@@ -1,7 +1,8 @@
 //! Gateway frames and the events carried by them.
 
 use crate::*;
-use serde::{Deserialize, Serialize};
+use entity::{nonce, null_default};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Value, value::RawValue};
 
 /// Operation codes of the main gateway used by either side.
@@ -88,7 +89,14 @@ pub struct Frame<'a, T> {
 #[serde(untagged)]
 pub enum Versioned<T> {
     Plain(Vec<T>),
-    Wrapped { entries: Vec<T> },
+    Wrapped {
+        entries: Vec<T>,
+        #[serde(default)]
+        version: u32,
+        /// Whether the client is expected to keep what is not listed.
+        #[serde(default)]
+        partial: bool,
+    },
 }
 
 impl<T> Default for Versioned<T> {
@@ -100,9 +108,43 @@ impl<T> Default for Versioned<T> {
 impl<T> Versioned<T> {
     pub fn into_inner(self) -> Vec<T> {
         match self {
-            Self::Plain(v) | Self::Wrapped { entries: v } => v,
+            Self::Plain(v) | Self::Wrapped { entries: v, .. } => v,
         }
     }
+
+    pub fn whole(entries: Vec<T>) -> Self {
+        Self::Wrapped { entries, version: 0, partial: false }
+    }
+}
+
+/// Servers keep whatever clients put there: something odd is no reason to be
+/// unable to connect.
+fn readable<'de, D: Deserializer<'de>, T: Default + de::DeserializeOwned>(d: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
+
+/// Reads guilds one by one, in either shape. As a whole, their generic form
+/// would take ten times the size of the text, memory that the allocator rarely
+/// gives back. One that cannot be read must not hide the others.
+fn guilds<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Option<Guild>>, D::Error> {
+    struct List;
+    impl<'de> de::Visitor<'de> for List {
+        type Value = Vec<Option<Guild>>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a list of guilds")
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+        fn visit_seq<A: de::SeqAccess<'de>>(self, mut list: A) -> Result<Self::Value, A::Error> {
+            let mut guilds = Vec::new();
+            while let Some(raw) = list.next_element::<Box<RawValue>>()? {
+                guilds.push(serde_json::from_str(raw.get()).and_then(Guild::normalize).ok());
+            }
+            Ok(guilds)
+        }
+    }
+    d.deserialize_any(List)
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -112,8 +154,9 @@ pub struct Ready {
     pub user: User,
     pub session_id: String,
     pub resume_gateway_url: Option<String>,
-    /// Raw because of their two shapes: go through [`Guild::normalize`].
-    pub guilds: Vec<Value>,
+    /// `None` for one that could not be read: other lists follow the same order.
+    #[serde(deserialize_with = "guilds")]
+    pub guilds: Vec<Option<Guild>>,
     /// Users referred to by identifier elsewhere in this payload.
     pub users: Vec<User>,
     /// Our own membership in each guild, in the order of `guilds`.
@@ -123,10 +166,38 @@ pub struct Ready {
     pub presences: Vec<Presence>,
     pub read_state: Versioned<ReadState>,
     pub user_guild_settings: Versioned<GuildNotificationSettings>,
+    /// Absent where they have to be asked with a request.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub user_settings: Option<UserSettings>,
+    /// Every connection of the account, this one included.
+    #[serde(deserialize_with = "readable")]
+    pub sessions: Vec<Session>,
     /// A replacement token to store, when the server rotates it.
     pub auth_token: Option<String>,
     /// Something the user must do on the official site before going further.
     pub required_action: Option<String>,
+}
+
+/// A connection of our account.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    /// `all` for the summary of the others.
+    pub session_id: String,
+    pub status: Status,
+    #[serde(deserialize_with = "null_default")]
+    pub activities: Vec<Activity>,
+    pub client_info: ClientInfo,
+    #[serde(deserialize_with = "null_default")]
+    pub active: bool,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClientInfo {
+    /// `desktop`, `web` or `mobile`.
+    pub client: Option<String>,
+    pub os: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -217,24 +288,92 @@ payload! {
     GuildMember { guild_id: Snowflake, #[serde(flatten)] member: Member }
     GuildMemberRemove { guild_id: Snowflake, user: User }
     GuildBan { guild_id: Snowflake, user: User }
-    GuildMembersChunk { guild_id: Snowflake, members: Vec<Member>, presences: Vec<Presence>, not_found: Vec<Value>, nonce: Option<String> }
+    GuildMembersChunk { guild_id: Snowflake, members: Vec<Member>, presences: Vec<Presence>, not_found: Vec<Value>, nonce: Option<String>, chunk_index: u32, chunk_count: u32 }
     MessageDelete { id: Snowflake, channel_id: Snowflake, guild_id: Option<Snowflake> }
     MessageDeleteBulk { ids: Vec<Snowflake>, channel_id: Snowflake, guild_id: Option<Snowflake> }
-    MessageAck { channel_id: Snowflake, message_id: Snowflake, mention_count: Option<u32> }
+    MessageAck {
+        channel_id: Snowflake,
+        message_id: Snowflake,
+        mention_count: Option<u32>,
+        /** Marked unread on purpose, as opposed to read. */
+        #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")] manual: bool,
+    }
     ReactionEvent { user_id: Snowflake, channel_id: Snowflake, message_id: Snowflake, guild_id: Option<Snowflake>, emoji: Emoji }
     PollVote { user_id: Snowflake, channel_id: Snowflake, message_id: Snowflake, answer_id: u32 }
     TypingStart { channel_id: Snowflake, guild_id: Option<Snowflake>, user_id: Snowflake, /** Unix seconds. */ timestamp: u64, member: Option<Member> }
     ChannelPins { channel_id: Snowflake, guild_id: Option<Snowflake>, last_pin_timestamp: Option<String> }
     ChannelRecipient { channel_id: Snowflake, user: User }
-    ThreadListSync { guild_id: Snowflake, channel_ids: Option<Vec<Snowflake>>, threads: Vec<Channel> }
+    ThreadListSync {
+        guild_id: Snowflake,
+        channel_ids: Option<Vec<Snowflake>>,
+        threads: Vec<Channel>,
+        /** Ours, in those we joined. `None` when the server does not say. */
+        members: Option<Vec<ThreadMember>>,
+    }
+    /** Ours changed. */
+    ThreadMemberUpdate { guild_id: Snowflake, #[serde(flatten)] member: ThreadMember }
+    ThreadMembersUpdate {
+        id: Snowflake,
+        guild_id: Snowflake,
+        member_count: u32,
+        #[serde(deserialize_with = "null_default")] added_members: Vec<ThreadMember>,
+        #[serde(deserialize_with = "null_default")] removed_member_ids: Vec<Snowflake>,
+    }
+    ChannelUnread { id: Snowflake, last_message_id: Option<Snowflake> }
+    /** Channels that changed in a guild without a subscription, whose messages are not received. */
+    ChannelUnreadUpdate { guild_id: Snowflake, channel_unread_updates: Vec<ChannelUnread> }
+    /** The same, with the voice channels. */
+    PassiveUpdate {
+        guild_id: Snowflake,
+        #[serde(deserialize_with = "null_default")] updated_channels: Vec<ChannelUnread>,
+        #[serde(deserialize_with = "null_default")] updated_voice_states: Vec<VoiceState>,
+        #[serde(deserialize_with = "null_default")] removed_voice_states: Vec<Snowflake>,
+    }
+    ReactionGroup { users: Vec<Snowflake>, emoji: Emoji }
+    ReactionAddMany {
+        channel_id: Snowflake,
+        message_id: Snowflake,
+        guild_id: Option<Snowflake>,
+        reactions: Vec<ReactionGroup>,
+    }
+    /** What became of an interaction of ours. */
+    Interaction { id: Snowflake, #[serde(deserialize_with = "nonce")] nonce: Option<String> }
+    /** Suggestions for the option of a command being typed. */
+    Suggestions { #[serde(deserialize_with = "nonce")] nonce: Option<String>, choices: Vec<Choice> }
+    Choice {
+        name: String,
+        name_localized: Option<String>,
+        /** Text or number, to be sent back as it is. */
+        value: Value,
+    }
+    PartialApplication { id: Snowflake, name: String }
+    /** A form an application wants filled. */
+    Modal {
+        id: Snowflake,
+        channel_id: Snowflake,
+        application: PartialApplication,
+        #[serde(deserialize_with = "nonce")] nonce: Option<String>,
+        custom_id: String,
+        title: String,
+        components: Vec<Value>,
+    }
+    UserNote { /** The other person. */ id: Snowflake, note: String }
+    /** The commands of a guild have to be read again. */
+    CommandsChanged { guild_id: Snowflake }
+    LimitedRequest { guild_id: Snowflake, #[serde(deserialize_with = "nonce")] nonce: Option<String> }
+    /** The server ignored a request for members made too soon after another. */
+    RateLimited { retry_after: f64, meta: LimitedRequest }
+    EventUser { guild_id: Snowflake, guild_scheduled_event_id: Snowflake, user_id: Snowflake }
+    WebhooksUpdate { guild_id: Snowflake, channel_id: Snowflake }
+    AuditLogEntry { guild_id: Snowflake, #[serde(flatten)] entry: AuditEntry }
 }
 
 macro_rules! events {
-    ($($variant:ident($t:ty) = $name:literal),+ $(,)?) => {
+    ($($(#[$m:meta])* $variant:ident($t:ty) = $name:literal),+ $(,)?) => {
         /// A dispatched event.
         #[derive(Clone, PartialEq, Debug)]
         pub enum Event {
-            $($variant($t),)+
+            $($(#[$m])* $variant($t),)+
             GuildCreate(Box<Guild>),
             GuildUpdate(Box<Guild>),
             Resumed,
@@ -303,12 +442,17 @@ events! {
     ThreadUpdate(Box<Channel>) = "THREAD_UPDATE",
     ThreadDelete(Box<Channel>) = "THREAD_DELETE",
     ThreadListSync(ThreadListSync) = "THREAD_LIST_SYNC",
+    ThreadMemberUpdate(ThreadMemberUpdate) = "THREAD_MEMBER_UPDATE",
+    ThreadMembersUpdate(ThreadMembersUpdate) = "THREAD_MEMBERS_UPDATE",
+    ChannelUnreadUpdate(ChannelUnreadUpdate) = "CHANNEL_UNREAD_UPDATE",
+    PassiveUpdate(PassiveUpdate) = "PASSIVE_UPDATE_V2",
     MessageCreate(Box<Message>) = "MESSAGE_CREATE",
     MessageUpdate(Box<MessagePatch>) = "MESSAGE_UPDATE",
     MessageDelete(MessageDelete) = "MESSAGE_DELETE",
     MessageDeleteBulk(MessageDeleteBulk) = "MESSAGE_DELETE_BULK",
     MessageAck(MessageAck) = "MESSAGE_ACK",
     MessageReactionAdd(ReactionEvent) = "MESSAGE_REACTION_ADD",
+    MessageReactionAddMany(ReactionAddMany) = "MESSAGE_REACTION_ADD_MANY",
     MessageReactionRemove(ReactionEvent) = "MESSAGE_REACTION_REMOVE",
     MessageReactionRemoveAll(ReactionEvent) = "MESSAGE_REACTION_REMOVE_ALL",
     MessageReactionRemoveEmoji(ReactionEvent) = "MESSAGE_REACTION_REMOVE_EMOJI",
@@ -321,7 +465,25 @@ events! {
     RelationshipUpdate(Box<Relationship>) = "RELATIONSHIP_UPDATE",
     RelationshipRemove(Box<Relationship>) = "RELATIONSHIP_REMOVE",
     UserGuildSettingsUpdate(GuildNotificationSettings) = "USER_GUILD_SETTINGS_UPDATE",
+    UserSettingsUpdate(Box<UserSettingsPatch>) = "USER_SETTINGS_UPDATE",
+    UserNoteUpdate(UserNote) = "USER_NOTE_UPDATE",
+    SessionsReplace(Vec<Session>) = "SESSIONS_REPLACE",
     VoiceStateUpdate(VoiceState) = "VOICE_STATE_UPDATE",
+    /// Received by the server, the application has not answered yet.
+    InteractionCreate(Interaction) = "INTERACTION_CREATE",
+    InteractionSuccess(Interaction) = "INTERACTION_SUCCESS",
+    InteractionFailure(Interaction) = "INTERACTION_FAILURE",
+    InteractionModalCreate(Box<Modal>) = "INTERACTION_MODAL_CREATE",
+    AutocompleteResponse(Suggestions) = "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE",
+    CommandsChanged(CommandsChanged) = "GUILD_APPLICATION_COMMAND_INDEX_UPDATE",
+    RateLimited(RateLimited) = "RATE_LIMITED",
+    ScheduledEventCreate(Box<ScheduledEvent>) = "GUILD_SCHEDULED_EVENT_CREATE",
+    ScheduledEventUpdate(Box<ScheduledEvent>) = "GUILD_SCHEDULED_EVENT_UPDATE",
+    ScheduledEventDelete(Box<ScheduledEvent>) = "GUILD_SCHEDULED_EVENT_DELETE",
+    ScheduledEventUserAdd(EventUser) = "GUILD_SCHEDULED_EVENT_USER_ADD",
+    ScheduledEventUserRemove(EventUser) = "GUILD_SCHEDULED_EVENT_USER_REMOVE",
+    WebhooksUpdate(WebhooksUpdate) = "WEBHOOKS_UPDATE",
+    AuditLogEntryCreate(Box<AuditLogEntry>) = "GUILD_AUDIT_LOG_ENTRY_CREATE",
 }
 
 #[cfg(test)]
@@ -355,6 +517,61 @@ mod tests {
             };
             assert_eq!(r.read_state.into_inner()[0].mention_count, 2);
         }
+    }
+
+    #[test]
+    fn guilds_of_ready_are_read_apart() {
+        let Event::Ready(r) = parse(
+            r#"{"op":0,"t":"READY","d":{"v":9,"guilds":[
+                {"id":"1","properties":{"name":"a","default_message_notifications":1}},
+                {"id":"no"},
+                {"id":"3","name":"c","voice_states":[{"user_id":"5","channel_id":"6"}],"default_message_notifications":null}
+            ],"session_id":"s","user_settings":{"status":"dnd"},"sessions":null}}"#,
+        ) else {
+            panic!()
+        };
+        let [Some(a), None, Some(c)] = r.guilds.as_slice() else { panic!("{:?}", r.guilds) };
+        assert_eq!((a.name.as_str(), a.default_message_notifications), ("a", Some(NotificationLevel::Mentions)));
+        assert_eq!((c.name.as_str(), c.default_message_notifications, c.voice_states.len()), ("c", None, 1));
+        assert_eq!((r.session_id.as_str(), r.user_settings.unwrap().status), ("s", Some(Status::Dnd)));
+        let odd = r#"{"op":0,"t":"READY","d":{"guilds":null,"user_settings":{"locale":5}}}"#;
+        let Event::Ready(r) = parse(odd) else { panic!() };
+        assert!(r.guilds.is_empty() && r.user_settings.is_none());
+    }
+
+    #[test]
+    fn grouped_and_interaction_events() {
+        let Event::PassiveUpdate(u) = parse(
+            r#"{"op":0,"t":"PASSIVE_UPDATE_V2","d":{"guild_id":"1","updated_channels":[{"id":"2","last_message_id":"3"}],"removed_voice_states":["4"]}}"#,
+        ) else {
+            panic!()
+        };
+        assert_eq!(
+            (u.updated_channels[0].last_message_id, u.removed_voice_states),
+            (Some(Snowflake(3)), vec![Snowflake(4)])
+        );
+        let Event::AutocompleteResponse(s) = parse(
+            r#"{"op":0,"t":"APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE","d":{"nonce":12,"choices":[{"name":"One","value":1}]}}"#,
+        ) else {
+            panic!()
+        };
+        assert_eq!((s.nonce.as_deref(), &s.choices[0].value), (Some("12"), &Value::from(1)));
+    }
+
+    #[test]
+    fn settings_change_by_parts() {
+        let Event::UserSettingsUpdate(patch) =
+            parse(r#"{"op":0,"t":"USER_SETTINGS_UPDATE","d":{"custom_status":null,"theme":"dark"}}"#)
+        else {
+            panic!()
+        };
+        let mut settings = UserSettings {
+            status: Some(Status::Idle),
+            custom_status: Some(CustomStatus::default()),
+            ..Default::default()
+        };
+        patch.apply(&mut settings);
+        assert_eq!((settings.status, settings.custom_status), (Some(Status::Idle), None));
     }
 
     #[test]

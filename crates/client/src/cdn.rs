@@ -1,5 +1,7 @@
 use crate::Endpoints;
-use turbocord_model::{Attachment, Channel, Emoji, Guild, Member, Role, Snowflake, Sticker, StickerFormat, User};
+use turbocord_model::{
+    Attachment, Channel, Emoji, Guild, Member, Role, ScheduledEvent, Snowflake, Sticker, StickerFormat, User,
+};
 use url::Url;
 
 /// Builds the addresses of images. Never request them with a token.
@@ -65,6 +67,12 @@ impl Cdn {
     pub fn role_icon(&self, role: &Role, size: u32) -> Option<String> {
         let hash = role.icon.as_ref()?;
         Some(self.image(&format!("role-icons/{}/{hash}", role.id), hash, size, false))
+    }
+
+    /// The picture of a scheduled event.
+    pub fn event_image(&self, event: &ScheduledEvent, size: u32) -> Option<String> {
+        let hash = event.image.as_ref()?;
+        Some(self.image(&format!("guild-events/{}/{hash}", event.id), hash, size, false))
     }
 
     /// `None` for a Unicode emoji, which is not an image.

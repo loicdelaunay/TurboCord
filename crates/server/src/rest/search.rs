@@ -139,6 +139,9 @@ fn run(cx: &Ctx, me: Snowflake, scope: &str, mut params: Vec<SqlValue>, q: &Quer
         if !ids.is_empty() {
             let list: Vec<_> = ids.iter().map(|id| format!("?{}", bind(id.db().into()))).collect();
             filter += &format!(" AND {column} IN ({})", list.join(", "));
+            if column == "m.author_id" {
+                filter += " AND m.webhook_id IS NULL";
+            }
         }
     }
     for id in &q.mentions {

@@ -51,6 +51,10 @@ impl State {
     /// The name of someone as seen from a channel or a guild.
     pub fn display_name<'a>(&'a self, place: Key, user: &'a User) -> &'a str {
         let Some(instance) = self.instance(place.instance) else { return user.display_name() };
+        let group = instance.private_channels.get(&place.id);
+        if let Some(named) = group.and_then(|c| c.nicks.iter().find(|n| n.id == user.id && !n.nick.is_empty())) {
+            return &named.nick;
+        }
         let guild = instance.homes.get(&place.id).copied().or(Some(place.id));
         instance.name_of(guild, user)
     }

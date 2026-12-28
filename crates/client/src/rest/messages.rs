@@ -182,6 +182,25 @@ impl Rest {
         self.delete(format!("/channels/{channel}/messages/{message}")).done().await
     }
 
+    /// Deletes messages of a guild at once, for moderators. Official Discord
+    /// keeps this for bots and answers [`Error::Unsupported`] here.
+    pub async fn delete_messages(&self, channel: Snowflake, messages: &[Snowflake]) -> Result<()> {
+        if self.endpoints().quirks.official {
+            return Err(Error::Unsupported);
+        }
+        for chunk in messages.chunks(100) {
+            match chunk {
+                // Servers may want two at least.
+                [one] => self.delete_message(channel, *one).await?,
+                many => {
+                    let body = serde_json::json!({ "messages": many });
+                    self.post(format!("/channels/{channel}/messages/bulk-delete")).json(&body).done().await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Marks a channel read up to `message`.
     pub async fn ack(&self, channel: Snowflake, message: Snowflake) -> Result<()> {
         let body = serde_json::json!({ "token": null });

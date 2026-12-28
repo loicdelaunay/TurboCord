@@ -17,6 +17,8 @@ pub enum Error {
     /// One rejected field: its path, a stable code, an explanation.
     Field(String, &'static str, String),
     RateLimited(Limited),
+    /// A sensitive action needs the second factor first; with the ticket to give back.
+    Mfa(String),
     Internal(anyhow::Error),
 }
 
@@ -49,16 +51,21 @@ known! {
     UNKNOWN_USER = 404, 10013, "Unknown User";
     UNKNOWN_EMOJI = 404, 10014, "Unknown Emoji";
     UNKNOWN_BAN = 404, 10026, "Unknown Ban";
-    UNKNOWN_UPLOAD = 404, 10015, "Unknown Upload";
+    UNKNOWN_WEBHOOK = 404, 10015, "Unknown Webhook";
+    UNKNOWN_EVENT = 404, 10070, "Unknown Guild Scheduled Event";
+    UNKNOWN_UPLOAD = 404, 50146, "The provided file was not found";
     TOO_MANY_GUILDS = 400, 30001, "Maximum number of guilds reached";
     TOO_MANY_PINS = 400, 30003, "Maximum number of pins reached for the channel";
     TOO_MANY_RECIPIENTS = 400, 30004, "Maximum number of recipients reached";
     TOO_MANY_ROLES = 400, 30005, "Maximum number of guild roles reached";
+    TOO_MANY_WEBHOOKS = 400, 30007, "Maximum number of webhooks reached";
     TOO_MANY_EMOJIS = 400, 30008, "Maximum number of emojis reached";
     TOO_MANY_REACTIONS = 400, 30010, "Maximum number of reactions reached";
     TOO_MANY_CHANNELS = 400, 30013, "Maximum number of guild channels reached";
     TOO_MANY_INVITES = 400, 30016, "Maximum number of invites reached";
+    TOO_MANY_EVENTS = 400, 30038, "Maximum number of guild scheduled events reached";
     TOO_LARGE = 413, 40005, "Request entity too large";
+    OWNS_GUILDS = 400, 40011, "You must transfer ownership of any owned guilds before deleting your account";
     BANNED = 403, 40007, "The user is banned from this guild";
     CANNOT_RUN_ON_DM = 400, 50003, "Cannot execute action on a DM channel";
     CANNOT_EDIT_OTHERS = 403, 50005, "Cannot edit a message authored by another user";
@@ -67,8 +74,14 @@ known! {
     NOT_A_TEXT_CHANNEL = 400, 50008, "Cannot send messages in a non-text channel";
     MISSING_PERMISSIONS = 403, 50013, "Missing Permissions";
     SYSTEM_MESSAGE = 403, 50021, "Cannot execute action on a system message";
+    INVALID_WEBHOOK_TOKEN = 401, 50027, "Invalid Webhook Token";
     INVALID_FORM = 400, 50035, "Invalid Form Body";
     INVALID_JSON = 400, 50109, "The request body contains invalid JSON.";
+    MFA_ENROLLED = 400, 60001, "This account is already enrolled in two-factor authentication";
+    MFA_NOT_ENROLLED = 400, 60002, "This account is not enrolled in two-factor authentication";
+    MFA_SECRET = 400, 60005, "Invalid two-factor secret";
+    MFA_TICKET = 400, 60006, "Invalid two-factor auth ticket";
+    MFA_CODE = 400, 60008, "Invalid two-factor code";
     FRIEND_REQUEST_BLOCKED = 400, 80000, "Incoming friend requests disabled.";
     FRIEND_SELF = 400, 80003, "Cannot send friend request to self";
     FRIEND_UNKNOWN = 400, 80004, "No users with that tag exist";
@@ -76,6 +89,8 @@ known! {
     THREAD_ARCHIVED = 400, 50083, "Thread is archived";
     THREAD_LOCKED = 403, 160005, "Thread is locked";
     THREAD_EXISTS = 400, 160004, "A thread has already been created for this message";
+    EVENT_FINISHED = 400, 180000, "Cannot update a finished event";
+    WEBHOOK_NEEDS_THREAD = 400, 220001, "Webhooks posted to forum channels must have a thread_name or thread_id";
     POLL_EXPIRED = 400, 520001, "Poll expired";
     STORAGE_FULL = 400, 30061, "Storage quota reached";
     CANNOT_LEAVE_OWNED = 400, 50055, "Invalid Guild";
@@ -123,6 +138,11 @@ impl IntoResponse for Error {
                     h.insert("x-ratelimit-global", HeaderValue::from_static("true"));
                 }
                 r
+            }
+            Self::Mfa(ticket) => {
+                let methods = json!([{"type": "totp", "backup_codes_allowed": true}, {"type": "backup"}]);
+                let message = "Two factor is required for this operation";
+                reply(401, json!({"code": 60003, "message": message, "mfa": {"ticket": ticket, "methods": methods}}))
             }
             Self::Internal(e) => {
                 tracing::error!("request failed: {e:#}");

@@ -1,6 +1,6 @@
 //! Files, streamed from the disk.
 
-use super::{Rest, messages::NewMessage};
+use super::{Rest, encode, messages::NewMessage};
 use crate::{
     Error, Result,
     endpoints::{is_encrypted, is_local},
@@ -100,6 +100,37 @@ pub(super) struct Uploaded {
     pub uploaded_filename: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+}
+
+/// Files received by the server, which deletes them unless they are [`used`](Self::used):
+/// a message may be refused, or given up.
+pub(super) struct Sent {
+    rest: Rest,
+    files: Vec<Uploaded>,
+}
+
+impl Sent {
+    pub fn files(&self) -> Vec<Uploaded> {
+        self.files.clone()
+    }
+
+    pub fn used(mut self) {
+        self.files.clear();
+    }
+}
+
+impl Drop for Sent {
+    fn drop(&mut self) {
+        let names: Vec<_> = std::mem::take(&mut self.files).into_iter().filter_map(|f| f.uploaded_filename).collect();
+        let (false, Ok(runtime)) = (names.is_empty(), tokio::runtime::Handle::try_current()) else { return };
+        let rest = self.rest.clone();
+        runtime.spawn(async move {
+            for name in names {
+                // Otherwise the server gets rid of them by itself, later.
+                let _ = rest.delete(format!("/attachments/{}", encode(&name))).done().await;
+            }
+        });
+    }
 }
 
 impl Uploaded {
@@ -222,9 +253,11 @@ impl Rest {
         }
         let path = format!("/channels/{channel}/messages");
         let mut message = message.clone();
-        if let Some(uploaded) = self.upload(channel, files, progress.clone()).await? {
-            message.attachments = uploaded;
-            return self.post(path).json(&message).ordered().receive("message").await;
+        if let Some(sent) = self.upload(channel, files, progress.clone()).await? {
+            message.attachments = sent.files();
+            let message = self.post(path).json(&message).ordered().receive("message").await?;
+            sent.used();
+            return Ok(message);
         }
         message.attachments = inline(files);
         let form = with_files(&message, files, progress).await?;
@@ -238,7 +271,7 @@ impl Rest {
         channel: Snowflake,
         files: &[Upload],
         progress: Option<Progress>,
-    ) -> Result<Option<Vec<Uploaded>>> {
+    ) -> Result<Option<Sent>> {
         #[derive(Serialize)]
         struct Announced<'a> {
             id: String,
@@ -277,13 +310,13 @@ impl Rest {
             return Err(Error::Protocol("the server prepared another number of files"));
         }
         let meter = Meter::new(announced.iter().map(|a| a.file_size).sum(), progress);
-        let mut uploaded = Vec::with_capacity(files.len());
+        let mut sent = Sent { rest: self.clone(), files: Vec::with_capacity(files.len()) };
         for (i, (file, slot)) in files.iter().zip(slots.attachments).enumerate() {
             let url = Url::parse(&slot.upload_url).map_err(|_| Error::Protocol("not an upload address"))?;
+            sent.files.push(Uploaded::new(i, file, Some(slot.upload_filename)));
             self.transfer(file, announced[i].file_size, url, &meter).await?;
-            uploaded.push(Uploaded::new(i, file, Some(slot.upload_filename)));
         }
-        Ok(Some(uploaded))
+        Ok(Some(sent))
     }
 
     /// The address belongs to a storage service: the token must not go there.

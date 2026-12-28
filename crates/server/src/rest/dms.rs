@@ -1,6 +1,6 @@
 //! Direct and group conversations.
 
-use super::{In, P};
+use super::{In, P, text};
 use crate::{
     app::{Access, App, Tx},
     auth::Login,
@@ -18,7 +18,7 @@ use axum::{
 };
 use serde::Deserialize;
 use std::sync::Arc;
-use turbocord_model::*;
+use turbocord_model::{double_option, *};
 
 const MAX_GROUP: usize = 10;
 
@@ -133,18 +133,44 @@ fn group(access: &Access) -> Result<()> {
     if access.channel.kind == ChannelKind::GroupDm { Ok(()) } else { Err(Error::CANNOT_RUN_ON_DM) }
 }
 
-async fn add(State(app): State<Arc<App>>, me: Login, P((id, user)): P<(Snowflake, Snowflake)>) -> Result<StatusCode> {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AddRecipient {
+    /// How to call them in this group, `null` to go back to their own name.
+    #[serde(deserialize_with = "double_option")]
+    nick: Option<Option<String>>,
+}
+
+/// Adds someone, or renames someone who is there already.
+async fn add(
+    State(app): State<Arc<App>>,
+    me: Login,
+    P((id, user)): P<(Snowflake, Snowflake)>,
+    In(r): In<AddRecipient>,
+) -> Result<StatusCode> {
+    let nick = r.nick.map(|n| text("nick", n, 32)).transpose()?;
     app.write(move |tx| {
         let mut access = tx.access(me.user, id)?;
         group(&access)?;
         if access.people.contains(&user) {
+            let Some(nick) = nick else { return Ok(StatusCode::NO_CONTENT) };
+            if user != me.user && access.channel.owner_id != Some(me.user) {
+                return Err(Error::MISSING_PERMISSIONS);
+            }
+            let sql = "UPDATE recipients SET nick = ? WHERE channel_id = ? AND user_id = ?";
+            tx.run(sql, (nick, id.db(), user.db()))?;
+            for user in &access.people {
+                let channel = tx.conversation(id, *user)?;
+                tx.emit(Audience::user(*user), "CHANNEL_UPDATE", &channel)?;
+            }
             return Ok(StatusCode::NO_CONTENT);
         }
         if access.people.len() >= MAX_GROUP {
             return Err(Error::TOO_MANY_RECIPIENTS);
         }
         require_friend(tx, me.user, user)?;
-        tx.run("INSERT INTO recipients (channel_id, user_id) VALUES (?, ?)", [id.db(), user.db()])?;
+        let sql = "INSERT INTO recipients (channel_id, user_id, nick) VALUES (?, ?, ?)";
+        tx.run(sql, (id.db(), user.db(), nick.flatten()))?;
         let event = gateway::ChannelRecipient { channel_id: id, user: store::user(tx, user)?.unwrap_or_default() };
         tx.emit(access.audience(), "CHANNEL_RECIPIENT_ADD", &event)?;
         let channel = tx.conversation(id, user)?;
@@ -177,7 +203,7 @@ async fn remove(
     .await
 }
 
-fn leave_group(tx: &mut Tx, me: Snowflake, user: Snowflake, access: &Access) -> Result<()> {
+pub fn leave_group(tx: &mut Tx, me: Snowflake, user: Snowflake, access: &Access) -> Result<()> {
     let id = access.channel.id;
     let seen = tx.conversation(id, user)?;
     tx.run("DELETE FROM recipients WHERE channel_id = ? AND user_id = ?", [id.db(), user.db()])?;

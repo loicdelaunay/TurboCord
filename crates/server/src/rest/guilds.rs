@@ -1,6 +1,6 @@
 //! Guilds themselves, and their emojis.
 
-use super::{In, MAX_PICTURE_BODY, P, name, text};
+use super::{In, MAX_PICTURE_BODY, P, audit, name, text};
 use crate::{
     app::{App, Ctx, Tx},
     auth::Login,
@@ -20,7 +20,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use turbocord_model::{double_option, *};
+use turbocord_model::{audit as action, double_option, *};
 
 const MAX_EMOJIS: u32 = 250;
 
@@ -150,13 +150,15 @@ async fn edit(
     In(e): In<EditGuild>,
 ) -> Result<Json<Guild>> {
     // Before decoding pictures, which costs more.
-    app.read(move |cx| cx.guild_with(me.user, id, Permissions::MANAGE_GUILD).map(|_| ())).await?;
+    let user = me.user;
+    app.read(move |cx| cx.guild_with(user, id, Permissions::MANAGE_GUILD).map(|_| ())).await?;
     let new_name = e.name.map(|n| name("name", &n, 100)).transpose()?;
     let description = e.description.map(|d| text("description", d, 300)).transpose()?;
     let icon = app.read_picture_change("icon", e.icon).await?;
     let banner = app.read_picture_change("banner", e.banner).await?;
     app.write(move |tx| {
         let guild = tx.guild_with(me.user, id, Permissions::MANAGE_GUILD)?;
+        let old = store::guild(tx, id)?;
         if let Some(name) = new_name {
             tx.run("UPDATE guilds SET name = ? WHERE id = ?", (name, id.db()))?;
         }
@@ -180,6 +182,7 @@ async fn edit(
             if guild.owner != me.user {
                 return Err(Error::MISSING_PERMISSIONS);
             }
+            tx.require_mfa(&me)?;
             if !guild.members.contains_key(&owner) {
                 return Err(Error::UNKNOWN_MEMBER);
             }
@@ -187,6 +190,7 @@ async fn edit(
         }
         tx.touch(id);
         let reply = reply(tx, id)?;
+        tx.audit_change(&me, id, (action::GUILD_UPDATE, audit::GUILD), id, old.as_ref(), Some(&reply.0))?;
         tx.emit(Audience::Guild(id), "GUILD_UPDATE", &reply.0)?;
         Ok(reply)
     })
@@ -198,10 +202,13 @@ async fn delete(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> 
         if tx.guild_of(me.user, id)?.owner != me.user {
             return Err(Error::MISSING_PERMISSIONS);
         }
+        tx.require_mfa(&me)?;
         let members = tx.all("SELECT user_id FROM members WHERE guild_id = ?", [id.db()], |r| r.id(0))?;
         let blobs = tx.blobs("m.channel_id IN (SELECT id FROM channels WHERE guild_id = ?)", [id.db()])?;
         tx.run(
-            "DELETE FROM images WHERE owner_id = ?1 OR owner_id IN (SELECT id FROM emojis WHERE guild_id = ?1)",
+            "DELETE FROM images WHERE owner_id = ?1 OR owner_id IN
+             (SELECT id FROM emojis WHERE guild_id = ?1 UNION ALL SELECT id FROM webhooks WHERE guild_id = ?1
+              UNION ALL SELECT id FROM scheduled_events WHERE guild_id = ?1)",
             [id.db()],
         )?;
         tx.run("DELETE FROM notification_settings WHERE guild_id = ?", [id.db()])?;
@@ -250,7 +257,8 @@ async fn create_emoji(
     In(new): In<NewEmoji>,
 ) -> Result<(StatusCode, Json<Emoji>)> {
     emoji_name(&new.name)?;
-    app.read(move |cx| cx.guild_with(me.user, id, Permissions::MANAGE_EXPRESSIONS).map(|_| ())).await?;
+    let user = me.user;
+    app.read(move |cx| cx.guild_with(user, id, Permissions::MANAGE_EXPRESSIONS).map(|_| ())).await?;
     let picture = app.read_picture("image", new.image, MAX_SIDE / 8).await?;
     app.write(move |tx| {
         tx.guild_with(me.user, id, Permissions::MANAGE_EXPRESSIONS)?;
@@ -264,10 +272,27 @@ async fn create_emoji(
         )?;
         tx.store_picture(emoji, "", &picture)?;
         emojis_changed(tx, id)?;
-        let emoji = Emoji { id: Some(emoji), name: Some(new.name), animated: picture.animated, available: Some(true) };
+        let emoji = find_emoji(tx, id, emoji)?;
+        audit_emoji(tx, &me, id, action::EMOJI_CREATE, None, Some(&emoji))?;
         Ok((StatusCode::CREATED, Json(emoji)))
     })
     .await
+}
+
+fn find_emoji(cx: &Ctx, guild: Snowflake, id: Snowflake) -> Result<Emoji> {
+    store::emojis(cx, guild)?.into_iter().find(|e| e.id == Some(id)).ok_or(Error::UNKNOWN_EMOJI)
+}
+
+fn audit_emoji(
+    tx: &mut Tx,
+    me: &Login,
+    guild: Snowflake,
+    action: u32,
+    old: Option<&Emoji>,
+    new: Option<&Emoji>,
+) -> Result<()> {
+    let id = old.or(new).and_then(|e| e.id).unwrap_or_default();
+    tx.audit_change(me, guild, (action, audit::EMOJI), id, old, new)
 }
 
 #[derive(Deserialize)]
@@ -284,9 +309,12 @@ async fn edit_emoji(
     emoji_name(&e.name)?;
     app.write(move |tx| {
         tx.guild_with(me.user, id, Permissions::MANAGE_EXPRESSIONS)?;
+        let old = find_emoji(tx, id, emoji)?;
         tx.run("UPDATE emojis SET name = ? WHERE id = ? AND guild_id = ?", (e.name, emoji.db(), id.db()))?;
         emojis_changed(tx, id)?;
-        store::emojis(tx, id)?.into_iter().find(|x| x.id == Some(emoji)).map(Json).ok_or(Error::UNKNOWN_EMOJI)
+        let new = find_emoji(tx, id, emoji)?;
+        audit_emoji(tx, &me, id, action::EMOJI_UPDATE, Some(&old), Some(&new))?;
+        Ok(Json(new))
     })
     .await
 }
@@ -298,9 +326,9 @@ async fn delete_emoji(
 ) -> Result<StatusCode> {
     app.write(move |tx| {
         tx.guild_with(me.user, id, Permissions::MANAGE_EXPRESSIONS)?;
-        if tx.run("DELETE FROM emojis WHERE id = ? AND guild_id = ?", [emoji.db(), id.db()])? == 0 {
-            return Err(Error::UNKNOWN_EMOJI);
-        }
+        let old = find_emoji(tx, id, emoji)?;
+        tx.run("DELETE FROM emojis WHERE id = ?", [emoji.db()])?;
+        audit_emoji(tx, &me, id, action::EMOJI_DELETE, Some(&old), None)?;
         tx.run("DELETE FROM images WHERE owner_id = ?", [emoji.db()])?;
         tx.app.cache.forget(&emoji.to_string());
         emojis_changed(tx, id)?;

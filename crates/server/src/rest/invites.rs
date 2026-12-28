@@ -1,6 +1,6 @@
 //! Invitations to a guild.
 
-use super::{In, P};
+use super::{In, P, audit};
 use crate::{
     app::{App, Ctx, Tx},
     auth::Login,
@@ -16,7 +16,7 @@ use rusqlite::{Connection, Row};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use turbocord_model::*;
+use turbocord_model::{audit as action, *};
 
 const MAX_INVITES: u32 = 500;
 
@@ -68,6 +68,14 @@ pub fn valid(conn: &Connection, code: &str) -> Result<Option<Stored>> {
 pub fn count_use(conn: &Connection, code: &str) -> Result<()> {
     conn.run("UPDATE invites SET uses = uses + 1 WHERE code = ?", [code])?;
     Ok(())
+}
+
+/// As the audit log describes it.
+fn recorded(s: &Stored) -> Value {
+    json!({
+        "code": s.code, "channel_id": s.channel, "inviter_id": s.inviter,
+        "max_age": s.max_age, "max_uses": s.max_uses, "uses": s.uses,
+    })
 }
 
 /// `counts` also gives how it was used, which only concerns its guild.
@@ -176,6 +184,8 @@ async fn create(
         invite["guild_id"] = json!(guild);
         invite["channel_id"] = json!(stored.channel);
         tx.emit(managers(&stored), "INVITE_CREATE", &invite)?;
+        let kind = (action::INVITE_CREATE, audit::INVITE);
+        tx.audit_change(&me, guild, kind, stored.channel, None, Some(&recorded(&stored)))?;
         Ok(Json(reply))
     })
     .await
@@ -222,6 +232,8 @@ async fn revoke(State(app): State<Arc<App>>, me: Login, P(code): P<String>) -> R
         tx.run("DELETE FROM invites WHERE code = ?", [&code])?;
         let event = json!({"code": code, "guild_id": invite.guild, "channel_id": invite.channel});
         tx.emit(managers(&invite), "INVITE_DELETE", &event)?;
+        let kind = (action::INVITE_DELETE, audit::INVITE);
+        tx.audit_change(&me, invite.guild, kind, invite.channel, Some(&recorded(&invite)), None)?;
         Ok(Json(reply))
     })
     .await

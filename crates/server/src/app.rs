@@ -10,12 +10,18 @@ use crate::{
     id::Ids,
     limit::Limiter,
     media::Cache,
-    store::{self, Sql, ToDb},
+    mfa::Signer,
+    store::{self, RowExt, Sql, ToDb},
 };
 use anyhow::Context;
 use rusqlite::{Connection, TransactionBehavior};
 use serde::Serialize;
-use std::{collections::BTreeSet, ops::Deref, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    ops::Deref,
+    path::PathBuf,
+    sync::Arc,
+};
 use tokio::sync::Semaphore;
 use turbocord_model::*;
 
@@ -26,6 +32,7 @@ pub struct App {
     pub hub: Hub,
     pub ids: Ids,
     pub limits: Limiter,
+    pub signer: Signer,
     pub cache: Cache,
     /// Password hashing needs 19 MiB each time: a burst of logins must not
     /// become a burst of memory.
@@ -55,6 +62,7 @@ impl App {
             hub: Hub::default(),
             ids: Ids::new(worker, Snowflake(last as u64)),
             limits: Limiter::default(),
+            signer: Signer::default(),
             hashing: Semaphore::new(2),
             imaging: Semaphore::new(2),
             stale_lists: Default::default(),
@@ -103,7 +111,9 @@ impl App {
             for revealed in self.hub.replace_guild(id, state)? {
                 let Some(guild) = self.hub.guild(id) else { continue };
                 let threads = cx.active_threads(&guild, revealed.user, Some(&revealed.channels))?;
-                let sync = gateway::ThreadListSync { guild_id: id, channel_ids: Some(revealed.channels), threads };
+                let members = Some(threads.iter().filter_map(|t| t.member.as_deref().cloned()).collect());
+                let sync =
+                    gateway::ThreadListSync { guild_id: id, channel_ids: Some(revealed.channels), threads, members };
                 self.hub.publish(&Audience::user(revealed.user), &Packet::new("THREAD_LIST_SYNC", &sync)?);
             }
             self.refresh_lists(id);
@@ -285,6 +295,20 @@ impl Ctx<'_> {
              ORDER BY coalesce(c.last_message_id, c.id) DESC LIMIT 1000",
             [guild.id.db(), user.db()],
         )?;
+        let sql = "SELECT t.channel_id, t.joined_at FROM thread_members t JOIN channels c ON c.id = t.channel_id
+                   WHERE t.user_id = ? AND c.guild_id = ?";
+        let joined: HashMap<Snowflake, Option<String>> =
+            self.all(sql, [user.db(), guild.id.db()], |r| Ok((r.id(0)?, r.date(1)?)))?.into_iter().collect();
+        for thread in &mut threads {
+            thread.member = joined.get(&thread.id).map(|since| {
+                Box::new(ThreadMember {
+                    id: Some(thread.id),
+                    user_id: Some(user),
+                    join_timestamp: since.clone(),
+                    ..Default::default()
+                })
+            });
+        }
         threads.retain(|t| {
             let parent = t.parent_id.unwrap_or_default();
             t.thread_metadata.as_ref().is_some_and(|m| !m.archived)

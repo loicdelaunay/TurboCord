@@ -16,6 +16,7 @@ repository = "https://github.com/loicdelaunay/TurboCord"
 turbocord-model = { path = "crates/model" }
 turbocord-client = { path = "crates/client" }
 turbocord-core = { path = "crates/core" }
+turbocord-server = { path = "crates/server" }
 turbocord-plugin-host = { path = "crates/plugin-host" }
 turbocord-update = { path = "crates/update" }
 turbocord-theme = { path = "crates/theme" }
@@ -36,7 +37,7 @@ sha2 = "0.10"
 semver = "1"
 toml = "0.9"
 tempfile = "3"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "multipart", "stream", "gzip", "http2"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "multipart", "stream", "gzip", "http2", "socks", "system-proxy"] }
 
 # Pinned on purpose: gpui-kit-material is pre-stable and must match its Kit.
 gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "x11"] }
