@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use turbocord_client::{Endpoints, Page};
 use turbocord_model::{Event, Message, MessageFlags, MessagePatch, NotificationLevel, gateway::Ready};
 
+mod random;
+
 const ONE: InstanceId = InstanceId(1);
 const ME: u64 = 100;
 const GUILD: u64 = 10;
@@ -638,6 +640,188 @@ fn scrolling_far_away_from_a_hole_removes_it() {
 }
 
 #[test]
+fn a_late_event_does_not_come_before_the_window() {
+    let mut world = World::new();
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    world.state.open_window(key(GENERAL));
+    // The gateway is still telling what the answer is far ahead of.
+    world.answer(GENERAL, Page::Latest, page(300..350));
+    world.receive("MESSAGE_CREATE", plain(100));
+    world.receive("MESSAGE_CREATE", plain(349));
+    world.receive("MESSAGE_CREATE", plain(350));
+    assert_eq!(world.ids(GENERAL), ids(300..351));
+}
+
+/// Loads as many messages as a window holds, up to 1049, then reads the first ones.
+fn full(world: &mut World) {
+    world.open(GENERAL, page(1000..1050));
+    for start in [950, 900, 850, 800, 750] {
+        world.answer(GENERAL, Page::Before(nth(start + 50)), page(start..start + 50));
+    }
+    world.state.view.set_at_bottom(PaneId(0), false);
+}
+
+#[test]
+fn what_does_not_fit_during_a_load_is_not_forgotten() {
+    let mut world = World::new();
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    world.state.view.set_at_bottom(PaneId(0), false);
+    assert!(world.state.open_window(key(GENERAL)));
+    let epoch = world.begin(GENERAL, Page::Latest);
+    // Answered here, then many messages come before we read it.
+    for n in 100..405 {
+        world.receive("MESSAGE_CREATE", plain(n));
+    }
+    world.answered(GENERAL, epoch, Page::Latest, page(50..100));
+    if world.state.open_window(key(GENERAL)) {
+        world.answer(GENERAL, Page::Latest, page(355..405));
+    }
+    let first = 405 - world.window(GENERAL).len() as u64;
+    assert_eq!(world.ids(GENERAL), ids(first..405));
+}
+
+#[test]
+fn ours_received_first_does_not_hide_the_one_before() {
+    let mut world = World::new();
+    full(&mut world);
+    let window = world.state.instance_mut(ONE).unwrap().window_mut(Snowflake(GENERAL)).unwrap();
+    window.remove(nth(750));
+    world.receive("MESSAGE_CREATE", message(1051, GENERAL, ME, json!({})));
+    world.receive("MESSAGE_CREATE", plain(1050));
+    assert_eq!(world.ids(GENERAL), ids(751..1050), "1051 does not follow 1049");
+    assert!(world.window(GENERAL).has_newer);
+}
+
+#[test]
+fn trying_again_starts_from_where_the_window_is_now() {
+    let mut world = World::new();
+    full(&mut world);
+    let epoch = world.begin(GENERAL, Page::Before(nth(750)));
+    let failure = Err(LoadFailure::Network);
+    world.state.history_received(key(GENERAL), epoch, Page::Before(nth(750)), failure, &mut world.fx);
+    // Back at the end, where a message pushes the first one out.
+    world.state.view.set_at_bottom(PaneId(0), true);
+    world.receive("MESSAGE_CREATE", plain(1050));
+    let page = world.window(GENERAL).to_retry();
+    assert_eq!(page, Page::Before(nth(751)));
+    let window = world.state.instance_mut(ONE).unwrap().window_mut(Snowflake(GENERAL)).unwrap();
+    assert!(window.begin(Page::Before(nth(750))).is_none(), "it would leave a hole");
+    assert!(window.begin(page).is_some());
+}
+
+#[test]
+fn a_message_forwarded_somewhere_says_nothing_of_the_ones_before() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    world.state.saved.tabs.navigate(Location::Friends);
+    // 150 to 159 were written there, which this guild has not said yet.
+    world.receive("MESSAGE_CREATE", message(160, GENERAL, ME, json!({})));
+    moved(&mut world, 160);
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, page(111..161));
+    assert_eq!(world.ids(GENERAL), ids(100..161));
+}
+
+#[test]
+fn a_message_sent_while_offline_hides_nothing_missing() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    world.state.instance_mut(ONE).unwrap().connection = Connection::Connecting;
+    // 150 to 349 were written; ours still leaves, without the gateway.
+    world.receive("MESSAGE_CREATE", message(350, GENERAL, ME, json!({})));
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, page(311..361));
+    assert_eq!(world.ids(GENERAL), ids(311..361));
+}
+
+#[test]
+fn a_channel_left_before_its_first_answer_may_move_on_too() {
+    let mut world = World::new();
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    world.state.open_window(key(GENERAL));
+    let epoch = world.begin(GENERAL, Page::Latest);
+    world.state.saved.tabs.navigate(Location::Friends);
+    moved(&mut world, 159);
+    world.receive("MESSAGE_CREATE", plain(160));
+    world.answered(GENERAL, epoch, Page::Latest, page(100..150));
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    assert!(world.state.open_window(key(GENERAL)), "150 to 159 are missing");
+    world.answer(GENERAL, Page::Latest, page(111..161));
+    assert_eq!(world.ids(GENERAL), ids(100..161));
+}
+
+#[test]
+fn what_comes_during_a_load_of_an_empty_channel_stays() {
+    let mut world = World::new();
+    // The answer holds nothing, or only what is deleted when it comes.
+    for answer in [vec![], vec![plain(1)]] {
+        let mut world = World::new();
+        world.open(GENERAL, answer.clone());
+        world.ready(ready());
+        assert!(world.state.open_window(key(GENERAL)));
+        let epoch = world.begin(GENERAL, Page::Latest);
+        world.receive("MESSAGE_DELETE", json!({ "id": nth(1), "channel_id": GENERAL.to_string() }));
+        world.receive("MESSAGE_CREATE", plain(2));
+        assert_eq!(world.answered(GENERAL, epoch, Page::Latest, answer), [], "2 was not deleted");
+        assert_eq!(world.ids(GENERAL), [nth(2)]);
+    }
+    // What was there before and is no longer listed was.
+    world.open(GENERAL, vec![plain(1)]);
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    assert_eq!(world.answer(GENERAL, Page::Latest, vec![]), [nth(1)]);
+}
+
+#[test]
+fn ours_received_before_the_connection_is_lost_hides_nothing_missing() {
+    let mut world = World::new();
+    world.open(GENERAL, page(100..150));
+    // The events of 150 to 152 never come.
+    world.receive("MESSAGE_CREATE", message(153, GENERAL, ME, json!({})));
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, page(153..203));
+    assert_eq!(world.ids(GENERAL), ids(153..203), "149 does not precede 153");
+}
+
+#[test]
+fn whoever_writes_alone_keeps_the_place_too() {
+    let mut world = World::new();
+    let mine = |range: std::ops::Range<u64>| range.rev().map(|n| message(n, GENERAL, ME, json!({}))).collect();
+    world.open(GENERAL, mine(100..150));
+    world.answer(GENERAL, Page::Before(nth(100)), mine(50..100));
+    world.receive("MESSAGE_CREATE", message(150, GENERAL, ME, json!({})));
+    world.ready(ready());
+    assert!(world.state.open_window(key(GENERAL)));
+    world.answer(GENERAL, Page::Latest, mine(101..151));
+    assert_eq!(world.ids(GENERAL), ids(50..151));
+}
+
+#[test]
+fn a_deletion_during_a_jump_does_not_look_like_the_end() {
+    let mut world = World::new();
+    world.open(GENERAL, page(200..250));
+    let epoch = world.begin(GENERAL, Page::Around(nth(100)));
+    world.receive("MESSAGE_DELETE", json!({ "id": nth(110), "channel_id": GENERAL.to_string() }));
+    world.receive("MESSAGE_CREATE", plain(250));
+    world.answered(GENERAL, epoch, Page::Around(nth(100)), page(75..125));
+    assert_eq!(world.ids(GENERAL), ids(75..125).into_iter().filter(|i| *i != nth(110)).collect::<Vec<_>>());
+    assert!(world.window(GENERAL).has_newer);
+}
+
+#[test]
+fn a_message_received_twice_does_not_cut_the_window() {
+    let mut world = World::new();
+    full(&mut world);
+    let ours = message(1049, GENERAL, ME, json!({}));
+    world.receive("MESSAGE_CREATE", ours);
+    assert_eq!(world.ids(GENERAL), ids(750..1050));
+    assert!(world.window(GENERAL).is_live());
+}
+
+#[test]
 fn an_older_page_is_not_glued_to_a_window_that_moved() {
     let mut world = World::new();
     world.open(GENERAL, page(1000..1050));
@@ -974,6 +1158,23 @@ fn a_forum_on_screen_follows_its_posts() {
     world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
     world.receive("MESSAGE_CREATE", written(22));
     assert_eq!(world.fx.changes, [].into());
+}
+
+#[test]
+fn a_tab_of_another_guild_shows_its_own_badge() {
+    let mut world = World::new();
+    world.state.saved.tabs.navigate(Location::Friends);
+    let read = |n: u64| json!({ "channel_id": GENERAL.to_string(), "message_id": nth(n), "mention_count": 0 });
+    world.receive("MESSAGE_ACK", read(3));
+    world.receive("MESSAGE_CREATE", message(20, NESTED, FRIEND, json!({})));
+    assert!(world.badge().0, "the guild is unread already");
+    world.receive("MESSAGE_CREATE", plain(21));
+    assert_eq!(world.fx.changes, [Change::Unread(key(GENERAL))].into());
+    world.receive("MESSAGE_CREATE", plain(22));
+    assert_eq!(world.fx.changes, [].into());
+    // Read on another computer.
+    world.receive("MESSAGE_ACK", read(22));
+    assert_eq!(world.fx.changes, [Change::Unread(key(GENERAL))].into());
 }
 
 #[test]

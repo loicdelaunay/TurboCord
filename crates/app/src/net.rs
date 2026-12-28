@@ -45,10 +45,11 @@ impl Given {
     /// at an address of this computer or of its network.
     fn accepts(&self, url: &Url) -> bool {
         let named = match url.host() {
-            Some(Host::Domain(name)) => {
+            Some(Host::Domain(name)) if is_global(name) => {
                 self.0.lock().insert(name.to_owned());
                 true
             }
+            Some(Host::Domain(_)) => false,
             Some(Host::Ipv4(ip)) => is_public(ip.into()),
             Some(Host::Ipv6(ip)) => is_public(ip.into()),
             None => false,
@@ -74,6 +75,8 @@ impl Resolve for Given {
 pub struct Fetcher {
     /// For the servers of the user.
     own: Client,
+    /// For those of this computer or of its network, which no proxy could reach.
+    near: Client,
     others: Client,
     given: Arc<Given>,
     is_own: Arc<dyn Fn(&Url) -> bool + Send + Sync>,
@@ -88,14 +91,16 @@ impl Fetcher {
         let client =
             |follow| Client::builder().user_agent(turbocord_core::client::USER_AGENT).referer(false).redirect(follow);
         // Its names may lead to the network of the user: what is elsewhere is not for it.
-        let at_home = redirect::Policy::custom(|attempt| {
-            let from = attempt.previous().last().map(Url::origin);
-            match attempt.previous().len() {
-                0..=MAX_REDIRECTS if from == Some(attempt.url().origin()) => attempt.follow(),
-                0..=MAX_REDIRECTS => attempt.stop(),
-                _ => attempt.error("redirected too many times"),
-            }
-        });
+        let at_home = || {
+            redirect::Policy::custom(|attempt| {
+                let from = attempt.previous().last().map(Url::origin);
+                match attempt.previous().len() {
+                    0..=MAX_REDIRECTS if from == Some(attempt.url().origin()) => attempt.follow(),
+                    0..=MAX_REDIRECTS => attempt.stop(),
+                    _ => attempt.error("redirected too many times"),
+                }
+            })
+        };
         let elsewhere = redirect::Policy::custom({
             let given = given.clone();
             move |attempt| match attempt.previous().len() {
@@ -104,7 +109,13 @@ impl Fetcher {
             }
         });
         let others = client(elsewhere).dns_resolver(given.clone()).build()?;
-        Ok(Self { own: client(at_home).build()?, others, given, is_own: Arc::new(is_own) })
+        Ok(Self {
+            own: client(at_home()).build()?,
+            near: client(at_home()).no_proxy().build()?,
+            others,
+            given,
+            is_own: Arc::new(is_own),
+        })
     }
 
     pub async fn get(&self, url: &str) -> anyhow::Result<reqwest::Response> {
@@ -113,7 +124,8 @@ impl Fetcher {
             if !(self.is_own)(&url) {
                 break;
             }
-            let answer = self.own.get(url.clone()).send().await?.error_for_status()?;
+            let client = if is_near(&url) { &self.near } else { &self.own };
+            let answer = client.get(url.clone()).send().await?.error_for_status()?;
             let next = answer.headers().get(LOCATION).filter(|_| answer.status().is_redirection());
             let Some(next) = next else { return Ok(answer) };
             // Files kept by a provider, for instance: like any other address from there.
@@ -124,6 +136,24 @@ impl Fetcher {
     }
 }
 
+/// Whether an address says by itself that it is here, as for the requests of the core.
+fn is_near(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
+        Some(Host::Ipv4(ip)) => !is_public(ip.into()),
+        Some(Host::Ipv6(ip)) => !is_public(ip.into()),
+        None => false,
+    }
+}
+
+/// Whether a name can be known outside of this network. One that cannot, such as
+/// `localhost`, may be the one of the proxy: it must not be taken for the one of a
+/// stranger, or no picture would come any more.
+fn is_global(name: &str) -> bool {
+    let name = name.trim_end_matches('.');
+    name.contains('.') && !name.ends_with(".localhost")
+}
+
 fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_v4(ip),
@@ -131,6 +161,8 @@ fn is_public(ip: IpAddr) -> bool {
     }
 }
 
+/// 198.18.0.0/15 is left out on purpose: no home network uses it, and some VPN and proxy
+/// programs answer every name with an address of theirs in it.
 fn is_public_v4(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     let reserved = a == 0
@@ -143,7 +175,6 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         || (a, b, c) == (192, 0, 0)
         // Former relays from IPv6.
         || (a, b, c) == (192, 88, 99)
-        || a == 198 && b & 0xFE == 18
         // Multicast, reserved, broadcast.
         || a >= 224;
     !reserved
@@ -151,6 +182,11 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
 
 fn is_public_v6(ip: Ipv6Addr) -> bool {
     let s = ip.segments();
+    if s[..6] == [0x64, 0xFF9B, 0, 0, 0, 0] {
+        // How networks without IPv4 reach the rest: their resolver writes these addresses.
+        let [.., a, b, c, d] = ip.octets();
+        return is_public_v4(Ipv4Addr::new(a, b, c, d));
+    }
     // Only this part of the space is handed out for the public network.
     let global = s[0] & 0xE000 == 0x2000;
     let documentation = s[0] == 0x2001 && s[1] == 0x0DB8 || s[0] & 0xFFF0 == 0x3FF0;
@@ -166,7 +202,16 @@ mod tests {
 
     #[test]
     fn only_public_addresses() {
-        for public in ["1.1.1.1", "100.63.0.1", "100.128.0.1", "198.20.0.1", "172.32.0.1", "2606:4700::1111"] {
+        for public in [
+            "1.1.1.1",
+            "198.18.0.1",
+            "100.63.0.1",
+            "100.128.0.1",
+            "198.20.0.1",
+            "172.32.0.1",
+            "2606:4700::1111",
+            "64:ff9b::1.1.1.1",
+        ] {
             assert!(is_public(public.parse().unwrap()), "{public}");
         }
         for private in [
@@ -178,7 +223,6 @@ mod tests {
             "172.16.0.1",
             "192.168.1.1",
             "192.0.0.8",
-            "198.18.0.1",
             "224.0.0.1",
             "255.255.255.255",
             "::",
@@ -186,6 +230,8 @@ mod tests {
             "::ffff:127.0.0.1",
             "::ffff:1.1.1.1",
             "64:ff9b::7f00:1",
+            "64:ff9b::192.168.1.1",
+            "64:ff9b:1::1.1.1.1",
             "2001:db8::1",
             "2002:7f00:1::",
             "fc00::1",
@@ -194,6 +240,25 @@ mod tests {
         ] {
             assert!(!is_public(private.parse().unwrap()), "{private}");
         }
+    }
+
+    #[test]
+    fn servers_of_this_network_are_reached_without_the_proxy() {
+        let near = |url: &str| is_near(&Url::parse(url).unwrap());
+        for url in ["http://localhost:3000/a", "http://192.168.1.10:3000/a", "http://[::1]/a", "https://10.0.0.2/a"] {
+            assert!(near(url), "{url}");
+        }
+        assert!(!near("https://chat.example.com/a") && !near("https://1.1.1.1/a"));
+    }
+
+    #[tokio::test]
+    async fn a_message_does_not_cut_the_way_to_the_proxy() {
+        let given = Given::default();
+        assert!(!given.accepts(&Url::parse("https://localhost/a.png").unwrap()));
+        assert!(!given.accepts(&Url::parse("https://proxy:3128/a.png").unwrap()));
+        assert!(given.accepts(&Url::parse("https://example.com/a.png").unwrap()));
+        // The proxy of the system is often there.
+        assert!(given.resolve("localhost".parse().unwrap()).await.is_ok());
     }
 
     /// Answers each connection with `answer`, and counts them.

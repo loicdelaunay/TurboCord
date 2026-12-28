@@ -158,6 +158,8 @@ pub struct Window {
     /// The end of the run without a hole, when messages received later may not
     /// follow it. Zero when nothing is known to be in place.
     joined: Option<Snowflake>,
+    /// The last message a page of history held.
+    listed: Option<Snowflake>,
     /// Something was missed during the load under way: its answer may be older.
     interrupted: bool,
     /// Last message of the channel when it was last found to be ahead.
@@ -220,10 +222,18 @@ impl Window {
 
     /// Messages may have been missed after the last one: those received from now
     /// on do not follow it, until the window is loaded again.
-    pub(super) fn lose_track(&mut self) {
+    ///
+    /// Ours at the end, `me` being us, may not follow the others either: they come with
+    /// the answer to sending them, before the events of what precedes them.
+    pub(super) fn lose_track(&mut self, me: Snowflake) {
         self.stale = true;
         self.interrupted = self.loading.all;
-        self.mark_joined();
+        let sure = |i: &&Arc<Item>| {
+            let m = &i.message;
+            (m.author.id != me || Some(m.id) <= self.listed) && !m.flags.contains(MessageFlags::EPHEMERAL)
+        };
+        let end = self.items.iter().rfind(sure).map(|i| i.message.id).unwrap_or_default();
+        self.joined.get_or_insert(end);
     }
 
     fn mark_joined(&mut self) {
@@ -274,8 +284,22 @@ impl Window {
         if self.has_newer && !self.loading.all {
             return false;
         }
+        if self.index_of(item.message.id).is_some() {
+            return false;
+        }
+        if self.has_older && self.oldest().is_some_and(|oldest| item.message.id < oldest) {
+            // The gateway was behind the answer that filled the window.
+            return false;
+        }
         if anchored && self.items.len() >= MAX_MESSAGES {
             self.stop_short();
+            // Ours may be there already: they come before the events of what precedes them.
+            self.items.retain(|i| i.message.id < item.message.id);
+            if self.loading.all {
+                // The answer under way may not know of this one, which the next ones follow.
+                self.interrupted = true;
+                self.mark_joined();
+            }
             return false;
         }
         let added = self.insert(item);
@@ -307,8 +331,9 @@ impl Window {
             return None;
         }
         let slot = match page {
-            Page::Before(_) if !self.has_older => return None,
-            Page::After(_) if !self.has_newer => return None,
+            // From the ends as they are now: the window may have moved since they were read.
+            Page::Before(id) if !self.has_older || self.oldest() != Some(id) => return None,
+            Page::After(id) if !self.has_newer || self.newest() != Some(id) => return None,
             Page::Before(_) => &mut self.loading.older,
             Page::After(_) => &mut self.loading.newer,
             Page::Latest | Page::Around(_) => &mut self.loading.all,
@@ -343,6 +368,15 @@ impl Window {
         }
     }
 
+    /// What to ask for again after a failure.
+    pub(crate) fn to_retry(&self) -> Page {
+        match self.failed {
+            Some(Page::Before(_)) => self.oldest().map_or(Page::Latest, Page::Before),
+            Some(Page::After(_)) => self.newest().map_or(Page::Latest, Page::After),
+            page => page.unwrap_or(Page::Latest),
+        }
+    }
+
     fn end(&mut self, page: Page) {
         match page {
             Page::Before(_) => self.loading.older = false,
@@ -355,7 +389,17 @@ impl Window {
     /// messages it no longer has, although they were here.
     pub(super) fn merge(&mut self, page: Page, messages: Vec<Message>) -> Vec<Snowflake> {
         self.end(page);
+        // What was there when the server answered, deleted since or not: it tells how far
+        // the page goes.
         let count = messages.len();
+        let (first, last) = (messages.iter().map(|m| m.id).min(), messages.iter().map(|m| m.id).max());
+        let around = |target| {
+            let older = messages.iter().filter(|m| m.id < target).count();
+            let newer = messages.iter().filter(|m| m.id > target).count();
+            (older >= PAGE / 2 - 1, newer >= PAGE / 2 - 1)
+        };
+        let (more_older, more_newer) = if let Page::Around(target) = page { around(target) } else { (false, false) };
+        self.listed = self.listed.max(last);
         let deleted = std::mem::take(&mut self.deleted);
         let mut incoming: Vec<_> = messages.into_iter().filter(|m| !deleted.contains(&m.id)).collect();
         incoming.sort_by_key(|m| m.id);
@@ -369,13 +413,13 @@ impl Window {
             Page::Latest => {
                 self.stale = interrupted;
                 let full = count >= PAGE;
-                let first = incoming.first().map(|m| m.id);
-                let last = incoming.last().map(|m| m.id);
                 let known_end = joined.or_else(|| self.newest());
                 let overlaps = self.ready && !self.has_newer && (!full || (first.is_some() && first <= known_end));
                 if overlaps {
                     // Within what the server just listed, it is right about what exists.
                     let known: Vec<_> = incoming.iter().map(|m| m.id).collect();
+                    // When it lists nothing, what came since the load began is not concerned.
+                    let last = last.or(joined);
                     let listed =
                         |id: Snowflake| (!full || first.is_some_and(|f| id >= f)) && last.is_none_or(|last| id <= last);
                     let known_there =
@@ -396,14 +440,10 @@ impl Window {
             }
             Page::Around(target) => {
                 self.stale = false;
-                let older = incoming.iter().filter(|m| m.id < target).count();
-                let newer = incoming.iter().filter(|m| m.id > target).count();
-                self.has_older = older >= PAGE / 2 - 1;
-                self.has_newer = newer >= PAGE / 2 - 1;
+                (self.has_older, self.has_newer) = (more_older, more_newer);
                 if self.has_newer {
                     self.items.clear();
                 } else {
-                    let last = incoming.last().map(|m| m.id);
                     self.keep_after(last);
                     self.stale = interrupted;
                     self.joined = interrupted.then(|| last.unwrap_or_default());

@@ -260,7 +260,7 @@ impl State {
         }
         // Whatever happened while we were away is unknown.
         for window in instance.windows.values_mut() {
-            window.lose_track();
+            window.lose_track(instance.me.id);
             window.failure = None;
         }
         let (homes, private) = (&instance.homes, &instance.private_channels);
@@ -304,6 +304,7 @@ impl State {
     /// [`Self::delete_message`] and [`Self::edit_message`].
     pub(crate) fn apply(&mut self, id: InstanceId, event: Event, fx: &mut Fx) {
         let shown = self.shown(id);
+        let visible = self.view.visible;
         let Some(instance) = self.instance_mut(id) else { return };
         let key = |of: Snowflake| Key::new(id, of);
         match event {
@@ -667,7 +668,7 @@ impl State {
                 // Not said means unchanged, unless everything was read.
                 let left = if last <= Some(ack.message_id) { 0 } else { state.mention_count };
                 state.mention_count = ack.mention_count.unwrap_or(left);
-                instance.unread_changed(ack.channel_id, before, &shown, fx);
+                instance.unread_changed(ack.channel_id, before, visible, fx);
             }
             Event::MessageReactionAdd(r) => instance.react(&r, true, &shown, fx),
             Event::MessageReactionAddMany(many) => {
@@ -804,6 +805,7 @@ impl State {
         let on_screen = self.shown(id);
         let shown = on_screen.channel(channel.id);
         let anchored = self.is_scrolled(channel);
+        let visible = self.view.visible;
         // Decided before the read state moves.
         let notification = self.notification(channel, &message);
         let Some(instance) = self.instance_mut(id) else { return };
@@ -829,11 +831,18 @@ impl State {
         // A guild without subscription only announces that its channels moved on.
         // Once this one is received the window would look up to date.
         let last = info.last_message_id;
+        // Nor does the answer to a message of ours say what came before it, when it was
+        // forwarded there or left while events do not come.
+        let deaf = instance.connection != Connection::Online;
+        let alone = ours && (deaf || !shown && instance.homes.contains_key(&channel.id));
         if !ephemeral
             && !known
-            && let Some(window) = instance.windows.get_mut(&channel.id).filter(|w| w.ready && w.is_behind(last))
+            && let Some(window) = instance
+                .windows
+                .get_mut(&channel.id)
+                .filter(|w| (w.ready || w.loading.all) && (alone || w.is_behind(last)))
         {
-            window.lose_track();
+            window.lose_track(instance.me.id);
             window.checked = last;
             if shown {
                 fx.work.push(Work::Sync);
@@ -885,7 +894,7 @@ impl State {
             }
         }
         if !known || ours {
-            instance.unread_changed(channel.id, before, &on_screen, fx);
+            instance.unread_changed(channel.id, before, visible, fx);
         }
         if in_forum && !known {
             fx.change(Change::Unread(channel));
@@ -1013,7 +1022,7 @@ impl State {
     /// Marks a channel read, up to its last message. Returns that message when
     /// the server has to be told.
     pub(crate) fn read(&mut self, channel: Key, fx: &mut Fx) -> Option<Snowflake> {
-        let shown = self.shown(channel.instance);
+        let visible = self.view.visible;
         let instance = self.instance_mut(channel.instance)?;
         let last = instance.channel(channel.id)?.last_message_id?;
         if instance.read_state(channel.id) >= last && instance.mentions(channel.id) == 0 {
@@ -1022,7 +1031,7 @@ impl State {
         let before = instance.channel_badge(channel.id);
         let read = ReadState { id: channel.id, last_message_id: last, ..Default::default() };
         instance.read_states.insert(channel.id, read);
-        instance.unread_changed(channel.id, before, &shown, fx);
+        instance.unread_changed(channel.id, before, visible, fx);
         self.settle(channel.instance, fx);
         Some(last)
     }
@@ -1030,12 +1039,13 @@ impl State {
     /// Channels moved on in a guild whose messages we do not receive.
     pub(crate) fn channels_moved(&mut self, id: InstanceId, guild: Snowflake, moved: Vec<ChannelUnread>, fx: &mut Fx) {
         let shown = self.shown(id);
+        let visible = self.view.visible;
         let Some(instance) = self.instance_mut(id) else { return };
         for unread in moved {
             let before = instance.channel_badge(unread.id);
             if let Some(channel) = instance.channel_mut(unread.id) {
                 channel.last_message_id = channel.last_message_id.max(unread.last_message_id);
-                instance.unread_changed(unread.id, before, &shown, fx);
+                instance.unread_changed(unread.id, before, visible, fx);
             }
             if shown.channel(unread.id) {
                 fx.work.push(Work::Sync);
@@ -1280,22 +1290,16 @@ impl Instance {
     /// After the read state or the last message of a channel moved, `before` being
     /// its badge until then. Most messages change nothing: the channel was unread
     /// already, or is being read.
-    fn unread_changed(&self, channel: Snowflake, before: Badge, shown: &Shown, fx: &mut Fx) {
+    fn unread_changed(&self, channel: Snowflake, before: Badge, visible: bool, fx: &mut Fx) {
         if self.channel_badge(channel) == before {
             return;
         }
-        match self.homes.get(&channel) {
-            Some(guild) => {
-                fx.dirty.insert(*guild);
-                if shown.guild(*guild) {
-                    fx.change(Change::Unread(self.key(channel)));
-                }
-            }
-            // The rail shows them wherever we are.
-            None if shown.private || self.mentions(channel) > 0 || !self.is_unread(channel) => {
-                fx.change(Change::Unread(self.key(channel)));
-            }
-            None => {}
+        let guild = self.homes.get(&channel);
+        fx.dirty.extend(guild);
+        // Tabs lead anywhere, and the inbox lists every guild. Without a window only
+        // what is counted for the whole application matters.
+        if visible || guild.is_none() {
+            fx.change(Change::Unread(self.key(channel)));
         }
     }
 

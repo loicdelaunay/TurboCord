@@ -177,8 +177,8 @@ impl Core {
 
     /// Asks again for the page that could not be loaded.
     pub fn retry_load(&self, channel: Key) {
-        let failed = self.read(|s| s.messages(channel).and_then(|w| w.failed));
-        self.0.load(channel, failed.unwrap_or(Page::Latest));
+        let page = self.read(|s| s.messages(channel).map_or(Page::Latest, |w| w.to_retry()));
+        self.0.load(channel, page);
     }
 
     /// Searches the posts of a forum or the threads of a channel.

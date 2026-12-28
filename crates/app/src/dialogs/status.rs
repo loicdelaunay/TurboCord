@@ -96,9 +96,11 @@ impl Render for Editor {
         let choose = |this: &mut Self, e: &ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
             let _ = this;
             let view = cx.weak_entity();
-            popups::emoji::pick_standard(e.position(), window, cx, move |emoji, _, cx| {
+            popups::emoji::pick_standard(e.position(), window, cx, move |emoji, window, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.emoji = Some(emoji);
+                    // The button that had the keyboard gives way to the emoji.
+                    this.text.update(cx, |text, cx| text.focus(window, cx));
                     cx.notify();
                 });
             });
