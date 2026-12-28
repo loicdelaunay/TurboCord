@@ -118,6 +118,15 @@ impl RenderOnce for SettingsPage {
             .p(px(m.padding))
             .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
             .map(|d| if self.narrow.is_some() { d.w_full() } else { d.w(px(m.sidebar_width)) });
+        let leave = |close: OnAction| {
+            IconBtn::new("close", Glyph::Close, cx.tr(Label::Close))
+                .tone(crate::base::Tone::Tonal)
+                .on_click(move |_, window, cx| close(window, cx))
+        };
+        if self.narrow == Some(false) {
+            // The button of the content is not there.
+            nav = nav.child(div().flex().flex_none().justify_end().child(leave(self.on_close.clone())));
+        }
         for (title, entries) in self.sections {
             if let Some(title) = title {
                 nav = nav.child(section_title(title, cx));
@@ -156,7 +165,6 @@ impl RenderOnce for SettingsPage {
                 );
             }
         }
-        let close = self.on_close.clone();
         let content = div()
             .id("content")
             .flex()
@@ -185,11 +193,7 @@ impl RenderOnce for SettingsPage {
                                     .map(|f| IconBtn::new("back", Glyph::ArrowBack, cx.tr(Label::Close)).on_click(f)),
                             )
                             .child(div().flex_1().min_w_0().type_scale(Type::Headline).child(self.title))
-                            .child(
-                                IconBtn::new("close", Glyph::Close, cx.tr(Label::Close))
-                                    .tone(crate::base::Tone::Tonal)
-                                    .on_click(move |_, window, cx| close(window, cx)),
-                            ),
+                            .child(leave(self.on_close.clone())),
                     )
                     .children(self.children),
             );
@@ -542,4 +546,43 @@ pub fn row_skeletons(count: usize, row: f32, round: f32, cx: &App) -> Div {
             .child(skeleton(px(round), px(round), cx).rounded(cx.ui().round(round)))
             .child(skeleton(relative(WIDTHS[i % WIDTHS.len()]), text_px(12.0), cx))
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::{NavEntry, SettingsPage};
+    use crate::icons::Glyph;
+    use core::prelude::v1::test;
+    use gpui_kit::{prelude::*, *};
+    use std::{cell::Cell, rc::Rc};
+
+    struct Page(Option<bool>, Rc<Cell<usize>>);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let closed = self.1.clone();
+            let close = move |_: &mut Window, _: &mut App| closed.set(closed.get() + 1);
+            let page = SettingsPage::new("page", "Roles", "roles", &ScrollHandle::new(), |_, _, _| (), close)
+                .section(None, vec![NavEntry::new("roles", "Roles", Glyph::Badge)]);
+            match self.0 {
+                Some(content) => page.narrow(content, |_, _, _| ()),
+                None => page,
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn there_is_always_a_way_out_in_the_corner(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(Default::default(), Default::default(), crate::Strings::keys(), cx));
+        for shown in [None, Some(true), Some(false)] {
+            let closed = Rc::new(Cell::new(0));
+            let kept = closed.clone();
+            let (_, cx) = cx.add_window_view(|_, _| Page(shown, kept));
+            cx.simulate_resize(size(px(420.0), px(600.0)));
+            cx.run_until_parked();
+            cx.simulate_click(point(px(420.0 - 36.0), px(36.0)), Modifiers::default());
+            assert_eq!(closed.get(), 1, "{shown:?}");
+        }
+    }
 }

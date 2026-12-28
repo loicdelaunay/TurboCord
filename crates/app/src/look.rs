@@ -167,7 +167,7 @@ pub fn density(density: turbocord_core::Density) -> theme::Density {
     }
 }
 
-fn metrics(m: &theme::Metrics, zoom: f32) -> Metrics {
+pub fn metrics(m: &theme::Metrics, zoom: f32) -> Metrics {
     Metrics {
         message_layout: match m.message_layout {
             theme::MessageLayout::Inline => MessageLayout::Inline,
