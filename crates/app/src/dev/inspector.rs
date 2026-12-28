@@ -5,7 +5,6 @@ use crate::{
     i18n::{Text, Translate, dev as t},
     shared::{AppExt, copy, sleep},
 };
-use chrono::{DateTime, Local};
 use gpui_kit::{
     base::input::{InputEvent, InputState},
     prelude::*,
@@ -88,7 +87,10 @@ const fn opcode_name(opcode: u8) -> &'static str {
 }
 
 fn row(entry: &Entry, lang: crate::i18n::Lang) -> NetEntry {
-    let time = |at: std::time::SystemTime| DateTime::<Local>::from(at).format("%H:%M:%S%.3f").to_string();
+    let time = |at: std::time::SystemTime| {
+        let at = jiff::Timestamp::try_from(at).unwrap_or_default().to_zoned_datetime(jiff::tz::TimeZone::system());
+        at.strftime("%H:%M:%S%.3f").to_string()
+    };
     match &entry.record {
         Record::Rest { at, method, path, status, duration, received, sent, .. } => NetEntry {
             key: entry.number,

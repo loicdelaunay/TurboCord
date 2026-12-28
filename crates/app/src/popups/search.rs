@@ -136,7 +136,7 @@ impl Search {
         let (text, lang) = (self.query.read(cx).value(), cx.lang());
         self.suggestions = match filters::typed(&text) {
             Some(typed) => {
-                let today = format::now().date_naive();
+                let today = format::now().date();
                 let found = cx.core().read(|s| filters::suggestions(s, self.channel, &typed, today, lang));
                 found.into_iter().map(|(item, filter)| (item, Suggested::Filter(filter))).collect()
             }

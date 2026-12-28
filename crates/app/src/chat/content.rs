@@ -229,7 +229,7 @@ fn embed(instance: &Instance, e: &Received) -> (Rc<EmbedData>, Option<Medium>) {
     let footer = e.footer.as_ref().and_then(credit);
     let date = e.timestamp.as_deref().and_then(clock::parse_iso).map(format::local);
     // The date has no language of its own here: numbers read the same everywhere.
-    let date = date.map(|d| d.format("%Y-%m-%d %H:%M").to_string());
+    let date = date.map(|d| d.strftime("%Y-%m-%d %H:%M").to_string());
     let footer = match (footer, date) {
         (Some(mut footer), Some(date)) => {
             footer.name = format!("{} · {date}", footer.name).into();

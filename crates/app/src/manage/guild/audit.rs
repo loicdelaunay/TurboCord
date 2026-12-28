@@ -499,7 +499,7 @@ impl Audit {
         let id = line.id;
         let open = self.open.contains(&id);
         let muted = color(ColorRole::ON_SURFACE_VARIANT);
-        let when = format::message_time(cx.lang(), &format::local(id.timestamp_ms()), format::now().date_naive());
+        let when = format::message_time(cx.lang(), &format::local(id.timestamp_ms()), format::now().date());
         let avatar = line.user.and_then(|user| {
             cx.core().read(|s| {
                 let instance = s.instance(self.guild.instance)?;

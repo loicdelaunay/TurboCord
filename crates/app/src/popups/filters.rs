@@ -5,8 +5,8 @@ use crate::{
     i18n::{Lang, Text, find as t},
     lookup::{self, Found, Kind},
 };
-use chrono::{Days, Local, NaiveDate, NaiveTime, TimeZone};
 use gpui_kit::SharedString;
+use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use turbocord_core::{Key, Snowflake, State, client::SearchQuery};
 use turbocord_ui::{
     composer::{CompletionIcon, CompletionItem},
@@ -61,7 +61,7 @@ const HAS: [(&str, Text, Glyph); 8] = [
 pub enum Value {
     Id(Snowflake),
     What(&'static str),
-    Day(NaiveDate),
+    Day(Date),
     Is(bool),
 }
 
@@ -98,20 +98,14 @@ pub fn typed(text: &str) -> Option<Typed<'_>> {
 }
 
 /// 2026-12-28, or 28/12/2026 in French and 12/28/2026 in English.
-pub fn date(text: &str, lang: Lang) -> Option<NaiveDate> {
+pub fn date(text: &str, lang: Lang) -> Option<Date> {
     let text = text.trim();
     let local = if lang == Lang::French { "%d/%m/%Y" } else { "%m/%d/%Y" };
-    NaiveDate::parse_from_str(text, "%Y-%m-%d").or_else(|_| NaiveDate::parse_from_str(text, local)).ok()
+    Date::strptime("%Y-%m-%d", text).or_else(|_| Date::strptime(local, text)).ok()
 }
 
 /// What can be chosen for the filter being typed.
-pub fn suggestions(
-    state: &State,
-    place: Key,
-    typed: &Typed,
-    today: NaiveDate,
-    lang: Lang,
-) -> Vec<(CompletionItem, Filter)> {
+pub fn suggestions(state: &State, place: Key, typed: &Typed, today: Date, lang: Lang) -> Vec<(CompletionItem, Filter)> {
     const SHOWN: usize = 12;
     let name = typed.name;
     let text = typed.text.trim().to_lowercase();
@@ -142,7 +136,7 @@ pub fn suggestions(
             let days = [(t::TODAY, 0), (t::YESTERDAY, 1), (t::WEEK_AGO, 7), (t::MONTH_AGO, 30)];
             let usual =
                 days.into_iter().filter(|(label, _)| label.get(lang).contains(&text)).filter_map(|(label, ago)| {
-                    let day = today.checked_sub_days(Days::new(ago))?;
+                    let day = today.checked_sub(ago.days()).ok()?;
                     let (_, filter) = plain(Glyph::Event, format::short_date(lang, day), None, Value::Day(day));
                     let shown = format::short_date(lang, day);
                     Some((
@@ -159,15 +153,15 @@ pub fn suggestions(
 }
 
 /// The first identifier of a day, as counted here.
-fn start_of(day: NaiveDate) -> Option<Snowflake> {
-    let start = Local.from_local_datetime(&day.and_time(NaiveTime::MIN)).earliest()?;
-    Some(Snowflake::from_timestamp_ms(u64::try_from(start.timestamp_millis()).ok()?))
+fn start_of(day: Date) -> Option<Snowflake> {
+    let start = day.to_zoned_datetime(TimeZone::system()).ok()?;
+    Some(Snowflake::from_timestamp_ms(u64::try_from(start.timestamp().as_millisecond()).ok()?))
 }
 
 /// What to ask the server.
 pub fn query(words: &str, filters: &[Filter]) -> SearchQuery {
     let mut query = SearchQuery { content: words.trim().to_owned(), ..Default::default() };
-    let next = |day: NaiveDate| day.succ_opt().and_then(start_of);
+    let next = |day: Date| day.tomorrow().ok().and_then(start_of);
     // Several dates narrow the search: the closest bounds win.
     let mut no_later = |bound: Option<Snowflake>| {
         query.before = [query.before, bound].into_iter().flatten().min();
@@ -204,8 +198,8 @@ pub fn replaces(new: &Filter, old: &Filter) -> bool {
 mod tests {
     use super::*;
 
-    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    fn day(y: i16, m: i8, d: i8) -> Date {
+        jiff::civil::date(y, m, d)
     }
 
     fn filter(name: Name, value: Value) -> Filter {

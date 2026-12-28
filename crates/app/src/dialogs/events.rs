@@ -126,7 +126,7 @@ impl Events {
         let start = time(&Some(event.scheduled_start_time.clone()));
         let end = time(&event.scheduled_end_time);
         let when = match (&start, &end) {
-            (Some(start), Some(end)) if start.date_naive() == end.date_naive() => {
+            (Some(start), Some(end)) if start.date() == end.date() => {
                 format!("{} – {}", format::full(lang, start), format::clock(lang, end))
             }
             (Some(start), Some(end)) => format!("{} – {}", format::full(lang, start), format::full(lang, end)),

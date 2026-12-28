@@ -212,11 +212,8 @@ impl Row {
             if crate::dev::is_on(cx) { crate::dev::raw::precise(self.at) } else { format::full(lang, &time) };
         // Grouped messages and the one-line layout only have room for the hour.
         let short = self.grouped || cx.ui().is_inline();
-        let when = if short {
-            format::clock(lang, &time)
-        } else {
-            format::message_time(lang, &time, format::now().date_naive())
-        };
+        let when =
+            if short { format::clock(lang, &time) } else { format::message_time(lang, &time, format::now().date()) };
         if let Some((glyph, text)) = known.system {
             return self.system(channel, glyph, &known.author, text, when, cx);
         }
@@ -528,7 +525,7 @@ impl Preview {
         let lang = cx.lang();
         let author = cx.core().read(|s| author(s, self.channel, &self.message, 40.0));
         let time = format::local(super::rows::written_at(&self.message));
-        let when = format::message_time(lang, &time, format::now().date_naive());
+        let when = format::message_time(lang, &time, format::now().date());
         MessageRow::new(self.message.id.0, author.name, when, format::full(lang, &time))
             .author_color(author.color)
             .role(author.role)

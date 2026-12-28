@@ -80,7 +80,7 @@ impl Full {
             clock::parse_iso(relationship.since.as_deref().filter(|_| friend)?)
         });
         let since = since.map(|at| {
-            let day = format::date(lang, format::local(at).date_naive());
+            let day = format::date(lang, format::local(at).date());
             section(cx.t(social::FRIEND_SINCE), div().type_scale(Type::Small).child(day))
         });
         let accounts = self.profile.iter().flat_map(|p| &p.connected_accounts).map(|account| {

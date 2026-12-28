@@ -1,15 +1,16 @@
 //! Dates, durations and sizes, as people write them in each language.
 
 use crate::i18n::{Lang, common};
-use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike};
+use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use turbocord_ui::markdown::{Time, TimeStyle};
 
-pub fn local(ms: u64) -> DateTime<Local> {
-    i64::try_from(ms).ok().and_then(|ms| Local.timestamp_millis_opt(ms).single()).unwrap_or_default()
+pub fn local(ms: u64) -> ZonedDateTime {
+    let at = i64::try_from(ms).ok().and_then(|ms| Timestamp::from_millisecond(ms).ok());
+    at.unwrap_or_default().to_zoned_datetime(TimeZone::system())
 }
 
-pub fn now() -> DateTime<Local> {
-    Local::now()
+pub fn now() -> ZonedDateTime {
+    ZonedDateTime::now()
 }
 
 const MONTHS: [(&str, &str); 12] = [
@@ -42,7 +43,7 @@ fn word(lang: Lang, (en, fr): (&'static str, &'static str)) -> &'static str {
 }
 
 /// 14:05 in French, 2:05 PM in English.
-pub fn clock(lang: Lang, time: &DateTime<Local>) -> String {
+pub fn clock(lang: Lang, time: &ZonedDateTime) -> String {
     let (hour, minute) = (time.hour(), time.minute());
     match lang {
         Lang::French => format!("{hour:02}:{minute:02}"),
@@ -54,9 +55,9 @@ pub fn clock(lang: Lang, time: &DateTime<Local>) -> String {
 }
 
 /// 28 December 2026
-pub fn date(lang: Lang, date: NaiveDate) -> String {
+pub fn date(lang: Lang, date: Date) -> String {
     let (day, year) = (date.day(), date.year());
-    let month = word(lang, MONTHS[date.month0() as usize]);
+    let month = word(lang, MONTHS[date.month() as usize - 1]);
     match (lang, day) {
         (Lang::French, 1) => format!("1er {month} {year}"),
         (Lang::French, _) => format!("{day} {month} {year}"),
@@ -65,7 +66,7 @@ pub fn date(lang: Lang, date: NaiveDate) -> String {
 }
 
 /// 28/12/2026
-pub fn short_date(lang: Lang, date: NaiveDate) -> String {
+pub fn short_date(lang: Lang, date: Date) -> String {
     let (day, month, year) = (date.day(), date.month(), date.year());
     match lang {
         Lang::French => format!("{day:02}/{month:02}/{year}"),
@@ -74,9 +75,9 @@ pub fn short_date(lang: Lang, date: NaiveDate) -> String {
 }
 
 /// Monday, 28 December 2026 14:05
-pub fn full(lang: Lang, time: &DateTime<Local>) -> String {
-    let day = word(lang, DAYS[time.weekday().num_days_from_monday() as usize]);
-    let (date, clock) = (date(lang, time.date_naive()), clock(lang, time));
+pub fn full(lang: Lang, time: &ZonedDateTime) -> String {
+    let day = word(lang, DAYS[time.weekday().to_monday_zero_offset() as usize]);
+    let (date, clock) = (date(lang, time.date()), clock(lang, time));
     match lang {
         Lang::French => format!("{day} {date} {clock}"),
         Lang::English => format!("{day}, {date} {clock}"),
@@ -84,12 +85,12 @@ pub fn full(lang: Lang, time: &DateTime<Local>) -> String {
 }
 
 /// Next to a message: only the hour today, the day before that.
-pub fn message_time(lang: Lang, time: &DateTime<Local>, today: NaiveDate) -> String {
+pub fn message_time(lang: Lang, time: &ZonedDateTime, today: Date) -> String {
     let clock = clock(lang, time);
-    match (today - time.date_naive()).num_days() {
+    match (today - time.date()).get_days() {
         0 => common::today_at(lang, clock),
         1 => common::yesterday_at(lang, clock),
-        _ => format!("{} {clock}", short_date(lang, time.date_naive())),
+        _ => format!("{} {clock}", short_date(lang, time.date())),
     }
 }
 
@@ -121,8 +122,9 @@ pub fn relative(lang: Lang, seconds: i64) -> String {
 
 /// A `<t:…>` of a message.
 pub fn timestamp(lang: Lang, unix: i64, style: TimeStyle) -> Time {
-    let Some(time) = Local.timestamp_opt(unix, 0).single() else { return Time::default() };
-    let day = time.date_naive();
+    let Ok(at) = Timestamp::from_second(unix) else { return Time::default() };
+    let time = at.to_zoned_datetime(TimeZone::system());
+    let day = time.date();
     let text = match style {
         TimeStyle::ShortTime => clock(lang, &time),
         TimeStyle::LongTime => format!("{:02}:{:02}:{:02}", time.hour(), time.minute(), time.second()),
@@ -130,7 +132,7 @@ pub fn timestamp(lang: Lang, unix: i64, style: TimeStyle) -> Time {
         TimeStyle::LongDate => date(lang, day),
         TimeStyle::ShortDateTime => format!("{} {}", date(lang, day), clock(lang, &time)),
         TimeStyle::LongDateTime => full(lang, &time),
-        TimeStyle::Relative => relative(lang, unix - now().timestamp()),
+        TimeStyle::Relative => relative(lang, unix - now().timestamp().as_second()),
     };
     Time { text: text.into(), full: full(lang, &time).into() }
 }
@@ -170,8 +172,8 @@ mod tests {
     use super::*;
     use Lang::{English, French};
 
-    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Local> {
-        Local.with_ymd_and_hms(y, m, d, h, min, 0).unwrap()
+    fn at(y: i16, m: i8, d: i8, h: i8, min: i8) -> ZonedDateTime {
+        jiff::civil::date(y, m, d).at(h, min, 0, 0).to_zoned_datetime(TimeZone::system()).unwrap()
     }
 
     #[test]
@@ -182,12 +184,12 @@ mod tests {
         assert_eq!(clock(English, &at(2026, 1, 1, 0, 30)), "12:30 AM");
         assert_eq!(full(French, &time), "lundi 28 décembre 2026 14:05");
         assert_eq!(full(English, &time), "Monday, December 28, 2026 2:05 PM");
-        assert_eq!(date(French, at(2026, 8, 1, 0, 0).date_naive()), "1er août 2026");
+        assert_eq!(date(French, at(2026, 8, 1, 0, 0).date()), "1er août 2026");
     }
 
     #[test]
     fn a_message_says_its_day_only_when_needed() {
-        let today = at(2026, 12, 28, 0, 0).date_naive();
+        let today = at(2026, 12, 28, 0, 0).date();
         assert_eq!(message_time(French, &at(2026, 12, 28, 9, 0), today), "Aujourd’hui à 09:00");
         assert_eq!(message_time(English, &at(2026, 12, 27, 9, 0), today), "Yesterday at 9:00 AM");
         assert_eq!(message_time(French, &at(2026, 12, 1, 9, 0), today), "01/12/2026 09:00");

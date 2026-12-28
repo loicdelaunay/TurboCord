@@ -12,11 +12,15 @@ use crate::{
     overlay,
     shared::AppExt,
 };
-use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime, TimeZone, Timelike};
 use gpui_kit::{
     base::input::{InputEvent, InputState, TextareaState},
     prelude::*,
     *,
+};
+use jiff::{
+    SignedDuration, ToSpan, ZonedDateTime,
+    civil::{Date, Time, time},
+    tz::TimeZone,
 };
 use turbocord_core::{Key, Snowflake, client::ScheduledEventEdit, clock};
 use turbocord_model::ScheduledEvent;
@@ -34,36 +38,37 @@ const SOMEWHERE: u8 = 3;
 /// Everything here is in the time of this computer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Moment {
-    day: NaiveDate,
-    time: NaiveTime,
+    day: Date,
+    time: Time,
 }
 
 impl Moment {
-    fn of(time: DateTime<Local>) -> Self {
-        Self { day: time.date_naive(), time: time.time().with_second(0).unwrap_or_default() }
+    fn of(at: &ZonedDateTime) -> Self {
+        Self { day: at.date(), time: time(at.hour(), at.minute(), 0, 0) }
     }
 
     /// In Unix milliseconds. An hour that does not exist, when the clocks
     /// change, becomes the next one.
     fn ms(self) -> u64 {
-        let naive = self.day.and_time(self.time);
-        let found = Local.from_local_datetime(&naive).earliest();
-        let found = found.or_else(|| Local.from_local_datetime(&(naive + chrono::Duration::hours(1))).earliest());
-        found.map_or(0, |t| u64::try_from(t.timestamp_millis()).unwrap_or(0))
+        let found = self.day.to_datetime(self.time).to_zoned_datetime(TimeZone::system());
+        found.map_or(0, |t| u64::try_from(t.timestamp().as_millisecond()).unwrap_or(0))
     }
 
     fn later(self, hours: i64) -> Self {
-        let naive = self.day.and_time(self.time) + chrono::Duration::hours(hours);
-        Self { day: naive.date(), time: naive.time() }
+        self.after(SignedDuration::from_hours(hours))
+    }
+
+    fn after(self, duration: SignedDuration) -> Self {
+        let at = self.day.to_datetime(self.time).saturating_add(duration);
+        Self { day: at.date(), time: at.time() }
     }
 }
 
 /// The next half hour that leaves some time to people.
-fn next_slot(now: DateTime<Local>) -> Moment {
+fn next_slot(now: &ZonedDateTime) -> Moment {
     let now = Moment::of(now);
     let half = if now.time.minute() < 30 { 30 } else { 60 };
-    let naive = now.day.and_time(now.time) + chrono::Duration::minutes(i64::from(half - now.time.minute()));
-    Moment { day: naive.date(), time: naive.time() }
+    now.after(SignedDuration::from_mins(i64::from(half - now.time.minute())))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,8 +101,8 @@ pub fn open(guild: Key, known: Option<ScheduledEvent>, window: &mut Window, cx: 
         let location = cx.new(|cx| InputState::new(window, cx).default_value(place));
         let description = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6));
         description.update(cx, |d, cx| d.set_value(event.description.clone().unwrap_or_default(), window, cx));
-        let moment = |text: &str| clock::parse_iso(text).map(|ms| Moment::of(format::local(ms)));
-        let start = moment(&event.scheduled_start_time).unwrap_or_else(|| next_slot(format::now()));
+        let moment = |text: &str| clock::parse_iso(text).map(|ms| Moment::of(&format::local(ms)));
+        let start = moment(&event.scheduled_start_time).unwrap_or_else(|| next_slot(&format::now()));
         let end = event.scheduled_end_time.as_deref().and_then(moment).unwrap_or_else(|| start.later(1));
         let typed = vec![
             cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()),
@@ -206,24 +211,24 @@ impl Editor {
         let length = self.end.ms().saturating_sub(self.start.ms());
         *self.moment(end) = new;
         if end == End::Start {
-            self.end = Moment::of(format::local(self.start.ms() + length.max(60_000)));
+            self.end = Moment::of(&format::local(self.start.ms() + length.max(60_000)));
         }
         self.error = None;
         cx.notify();
     }
 
     fn choose_day(&mut self, end: End, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        const DAYS: u64 = 366;
+        const DAYS: i32 = 366;
         let this = cx.weak_entity();
-        let first = format::now().date_naive();
+        let first = format::now().date();
         let list = move |cx: &App| {
             let lang = cx.lang();
-            let days = (0..DAYS).filter_map(|n| Some((n, first.checked_add_days(Days::new(n))?)));
-            days.map(|(n, day)| Choice::new(n, day_name(lang, day), Look::Plain)).collect()
+            let days = (0..DAYS).filter_map(|n| Some((n, first.checked_add(n.days()).ok()?)));
+            days.map(|(n, day)| Choice::new(n as u64, day_name(lang, day), Look::Plain)).collect()
         };
         choose::open(at, list, window, cx, move |n, _, cx| {
             let _ = this.update(cx, |this, cx| {
-                if let Some(day) = first.checked_add_days(Days::new(n)) {
+                if let Ok(day) = first.checked_add((n as i64).days()) {
                     let time = this.moment(end).time;
                     this.set(end, Moment { day, time }, cx);
                 }
@@ -234,7 +239,10 @@ impl Editor {
     fn choose_time(&mut self, end: End, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         const STEP: u32 = 15;
         let this = cx.weak_entity();
-        let time = |n: u64| NaiveTime::from_num_seconds_from_midnight_opt(n as u32 * STEP * 60, 0);
+        let time = |n: u64| {
+            let minutes = n as u32 * STEP;
+            Time::new((minutes / 60) as i8, (minutes % 60) as i8, 0, 0).ok()
+        };
         let list = move |cx: &App| {
             let lang = cx.lang();
             let all = (0..u64::from(24 * 60 / STEP)).filter_map(|n| Some((n, time(n)?)));
@@ -335,19 +343,19 @@ impl Editor {
     }
 }
 
-fn day_name(lang: Lang, day: NaiveDate) -> String {
-    let noon = NaiveTime::from_hms_opt(12, 0, 0).unwrap_or_default();
+fn day_name(lang: Lang, day: Date) -> String {
+    let noon = time(12, 0, 0, 0);
     // "Monday, December 28, 2026 12:00 PM", without its hour.
-    let full = Local.from_local_datetime(&day.and_time(noon)).earliest().map(|t| format::full(lang, &t));
+    let full = day.to_datetime(noon).to_zoned_datetime(TimeZone::system()).map(|t| format::full(lang, &t));
     let full = full.unwrap_or_default();
     let clock = time_name(lang, noon);
     full.strip_suffix(&clock).unwrap_or(&full).trim_end().to_owned()
 }
 
-fn time_name(lang: Lang, time: NaiveTime) -> String {
-    let today = format::now().date_naive();
-    let known = Local.from_local_datetime(&today.and_time(time)).earliest();
-    known.map_or_else(|| time.format("%H:%M").to_string(), |t| format::clock(lang, &t))
+fn time_name(lang: Lang, time: Time) -> String {
+    let today = format::now().date();
+    let known = today.to_datetime(time).to_zoned_datetime(TimeZone::system());
+    known.map_or_else(|_| time.strftime("%H:%M").to_string(), |t| format::clock(lang, &t))
 }
 
 impl Render for Editor {
@@ -419,29 +427,32 @@ impl Render for Editor {
 mod tests {
     use super::{Moment, day_name, next_slot, time_name};
     use crate::i18n::Lang;
-    use chrono::{Local, NaiveDate, NaiveTime, TimeZone};
+    use jiff::{
+        civil::{date, time},
+        tz::TimeZone,
+    };
 
     #[test]
     fn slots_are_on_the_half_hour() {
-        let at = |h, m| Local.with_ymd_and_hms(2026, 12, 28, h, m, 0).unwrap();
+        let at = |h, m| date(2026, 12, 28).at(h, m, 0, 0).to_zoned_datetime(TimeZone::system()).unwrap();
         let slot = |h, m| {
-            let s = next_slot(at(h, m));
-            (s.day.to_string(), s.time.format("%H:%M").to_string())
+            let s = next_slot(&at(h, m));
+            (s.day.to_string(), s.time.strftime("%H:%M").to_string())
         };
         assert_eq!(slot(14, 5), ("2026-12-28".into(), "14:30".into()));
         assert_eq!(slot(14, 30), ("2026-12-28".into(), "15:00".into()));
         assert_eq!(slot(23, 45), ("2026-12-29".into(), "00:00".into()));
-        let start = Moment::of(at(23, 30));
+        let start = Moment::of(&at(23, 30));
         assert_eq!(start.later(1).ms() - start.ms(), 3_600_000);
         assert_eq!(start.later(1).day.to_string(), "2026-12-29");
     }
 
     #[test]
     fn days_and_hours_in_words() {
-        let day = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let day = date(2026, 12, 28);
         assert_eq!(day_name(Lang::French, day), "lundi 28 décembre 2026");
         assert_eq!(day_name(Lang::English, day), "Monday, December 28, 2026");
-        let time = NaiveTime::from_hms_opt(20, 15, 0).unwrap();
+        let time = time(20, 15, 0, 0);
         assert_eq!((time_name(Lang::French, time), time_name(Lang::English, time)), ("20:15".into(), "8:15 PM".into()));
     }
 }

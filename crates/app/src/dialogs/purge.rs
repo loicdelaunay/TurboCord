@@ -66,7 +66,7 @@ async fn delete(core: &Core, channel: Key, messages: Vec<Snowflake>) -> turbocor
 impl Purge {
     fn lines(&self, cx: &App) -> Vec<Line> {
         let lang = cx.lang();
-        let today = format::now().date_naive();
+        let today = format::now().date();
         let mut lines: Vec<_> = cx.core().read(|s| {
             let (Some(window), Some(instance)) = (s.messages(self.channel), s.instance(self.channel.instance)) else {
                 return Vec::new();

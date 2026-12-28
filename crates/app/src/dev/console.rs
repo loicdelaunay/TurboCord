@@ -86,7 +86,7 @@ impl Console {
             LogLevel::Info => ColorRole::ON_SURFACE,
             LogLevel::Debug => ColorRole::ON_SURFACE_VARIANT,
         };
-        let time = format::local(entry.time).format("%H:%M:%S%.3f").to_string();
+        let time = format::local(entry.time).strftime("%H:%M:%S%.3f").to_string();
         let quiet = |width: f32, text: String| {
             div().flex_none().w(px(width)).truncate().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(text)
         };

@@ -219,7 +219,7 @@ impl Webhooks {
         let lang = cx.lang();
         let open = self.open.as_ref().filter(|o| o.id == hook.id);
         let name: SharedString = hook.name.clone().unwrap_or_default().into();
-        let date = format::date(lang, format::local(hook.id.timestamp_ms()).date_naive());
+        let date = format::date(lang, format::local(hook.id.timestamp_ms()).date());
         let detail: SharedString = match (hook.kind, &hook.user) {
             (2, _) => cx.t(t::FOLLOWED_CHANNEL),
             (3, _) => cx.t(t::APP_WEBHOOK),

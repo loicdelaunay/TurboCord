@@ -304,7 +304,7 @@ impl Members {
         let now = clock::now_ms();
         let silenced =
             member.communication_disabled_until.as_deref().and_then(clock::parse_iso).is_some_and(|until| until > now);
-        let date = |ms: u64| format::short_date(cx.lang(), format::local(ms).date_naive());
+        let date = |ms: u64| format::short_date(cx.lang(), format::local(ms).date());
         let joined = member.joined_at.as_deref().and_then(clock::parse_iso).map(date);
         let detail = match &joined {
             Some(joined) => format!("{} · {}", user.username, t::joined(cx.lang(), joined)),

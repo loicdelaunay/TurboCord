@@ -591,7 +591,7 @@ impl Messages {
         };
         let more = if first.is_none() { "+" } else { "" };
         let count = crate::i18n::chat::new_messages(lang, count as u64).replacen(' ', &format!("{more} "), 1);
-        let text = t::new_since(lang, count, format::date(lang, format::local(since).date_naive()));
+        let text = t::new_since(lang, count, format::date(lang, format::local(since).date()));
         let m = cx.ui().metrics();
         Some(
             pill("unread-bar", ColorRole::PRIMARY, ColorRole::ON_PRIMARY)

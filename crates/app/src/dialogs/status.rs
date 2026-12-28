@@ -7,12 +7,12 @@ use crate::{
     overlay, popups,
     shared::{AppExt, act},
 };
-use chrono::{DateTime, Days, Local, NaiveTime, TimeZone};
 use gpui_kit::{
     base::input::{InputEvent, InputState},
     prelude::*,
     *,
 };
+use jiff::ZonedDateTime;
 use turbocord_core::{InstanceId, client::CustomStatus, clock};
 use turbocord_model::Status;
 use turbocord_ui::{
@@ -34,15 +34,12 @@ const DELAYS: [(Text, Option<u64>); 5] = [
 ];
 
 /// When a status set at `now` ends.
-fn end(delay: Option<u64>, now: DateTime<Local>) -> Option<u64> {
-    let ms = |t: DateTime<Local>| u64::try_from(t.timestamp_millis()).ok();
+fn end(delay: Option<u64>, now: &ZonedDateTime) -> Option<u64> {
+    let ms = |t: &ZonedDateTime| u64::try_from(t.timestamp().as_millisecond()).ok();
     match delay {
         Some(0) => None,
         Some(minutes) => Some(ms(now)? + minutes * 60_000),
-        None => {
-            let midnight = now.date_naive().checked_add_days(Days::new(1))?.and_time(NaiveTime::MIN);
-            ms(Local.from_local_datetime(&midnight).earliest()?)
-        }
+        None => ms(&now.tomorrow().ok()?.start_of_day().ok()?),
     }
 }
 
@@ -85,7 +82,7 @@ impl Editor {
             text,
             emoji_name,
             emoji_id: None,
-            expires_at: end(DELAYS[self.delay].1, format::now()).map(clock::to_iso),
+            expires_at: end(DELAYS[self.delay].1, &format::now()).map(clock::to_iso),
         });
         let (instance, status) = (self.instance, self.status);
         act(cx, |core| async move { core.set_status(instance, status, custom).await });
@@ -174,12 +171,12 @@ impl Render for Editor {
 #[cfg(test)]
 mod tests {
     use super::end;
-    use chrono::{Local, TimeZone};
+    use jiff::{civil::date, tz::TimeZone};
 
     #[test]
     fn a_status_ends_when_said() {
-        let now = Local.with_ymd_and_hms(2026, 12, 28, 22, 10, 0).unwrap();
-        let after = |delay| end(delay, now).map(|t| (t - now.timestamp_millis() as u64) / 60_000);
+        let now = date(2026, 12, 28).at(22, 10, 0, 0).to_zoned_datetime(TimeZone::system()).unwrap();
+        let after = |delay| end(delay, &now).map(|t| (t - now.timestamp().as_millisecond() as u64) / 60_000);
         assert_eq!((after(Some(0)), after(Some(30)), after(None)), (None, Some(30), Some(110)));
     }
 }

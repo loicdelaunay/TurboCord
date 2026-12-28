@@ -19,11 +19,11 @@ turbocord-theme.workspace = true
 turbocord-ui.workspace = true
 anyhow.workspace = true
 base64.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 futures.workspace = true
 # Pictures are made smaller before they leave; the logo gets its badge, next to the clock.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 parking_lot.workspace = true
 # QR codes of the login by phone.
 qrcodegen = "1"

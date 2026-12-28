@@ -303,7 +303,7 @@ pub fn badges(profile: Option<&Profile>) -> Option<Div> {
 /// The dates of the account and of the membership.
 pub fn dates(person: Key, joined: Option<u64>, cx: &App) -> Div {
     let lang = cx.lang();
-    let day = |at: u64| format::date(lang, format::local(at).date_naive());
+    let day = |at: u64| format::date(lang, format::local(at).date());
     let line = |text: String| div().type_scale(Type::Small).child(text);
     div()
         .flex()

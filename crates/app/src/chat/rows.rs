@@ -1,7 +1,7 @@
 //! From the messages in memory to the rows of the list.
 
 use crate::format;
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use std::sync::Arc;
 use turbocord_core::{
     Snowflake, clock,
@@ -28,7 +28,7 @@ pub struct Row {
     /// Continues the message above: no avatar nor name.
     pub grouped: bool,
     /// The first of its day.
-    pub day: Option<NaiveDate>,
+    pub day: Option<Date>,
     /// Below the "new messages" line.
     pub unread: bool,
     /// Written by someone blocked: folded.
@@ -82,14 +82,14 @@ fn rows_of<'a>(
             (Some(nonce), true) => RowKey::Unsent(nonce.clone()),
             _ => RowKey::Message(message.id),
         };
-        let day = format::local(at).date_naive();
+        let day = format::local(at).date();
         let new = divider.is_some_and(|d| message.id > d) && !item.is_pending();
         let unread = new && read_seen && !unread_drawn;
         unread_drawn |= new;
         read_seen |= !new;
         let folded = blocked(message.author.id);
         let above = rows.last();
-        let new_day = above.is_none_or(|a| format::local(a.at).date_naive() != day);
+        let new_day = above.is_none_or(|a| format::local(a.at).date() != day);
         let grouped = above.is_some_and(|a| {
             let former = &a.item.message;
             !new_day

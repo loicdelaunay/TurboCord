@@ -50,7 +50,7 @@ fn json(object: Object, cx: &App) -> Option<String> {
 
 /// To the millisecond, in the user's time and in the one of servers.
 pub fn precise(ms: u64) -> String {
-    format!("{} · {}", format::local(ms).format("%Y-%m-%d %H:%M:%S%.3f %:z"), clock::to_iso(ms))
+    format!("{} · {}", format::local(ms).strftime("%Y-%m-%d %H:%M:%S%.3f %:z"), clock::to_iso(ms))
 }
 
 /// Below the identifier of a menu, in developer mode only.
@@ -64,7 +64,7 @@ pub fn entry(object: Object, cx: &App) -> Option<MenuEntry> {
         Object::Channel(key) | Object::Guild(key) => key.id,
     };
     let at = id.timestamp_ms();
-    let when = format::local(at).format("%Y-%m-%d %H:%M:%S%.3f").to_string();
+    let when = format::local(at).strftime("%Y-%m-%d %H:%M:%S%.3f").to_string();
     let mut entries = vec![
         MenuEntry::new(cx.t(t::COPY_JSON), move |_, cx| {
             if let Some(json) = json(object, cx) {
