@@ -94,7 +94,9 @@ impl Search {
                 this.suggest(cx);
             }
             InputEvent::PressEnter { .. } => {
-                let typing = filters::typed(&query.read(cx).value()).is_some();
+                let text = query.read(cx).value();
+                // With filters and no word, Enter is about the filters.
+                let typing = filters::typed(&text).is_some() || text.is_empty() && this.filters.is_empty();
                 if typing && !this.suggestions.is_empty() {
                     this.pick(this.selected, window, cx);
                 } else {

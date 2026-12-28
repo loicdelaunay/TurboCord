@@ -78,6 +78,8 @@ pub struct ChannelRow {
     icon: ChannelIcon,
     private: bool,
     person: Option<(Option<Source>, Option<Presence>)>,
+    /// Who the initials are of, when the name says more than that.
+    called: Option<SharedString>,
     depth: u8,
     selected: bool,
     unread: bool,
@@ -99,6 +101,7 @@ impl ChannelRow {
             icon,
             private: false,
             person: None,
+            called: None,
             depth: 0,
             selected: false,
             unread: false,
@@ -120,6 +123,12 @@ impl ChannelRow {
         presence: Option<Presence>,
     ) -> Self {
         Self { person: Some((avatar, presence)), ..Self::new(id, name, ChannelIcon::Text) }
+    }
+
+    /// Takes the initials that stand for a missing picture from another name.
+    pub fn called(mut self, name: impl Into<SharedString>) -> Self {
+        self.called = Some(name.into());
+        self
     }
 
     /// Second line, where the density leaves room for it.
@@ -214,7 +223,7 @@ impl RenderOnce for ChannelRow {
         }
 
         let leading = match self.person {
-            Some((avatar, presence)) => Avatar::new("avatar", self.name.clone(), m.avatar_list)
+            Some((avatar, presence)) => Avatar::new("avatar", self.called.unwrap_or(self.name.clone()), m.avatar_list)
                 .image(avatar)
                 .presence(presence)
                 .on(container.unwrap_or(surface))

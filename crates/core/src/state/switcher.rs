@@ -226,7 +226,10 @@ fn mentions(instance: &Instance, channel: Snowflake, m: &mut Matcher) -> Scored 
         }
     };
     match guild {
-        Some(guild) => guild.members.keys().filter_map(|id| instance.users.get(id)).for_each(&mut person),
+        Some(guild) => {
+            let others = guild.members.keys().filter(|id| **id != instance.me.id);
+            others.filter_map(|id| instance.users.get(id)).for_each(&mut person);
+        }
         None => {
             instance.channel(channel).into_iter().flat_map(|c| instance.recipients(c)).for_each(&mut person);
         }

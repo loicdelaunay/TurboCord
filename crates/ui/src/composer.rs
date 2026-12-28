@@ -575,7 +575,7 @@ impl RenderOnce for Completion {
                             .flex_none()
                             .max_w(relative(0.6))
                             .truncate()
-                            .when_some(item.color, |d, c| d.text_color(crate::theme::readable(c)))
+                            .when_some(item.color.filter(|_| !selected), |d, c| d.text_color(crate::theme::readable(c)))
                             .child(item.title),
                     )
                     .children(item.detail.map(|d| {

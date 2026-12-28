@@ -36,6 +36,7 @@ struct Forward {
 
 struct Place {
     key: Key,
+    name: String,
     private: bool,
     icon: ChannelIcon,
     avatar: Option<Source>,
@@ -68,6 +69,7 @@ impl Forward {
                 let private = channel.kind.is_dm();
                 Some(Place {
                     key,
+                    name: s.channel_name(key),
                     private,
                     icon: crate::shell::channel_icon(channel.kind),
                     avatar: private.then(|| images::conversation(instance, channel, 32.0)).flatten(),
@@ -89,7 +91,7 @@ impl Render for Forward {
             let to = place.key;
             let name = panel::place(to, cx);
             let row = if place.private {
-                ChannelRow::conversation(("place", i), name, place.avatar, None)
+                ChannelRow::conversation(("place", i), name, place.avatar, None).called(place.name)
             } else {
                 ChannelRow::new(("place", i), name, place.icon)
             };

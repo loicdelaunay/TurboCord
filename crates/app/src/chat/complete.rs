@@ -139,6 +139,10 @@ pub fn suggest(channel: Key, text: &str, cursor: usize, cx: &App) -> Option<Sugg
             cx.core().read(|s| {
                 for c in s.complete(channel, &query, SHOWN / 2) {
                     let Some(emoji) = &c.emoji else { continue };
+                    // Letters in the right order are too little to come before the usual ones.
+                    if !c.label.to_lowercase().contains(&query.text.to_lowercase()) {
+                        continue;
+                    }
                     let icon = emoji.id.map(|id| images::emoji(s, channel.instance, id, emoji.animated, 24.0));
                     let Some(icon) = icon else { continue };
                     let item =

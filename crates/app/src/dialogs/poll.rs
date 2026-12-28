@@ -144,7 +144,7 @@ impl Poll {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(text_field("text", &answer.text, label, cx).max_length(MAX_ANSWER).error(too_long)),
+                    .child(text_field("text", &answer.text, label, cx).error(too_long)),
             )
             .children(remove)
     }

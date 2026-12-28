@@ -158,7 +158,10 @@ impl Inbox {
             let id = ElementId::Name(format!("{}-{}", key.instance.0, key.id).into());
             let name = panel::place(key, cx);
             let row = match u.person {
-                Some(picture) => ChannelRow::conversation(id, name, picture, None),
+                Some(picture) => {
+                    let own = cx.core().read(|s| s.channel_name(key));
+                    ChannelRow::conversation(id, name, picture, None).called(own)
+                }
                 None => ChannelRow::new(id, name, u.icon),
             };
             row.unread(u.badge.unread)

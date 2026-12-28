@@ -59,6 +59,8 @@ pub struct CommandLine {
     asked: Option<String>,
     asking: Option<Task<()>>,
     problem: Option<SharedString>,
+    /// Holds the keyboard when there is no field to do it.
+    focus: FocusHandle,
 }
 
 impl EventEmitter<Closed> for CommandLine {}
@@ -82,6 +84,7 @@ impl CommandLine {
             asked: None,
             asking: None,
             problem: None,
+            focus: cx.focus_handle(),
         };
         let required: Vec<_> = this.slash.options.iter().filter(|o| o.required).cloned().collect();
         for option in required {
@@ -117,12 +120,23 @@ impl CommandLine {
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         if let Some(field) = self.fields.get(self.active) {
             field.input.update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            self.focus.focus(window, cx);
         }
     }
 
-    /// Without any option there is no field to hold the keyboard.
-    pub fn is_bare(&self) -> bool {
-        self.fields.is_empty()
+    /// Without any field, these keys come here.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.fields.is_empty() {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "enter" => self.run(window, cx),
+            "tab" => self.tab(window, cx),
+            "escape" | "backspace" => cx.emit(Closed),
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -366,7 +380,7 @@ impl CommandLine {
                 }
                 continue;
             } else {
-                slash::read(option, &text, lang).map_err(|e| (i, format!("{} : {e}", option.name)))?
+                slash::read(option, &text, lang).map_err(|e| (i, format!("{} — {e}", option.name)))?
             };
             let (kind, name) = (option.kind, option.name.clone());
             values.push(OptionValue { kind, name, value: Some(value), options: Vec::new(), focused: false });
@@ -525,6 +539,8 @@ impl Render for CommandLine {
         });
         let others: Vec<_> = others.collect();
         div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
             .flex()
             .flex_1()
             .min_w_0()

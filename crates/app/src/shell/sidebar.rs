@@ -296,7 +296,12 @@ impl Sidebar {
                     .items_center()
                     .justify_between()
                     .px(px(m.gap * 2.0))
-                    .child(turbocord_ui::channels::section_title(cx.t(t::DIRECT_MESSAGES), cx).px_0())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(turbocord_ui::channels::section_title(cx.t(t::DIRECT_MESSAGES), cx).px_0()),
+                    )
                     .child(
                         IconBtn::new("new-group", Glyph::Add, cx.t(crate::i18n::social::NEW_GROUP))
                             .size(m.icon * 1.2)
@@ -420,6 +425,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
         view.avatar,
         view.presence,
     )
+    .called(cx.core().read(|s| s.channel_name(key)))
     .subtitle(view.detail)
     .selected(shown == Some(key))
     .unread(c.badge.unread)

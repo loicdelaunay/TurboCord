@@ -235,7 +235,9 @@ impl Gifs {
             let usable = sources.iter().copied().find(|x| is_usable(s, *x) && *x != GifSource::Favourites);
             (sources, usable)
         });
-        let source = last.filter(|s| sources.contains(s)).or(usable).or(sources.first().copied());
+        // The last one used, unless its key or its folder went away.
+        let last = last.filter(|l| sources.contains(l) && cx.core().read(|s| is_usable(s, *l)));
+        let source = last.or(usable).or(sources.first().copied());
         let mut this = Self {
             chosen,
             query,

@@ -219,7 +219,7 @@ impl Shell {
         let combined = keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform;
         let letter =
             keys.key_char.as_deref().filter(|c| !combined && !c.chars().any(|c| c.is_whitespace() || c.is_control()));
-        let elsewhere = window.context_stack().iter().any(|c| c.contains("Input") || c.contains(keys::MESSAGES));
+        let elsewhere = window.context_stack().iter().any(|c| c.contains("Input") || c.contains(keys::MESSAGES) || c.contains(keys::COMPOSER));
         if let Some(letter) = letter
             && !elsewhere
             && self.page.is_none()
@@ -532,6 +532,20 @@ impl Render for Shell {
 }
 
 impl Shell {
+    /// A shortcut about the conversation: it does nothing when a page or a dialog
+    /// covers it.
+    fn here<A: 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        f: impl Fn(&mut Self, &A, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, action, window, cx| {
+            if this.page.is_none() && !overlay::is_open(cx) {
+                f(this, action, window, cx);
+            }
+        })
+    }
+
     fn shortcuts(&self, content: Div, cx: &mut Context<Self>) -> Div {
         use keys::*;
         let tabs = navigate::tabs_shortcuts(content);
@@ -539,32 +553,28 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
             .on_action(cx.listener(|this, _: &ScrollUp, _, cx| this.messages.update(cx, |m, cx| m.scroll(-0.9, cx))))
             .on_action(cx.listener(|this, _: &ScrollDown, _, cx| this.messages.update(cx, |m, cx| m.scroll(0.9, cx))))
-            .on_action(cx.listener(|this, _: &AttachFiles, window, cx| {
+            .on_action(self.here(cx, |this, _: &AttachFiles, window, cx| {
                 this.composer.update(cx, |c, cx| c.browse(window, cx));
             }))
-            .on_action(cx.listener(|this, _: &OpenEmoji, window, cx| {
+            .on_action(self.here(cx, |this, _: &OpenEmoji, window, cx| {
                 this.composer.update(cx, |c, cx| c.pick_emoji(window, cx));
             }))
-            .on_action(cx.listener(|this, _: &OpenGifs, window, cx| {
+            .on_action(self.here(cx, |this, _: &OpenGifs, window, cx| {
                 this.composer.update(cx, |c, cx| c.express(popups::expressions::Page::Gifs, None, window, cx));
             }))
-            .on_action(cx.listener(|this, _: &OpenStickers, window, cx| {
+            .on_action(self.here(cx, |this, _: &OpenStickers, window, cx| {
                 this.composer.update(cx, |c, cx| c.express(popups::expressions::Page::Stickers, None, window, cx));
             }))
-            .on_action(|_: &QuickSwitch, window, cx| {
-                if !overlay::is_open(cx) {
-                    dialogs::switcher::open(window, cx);
-                }
-            })
+            .on_action(self.here(cx, |_, _: &QuickSwitch, window, cx| dialogs::switcher::open(window, cx)))
+            .on_action(self.here(cx, |_, _: &OpenPins, window, cx| popups::pins::open(None, window, cx)))
+            .on_action(self.here(cx, |_, _: &OpenSearch, window, cx| popups::search::open(window, cx)))
+            .on_action(self.here(cx, |_, _: &ToggleInbox, window, cx| popups::inbox::open(None, window, cx)))
             .on_action(|_: &ShowShortcuts, window, cx| {
                 if !overlay::is_open(cx) {
                     dialogs::shortcuts::open(window, cx);
                 }
             })
             .on_action(|_: &OpenSettings, window, cx| settings::open(settings::Page::default(), window, cx))
-            .on_action(|_: &OpenPins, window, cx| popups::pins::open(None, window, cx))
-            .on_action(|_: &OpenSearch, window, cx| popups::search::open(window, cx))
-            .on_action(|_: &ToggleInbox, window, cx| popups::inbox::open(None, window, cx))
             .on_action(|_: &MarkGuildRead, _, cx| menus::guild::mark_shown_read(cx))
     }
 }

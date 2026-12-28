@@ -201,7 +201,7 @@ impl Composer {
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((command, _)) = self.command.as_ref().filter(|(c, _)| !c.read(cx).is_bare()) {
+        if let Some((command, _)) = &self.command {
             return command.clone().update(cx, |command, cx| command.focus(window, cx));
         }
         self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -374,7 +374,6 @@ impl Composer {
             cx.observe(&command, |_, _, cx| cx.notify()),
         ];
         self.command = Some((command, subscriptions));
-        // A command without options is sent with Enter, from the field it replaces.
         self.focus(window, cx);
     }
 
