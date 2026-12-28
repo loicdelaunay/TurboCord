@@ -13,7 +13,7 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 ![Télémétrie](https://img.shields.io/badge/télémétrie-aucune-2E7D32)
 [![Licence](https://img.shields.io/badge/licence-GPL--3.0-555)](../../LICENSE)
 
-[Fonctionnalités](#-fonctionnalités) · [Installer](#-installer) · [Votre serveur](#-héberger-votre-propre-serveur) · [Extensions](#-extensions) · [Thèmes](#-thèmes) · [English](../../README.md)
+[Fonctionnalités](#-fonctionnalités) · [Comparaison](#-face-aux-autres) · [Installer](#-installer) · [Votre serveur](#-héberger-votre-propre-serveur) · [Extensions](#-extensions) · [Thèmes](#-thèmes) · [English](../../README.md)
 
 <img src="images/overview.webp" width="900" alt="TurboCord en thème sombre : guildes de deux serveurs à gauche, onglets en haut, conversation au centre, membres à droite">
 
@@ -80,6 +80,54 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 
 ### 🤓 Mode développeur
 - Performances en direct, inspecteur réseau, données brutes des messages et console des extensions
+
+## 📊 Face aux autres
+
+Les deux clients de Discord, et les cinq clients de la communauté écrits en Rust les plus suivis sur GitHub. ✅ existe · ⚠️ partiel ou différent · ❌ n'existe pas · ? non établi
+
+| Fonction | **TurboCord** | [Discord](https://discord.com) | [Discord Phoenix](https://support.discord.com/hc/en-us/articles/45653406599575) | [Dorion](https://github.com/SpikeHD/Dorion) | [Serein](https://github.com/ViceVerse-cz/Serein) | [Concord](https://github.com/chojs23/concord) | [RustCord](https://github.com/VRonGitHub/RustCord) | [Yapfast](https://github.com/yapfast/yapfast) |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Texte et fichiers | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Vocal et appels | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Vidéo, partage d'écran | ❌ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| Fils, forums | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| Recherche | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Commandes et boutons de bots | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| Rôles, modération | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| Comptes simultanés | ✅ | ⚠️ | ✅ | ⚠️ | ⚠️ | ❌ | ⚠️ | ⚠️ |
+| Serveurs hors Discord | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Serveur fourni | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Onglets | ✅ | ⚠️ | ⚠️ | ⚠️ | ❌ | ❌ | ❌ | ⚠️ |
+| Vue partagée | ✅ | ⚠️ | ⚠️ | ⚠️ | ⚠️ | ❌ | ⚠️ | ⚠️ |
+| Extensions | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Extensions isolées | ✅ | – | – | ❌ | ✅ | – | ⚠️ | ✅ |
+| Thèmes personnalisés | ✅ | ⚠️ | ⚠️ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Mode compact | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Langues | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Alertes en arrière-plan | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ⚠️ | ✅ |
+| Mises à jour auto | ❌ | ✅ | ✅ | ⚠️ | ⚠️ | ⚠️ | ✅ | ⚠️ |
+| Outils développeur | ✅ | ⚠️ | ⚠️ | ✅ | ⚠️ | ⚠️ | ✅ | ⚠️ |
+| Sans télémétrie | ✅ | ❌ | ❌ | ⚠️ | ✅ | ✅ | ✅ | ✅ |
+| Code libre | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
+| Client officiel | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+
+### Performances
+
+| Client | Mémoire au repos | Processeur au repos | Démarrage, jusqu'à… | Téléchargement |
+|---|---|---|---|---|
+| **TurboCord** | 200 Mo, dont 61 en propre | 0,4 à 0,6 % d'un cœur | 0,2 s, fenêtre | aucun (programme : 42 Mo) |
+| Discord | 400 Mo à 2 Go | 1,1 à 1,9 % | environ 5 s, interface | 165 Mo |
+| Discord Phoenix | 58 à 290 Mo | 0,1 à 0,3 % | moins de 1 s, fenêtre | 231 Mo |
+| Dorion | environ 370 Mo | ? | ? | 5 à 12 Mo, 98 à 137 sous Linux |
+| Serein | 73 à 127 Mo, sans compte | 0 à 1,5 % | ? | 52 à 66 Mo |
+| Concord | 20 à 40 Mo | ? | ? | 7 à 13 Mo |
+| RustCord | 50 à 250 Mo | 0,2 à 1 % d'un cœur | 0,35 s, compte | 32 à 83 Mo |
+| Yapfast | 30 Mo en propre | environ 0,36 % d'un cœur | 0,22 s, messages gardés | 42 à 55 Mo |
+
+> [!NOTE]
+> **Ces chiffres ne permettent pas de classement.** Chacun a été publié par quelqu'un d'autre, sur une autre machine, avec une autre méthode : les nôtres viennent de Linux, avec un rendu logiciel et un serveur d'essai.
+
+État au 28 décembre 2026, d'après le code, les versions et les articles publics : aucun des autres programmes n'a été lancé. Pour TurboCord, ✅ veut dire que la fonction est dans le code, puisque rien n'est encore publié. Une partie des cases de Discord Phoenix, en accès anticipé, vient de notes de tiers. Le sens de chaque ⚠️, l'auteur de chaque mesure et toutes les sources sont dans [la comparaison complète](COMPARISON.md). Une erreur ? [Ouvrez un ticket](https://github.com/loicdelaunay/TurboCord/issues) et elle sera corrigée.
 
 ## 📦 Installer
 

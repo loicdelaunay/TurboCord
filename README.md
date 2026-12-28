@@ -13,7 +13,7 @@ Your Discord guilds and your own server, in the same window.**
 ![Telemetry](https://img.shields.io/badge/telemetry-none-2E7D32)
 [![Licence](https://img.shields.io/badge/licence-GPL--3.0-555)](LICENSE)
 
-[Features](#-features) · [Install](#-install) · [Your server](#-host-your-own-server) · [Extensions](#-extensions) · [Themes](#-themes) · [Français](docs/fr/README.md)
+[Features](#-features) · [Comparison](#-how-it-compares) · [Install](#-install) · [Your server](#-host-your-own-server) · [Extensions](#-extensions) · [Themes](#-themes) · [Français](docs/fr/README.md)
 
 <img src="docs/images/overview.webp" width="900" alt="TurboCord in its dark theme: guilds of two servers on the left, tabs at the top, the conversation in the middle, members on the right">
 
@@ -80,6 +80,54 @@ Your Discord guilds and your own server, in the same window.**
 
 ### 🤓 Developer mode
 - Live performance, network inspector, raw data of messages and console of the extensions
+
+## 📊 How it compares
+
+Discord's own two clients, and the five community clients written in Rust that people follow most on GitHub. ✅ there · ⚠️ partial or done differently · ❌ missing · ? not established
+
+| Feature | **TurboCord** | [Discord](https://discord.com) | [Discord Phoenix](https://support.discord.com/hc/en-us/articles/45653406599575) | [Dorion](https://github.com/SpikeHD/Dorion) | [Serein](https://github.com/ViceVerse-cz/Serein) | [Concord](https://github.com/chojs23/concord) | [RustCord](https://github.com/VRonGitHub/RustCord) | [Yapfast](https://github.com/yapfast/yapfast) |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Text chat, files | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Voice and calls | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Video, screen sharing | ❌ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| Threads, forums | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| Search | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Bot commands, buttons | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| Roles, moderation | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| Accounts at once | ✅ | ⚠️ | ✅ | ⚠️ | ⚠️ | ❌ | ⚠️ | ⚠️ |
+| Non-Discord servers | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Own server supplied | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Tabs | ✅ | ⚠️ | ⚠️ | ⚠️ | ❌ | ❌ | ❌ | ⚠️ |
+| Split view | ✅ | ⚠️ | ⚠️ | ⚠️ | ⚠️ | ❌ | ⚠️ | ⚠️ |
+| Extensions | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Isolated extensions | ✅ | – | – | ❌ | ✅ | – | ⚠️ | ✅ |
+| Custom themes | ✅ | ⚠️ | ⚠️ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Compact mode | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Languages | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Background alerts | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ⚠️ | ✅ |
+| Automatic updates | ❌ | ✅ | ✅ | ⚠️ | ⚠️ | ⚠️ | ✅ | ⚠️ |
+| Developer tools | ✅ | ⚠️ | ⚠️ | ✅ | ⚠️ | ⚠️ | ✅ | ⚠️ |
+| No telemetry | ✅ | ❌ | ❌ | ⚠️ | ✅ | ✅ | ✅ | ✅ |
+| Open source | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
+| Official client | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+
+### Performance
+
+| Client | Memory at rest | Processor at rest | Start, until… | Download |
+|---|---|---|---|---|
+| **TurboCord** | 200 MB, of which 61 of its own | 0.4–0.6 % of a core | 0.2 s, window | none yet (program: 42 MB) |
+| Discord | 400 MB to 2 GB | 1.1–1.9 % | about 5 s, interface | 165 MB |
+| Discord Phoenix | 58–290 MB | 0.1–0.3 % | under 1 s, window | 231 MB |
+| Dorion | about 370 MB | ? | ? | 5–12 MB, 98–137 on Linux |
+| Serein | 73–127 MB, without an account | 0–1.5 % | ? | 52–66 MB |
+| Concord | 20–40 MB | ? | ? | 7–13 MB |
+| RustCord | 50–250 MB | 0.2–1 % of a core | 0.35 s, account | 32–83 MB |
+| Yapfast | 30 MB of its own | about 0.36 % of a core | 0.22 s, saved messages | 42–55 MB |
+
+> [!NOTE]
+> **These figures cannot be ranked.** Each was published by someone else, on another machine, with another method: ours come from Linux with software rendering, against a test server.
+
+As of 28 December 2026, from public code, releases and articles: none of the other programs was run. For TurboCord, ✅ means that it is in the code, since nothing is published yet. Part of the marks of Discord Phoenix, in early access, come from notes by third parties. What each ⚠️ stands for, who measured what and every source are in [the full comparison](docs/COMPARISON.md). Found a mistake? [Open an issue](https://github.com/loicdelaunay/TurboCord/issues) and it will be corrected.
 
 ## 📦 Install
 
