@@ -573,7 +573,8 @@ impl Render for Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{VARIANTS, contrast};
+    use turbocord_theme::Variant;
 
     #[test]
     fn contrast_follows_the_definition() {

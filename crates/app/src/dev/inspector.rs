@@ -398,9 +398,10 @@ impl Render for Inspector {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::time::SystemTime;
-    use turbocord_core::InstanceId;
+    use super::{is_error, matches_text, pretty, row};
+    use std::time::{Duration, SystemTime};
+    use turbocord_core::{InstanceId, client::Record, devtools::Entry};
+    use turbocord_ui::devtools::NetStatus;
 
     fn rest(status: Option<u16>) -> Entry {
         Entry {

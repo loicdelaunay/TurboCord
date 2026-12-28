@@ -446,7 +446,7 @@ fn picture(name: &str, cx: &App) -> Div {
         .text_color(color(ColorRole::ON_TERTIARY_CONTAINER))
         .text_size(px(side * 0.45))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(SharedString::from(initials(name, 1)))
+        .child(initials(name, 1))
 }
 
 impl Render for Extensions {

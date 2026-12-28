@@ -77,7 +77,7 @@ impl Item {
 fn pixmap(look: Look) -> Pixmaps {
     let (width, height, mut pixels) = icon::draw(look);
     // ARGB, in network order.
-    pixels.chunks_exact_mut(4).for_each(|p| p.rotate_right(1));
+    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.rotate_right(1));
     vec![(width as i32, height as i32, pixels)]
 }
 

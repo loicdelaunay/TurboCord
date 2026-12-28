@@ -39,7 +39,8 @@ crates. When code and this document disagree, fix one of them in the same change
    and the token lasts for the session. They never reach logs, the inspector or plugins.
 6. **No telemetry.** Requests only go to: instances the user added, enabled GIF
    providers, media in messages, and GitHub for updates (can be disabled):
-   `github.com` for releases, `raw.githubusercontent.com` for the plugin catalogue.
+   `github.com` for releases, `raw.githubusercontent.com` for the plugin catalogue and
+   for themes imported from a link.
 7. **Official Discord gets less.** What it keeps for bots, or asks people to do on
    its own site (bulk deletion, second factor, account deletion), is answered with
    `Error::Unsupported` without a request.
@@ -162,6 +163,20 @@ new one does not start.
 A theme is one TOML file: seed colour, variant, contrast, optional role
 overrides for light and dark, shape, fonts. `theme` parses it and holds the
 metrics of each density; `ui` turns it into Material 3 components.
+
+### app: the window, and what goes on without it
+
+- `plugins::Bridge` is the `Hooks` of the core: it turns events into those of
+  `plugin-host`, only when a running plugin wants them. What plugins ask for comes back
+  as one batch, from their thread to the interface.
+- Requests of plugins use a client of their own: HTTPS only, no redirect, no proxy, no
+  address that is not public once the name is resolved, 1 MB, 20 s.
+- `background` keeps the core running when the window is closed, with the display given
+  back. The icon and the notifications of Linux are its own (D-Bus); `tray-icon` and GPUI
+  do it elsewhere.
+- `updates` sleeps between two checks, about a day apart. Without a key in
+  `crates/update/keys/app.pub` nothing is asked.
+- `dev` only measures and listens for what is on screen.
 
 ### server
 

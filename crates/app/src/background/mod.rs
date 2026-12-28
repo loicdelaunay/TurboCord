@@ -21,7 +21,7 @@ use crate::{
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui_kit::{prelude::*, *};
-use turbocord_core::Change;
+use turbocord_core::{Change, state::Badge};
 use turbocord_ui::Media;
 
 /// What the desktop tells about our icon and our notifications.
@@ -83,7 +83,7 @@ impl Global for Background {}
 
 fn look(cx: &App) -> Look {
     let (badge, silent) = cx.core().read(|s| {
-        let badge = s.settings.notifications.badge.then(|| s.total_badge()).unwrap_or_default();
+        let badge = if s.settings.notifications.badge { s.total_badge() } else { Badge::default() };
         (badge, !s.settings.notifications.enabled)
     });
     Look { lang: cx.lang(), mentions: badge.mentions, unread: badge.unread, silent }

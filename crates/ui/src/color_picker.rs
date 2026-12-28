@@ -52,7 +52,8 @@ fn parse_hex(text: &str) -> Option<u32> {
     let digits = text.trim().trim_start_matches('#');
     let value = u32::from_str_radix(digits, 16).ok().filter(|_| !digits.starts_with('+'))?;
     match digits.len() {
-        3 => Some((value >> 8 & 0xF) * 0x11_0000 | (value >> 4 & 0xF) * 0x1100 | (value & 0xF) * 0x11),
+        // Each digit counts for two.
+        3 => Some([8, 4, 0].iter().fold(0, |rgb, shift| (rgb << 8) | ((value >> shift & 0xF) * 0x11))),
         6 => Some(value),
         _ => None,
     }
@@ -255,7 +256,7 @@ impl Render for ColorPicker {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Hsv, parse_hex};
 
     #[test]
     fn colours_survive_the_round_trip() {

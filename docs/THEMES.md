@@ -32,8 +32,9 @@ whole palette from it, light and dark, with the rules of Material You.
    save. If something is wrong, the line and the reason are shown and the previous
    colours stay.
 
-To share a theme, send its file. To use one you received: **Import**, or put it in
-the folder above. A theme only contains colours and sizes: it cannot run anything.
+To share a theme, send its file, or put it on GitHub: people import `owner/repo` when the
+file is called `theme.toml` at the root of the repository, else the address of the file. To
+use one you received: **Import**, or put it in the folder above. A theme only contains colours and sizes: it cannot run anything.
 
 ### All options
 
@@ -139,9 +140,11 @@ Material You.
    chaque enregistrement. En cas d'erreur, la ligne et la raison s'affichent et les
    couleurs précédentes restent.
 
-Pour partager un thème, envoyez son fichier. Pour en utiliser un reçu :
-**Importer**, ou déposez-le dans le dossier ci-dessus. Un thème ne contient que des
-couleurs et des tailles : il ne peut rien exécuter.
+Pour partager un thème, envoyez son fichier, ou mettez-le sur GitHub : on importe
+`proprietaire/depot` si le fichier s'appelle `theme.toml` à la racine du dépôt, sinon
+l'adresse du fichier. Pour en utiliser un reçu : **Importer**, ou déposez-le dans le
+dossier ci-dessus. Un thème ne contient que des couleurs et des tailles : il ne peut rien
+exécuter.
 
 ### Toutes les options
 
