@@ -135,6 +135,12 @@ struct NewWebhook {
     avatar: Option<String>,
 }
 
+/// A webhook belongs to a channel that has messages, or posts.
+fn require_writable(access: &Access) -> Result<()> {
+    let kind = access.channel.kind;
+    if !kind.is_thread() && (kind.has_messages() || kind.is_forum()) { Ok(()) } else { Err(Error::NOT_A_TEXT_CHANNEL) }
+}
+
 async fn create(
     State(app): State<Arc<App>>,
     me: Login,
@@ -148,9 +154,7 @@ async fn create(
     app.write(move |tx| {
         let access = tx.access_with(me.user, id, Permissions::MANAGE_WEBHOOKS)?;
         let guild = access.guild()?.id;
-        if access.channel.kind.is_thread() || !access.channel.kind.has_messages() && !access.channel.kind.is_forum() {
-            return Err(Error::NOT_A_TEXT_CHANNEL);
-        }
+        require_writable(&access)?;
         if tx.value::<u32>("SELECT count(*) FROM webhooks WHERE channel_id = ?", [id.db()])? >= MAX_PER_CHANNEL {
             return Err(Error::TOO_MANY_WEBHOOKS);
         }
@@ -201,6 +205,7 @@ async fn edit(
             if access.channel.guild_id != Some(old.guild) || access.channel.kind.is_thread() {
                 return Err(Error::UNKNOWN_CHANNEL);
             }
+            require_writable(&access)?;
             tx.run("UPDATE webhooks SET channel_id = ? WHERE id = ?", [channel.db(), id.db()])?;
             changed(tx, old.guild, channel)?;
         }
@@ -295,9 +300,11 @@ async fn execute(
     Q(q): Q<Execution>,
     request: Request,
 ) -> Result<Response> {
-    app.limits.check(limit::WEBHOOK, id)?;
     let secret = token.clone();
     let creator = app.read(move |cx| with_token(cx, id, &secret).map(|h| h.creator)).await?;
+    // After the token: the number of a webhook is in every message it sends, and
+    // whoever read it could use up its share.
+    app.limits.check(limit::WEBHOOK, id)?;
     // Files count in the space of who created the webhook.
     let mut message = messages::read_message(&app, creator, request).await?;
     let username = message.username.take();
