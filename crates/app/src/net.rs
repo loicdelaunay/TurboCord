@@ -4,6 +4,7 @@ use parking_lot::Mutex;
 use reqwest::{
     Client,
     dns::{Addrs, Name, Resolve, Resolving},
+    header::LOCATION,
     redirect,
 };
 use std::{
@@ -84,31 +85,42 @@ impl Fetcher {
     /// `is_own` tells the servers the user added.
     pub fn new(is_own: impl Fn(&Url) -> bool + Send + Sync + 'static) -> reqwest::Result<Self> {
         let given = Arc::<Given>::default();
-        let client = || {
+        let client =
+            |follow| Client::builder().user_agent(turbocord_core::client::USER_AGENT).referer(false).redirect(follow);
+        // Its names may lead to the network of the user: what is elsewhere is not for it.
+        let at_home = redirect::Policy::custom(|attempt| {
+            let from = attempt.previous().last().map(Url::origin);
+            match attempt.previous().len() {
+                0..=MAX_REDIRECTS if from == Some(attempt.url().origin()) => attempt.follow(),
+                0..=MAX_REDIRECTS => attempt.stop(),
+                _ => attempt.error("redirected too many times"),
+            }
+        });
+        let elsewhere = redirect::Policy::custom({
             let given = given.clone();
-            let follow = redirect::Policy::custom(move |attempt| {
-                let from = attempt.previous().last().map(Url::origin);
-                let safe = from == Some(attempt.url().origin()) || given.accepts(attempt.url());
-                match attempt.previous().len() {
-                    0..=MAX_REDIRECTS if safe => attempt.follow(),
-                    _ => attempt.error("redirected where it may not go"),
-                }
-            });
-            Client::builder().user_agent(turbocord_core::client::USER_AGENT).referer(false).redirect(follow)
-        };
-        let others = client().dns_resolver(given.clone()).build()?;
-        Ok(Self { own: client().build()?, others, given, is_own: Arc::new(is_own) })
+            move |attempt| match attempt.previous().len() {
+                0..=MAX_REDIRECTS if given.accepts(attempt.url()) => attempt.follow(),
+                _ => attempt.error("redirected where it may not go"),
+            }
+        });
+        let others = client(elsewhere).dns_resolver(given.clone()).build()?;
+        Ok(Self { own: client(at_home).build()?, others, given, is_own: Arc::new(is_own) })
     }
 
     pub async fn get(&self, url: &str) -> anyhow::Result<reqwest::Response> {
-        let url = Url::parse(url)?;
-        let client = if (self.is_own)(&url) {
-            &self.own
-        } else {
-            anyhow::ensure!(self.given.accepts(&url), "not a public address over HTTPS");
-            &self.others
-        };
-        Ok(client.get(url).send().await?.error_for_status()?)
+        let mut url = Url::parse(url)?;
+        for _ in 0..=MAX_REDIRECTS {
+            if !(self.is_own)(&url) {
+                break;
+            }
+            let answer = self.own.get(url.clone()).send().await?.error_for_status()?;
+            let next = answer.headers().get(LOCATION).filter(|_| answer.status().is_redirection());
+            let Some(next) = next else { return Ok(answer) };
+            // Files kept by a provider, for instance: like any other address from there.
+            url = answer.url().join(next.to_str()?)?;
+        }
+        anyhow::ensure!(self.given.accepts(&url), "not a public address over HTTPS");
+        Ok(self.others.get(url).send().await?.error_for_status()?)
     }
 }
 
@@ -222,6 +234,14 @@ mod tests {
         // The server of the user is there, but cannot lead elsewhere there.
         assert!(fetcher.get(&format!("{home}/a.png")).await.is_err());
         assert_eq!((*asked.lock(), *seen.lock()), (1, 0));
+        // Nor by a name, which is only looked up on the way.
+        let (home, _) =
+            server(format!("HTTP/1.1 302 Found\r\nlocation: https://localhost:{port}/\r\ncontent-length: 0\r\n\r\n"))
+                .await;
+        let own = Url::parse(&home).unwrap().origin();
+        let fetcher = Fetcher::new(move |url| url.origin() == own).unwrap();
+        assert!(fetcher.get(&format!("{home}/a.png")).await.is_err());
+        assert_eq!(*seen.lock(), 0, "it was reached");
         let origin = Url::parse(&router).unwrap().origin();
         let fetcher = Fetcher::new(move |url| url.origin() == origin).unwrap();
         assert_eq!(fetcher.get(&format!("{router}/a.png")).await.unwrap().text().await.unwrap(), "ok");
