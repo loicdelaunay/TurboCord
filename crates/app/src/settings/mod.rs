@@ -6,11 +6,11 @@
 mod about;
 mod accounts;
 mod advanced;
-mod appearance;
 mod background;
 mod chat;
 mod extensions;
 mod language;
+mod look;
 mod updates;
 
 use crate::{
@@ -83,10 +83,10 @@ impl Page {
         }
     }
 
-    fn view(self, window: &mut Window, cx: &mut App) -> AnyView {
+    fn view(self, scroll: &ScrollHandle, window: &mut Window, cx: &mut App) -> AnyView {
         match self {
             Self::Accounts => cx.new(accounts::Accounts::new).into(),
-            Self::Appearance => cx.new(appearance::Appearance::new).into(),
+            Self::Appearance => cx.new(|cx| look::Appearance::new(scroll.clone(), window, cx)).into(),
             Self::Chat => cx.new(chat::Chat::new).into(),
             Self::Background => cx.new(background::Background::new).into(),
             Self::Extensions => cx.new(|cx| extensions::Extensions::new(window, cx)).into(),
@@ -114,14 +114,15 @@ struct Settings {
 
 impl Settings {
     fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self { page, content: page.view(window, cx), scroll: ScrollHandle::new(), reading: true }
+        let scroll = ScrollHandle::new();
+        Self { page, content: page.view(&scroll, window, cx), scroll, reading: true }
     }
 
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.reading = true;
         if self.page != page {
             self.page = page;
-            self.content = page.view(window, cx);
+            self.content = page.view(&self.scroll, window, cx);
             self.scroll.set_offset(Point::default());
         }
         cx.notify();

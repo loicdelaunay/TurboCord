@@ -311,6 +311,17 @@ fn installed(known: &[&'static str], cx: &App) -> Option<&'static str> {
     known.iter().find(|name| names.iter().any(|n| n == *name)).copied()
 }
 
+/// What is red and full, such as a counter or a button that deletes: its
+/// container and what is written on it. On dark, Material's `error` is a light
+/// salmon made for text; its container is the one that reads as red.
+pub fn danger() -> (ColorRole, ColorRole) {
+    if material::is_dark() {
+        (ColorRole::ERROR_CONTAINER, ColorRole::ON_ERROR_CONTAINER)
+    } else {
+        (ColorRole::ERROR, ColorRole::ON_ERROR)
+    }
+}
+
 // ---- Painting helpers -------------------------------------------------------
 
 /// A role at some opacity, for state layers and tints.

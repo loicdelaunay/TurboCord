@@ -134,6 +134,7 @@ fn emoji_text(emoji: SharedString, side: f32, cx: &App) -> Div {
 /// Red counter of unread mentions.
 pub fn count_badge(count: u32, cx: &App) -> Div {
     let height = (cx.ui().metrics().touch_target * 0.5).round().clamp(12.0, 18.0);
+    let (container, content) = crate::theme::danger();
     let text = if count > 99 { "99+".into() } else { SharedString::from(count.to_string()) };
     div()
         .flex()
@@ -144,8 +145,8 @@ pub fn count_badge(count: u32, cx: &App) -> Div {
         .min_w(px(height))
         .px(px(height * 0.25))
         .rounded_full()
-        .bg(color(ColorRole::ERROR))
-        .text_color(color(ColorRole::ON_ERROR))
+        .bg(color(container))
+        .text_color(color(content))
         .text_size(px(height * 0.69))
         .line_height(px(height))
         .font_weight(FontWeight::SEMIBOLD)

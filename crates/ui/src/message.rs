@@ -221,6 +221,8 @@ impl RenderOnce for MessageRow {
             Some(
                 mention.map_or_else(|| tint(ColorRole::TERTIARY_CONTAINER, 0.45), |c| Hsla::from(rgb(c)).opacity(0.16)),
             )
+        } else if self.state == MessageState::Deleted {
+            Some(Hsla::from(color(crate::theme::danger().0)).opacity(0.10))
         } else if self.own {
             own.map(|c| Hsla::from(rgb(c)).opacity(0.10))
         } else {
@@ -526,13 +528,14 @@ impl RenderOnce for SystemRow {
 
 /// Above the first unread message.
 pub fn new_messages_divider(cx: &App) -> Div {
-    let line = || div().flex_1().h(px(1.0)).bg(color(ColorRole::ERROR));
+    let (container, content) = crate::theme::danger();
+    let line = || div().flex_1().h(px(1.0)).bg(color(container));
     div().flex().w_full().items_center().pt(px(4.0)).px(px(cx.ui().metrics().padding)).child(line()).child(
         div()
             .px(px(8.0))
             .rounded_full()
-            .bg(color(ColorRole::ERROR))
-            .text_color(color(ColorRole::ON_ERROR))
+            .bg(color(container))
+            .text_color(color(content))
             .text_size(text_px(11.0))
             .line_height(text_px(16.0))
             .font_weight(FontWeight::SEMIBOLD)

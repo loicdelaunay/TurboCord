@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui_kit::{App, Global, SharedString, Window, WindowAppearance};
 use turbocord_core::{Animations, Appearance, Settings};
-use turbocord_theme::{self as theme, Library, Theme};
+use turbocord_theme::{self as theme, Library, Source, Theme};
 use turbocord_ui::{
     Media, Metrics, UiExt, UiTheme,
     media::Animate,
@@ -16,6 +16,8 @@ use turbocord_ui::{
 /// Themes that can be chosen, and the density of the moment.
 pub struct Look {
     pub library: Library,
+    /// Being edited: shown instead of the chosen one.
+    preview: Option<Theme>,
     /// The system's language, in case the settings follow it.
     locale: String,
     density: theme::Density,
@@ -35,7 +37,10 @@ struct Wanted {
 
 impl Look {
     fn wanted(&self, settings: &Settings, system_dark: bool, width: Option<f32>) -> Wanted {
-        let theme = self.library.get_or_default(&settings.theme).map(|e| &e.theme);
+        let library = &self.library;
+        let chosen = library.get(&settings.theme).or_else(|| library.get_or_default(&Settings::default().theme));
+        let chosen = chosen.map(|e| &e.theme);
+        let theme = self.preview.as_ref().or(chosen);
         let prefers_dark = match settings.appearance {
             Appearance::System => system_dark,
             Appearance::Light => false,
@@ -47,8 +52,14 @@ impl Look {
             Some(width) if settings.auto_density => theme::Density::auto(width / zoom, Some(self.density)),
             _ => density(settings.density),
         };
+        let mut look = theme.map_or_else(UiTheme::default, |t| ui_theme(t, t.is_dark(prefers_dark)));
+        if self.preview.is_none() {
+            look.contrast = settings.contrast.unwrap_or(look.contrast).clamp(-1.0, 1.0);
+            look.shape_scale = settings.roundness.unwrap_or(look.shape_scale).clamp(0.0, 2.0);
+            look.font_family = settings.font.clone().map(SharedString::from).or(look.font_family);
+        }
         Wanted {
-            theme: theme.map_or_else(UiTheme::default, |t| ui_theme(t, t.is_dark(prefers_dark))),
+            theme: look,
             metrics: metrics(density.metrics(), zoom),
             density,
             lang: i18n::choose(settings.language, &self.locale),
@@ -59,6 +70,29 @@ impl Look {
             },
         }
     }
+}
+
+/// Shows a theme before it is saved, or stops doing so.
+pub fn preview(theme: Option<Theme>, cx: &mut App) {
+    let look = cx.global_mut::<Look>();
+    if look.preview != theme {
+        look.preview = theme;
+        crate::shared::with_window(cx, apply);
+    }
+}
+
+/// The files of the themes changed. One being edited by hand is often wrong for a
+/// moment: its last good version stays.
+pub fn set_library(mut library: Library, cx: &mut App) {
+    let look = cx.global_mut::<Look>();
+    for former in std::mem::take(&mut look.library.entries) {
+        let broken = matches!(&former.source, Source::File(path) if library.broken.iter().any(|b| b.path == *path));
+        if broken && library.get(&former.theme.id).is_none() {
+            library.entries.push(former);
+        }
+    }
+    look.library = library;
+    crate::shared::with_window(cx, apply);
 }
 
 /// The density in use, which may come from the width of the window.
@@ -86,7 +120,13 @@ fn is_dark(appearance: WindowAppearance) -> bool {
 /// Starts the components with what the settings say.
 pub fn init(library: Library, cx: &mut App) {
     let mut look =
-        Look { library, locale: i18n::system_locale(), density: theme::Density::Normal, animate: Animate::default() };
+        Look {
+            library,
+            preview: None,
+            locale: i18n::system_locale(),
+            density: theme::Density::Normal,
+            animate: Animate::default(),
+        };
     let settings = cx.core().read(|s| s.settings.clone());
     let wanted = look.wanted(&settings, is_dark(cx.window_appearance()), None);
     (look.density, look.animate) = (wanted.density, wanted.animate);
@@ -171,7 +211,7 @@ fn variant(variant: theme::Variant) -> Variant {
 }
 
 /// Both sides use the names of Material: `on_primary` is `ON_PRIMARY`.
-fn role(role: theme::Role) -> Option<ColorRole> {
+pub fn role(role: theme::Role) -> Option<ColorRole> {
     let name = role.name().to_uppercase();
     ColorRole::ALL.iter().copied().find(|r| format!("{r:?}") == name)
 }
@@ -201,6 +241,7 @@ mod tests {
     fn look() -> Look {
         Look {
             library: Library::built_in(),
+            preview: None,
             locale: "fr-FR".into(),
             density: theme::Density::Normal,
             animate: Animate::Always,
@@ -221,6 +262,17 @@ mod tests {
         assert_eq!(wanted.theme.seed, look().library.get("blurple").unwrap().theme.seed.to_u32());
         assert_eq!(wanted.metrics, metrics(theme::Density::Normal.metrics(), 1.0));
         assert_eq!(wanted.lang, Lang::French);
+    }
+
+    #[test]
+    fn what_the_user_chose_wins_over_the_theme_but_not_while_editing_it() {
+        let settings =
+            Settings { contrast: Some(5.0), roundness: Some(0.0), font: Some("Inter".into()), ..Settings::default() };
+        let theme = look().wanted(&settings, true, None).theme;
+        assert_eq!((theme.contrast, theme.shape_scale, theme.font_family.as_deref()), (1.0, 0.0, Some("Inter")));
+        let edited = Theme::new("mine", "Mine", theme::Rgb(1, 2, 3));
+        let theme = Look { preview: Some(edited), ..look() }.wanted(&settings, true, None).theme;
+        assert_eq!((theme.seed, theme.contrast, theme.shape_scale, theme.font_family), (0x010203, 0.0, 1.0, None));
     }
 
     #[test]

@@ -44,6 +44,7 @@ pub fn text(lang: Lang, label: Label) -> String {
         Label::MoreImages(c) => format!("+{c}"),
         Label::Vote => t("Vote", "Voter"),
         Label::Votes(c) => n(c, ("{} vote", "{} vote"), ("{} votes", "{} votes")),
+        Label::ColorCode => t("Colour code", "Code de la couleur"),
         Label::Percent(c) => t("{}%", "{}\u{202F}%").replace("{}", &c.to_string()),
         Label::PollEnded => t("Poll ended", "Sondage terminé"),
         Label::PollSelectSeveral => t("Select one or more answers", "Sélectionnez une ou plusieurs réponses"),

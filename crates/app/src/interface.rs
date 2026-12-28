@@ -14,6 +14,8 @@ pub struct Interface {
     pub skin_tone: u8,
     /// The user knows that closing the window does not quit.
     pub background_told: bool,
+    /// The Material You theme takes the colour of the system at each start.
+    pub follow_accent: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

@@ -34,6 +34,8 @@ pub fn button(
     let label = label.into();
     let button = MaterialButton::new(id)
         .variant(match emphasis {
+            // The pair of `theme::danger`.
+            Emphasis::Danger if cx.ui().theme().dark => ButtonVariant::Tonal,
             Emphasis::Filled | Emphasis::Danger => ButtonVariant::Filled,
             Emphasis::Tonal => ButtonVariant::Tonal,
             Emphasis::Outlined => ButtonVariant::Outlined,

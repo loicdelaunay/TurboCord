@@ -8,6 +8,7 @@ pub mod avatar;
 pub mod base;
 pub mod channels;
 pub mod code;
+pub mod color_picker;
 pub mod composer;
 pub mod content;
 pub mod controls;

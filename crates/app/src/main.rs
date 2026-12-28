@@ -36,6 +36,7 @@ mod settings;
 mod shared;
 mod shell;
 mod start;
+mod themes;
 mod updates;
 
 use futures::StreamExt;
@@ -175,6 +176,7 @@ fn run(
     cx.set_global(Shared { core, hub: hub.clone(), data_dir, window: None });
     look::init(themes, cx);
     keys::init(cx);
+    themes::follow_accent(cx);
     match http::Downloads::new(runtime) {
         Ok(downloads) => {
             turbocord_ui::Media::init(Arc::new(downloads.clone()), PICTURES, cx);

@@ -10,12 +10,31 @@ scale = 0.75
 
 [chat]
 mention = "#F0B232"
-deleted = { light = "#B3261E", dark = "#F2777A" }
+deleted = { light = "#B3261E", dark = "#FF6A6E" }
 
 # Neutral greys instead of the tinted ones derived from the seed.
 [overrides.dark]
 primary = "#A9B1FF"
 on_primary = "#151B5C"
+primary_container = "#5865F2"
+on_primary_container = "#FFFFFF"
+# What is selected is grey rather than blue, like buttons that do not matter much.
+secondary = "#B9BCCB"
+on_secondary = "#24262E"
+secondary_container = "#434658"
+on_secondary_container = "#F2F3F5"
+tertiary = "#4CC38A"
+on_tertiary = "#00210F"
+tertiary_container = "#5C4300"
+on_tertiary_container = "#FFDF9E"
+error = "#FF6A6E"
+on_error = "#3A0005"
+error_container = "#DA373C"
+on_error_container = "#FFFFFF"
+success = "#2FB866"
+on_success = "#00210C"
+warning = "#F0B232"
+on_warning = "#2B1D00"
 surface = "#313338"
 surface_dim = "#232428"
 surface_bright = "#43464D"
@@ -33,6 +52,10 @@ outline_variant = "#4A4D55"
 [overrides.light]
 primary = "#4752C4"
 on_primary = "#FFFFFF"
+error = "#C4232A"
+on_error = "#FFFFFF"
+success = "#1A7F43"
+on_success = "#FFFFFF"
 surface = "#FFFFFF"
 surface_dim = "#DDDFE3"
 surface_bright = "#FFFFFF"

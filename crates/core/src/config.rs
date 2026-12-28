@@ -47,6 +47,12 @@ settings! {
         /// Identifier of a built-in theme or file name of one in `themes/`.
         theme: String = "blurple".into(),
         appearance: Appearance = Appearance::default(),
+        /// Instead of what the theme says: from -1 to 1.
+        contrast: Option<f32> = None,
+        /// Instead of what the theme says: 0 is square, 1 is Material's default.
+        roundness: Option<f32> = None,
+        /// Instead of what the theme says: a font installed on this computer.
+        font: Option<String> = None,
         /// Used as it is, unless `auto_density` lets the window's width decide.
         density: Density = Density::default(),
         auto_density: bool = false,

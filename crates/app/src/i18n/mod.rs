@@ -24,6 +24,7 @@ pub mod popups;
 pub mod settings;
 pub mod shell;
 pub mod system;
+pub mod themes;
 pub mod updates;
 
 use gpui_kit::{App, SharedString};
@@ -140,6 +141,7 @@ mod tests {
         ("settings", settings::TEXTS),
         ("shell", shell::TEXTS),
         ("system", system::TEXTS),
+        ("themes", themes::TEXTS),
         ("updates", updates::TEXTS),
     ];
 
