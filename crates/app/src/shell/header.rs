@@ -33,13 +33,16 @@ pub struct Header {
     _follow: Subscription,
 }
 
+/// `Point` is where the button is.
+type Run = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+
 /// A button, or a line of the menu that gathers them when there is no room.
 struct Action {
     id: &'static str,
     glyph: Glyph,
     label: SharedString,
     selected: bool,
-    run: Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>,
+    run: Run,
 }
 
 impl Action {
