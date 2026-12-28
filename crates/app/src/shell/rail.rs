@@ -1,6 +1,7 @@
 //! Private messages, then every guild of every instance.
 
 use super::{
+    Rows,
     navigate::{follow_click, open_in_new_tab},
     rail_order::{Place, drop_on},
 };
@@ -19,7 +20,7 @@ use turbocord_core::{
 };
 use turbocord_plugin_host::Target;
 use turbocord_ui::{
-    UiExt,
+    Metrics, UiExt,
     icons::Glyph,
     media::Source,
     rail::{RailItem, rail_folder, rail_separator},
@@ -29,7 +30,45 @@ use turbocord_ui::{
 pub struct Rail {
     /// A number for each guild and folder ever shown: rows are known by numbers.
     known: Vec<(InstanceId, Place)>,
+    /// Only those in view are drawn, and their pictures loaded: there can be hundreds.
+    rows: Rows<RowId>,
+    lines: Vec<Line>,
+    shown: Option<Key>,
+    /// What the heights were measured with.
+    measured: Option<Metrics>,
     _follow: Subscription,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum RowId {
+    Direct,
+    Separator(Option<InstanceId>),
+    Place(InstanceId, Place),
+    Add,
+    Discover,
+}
+
+#[derive(Clone)]
+enum Line {
+    /// Private messages: whether they are on screen, and what they hold.
+    Direct(bool, Badge),
+    Separator(Option<(InstanceId, SharedString)>),
+    Face(InstanceId, Option<SharedString>, Face),
+    Add,
+    Discover,
+}
+
+impl Line {
+    fn id(&self) -> RowId {
+        match self {
+            Self::Direct(..) => RowId::Direct,
+            Self::Separator(origin) => RowId::Separator(origin.as_ref().map(|(instance, _)| *instance)),
+            Self::Face(instance, _, Face::Guild(face)) => RowId::Place(*instance, Place::Guild(face.key.id)),
+            Self::Face(instance, _, Face::Folder { id, .. }) => RowId::Place(*instance, Place::Folder(*id)),
+            Self::Add => RowId::Add,
+            Self::Discover => RowId::Discover,
+        }
+    }
 }
 
 /// Numbers of the buttons, away from those of the guilds.
@@ -37,6 +76,7 @@ const DIRECT: u64 = u64::MAX;
 const ADD: u64 = u64::MAX - 1;
 const DISCOVER: u64 = u64::MAX - 2;
 
+#[derive(Clone)]
 struct GuildFace {
     key: Key,
     name: SharedString,
@@ -45,6 +85,7 @@ struct GuildFace {
     available: bool,
 }
 
+#[derive(Clone)]
 enum Face {
     Guild(GuildFace),
     Folder { id: u64, name: SharedString, color: Option<u32>, open: bool, badge: Badge, guilds: Vec<GuildFace> },
@@ -125,7 +166,14 @@ impl Rail {
             }
         });
         let ornaments = shown::follow(cx, |_, t| matches!(t, Target::Guild(_)));
-        Self { known: Vec::new(), _follow: Subscription::join(follow, ornaments) }
+        Self {
+            known: Vec::new(),
+            rows: Rows::new(ListState::new(0, ListAlignment::Top, px(200.0))),
+            lines: Vec::new(),
+            shown: None,
+            measured: None,
+            _follow: Subscription::join(follow, ornaments),
+        }
     }
 
     fn number(&mut self, instance: InstanceId, place: Place) -> u64 {
@@ -146,19 +194,13 @@ impl Rail {
         }
     }
 
-    fn guild(
-        &mut self,
-        face: GuildFace,
-        shown: Option<Key>,
-        origin: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) -> RailItem {
+    fn guild(&mut self, face: GuildFace, origin: Option<SharedString>, cx: &mut Context<Self>) -> RailItem {
         let key = face.key;
         let place = Place::Guild(key.id);
         let number = self.number(key.instance, place);
         let name = if face.available { face.name } else { t::unavailable(cx.lang(), face.name).into() };
         let item = RailItem::guild(number, name, face.icon)
-            .selected(shown == Some(key))
+            .selected(self.shown == Some(key))
             .unread(face.badge.unread)
             .mentions(face.badge.mentions)
             .muted(!face.available)
@@ -193,92 +235,98 @@ impl Rail {
     }
 }
 
-impl Render for Rail {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let m = *cx.ui().metrics();
-        let (sections, shown, private, private_badge) = cx.core().read(|s| {
-            let mut badge = Badge::default();
-            for conversation in s.conversations(None) {
-                badge.mentions += conversation.badge.mentions;
-                badge.unread |= conversation.badge.unread && !conversation.muted;
+/// What the rail shows, from top to bottom.
+fn lines(state: &State, size: f32) -> Vec<Line> {
+    let mut badge = Badge::default();
+    for conversation in state.conversations(None) {
+        badge.mentions += conversation.badge.mentions;
+        badge.unread |= conversation.badge.unread && !conversation.muted;
+    }
+    let mut lines = vec![Line::Direct(state.shows_private_channels(), badge), Line::Separator(None)];
+    for (i, section) in sections(state, size).into_iter().enumerate() {
+        let Section { instance, origin, faces } = section;
+        // The first section already follows the separator of the conversations.
+        if let Some(name) = &origin
+            && !(i == 0 && faces.is_empty())
+        {
+            if i == 0 {
+                lines.pop();
             }
-            (sections(s, m.rail_item), s.shown_guild(), s.shows_private_channels(), badge)
-        });
-        let direct = RailItem::action(DIRECT, cx.t(t::DIRECT_MESSAGES), Glyph::Direct)
-            .selected(private)
-            .unread(private_badge.unread)
-            .mentions(private_badge.mentions)
-            .on_click(|e, _, cx| follow_click(Location::Friends, e, cx))
-            .on_middle_click(|_, _, cx| open_in_new_tab(Location::Friends, false, cx));
-        let mut rows = vec![direct.into_any_element(), rail_separator(None, cx).into_any_element()];
-        for (i, section) in sections.into_iter().enumerate() {
-            let Section { instance, origin, faces } = section;
-            // The first section already follows the separator of the conversations.
-            if let Some(name) = &origin
-                && !(i == 0 && faces.is_empty())
-            {
-                if i == 0 {
-                    rows.pop();
-                }
-                rows.push(rail_separator(Some(name.clone()), cx).into_any_element());
-            }
-            for face in faces {
-                rows.push(match face {
-                    Face::Guild(face) => self.guild(face, shown, origin.clone(), cx).into_any_element(),
-                    Face::Folder { id, name, color, open, badge, guilds } => {
-                        let place = Place::Folder(id);
-                        let number = self.number(instance, place);
-                        let minis = guilds.iter().map(|g| (g.name.clone(), g.icon.clone())).collect();
-                        let here = guilds.iter().any(|g| shown == Some(g.key));
-                        let folder = RailItem::folder(number, t::folder(cx.lang(), name), color, open, minis)
-                            .selected(here && !open)
-                            .unread(badge.unread && !open)
-                            .mentions(if open { 0 } else { badge.mentions })
-                            .on_click(move |_, _, cx| {
-                                cx.core().edit_rail(instance, |entries| {
-                                    for entry in entries {
-                                        if let RailEntry::Folder(f) = entry
-                                            && f.id == id
-                                        {
-                                            f.open = !f.open;
-                                        }
-                                    }
-                                });
-                            })
-                            .on_drop(self.on_drop((instance, place), cx));
-                        if !open {
-                            folder.into_any_element()
-                        } else {
-                            let content: Vec<_> =
-                                guilds.into_iter().map(|g| self.guild(g, shown, origin.clone(), cx)).collect();
-                            rail_folder(color, cx).child(folder).children(content).into_any_element()
-                        }
-                    }
-                });
-            }
+            lines.push(Line::Separator(Some((instance, name.clone()))));
         }
-        rows.push(
-            RailItem::action(ADD, cx.t(t::ADD_SERVER), Glyph::Add)
+        lines.extend(faces.into_iter().map(|face| Line::Face(instance, origin.clone(), face)));
+    }
+    lines.extend([Line::Add, Line::Discover]);
+    lines
+}
+
+impl Rail {
+    fn row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(line) = self.lines.get(index).cloned() else { return div().into_any_element() };
+        let row = match line {
+            Line::Direct(shown, badge) => RailItem::action(DIRECT, cx.t(t::DIRECT_MESSAGES), Glyph::Direct)
+                .selected(shown)
+                .unread(badge.unread)
+                .mentions(badge.mentions)
+                .on_click(|e, _, cx| follow_click(Location::Friends, e, cx))
+                .on_middle_click(|_, _, cx| open_in_new_tab(Location::Friends, false, cx))
+                .into_any_element(),
+            Line::Separator(origin) => rail_separator(origin.map(|(_, name)| name), cx).into_any_element(),
+            Line::Face(_, origin, Face::Guild(face)) => self.guild(face, origin, cx).into_any_element(),
+            Line::Face(instance, origin, Face::Folder { id, name, color, open, badge, guilds }) => {
+                let place = Place::Folder(id);
+                let number = self.number(instance, place);
+                let minis = guilds.iter().map(|g| (g.name.clone(), g.icon.clone())).collect();
+                let here = guilds.iter().any(|g| self.shown == Some(g.key));
+                let folder = RailItem::folder(number, t::folder(cx.lang(), name), color, open, minis)
+                    .selected(here && !open)
+                    .unread(badge.unread && !open)
+                    .mentions(if open { 0 } else { badge.mentions })
+                    .on_click(move |_, _, cx| {
+                        cx.core().edit_rail(instance, |entries| {
+                            for entry in entries {
+                                if let RailEntry::Folder(f) = entry
+                                    && f.id == id
+                                {
+                                    f.open = !f.open;
+                                }
+                            }
+                        });
+                    })
+                    .on_drop(self.on_drop((instance, place), cx));
+                if open {
+                    let content: Vec<_> = guilds.into_iter().map(|g| self.guild(g, origin.clone(), cx)).collect();
+                    rail_folder(color, cx).child(folder).children(content).into_any_element()
+                } else {
+                    folder.into_any_element()
+                }
+            }
+            Line::Add => RailItem::action(ADD, cx.t(t::ADD_SERVER), Glyph::Add)
                 .accent(true)
                 .on_click(|_, window, cx| dialogs::add_server::open(window, cx))
                 .into_any_element(),
-        );
-        rows.push(
-            RailItem::action(DISCOVER, cx.t(t::DISCOVER), Glyph::Explore)
+            Line::Discover => RailItem::action(DISCOVER, cx.t(t::DISCOVER), Glyph::Explore)
                 .accent(true)
                 .on_click(|_, window, cx| crate::pages::discover::open(window, cx))
                 .into_any_element(),
-        );
-        div()
-            .id("rail")
-            .role(Role::Navigation)
-            .flex()
-            .flex_col()
+        };
+        div().w_full().pb(px(cx.ui().metrics().gap)).child(row).into_any_element()
+    }
+}
+
+impl Render for Rail {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let m = *cx.ui().metrics();
+        let (lines, shown) = cx.core().read(|s| (lines(s, m.rail_item), s.shown_guild()));
+        self.rows.update(lines.iter().map(Line::id).collect());
+        (self.lines, self.shown) = (lines, shown);
+        if self.measured.replace(m) != Some(m) {
+            self.rows.list.remeasure();
+        }
+        let rows = list(self.rows.list.clone(), cx.processor(|this, i: usize, _, cx| this.row(i, cx)))
             .size_full()
-            .py(px(m.gap * 1.25))
-            .gap(px(m.gap))
-            .overflow_y_scroll()
-            .bg(color(ColorRole::SURFACE_CONTAINER_LOWEST))
-            .children(rows)
+            .pt(px(m.gap * 1.25))
+            .pb(px(m.gap * 0.25));
+        div().id("rail").role(Role::Navigation).size_full().bg(color(ColorRole::SURFACE_CONTAINER_LOWEST)).child(rows)
     }
 }

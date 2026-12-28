@@ -1,7 +1,7 @@
 //! Turns gateway events into state, and tells what has to be drawn again.
 
 use super::{
-    Connection, GuildState, Instance, Item, LoadFailure, MemberRow, State, Typist, badge::Notification,
+    Connection, GuildState, Instance, Item, LoadFailure, MemberRow, State, Typist, badge::Badge, badge::Notification,
     badge::NotificationKind, members, window::Delivery,
 };
 use crate::{Change, DeleteDecision, Form, Notice, clock};
@@ -657,6 +657,7 @@ impl State {
                 return;
             }
             Event::MessageAck(ack) => {
+                let before = instance.channel_badge(ack.channel_id);
                 let last = instance.channel(ack.channel_id).and_then(|c| c.last_message_id);
                 let state = instance.read_states.entry(ack.channel_id).or_default();
                 state.id = ack.channel_id;
@@ -664,7 +665,7 @@ impl State {
                 // Not said means unchanged, unless everything was read.
                 let left = if last <= Some(ack.message_id) { 0 } else { state.mention_count };
                 state.mention_count = ack.mention_count.unwrap_or(left);
-                instance.unread_changed(ack.channel_id, shown_guild, private_shown, fx);
+                instance.unread_changed(ack.channel_id, before, shown_guild, private_shown, fx);
             }
             Event::MessageReactionAdd(r) => instance.react(&r, true, shown_channel, fx),
             Event::MessageReactionAddMany(many) => {
@@ -820,6 +821,7 @@ impl State {
         let counts = !ours && !ephemeral && !known && instance.counts_as_mention(info, &message);
         let slow = info.rate_limit_per_user > 0;
         let thread = info.kind.is_thread();
+        let before = instance.channel_badge(channel.id);
         // A guild without subscription only announces that its channels moved on.
         // Once this one is received the window would look up to date.
         let last = info.last_message_id;
@@ -879,7 +881,7 @@ impl State {
             }
         }
         if !known || ours {
-            instance.unread_changed(channel.id, shown_guild, private_shown, fx);
+            instance.unread_changed(channel.id, before, shown_guild, private_shown, fx);
         }
         let private = !instance.homes.contains_key(&channel.id);
         if private && private_shown {
@@ -1011,9 +1013,10 @@ impl State {
         if instance.read_state(channel.id) >= last && instance.mentions(channel.id) == 0 {
             return None;
         }
+        let before = instance.channel_badge(channel.id);
         let read = ReadState { id: channel.id, last_message_id: last, ..Default::default() };
         instance.read_states.insert(channel.id, read);
-        instance.unread_changed(channel.id, shown_guild, private_shown, fx);
+        instance.unread_changed(channel.id, before, shown_guild, private_shown, fx);
         self.settle(channel.instance, fx);
         Some(last)
     }
@@ -1024,9 +1027,10 @@ impl State {
         let shown = self.shown_channel();
         let Some(instance) = self.instance_mut(id) else { return };
         for unread in moved {
+            let before = instance.channel_badge(unread.id);
             if let Some(channel) = instance.channel_mut(unread.id) {
                 channel.last_message_id = channel.last_message_id.max(unread.last_message_id);
-                instance.unread_changed(unread.id, shown_guild, false, fx);
+                instance.unread_changed(unread.id, before, shown_guild, false, fx);
             }
             if shown == Some(Key::new(id, unread.id)) {
                 fx.work.push(Work::Sync);
@@ -1268,8 +1272,20 @@ impl Instance {
         }
     }
 
-    /// After the read state or the last message of a channel moved.
-    fn unread_changed(&self, channel: Snowflake, shown: Option<Snowflake>, private_shown: bool, fx: &mut Fx) {
+    /// After the read state or the last message of a channel moved, `before` being
+    /// its badge until then. Most messages change nothing: the channel was unread
+    /// already, or is being read.
+    fn unread_changed(
+        &self,
+        channel: Snowflake,
+        before: Badge,
+        shown: Option<Snowflake>,
+        private_shown: bool,
+        fx: &mut Fx,
+    ) {
+        if self.channel_badge(channel) == before {
+            return;
+        }
         match self.homes.get(&channel) {
             Some(guild) => {
                 fx.dirty.insert(*guild);

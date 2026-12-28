@@ -893,6 +893,26 @@ fn reactions_and_votes_are_counted_once() {
 }
 
 #[test]
+fn a_message_only_moves_a_badge_that_changes() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![]);
+    let written = |n, channel| message(n, channel, 200, json!({ "guild_id": GUILD.to_string() }));
+    // In another channel of the guild on screen: the first one makes it unread.
+    world.receive("MESSAGE_CREATE", written(20, NESTED));
+    assert!(world.fx.changes.contains(&Change::Unread(key(NESTED))));
+    world.receive("MESSAGE_CREATE", written(21, NESTED));
+    assert_eq!(world.fx.changes, [].into());
+
+    // In the channel being read: only its messages are drawn again.
+    let view = &mut world.state.view;
+    (view.visible, view.focused, view.at_bottom) = (true, true, true);
+    world.state.read(key(GENERAL), &mut Fx::default());
+    world.receive("MESSAGE_CREATE", written(22, GENERAL));
+    assert_eq!(world.fx.changes, [Change::Messages(key(GENERAL))].into());
+    assert_eq!(world.fx.work, [Work::Ack(key(GENERAL), nth(22))]);
+}
+
+#[test]
 fn floods_do_not_wake_for_what_is_not_shown() {
     let mut world = World::new();
     world.open(GENERAL, vec![]);
