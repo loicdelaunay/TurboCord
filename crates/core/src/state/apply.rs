@@ -799,7 +799,8 @@ impl State {
     pub(crate) fn message_received(&mut self, id: InstanceId, message: Message, remember: bool, fx: &mut Fx) {
         let channel = Key::new(id, message.channel_id);
         let attended = self.is_attended(channel);
-        let shown = self.shown_channel() == Some(channel);
+        let front = self.shown_channel();
+        let shown = front == Some(channel);
         let shown_guild = self.shown_guild().filter(|g| g.instance == id).map(|g| g.id);
         let private_shown = self.shows_private_channels();
         let anchored = shown && !self.view.at_bottom;
@@ -821,6 +822,9 @@ impl State {
         let counts = !ours && !ephemeral && !known && instance.counts_as_mention(info, &message);
         let slow = info.rate_limit_per_user > 0;
         let thread = info.kind.is_thread();
+        // A forum on screen shows when each of its posts last moved, followed or not.
+        let forum = info.parent_id.filter(|p| thread && front == Some(Key::new(id, *p)));
+        let in_forum = forum.and_then(|p| instance.channel(p)).is_some_and(|c| c.kind.is_forum());
         let before = instance.channel_badge(channel.id);
         // A guild without subscription only announces that its channels moved on.
         // Once this one is received the window would look up to date.
@@ -882,6 +886,9 @@ impl State {
         }
         if !known || ours {
             instance.unread_changed(channel.id, before, shown_guild, private_shown, fx);
+        }
+        if in_forum && !known {
+            fx.change(Change::Unread(channel));
         }
         let private = !instance.homes.contains_key(&channel.id);
         if private && private_shown {

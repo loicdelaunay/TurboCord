@@ -110,7 +110,15 @@ impl Forum {
         });
         let follow = follow(cx, move |this: &mut Self, batch, cx| {
             let guild = cx.core().read(|s| s.guild_of(channel));
-            if guild.is_some_and(|g| batch.has(Change::Channels(g)) || batch.has(Change::Unread(g))) {
+            let of_a_post = |c: &Change| match c {
+                Change::Unread(k) if k.instance == channel.instance => {
+                    cx.core().read(|s| s.channel(*k).and_then(|p| p.parent_id)) == Some(channel.id)
+                }
+                _ => false,
+            };
+            if guild.is_some_and(|g| batch.has(Change::Channels(g)) || batch.has(Change::Unread(g)))
+                || batch.any(of_a_post)
+            {
                 cx.notify();
             }
             // The first attempt may come before the connection.

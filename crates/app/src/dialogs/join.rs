@@ -308,6 +308,12 @@ impl Render for Join {
             Step::Show(invitation, Loaded::Ready(Found::Elsewhere(endpoints, invite))) => {
                 let guild = invite.guild.clone().unwrap_or_default();
                 let icon = endpoints.cdn().guild_icon(&guild, 144, false).map(Source::from);
+                // The server chooses its name, not its address.
+                let address = endpoints.address();
+                let server = match &endpoints.name {
+                    name if *name == address => address,
+                    name => format!("{name} ({address})"),
+                };
                 let enter = |id: &'static str, label, emphasis, register: bool| {
                     let (endpoints, code) = ((**endpoints).clone(), invitation.code.clone());
                     button(id, cx.t(label), emphasis, cx).on_click(move |_, window, cx| {
@@ -319,7 +325,7 @@ impl Render for Join {
                 };
                 frame(cx.t(t::JOIN_TITLE))
                     .content(
-                        body.child(summary(invite, icon, &endpoints.name, cx))
+                        body.child(summary(invite, icon, &server, cx))
                             .child(div().text_center().text_color(muted).child(cx.t(t::NO_ACCOUNT_YET))),
                     )
                     .action(enter("login", t::LOG_IN, Emphasis::Text, false))

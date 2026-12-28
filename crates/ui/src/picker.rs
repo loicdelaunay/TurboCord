@@ -715,7 +715,7 @@ mod tests {
     fn open(cx: &mut TestAppContext) -> (Entity<EmojiPicker>, Picks, &mut VisualTestContext) {
         cx.update(|cx| {
             crate::init(Default::default(), Default::default(), Strings::keys(), cx);
-            Media::init(gpui_kit::http_client::FakeHttpClient::with_404_response(), 1 << 20, cx);
+            Media::init(gpui_kit::http_client::FakeHttpClient::with_404_response(), 1 << 20, Default::default(), cx);
         });
         let emoji = |id, name: &'static str, locked| CustomEmoji {
             id,

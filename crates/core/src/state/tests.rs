@@ -913,6 +913,28 @@ fn a_message_only_moves_a_badge_that_changes() {
 }
 
 #[test]
+fn a_forum_on_screen_follows_its_posts() {
+    const FORUM: u64 = 16;
+    let mut ready = ready();
+    let guild = &mut ready["guilds"][0];
+    let forum = json!({ "id": FORUM.to_string(), "type": 15, "name": "help" });
+    guild["channels"].as_array_mut().unwrap().push(forum);
+    let post = json!({ "id": "42", "type": 11, "name": "a post", "parent_id": FORUM.to_string(),
+        "last_message_id": nth(1), "thread_metadata": { "archived": false } });
+    guild["threads"].as_array_mut().unwrap().push(post);
+    let mut world = World::with(server(), ready);
+    world.state.saved.tabs.navigate(Location::Channel(key(FORUM)));
+    let written = |n| message(n, 42, 200, json!({ "guild_id": GUILD.to_string() }));
+    for n in [20, 21] {
+        world.receive("MESSAGE_CREATE", written(n));
+        assert!(world.fx.changes.contains(&Change::Unread(key(42))));
+    }
+    world.state.saved.tabs.navigate(Location::Channel(key(GENERAL)));
+    world.receive("MESSAGE_CREATE", written(22));
+    assert_eq!(world.fx.changes, [].into());
+}
+
+#[test]
 fn floods_do_not_wake_for_what_is_not_shown() {
     let mut world = World::new();
     world.open(GENERAL, vec![]);

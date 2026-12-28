@@ -51,8 +51,9 @@ pub fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
         let (core, _) = futures::executor::block_on(Core::start(config, Arc::new(NoHooks))).expect("a core");
         let hub = cx.new(|_| Hub);
         cx.set_global(Shared { core, hub, data_dir: folder.path().into(), window: None });
-        turbocord_ui::Media::init(gpui_kit::http_client::FakeHttpClient::with_404_response(), 1 << 20, cx);
         look::init(turbocord_theme::Library::load(&folder.path().join("themes")), cx);
+        let nothing = gpui_kit::http_client::FakeHttpClient::with_404_response();
+        turbocord_ui::Media::init(nothing, 1 << 20, look::animate(cx), cx);
         cx.set_global(Folder(folder));
     });
     let (_, cx) = cx.add_window_view(|window, cx| {

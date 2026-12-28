@@ -193,7 +193,7 @@ fn run(
     let pictures = cache::Cache::new(cx.shared().data_dir.join("cache").join("pictures"));
     match http::Downloads::new(cx.core(), pictures.clone()) {
         Ok(downloads) => {
-            turbocord_ui::Media::init(Arc::new(downloads.clone()), PICTURES, cx);
+            turbocord_ui::Media::init(Arc::new(downloads.clone()), PICTURES, look::animate(cx), cx);
             files::init(downloads, cx);
             cache::follow(pictures, &hub, cx);
         }

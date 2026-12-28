@@ -175,11 +175,11 @@ impl Global for Media {}
 impl Media {
     /// `http` performs every download: the application decides about proxies,
     /// disk cache and allowed hosts there. `max_bytes` bounds decoded images.
-    pub fn init(http: Arc<dyn HttpClient>, max_bytes: usize, cx: &mut App) {
+    pub fn init(http: Arc<dyn HttpClient>, max_bytes: usize, animate: Animate, cx: &mut App) {
         cx.set_global(Self {
             http,
             max_bytes,
-            animate: Animate::default(),
+            animate,
             entries: HashMap::new(),
             bytes: 0,
             clock: 0,

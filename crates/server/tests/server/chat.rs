@@ -50,6 +50,27 @@ async fn two_people_talk() {
 }
 
 #[tokio::test]
+async fn sending_again_without_an_answer_does_not_write_twice() {
+    let server = TestServer::start();
+    let (alice, bob, _, channel) = pair(&server).await;
+    let mut b = bob.connect().await;
+    let messages = format!("/channels/{channel}/messages");
+    let body = |content: &str, once: bool| json!({"content": content, "nonce": "n1", "enforce_nonce": once});
+
+    let sent = alice.post(&messages, body("hi", true)).await.ok();
+    let again = alice.post(&messages, body("hi", true)).await.ok();
+    assert_eq!((&again["id"], &again["nonce"]), (&sent["id"], &json!("n1")));
+    assert_eq!(b.expect("MESSAGE_CREATE").await["id"], sent["id"]);
+    // The nonce of someone else, or without asking for it, is another message.
+    assert_ne!(bob.post(&messages, body("me too", true)).await.ok()["id"], sent["id"]);
+    assert_ne!(alice.post(&messages, body("hi", false)).await.ok()["id"], sent["id"]);
+    assert_eq!(bob.get(&messages).await.ok().as_array().unwrap().iter().filter(|m| m["type"] == 0).count(), 3);
+    // Once deleted it can be written again.
+    alice.delete(&format!("{messages}/{}", sent["id"].as_str().unwrap())).await.ok();
+    assert_ne!(alice.post(&messages, body("hi", true)).await.ok()["id"], sent["id"]);
+}
+
+#[tokio::test]
 async fn unread_messages_are_counted() {
     let server = TestServer::start();
     let (alice, bob, _, channel) = pair(&server).await;

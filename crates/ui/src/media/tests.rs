@@ -82,7 +82,7 @@ fn setup(
     let http = server.clone();
     cx.update(|cx| {
         crate::init(Default::default(), Default::default(), crate::Strings::keys(), cx);
-        Media::init(http, max, cx);
+        Media::init(http, max, Animate::default(), cx);
     });
     let (view, cx) = cx.add_window_view(|_, _| Gallery::default());
     (server, view, cx)

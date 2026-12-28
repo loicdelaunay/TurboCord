@@ -100,6 +100,11 @@ pub fn current_density(cx: &App) -> theme::Density {
     cx.global::<Look>().density
 }
 
+/// When animated images move, to start [`Media`] with.
+pub fn animate(cx: &App) -> Animate {
+    cx.global::<Look>().animate
+}
+
 /// Zoomed metrics of the density in use, for the layout of the panels.
 pub fn panel_metrics(cx: &App) -> theme::Metrics {
     let zoom = cx.core().read(|s| f32::from(s.settings.zoom.clamp(50, 200)) / 100.0);

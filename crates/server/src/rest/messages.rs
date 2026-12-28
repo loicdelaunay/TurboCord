@@ -103,6 +103,8 @@ async fn read(
 pub struct NewMessage {
     content: Option<String>,
     nonce: Option<Value>,
+    /// The same nonce again means the same message, not another one.
+    enforce_nonce: Option<bool>,
     flags: Option<u64>,
     message_reference: Option<MessageReference>,
     allowed_mentions: Option<AllowedMentions>,
@@ -193,7 +195,19 @@ async fn create(
     let new = read_message(&app, me.user, request).await?;
     app.write(move |tx| {
         let access = tx.access(me.user, id)?;
-        send(tx, me.user, &access, new.into_draft()?).map(Json)
+        let once = new.enforce_nonce == Some(true);
+        let draft = new.into_draft()?;
+        let Some(nonce) = draft.nonce.clone().filter(|_| once) else {
+            return send(tx, me.user, &access, draft).map(Json);
+        };
+        if let Some(sent) = tx.app.sent.find(me.user, id, &nonce)
+            && let Ok(message) = tx.message(me.user, id, sent)
+        {
+            return Ok(Json(Message { nonce: Some(nonce), ..message }));
+        }
+        let message = send(tx, me.user, &access, draft)?;
+        tx.app.sent.remember(me.user, id, nonce, message.id);
+        Ok(Json(message))
     })
     .await
 }

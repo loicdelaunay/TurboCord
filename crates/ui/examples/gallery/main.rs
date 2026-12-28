@@ -239,7 +239,7 @@ fn main() {
     };
     gpui_kit::application().with_assets(Assets(())).run(move |cx| {
         turbocord_ui::init(theme, metrics(&density), strings(lang), cx);
-        Media::init(Arc::new(Painter), 64 << 20, cx);
+        Media::init(Arc::new(Painter), 64 << 20, Default::default(), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(Point::default(), size(px(1280.0), px(800.0))))),
             titlebar: Some(TitlebarOptions { title: Some("TurboCord gallery".into()), ..Default::default() }),

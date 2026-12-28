@@ -21,9 +21,39 @@ use std::{
     ops::Deref,
     path::PathBuf,
     sync::Arc,
+    time::{Duration, Instant},
 };
 use tokio::sync::Semaphore;
 use turbocord_model::*;
+
+/// Messages sent lately, by author, channel and nonce: whoever got no answer sends
+/// again, and must not write twice.
+#[derive(Default)]
+pub struct Sent(parking_lot::Mutex<HashMap<Sending, (Snowflake, Instant)>>);
+
+type Sending = (Snowflake, Snowflake, String);
+
+impl Sent {
+    const KEPT: Duration = Duration::from_secs(300);
+    const MAX: usize = 20_000;
+
+    /// The message may be gone since, or never have been saved.
+    pub fn find(&self, author: Snowflake, channel: Snowflake, nonce: &str) -> Option<Snowflake> {
+        let sent = self.0.lock();
+        sent.get(&(author, channel, nonce.to_owned())).filter(|(_, at)| at.elapsed() < Self::KEPT).map(|(id, _)| *id)
+    }
+
+    pub fn remember(&self, author: Snowflake, channel: Snowflake, nonce: String, id: Snowflake) {
+        let mut sent = self.0.lock();
+        if sent.len() >= Self::MAX {
+            sent.retain(|_, (_, at)| at.elapsed() < Self::KEPT);
+            if sent.len() >= Self::MAX {
+                sent.clear();
+            }
+        }
+        sent.insert((author, channel, nonce), (id, Instant::now()));
+    }
+}
 
 pub struct App {
     pub config: Config,
@@ -32,6 +62,7 @@ pub struct App {
     pub hub: Hub,
     pub ids: Ids,
     pub limits: Limiter,
+    pub sent: Sent,
     pub signer: Signer,
     pub cache: Cache,
     /// Password hashing needs 19 MiB each time: a burst of logins must not
@@ -63,6 +94,7 @@ impl App {
             hub: Hub::default(),
             ids: Ids::new(worker, Snowflake(last as u64)),
             limits: Limiter::default(),
+            sent: Sent::default(),
             signer: Signer::default(),
             hashing: Semaphore::new(2),
             imaging: Arc::new(Semaphore::new(1)),

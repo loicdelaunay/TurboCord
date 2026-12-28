@@ -52,7 +52,7 @@ fn open<'a>(source: &str, cx: &'a mut TestAppContext) -> (Rc<Recorder>, Entity<P
     cx.update(|cx| {
         crate::init(Default::default(), Default::default(), crate::Strings::keys(), cx);
         let http = gpui_kit::http_client::FakeHttpClient::with_404_response();
-        crate::Media::init(http, 1 << 20, cx);
+        crate::Media::init(http, 1 << 20, crate::media::Animate::default(), cx);
     });
     let resolver = Rc::new(Recorder::default());
     let page = Page { inline: parse_inline(source), resolver: resolver.clone() };
