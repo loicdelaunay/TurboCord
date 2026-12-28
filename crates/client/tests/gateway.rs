@@ -478,3 +478,29 @@ async fn poking_reconnects_at_once() {
     handle.poke();
     peer.expect(1).await;
 }
+
+#[tokio::test]
+async fn a_renewed_token_survives_the_end_of_the_former_one() {
+    let server = Server::new().await;
+    let (handle, mut events) = server.connect(GatewayOptions::default()).await;
+    let mut peer = server.accept(45_000).await;
+    peer.ready(json!({})).await;
+    online(&mut events).await;
+    // The password was changed: a new token came by REST, then the server ends the
+    // sessions of the former one.
+    handle.set_token(Token::new("renewed").unwrap());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    peer.close(4004).await;
+    let ended = |e| match e {
+        GatewayEvent::Status(s @ (Status::Closed(_) | Status::Waiting { .. })) => Some(s),
+        _ => None,
+    };
+    let status = until(&mut events, ended).await;
+    assert!(matches!(status, Status::Waiting { .. }), "{status:?}");
+    handle.poke();
+    let mut peer = server.accept(45_000).await;
+    assert_eq!(peer.expect(2).await["token"], "renewed");
+    // Refused in its turn: there is no other.
+    peer.close(4004).await;
+    assert_eq!(until(&mut events, ended).await, Status::Closed(CloseReason::TokenRefused));
+}

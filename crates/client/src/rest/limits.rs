@@ -21,6 +21,29 @@ struct State {
     global_until: Option<Instant>,
     /// By route, and by the name servers give to the limit several routes share.
     buckets: HashMap<String, Arc<Bucket>>,
+    /// How many were still of use when the others were last forgotten.
+    useful: usize,
+}
+
+impl State {
+    /// Forgets the limits that no longer hold anyone back, once there are many.
+    /// Not at each new route while all of them are of use.
+    fn make_room(&mut self) {
+        if self.buckets.len() < MAX_BUCKETS.max(2 * self.useful) {
+            return;
+        }
+        // The same one is there under its routes and under its name.
+        let mut entries: HashMap<*const Bucket, usize> = HashMap::new();
+        for bucket in self.buckets.values() {
+            *entries.entry(Arc::as_ptr(bucket)).or_default() += 1;
+        }
+        let now = Instant::now();
+        self.buckets.retain(|_, b| {
+            let held = Arc::strong_count(b) > entries.get(&Arc::as_ptr(b)).copied().unwrap_or_default();
+            held || b.window.lock().reset.is_some_and(|r| r > now)
+        });
+        self.useful = self.buckets.len();
+    }
 }
 
 #[derive(Default)]
@@ -36,6 +59,8 @@ struct Window {
     limit: Option<u32>,
     remaining: Option<u32>,
     reset: Option<Instant>,
+    /// The entry it has under the name the server gave last.
+    shared: Option<String>,
 }
 
 /// What is left of a limit, for the developer mode.
@@ -96,10 +121,7 @@ impl Limiter {
         if let Some(bucket) = state.buckets.get(route) {
             return bucket.clone();
         }
-        if state.buckets.len() >= MAX_BUCKETS {
-            let now = Instant::now();
-            state.buckets.retain(|_, b| Arc::strong_count(b) > 1 || b.window.lock().reset.is_some_and(|r| r > now));
-        }
+        state.make_room();
         let bucket = Arc::<Bucket>::default();
         state.buckets.insert(route.to_owned(), bucket.clone());
         bucket
@@ -151,6 +173,13 @@ impl Limiter {
         if let Some(name) = header(headers, "x-ratelimit-bucket") {
             let shared = format!("{name}/{}", major(route));
             let mut state = self.state.lock();
+            state.make_room();
+            let former = bucket.window.lock().shared.replace(shared.clone()).filter(|f| *f != shared);
+            if let Some(former) = former
+                && state.buckets.get(&former).is_some_and(|b| Arc::ptr_eq(b, bucket))
+            {
+                state.buckets.remove(&former);
+            }
             let bucket = state.buckets.entry(shared).or_insert_with(|| bucket.clone()).clone();
             state.buckets.insert(route.to_owned(), bucket);
         }
@@ -261,5 +290,39 @@ mod tests {
             limiter.bucket(&i.to_string());
         }
         assert!(limiter.state.lock().buckets.len() <= MAX_BUCKETS);
+    }
+
+    /// The four headers of a server that names its limits.
+    fn named(name: &str, reset: &str) -> HeaderMap {
+        let headers = [("limit", "5"), ("remaining", "4"), ("reset-after", reset), ("bucket", name)];
+        let name = |k: &str| reqwest::header::HeaderName::try_from(format!("x-ratelimit-{k}")).unwrap();
+        headers.into_iter().map(|(k, v)| (name(k), v.parse().unwrap())).collect()
+    }
+
+    #[test]
+    fn named_limits_are_forgotten_too() {
+        let limiter = Limiter::default();
+        for i in 0..10 * MAX_BUCKETS {
+            let route = format!("GET/channels/{i}/messages");
+            limiter.learn(&route, &limiter.bucket(&route), &named("abc", "0"));
+        }
+        let held = limiter.state.lock().buckets.len();
+        assert!(held <= MAX_BUCKETS + 2, "{held} entries");
+        // A server that changes the name at each answer, always for the same route.
+        for i in 0..10 * MAX_BUCKETS {
+            limiter.learn("GET/users/@me", &limiter.bucket("GET/users/@me"), &named(&i.to_string(), "0"));
+        }
+        let held = limiter.state.lock().buckets.len();
+        assert!(held <= MAX_BUCKETS + 2, "{held} entries");
+    }
+
+    #[test]
+    fn limits_in_force_stay() {
+        let limiter = Limiter::default();
+        for i in 0..MAX_BUCKETS {
+            let route = format!("GET/channels/{i}/messages");
+            limiter.learn(&route, &limiter.bucket(&route), &named("abc", "60"));
+        }
+        assert_eq!(limiter.current().len(), MAX_BUCKETS);
     }
 }

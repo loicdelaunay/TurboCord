@@ -312,7 +312,13 @@ impl Driver {
     fn refused(&mut self, code: u16) -> End {
         tracing::debug!(code, "gateway closed the connection");
         match code {
-            close::AUTHENTICATION_FAILED => return End::Stop(CloseReason::TokenRefused),
+            close::AUTHENTICATION_FAILED => {
+                // The session of a token just replaced ended, before the new one was needed.
+                let renewed = self.shared.outbox.lock().token.take().filter(|t| *t != self.token);
+                let Some(token) = renewed else { return End::Stop(CloseReason::TokenRefused) };
+                self.token = token;
+                self.forget_session();
+            }
             // Sharding, intents and versions: trying again would change nothing.
             4010..=4014 => return End::Stop(CloseReason::Incompatible(code)),
             4015 => return End::Stop(CloseReason::TooManySessions),

@@ -1,6 +1,6 @@
 use super::{Rest, answer, edit, encode, upload::Uploaded};
 use crate::{Error, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, ser::SerializeMap};
 use std::time::Duration;
 use turbocord_model::{Channel, Emoji, Message, MessageFlags, PollMedia, Snowflake, User};
 
@@ -62,11 +62,21 @@ fn is_empty(flags: &MessageFlags) -> bool {
     flags.is_empty()
 }
 
+/// Without being asked, servers repeat the nonce but keep both messages.
+fn enforced<S: serde::Serializer>(nonce: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
+    let mut map = s.serialize_map(None)?;
+    if let Some(nonce) = nonce {
+        map.serialize_entry("nonce", nonce)?;
+        map.serialize_entry("enforce_nonce", &true)?;
+    }
+    map.end()
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct NewMessage {
     pub content: String,
-    /// See [`crate::nonce`].
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// See [`crate::nonce`]. The server is always asked to enforce it.
+    #[serde(flatten, serialize_with = "enforced")]
     pub nonce: Option<String>,
     /// Only `SUPPRESS_EMBEDS` and `SUPPRESS_NOTIFICATIONS` are accepted.
     #[serde(skip_serializing_if = "is_empty")]

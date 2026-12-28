@@ -390,7 +390,7 @@ pub(crate) fn encode(text: &str) -> String {
 }
 
 /// A unique identifier for a message about to be sent. The server repeats it in
-/// the matching event and drops accidental duplicates.
+/// the matching event, and drops accidental duplicates where it enforces it.
 pub fn nonce() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
