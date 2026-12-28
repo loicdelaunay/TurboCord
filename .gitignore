@@ -1,0 +1,6 @@
+/target
+/extensions/*/target
+*.db
+*.db-shm
+*.db-wal
+/dist

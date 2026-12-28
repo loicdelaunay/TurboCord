@@ -1,0 +1,11 @@
+[package]
+name = "turbocord-plugin-sdk"
+description = "Write TurboCord plugins in Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Unlike the rest of the repository, so plugin authors can choose their own licence.
+license = "MIT"
+repository.workspace = true
+
+[dependencies]
