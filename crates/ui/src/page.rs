@@ -149,6 +149,8 @@ impl RenderOnce for SettingsPage {
             .min_w_0()
             .h_full()
             .justify_center()
+            // Stretched, the page would have the height of the window and never scroll.
+            .items_start()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(

@@ -5,6 +5,7 @@ texts! {
     BACK = "Back" | "Retour";
     RETRY = "Try again" | "Réessayer";
     SAVE = "Save" | "Enregistrer";
+    NO_CHOOSER = "This desktop has no window to choose files." | "Ce bureau n’a pas de fenêtre pour choisir des fichiers.";
     COPIED = "Copied" | "Copié";
     today_at(time) = "Today at {time}" | "Aujourd’hui à {time}";
     yesterday_at(time) = "Yesterday at {time}" | "Hier à {time}";

@@ -4,6 +4,7 @@ use crate::avatar::{Avatar, Presence};
 use crate::base::{Buttons, IconBtn, InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip, tip_with};
 use crate::icons::{Glyph, icon};
 use crate::media::Source;
+use crate::ornament::Ornament;
 use crate::strings::Label;
 use crate::theme::{ColorRole, Type, TypeExt, UiExt, color};
 use gpui_kit::{prelude::*, *};
@@ -86,6 +87,7 @@ pub struct ChannelRow {
     mentions: u32,
     muted: bool,
     typing: Vec<Typist>,
+    ornaments: Vec<Ornament>,
     actions: Option<Buttons>,
     on_click: Option<OnClick>,
     on_middle_click: Option<OnClick>,
@@ -108,6 +110,7 @@ impl ChannelRow {
             mentions: 0,
             muted: false,
             typing: Vec::new(),
+            ornaments: Vec::new(),
             actions: None,
             on_click: None,
             on_middle_click: None,
@@ -171,6 +174,12 @@ impl ChannelRow {
 
     pub fn typing(mut self, typing: Vec<Typist>) -> Self {
         self.typing = typing;
+        self
+    }
+
+    /// What plugins add to the row.
+    pub fn ornaments(mut self, ornaments: Vec<Ornament>) -> Self {
+        self.ornaments = ornaments;
         self
     }
 
@@ -269,6 +278,10 @@ impl RenderOnce for ChannelRow {
         });
         let typing = (!self.typing.is_empty())
             .then(|| typing_avatars("typing", &self.typing, (m.icon_small - 2.0).max(12.0), cx));
+        let on = container.unwrap_or(surface);
+        let side = (m.icon_small - 2.0).max(12.0);
+        let ornaments: Vec<_> =
+            self.ornaments.iter().enumerate().map(|(i, o)| o.render(("ornament", i), side, on, cx)).collect();
         let row = div()
             .id("row")
             .role(Role::ListItem)
@@ -290,6 +303,7 @@ impl RenderOnce for ChannelRow {
             .child(leading)
             .child(text)
             .children(typing)
+            .children(ornaments)
             .children(actions)
             .when(self.mentions > 0, |d| d.child(count_badge(self.mentions, cx)))
             .when_some(self.on_click, |d, f| d.on_click(f))
@@ -436,6 +450,7 @@ pub struct MemberRow {
     tag: Option<SharedString>,
     owner: Option<SharedString>,
     typing: bool,
+    ornaments: Vec<Ornament>,
     on_click: Option<OnClick>,
     on_menu: Option<OnMenu>,
 }
@@ -452,6 +467,7 @@ impl MemberRow {
             tag: None,
             owner: None,
             typing: false,
+            ornaments: Vec::new(),
             on_click: None,
             on_menu: None,
         }
@@ -488,6 +504,12 @@ impl MemberRow {
 
     pub fn typing(mut self, typing: bool) -> Self {
         self.typing = typing;
+        self
+    }
+
+    /// What plugins add to the row.
+    pub fn ornaments(mut self, ornaments: Vec<Ornament>) -> Self {
+        self.ornaments = ornaments;
         self
     }
 
@@ -539,6 +561,9 @@ impl RenderOnce for MemberRow {
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .child(status)
         });
+        let side = (m.icon_small - 2.0).max(12.0);
+        let ornaments: Vec<_> =
+            self.ornaments.iter().enumerate().map(|(i, o)| o.render(("ornament", i), side, surface, cx)).collect();
         let row = div()
             .id(self.id.clone())
             .role(Role::ListItem)
@@ -559,6 +584,7 @@ impl RenderOnce for MemberRow {
                 Avatar::new("avatar", self.name, m.avatar_list).image(self.avatar).presence(self.presence).on(surface),
             )
             .child(div().flex().flex_col().flex_1().min_w_0().child(title).children(status))
+            .children(ornaments)
             .when(self.typing, |d| d.child(typing_dots(4.0, ColorRole::PRIMARY)))
             .when_some(self.on_click, |d, f| d.on_click(f))
             .context_menu(self.on_menu);

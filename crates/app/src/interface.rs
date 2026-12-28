@@ -14,6 +14,12 @@ pub struct Interface {
     pub skin_tone: u8,
     /// Where GIFs were last searched.
     pub gif_source: Option<turbocord_core::gif::GifSource>,
+    /// The user knows that closing the window does not quit.
+    pub background_told: bool,
+    /// The Material You theme takes the colour of the system at each start.
+    pub follow_accent: bool,
+    /// Those of the developer mode.
+    pub tools: crate::dev::Open,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

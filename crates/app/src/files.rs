@@ -2,7 +2,8 @@
 
 use crate::{
     http::Downloads,
-    i18n::{Translate, media as t},
+    i18n::{Translate, common, media as t},
+    overlay::toast,
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui_kit::{prelude::*, *};
@@ -52,6 +53,24 @@ struct Transfer {
 pub struct Transfers {
     list: Vec<Transfer>,
     next: usize,
+}
+
+/// Asks for one file, or for one folder. `None` when the user gives up.
+pub fn choose(folder: bool, cx: &App) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let options = PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: None };
+    let chosen = cx.prompt_for_paths(options);
+    let app = cx.to_async();
+    async move {
+        match chosen.await.ok()? {
+            Ok(paths) => paths?.into_iter().next(),
+            Err(e) => {
+                // Some desktops have none, without which nothing would happen at all.
+                tracing::warn!("no file chooser: {e:#}");
+                app.update(|cx| toast(cx.t(common::NO_CHOOSER), cx));
+                None
+            }
+        }
+    }
 }
 
 /// Asks where to save the file at `url`, then downloads it there.

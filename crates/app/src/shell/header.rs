@@ -7,12 +7,14 @@ use crate::{
     i18n::{Translate, shell as t},
     images, menus,
     people::presence,
+    plugins::shown as added,
     popups,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
 use turbocord_core::{Change, Key, Location, State, markup};
 use turbocord_model::ChannelKind;
+use turbocord_plugin_host::Target;
 use turbocord_ui::{
     UiExt,
     avatar::{Avatar, Presence},
@@ -114,6 +116,8 @@ impl Header {
                 cx.notify();
             }
         });
+        let ornaments = added::follow(cx, |_, t| matches!(t, Target::Channel(_)));
+        let follow = Subscription::join(follow, ornaments);
         Self { narrow: false, members_docked: true, roomy: true, _follow: follow }
     }
 
@@ -153,6 +157,11 @@ impl Render for Header {
                 .into_any_element(),
         };
         let channel = shown.channel;
+        let ornaments = channel.map(|c| added::ornaments(Target::Channel(c), cx)).unwrap_or_default();
+        let ornaments = ornaments.iter().enumerate().map(|(i, o)| {
+            o.render(("ornament", i), (m.icon_small - 2.0).max(12.0), ColorRole::SURFACE, cx).into_any_element()
+        });
+        let ornaments: Vec<_> = ornaments.collect();
         let topic = shown.topic.filter(|_| !small).map(|topic| {
             let full = topic.clone();
             [
@@ -267,6 +276,7 @@ impl Render for Header {
                     .type_scale(Type::Title)
                     .child(shown.name),
             )
+            .children(ornaments)
             .children(topic.into_iter().flatten())
             .child(div().flex_1())
             .child(div().flex().flex_none().items_center().gap(px(m.gap * 0.5)).children(actions))

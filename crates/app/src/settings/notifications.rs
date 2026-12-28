@@ -1,9 +1,10 @@
 //! What makes noise: everything at once, by account, by server.
 
 use crate::{
+    background::notify,
     bridge::follow,
     dialogs,
-    i18n::{Text, Translate, preferences as t},
+    i18n::{Text, Translate, background, preferences as t},
     images,
     shared::AppExt,
 };
@@ -148,6 +149,7 @@ impl Render for Notifications {
             ),
             toggle("badge", t::BADGE, None, settings.badge, |s, on| s.notifications.badge = on, cx),
         ];
+        let test = button("test", cx.t(background::TRY), Emphasis::Tonal, cx).on_click(|_, _, cx| notify::test(cx));
         let several = accounts.len() > 1;
         let accounts = accounts.into_iter().map(|(id, name, me)| {
             let on = !settings.muted_instances.contains(&id);
@@ -175,6 +177,7 @@ impl Render for Notifications {
             .flex_col()
             .gap(px(cx.ui().metrics().padding))
             .child(setting_group(Some(cx.t(t::GENERAL)), general, cx))
+            .child(div().flex().child(test))
             .children(accounts)
             .child(SearchBox::new("query", &self.query))
             .children(guilds)

@@ -98,6 +98,7 @@ fn entries(guild: Key, cx: &App) -> Vec<MenuEntry> {
         );
     }
     entries.extend(copy_id(t::COPY_GUILD_ID, guild.id, cx));
+    entries.extend(crate::dev::raw::entry(crate::dev::raw::Object::Guild(guild), cx));
     entries
 }
 

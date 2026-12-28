@@ -72,5 +72,6 @@ fn entries(channel: Key, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
         );
     }
     entries.extend(copy_id(t::COPY_CHANNEL_ID, channel.id, cx));
+    entries.extend(crate::dev::raw::entry(crate::dev::raw::Object::Channel(channel), cx));
     entries
 }

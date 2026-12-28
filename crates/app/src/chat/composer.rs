@@ -540,6 +540,10 @@ impl Composer {
         if !self.can_send(&now, &text) {
             return;
         }
+        if self.files.is_empty() && crate::plugins::run_command(&text, channel, cx) {
+            self.cancel(window, cx);
+            return self.set_text(String::new(), window, cx);
+        }
         let quiet = silent(&text).map(str::to_owned);
         let (is_silent, text) = (quiet.is_some(), quiet.unwrap_or(text));
         let text = if cx.core().read(|s| s.settings.chat.emoticons) { emoticons(&text) } else { text };

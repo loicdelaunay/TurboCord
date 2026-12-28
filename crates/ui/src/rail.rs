@@ -4,6 +4,7 @@ use crate::avatar::Avatar;
 use crate::base::{InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip};
 use crate::icons::{Glyph, icon};
 use crate::media::{Picture, Source};
+use crate::ornament::Ornament;
 use crate::strings::Label;
 use crate::theme::{ColorRole, Type, TypeExt, UiExt, color, readable, tint};
 use gpui_kit::{prelude::*, *};
@@ -42,6 +43,7 @@ pub struct RailItem {
     muted: bool,
     instance: Option<(SharedString, Option<Source>)>,
     typing: bool,
+    ornaments: Vec<Ornament>,
     accent: bool,
     on_click: Option<OnClick>,
     on_middle_click: Option<OnClick>,
@@ -61,6 +63,7 @@ impl RailItem {
             muted: false,
             instance: None,
             typing: false,
+            ornaments: Vec::new(),
             accent: false,
             on_click: None,
             on_middle_click: None,
@@ -118,6 +121,12 @@ impl RailItem {
     /// Someone is typing somewhere in the guild.
     pub fn typing(mut self, typing: bool) -> Self {
         self.typing = typing;
+        self
+    }
+
+    /// What plugins add to the guild, over its top right corner.
+    pub fn ornaments(mut self, ornaments: Vec<Ornament>) -> Self {
+        self.ornaments = ornaments;
         self
     }
 
@@ -235,6 +244,13 @@ impl RenderOnce for RailItem {
                 .bottom(px(-3.0))
         });
 
+        let side = (size * 0.36).max(12.0);
+        let ornaments = self.ornaments.iter().enumerate().map(|(i, ornament)| {
+            let drawn = ornament.render(("ornament", i), side, surface, cx);
+            div().absolute().top(px(-4.0 + side * i as f32)).right(px(-6.0)).child(drawn)
+        });
+        let ornaments: Vec<_> = ornaments.collect();
+
         let mut name = self.name.clone();
         if let Some((instance, _)) = &self.instance {
             name = format!("{name} · {instance}").into();
@@ -295,7 +311,8 @@ impl RenderOnce for RailItem {
                     .child(ripple(("rail-ripple", self.key), radius, content, button))
                     .children(origin)
                     .children(badge)
-                    .children(typing),
+                    .children(typing)
+                    .children(ornaments),
             )
             .when_some(self.on_drop, |slot, on_drop| {
                 let half = |after: bool, on_drop: OnDrop| {

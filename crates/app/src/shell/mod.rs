@@ -23,14 +23,15 @@ use crate::{
     accounts::Accounts,
     bridge::follow,
     chat::{Composer, Messages},
-    dialogs, keys, look, menus,
+    dev, dialogs, keys, look, menus,
     overlay::{self, Overlays},
     pages::{Forum, Friends},
-    popups, settings,
+    plugins, popups, settings,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
 use turbocord_core::{Appearance, Change, Key, Location};
+use turbocord_plugin_host::Target;
 use turbocord_theme::{Panels, Placement};
 use turbocord_ui::{
     Metrics, UiExt,
@@ -69,6 +70,7 @@ pub struct Shell {
     composer: Entity<Composer>,
     overlays: Entity<Overlays>,
     downloads: Entity<crate::files::Transfers>,
+    tools: Entity<dev::Tools>,
     center: Center,
     location: Location,
     panels: Option<Panels>,
@@ -98,6 +100,10 @@ impl Shell {
                 }
                 title::refresh(cx);
             }),
+            plugins::shown::follow(
+                cx,
+                |this, t| matches!(t, Target::Composer(c) if this.location.channel() == Some(*c)),
+            ),
             cx.observe_window_bounds(window, |this, window, cx| {
                 look::apply(window, cx);
                 window::remember(window, cx);
@@ -140,6 +146,7 @@ impl Shell {
             composer,
             overlays,
             downloads: crate::files::transfers(cx),
+            tools: cx.new(dev::Tools::new),
             center: Center::Nothing,
             location: Location::default(),
             panels: None,
@@ -413,6 +420,7 @@ impl Shell {
                     .size_full()
                     .child(self.messages.clone().cached(StyleRefinement::default().flex_1().min_h_0().w_full()))
                     .child(self.composer.clone().cached(StyleRefinement::default().flex_none().w_full().h(height)))
+                    .children(self.location.channel().and_then(|c| plugins::shown::under_composer(c, cx)))
                     .into_any_element()
             }
         }
@@ -525,8 +533,11 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::typed))
             .relative()
+            .flex()
+            .flex_col()
             .size_full()
-            .child(window_content)
+            .child(div().relative().flex_1().min_h_0().w_full().child(window_content))
+            .child(self.tools.clone())
             .children(drawer.filter(|_| self.page.is_none()))
             .children(aside_over.filter(|_| self.page.is_none()))
             .children(self.page.is_none().then(|| self.downloads.clone()))
@@ -580,6 +591,17 @@ impl Shell {
             })
             .on_action(|_: &OpenSettings, window, cx| settings::open(settings::Page::default(), window, cx))
             .on_action(|_: &MarkGuildRead, _, cx| menus::guild::mark_shown_read(cx))
+            .on_action(|_: &Quit, _, cx| cx.quit())
+            .on_action(|_: &ToggleTools, _, cx| {
+                if dev::is_on(cx) {
+                    dev::change(cx, |open| open.panel = !open.panel);
+                }
+            })
+            .on_action(|_: &TogglePerformance, _, cx| {
+                if dev::is_on(cx) {
+                    dev::change(cx, |open| open.overlay = !open.overlay);
+                }
+            })
     }
 }
 

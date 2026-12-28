@@ -44,7 +44,7 @@ texts! {
 
     GENERAL = "General" | "Général";
     ENABLED = "Show notifications" | "Afficher les notifications";
-    ENABLED_DETAIL = "With those of your system." | "Avec celles de votre système.";
+    ENABLED_DETAIL = "None is shown for the conversation in front of you, nor while your status is Do Not Disturb." | "Aucune pour la conversation que vous avez sous les yeux, ni quand votre statut est Ne pas déranger.";
     SOUND = "Play a sound" | "Jouer un son";
     CONTENT = "Show the text of messages" | "Afficher le texte des messages";
     CONTENT_DETAIL = "Otherwise, only who wrote." | "Sinon, seulement qui a écrit.";

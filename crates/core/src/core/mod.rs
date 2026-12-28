@@ -59,6 +59,16 @@ impl CoreConfig {
 #[derive(Clone)]
 pub struct Core(Arc<Inner>);
 
+/// Reaches the application without keeping it open, for what it holds itself.
+#[derive(Clone)]
+pub struct WeakCore(Weak<Inner>);
+
+impl WeakCore {
+    pub fn upgrade(&self) -> Option<Core> {
+        self.0.upgrade().map(Core)
+    }
+}
+
 pub(crate) struct Inner {
     state: RwLock<State>,
     links: Mutex<HashMap<InstanceId, Link>>,
@@ -145,6 +155,10 @@ impl Core {
         f(&self.0.state.read())
     }
 
+    pub fn downgrade(&self) -> WeakCore {
+        WeakCore(Arc::downgrade(&self.0))
+    }
+
     /// The runtime of the network, to share it.
     pub fn runtime(&self) -> &Handle {
         &self.0.rt
@@ -214,6 +228,11 @@ impl Core {
         let links = self.0.links.lock();
         let network = |id| links.get(&id).map(|l| l.gateway.counters());
         self.0.tools.stats(&self.0.state.read(), network)
+    }
+
+    /// The limits an instance announced and that still count.
+    pub fn rate_limits(&self, instance: InstanceId) -> Vec<turbocord_client::RateLimit> {
+        self.0.links.lock().get(&instance).map(|l| l.rest.rate_limits()).unwrap_or_default()
     }
 
     /// Time of the last exchange with the gateway of an instance.

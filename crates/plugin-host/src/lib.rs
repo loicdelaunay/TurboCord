@@ -28,7 +28,7 @@ mod outputs;
 #[cfg(feature = "runtime")]
 mod worker;
 
-pub use manifest::{Manifest, Permission, Setting, SettingKind, Text, Value};
+pub use manifest::{Command, Manifest, Permission, Setting, SettingKind, Text, Value};
 
 #[cfg(feature = "runtime")]
 pub use {

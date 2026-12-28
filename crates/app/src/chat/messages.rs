@@ -6,10 +6,10 @@ use super::{
     rows::{Row, RowKey, rows},
 };
 use crate::{
-    bridge::{Batch, follow},
+    bridge::{Batch, Hub, follow},
     format,
     i18n::{Translate, chat as t, common},
-    interactions, menus,
+    interactions, menus, plugins,
     shared::{AppExt, act},
     shell::{Rows, with_composer},
 };
@@ -25,6 +25,7 @@ use turbocord_core::{
     state::{Item, LoadFailure},
 };
 use turbocord_model::{ChannelKind, MessageKind};
+use turbocord_plugin_host::Target;
 use turbocord_ui::{
     Metrics, UiExt,
     controls::{Emphasis, button},
@@ -91,15 +92,17 @@ pub struct Messages {
     wanted_chat: ChatSettings,
     /// What the heights were measured with.
     measured: Option<(Metrics, crate::i18n::Lang, f32)>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl Messages {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(0, ListAlignment::Bottom, px(400.0));
         let focus = cx.focus_handle();
+        let hub = cx.hub();
         let subscriptions = [
             follow(cx, Self::changed),
+            cx.subscribe(&hub, Self::decorated),
             // Buttons waiting for their application.
             cx.observe(&interactions::shared(cx), |_, _, cx| cx.notify()),
             cx.on_blur(&focus, window, |this, _, cx| {
@@ -150,6 +153,20 @@ impl Messages {
             let guild = cx.core().read(|s| s.guild_of(channel));
             if batch.names(guild) || batch.connection(channel.instance) {
                 // Names and colours are read while drawing.
+                cx.notify();
+            }
+        }
+    }
+
+    /// Extensions wrote something on messages, or took it away.
+    fn decorated(&mut self, _: Entity<Hub>, changed: &plugins::Changed, cx: &mut Context<Self>) {
+        let (plugins::Changed::Shown(targets), Some(channel)) = (changed, self.channel) else { return };
+        for target in targets.iter() {
+            if let Target::Message(message) = target
+                && message.instance == channel.instance
+                && let Some(index) = self.position(message.id)
+            {
+                self.rows.list.remeasure_items(index..index + 1);
                 cx.notify();
             }
         }

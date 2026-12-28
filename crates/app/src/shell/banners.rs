@@ -63,6 +63,10 @@ impl Banners {
                 cx.notify();
             }
         });
+        let follow = match crate::updates::updater(cx) {
+            Some(updater) => Subscription::join(follow, cx.observe(&updater, |_, _, cx| cx.notify())),
+            None => follow,
+        };
         Self { keyring_seen: false, _follow: follow }
     }
 }
@@ -98,6 +102,13 @@ impl Render for Banners {
                 cx.notify();
             }))
         });
-        div().flex().flex_col().flex_none().w_full().children(banners).children(keyring)
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w_full()
+            .children(banners)
+            .children(keyring)
+            .children(crate::updates::banner(cx))
     }
 }

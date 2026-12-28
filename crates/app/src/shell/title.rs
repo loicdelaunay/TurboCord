@@ -10,7 +10,7 @@ impl Global for Shown {}
 
 pub fn refresh(cx: &mut App) {
     let title = cx.core().read(|s| {
-        let mentions: u32 = s.total_badge().mentions;
+        let mentions = if s.settings.notifications.badge { s.total_badge().mentions } else { 0 };
         let place = s.tabs().active().location.channel().map(|key| {
             let name = s.channel_name(key);
             match s.guild_of(key).and_then(|g| s.guild(g)) {

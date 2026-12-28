@@ -8,7 +8,9 @@ use super::{
 use crate::{
     format,
     i18n::{Lang, Translate, chat as t, shell},
-    images, menus, popups,
+    images, menus,
+    plugins::shown,
+    popups,
     shared::{AppExt, act},
 };
 use gpui_kit::{prelude::*, *};
@@ -203,7 +205,8 @@ impl Row {
             return div().into_any_element();
         };
         let time = format::local(self.at);
-        let full_time = format::full(lang, &time);
+        let full_time =
+            if crate::dev::is_on(cx) { crate::dev::raw::precise(self.at) } else { format::full(lang, &time) };
         // Grouped messages and the one-line layout only have room for the hour.
         let short = self.grouped || cx.ui().is_inline();
         let when = if short {
@@ -242,6 +245,9 @@ impl Row {
             parts.push(only_you(channel, id, cx));
         }
         let state = state_of(&self.item, lang);
+        let note = shown::note(channel.with(id), state == MessageState::Deleted, cx);
+        let (deleted_note, lines) = note.map(|n| (n.badge, n.lines)).unwrap_or_default();
+        parts.extend(lines);
         let live = sent && !ephemeral && state == MessageState::Normal;
         let mut row = MessageRow::new(number(&self.key), known.author.name, when, full_time)
             .author_color(known.author.color)
@@ -253,6 +259,7 @@ impl Row {
             .marked(around.marked)
             .focused(around.focused)
             .state(state)
+            .deleted_note(deleted_note)
             .reply(known.reply)
             .children(parts);
         if is_person {

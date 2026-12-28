@@ -258,6 +258,7 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
         entries.push(delete.icon(Glyph::Delete).danger().separated());
     }
     entries.extend(copy_id(t::COPY_MESSAGE_ID, id, cx));
+    entries.extend(crate::dev::raw::entry(crate::dev::raw::Object::Message { channel, id }, cx));
     entries
 }
 

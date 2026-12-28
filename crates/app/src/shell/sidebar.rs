@@ -10,6 +10,7 @@ use crate::{
     i18n::{Translate, shell as t},
     images, menus,
     people::{presence, status_text},
+    plugins::shown,
     shared::AppExt,
 };
 use gpui_kit::{
@@ -22,6 +23,7 @@ use turbocord_core::{
     state::{ChannelRow as Row, FriendList, RowKind},
 };
 use turbocord_model::{ChannelKind, Permissions, RelationshipKind};
+use turbocord_plugin_host::Target;
 use turbocord_ui::{
     UiExt,
     avatar::{Avatar, Presence},
@@ -98,6 +100,10 @@ impl Sidebar {
         let find = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscriptions = vec![
             follow(cx, Self::changed),
+            shown::follow(
+                cx,
+                |this, t| matches!(t, Target::Channel(c) if this.guild.is_none_or(|g| g.instance == c.instance)),
+            ),
             cx.subscribe(&find, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -360,6 +366,7 @@ fn channel(row: Row, cx: &App) -> AnyElement {
         .unread(row.badge.unread)
         .mentions(row.badge.mentions)
         .muted(row.muted)
+        .ornaments(shown::ornaments(Target::Channel(key), cx))
         .actions(move |cx| {
             let invite = invite.then(|| {
                 IconBtn::new("invite", Glyph::PersonAdd, cx.t(t::INVITE)).on_click(move |_, window, cx| {
@@ -431,6 +438,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
     .unread(c.badge.unread)
     .mentions(c.badge.mentions)
     .muted(c.muted)
+    .ornaments(shown::ornaments(Target::Channel(key), cx))
     .actions(move |cx| {
         let close = IconBtn::new("close", Glyph::Close, cx.t(t::CLOSE_CONVERSATION));
         vec![close.on_click(move |_, window, cx| {

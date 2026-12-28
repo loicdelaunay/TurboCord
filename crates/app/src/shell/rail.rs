@@ -9,6 +9,7 @@ use crate::{
     dialogs,
     i18n::{Translate, shell as t},
     images, menus,
+    plugins::shown,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
@@ -16,6 +17,7 @@ use turbocord_core::{
     Change, InstanceId, Key, Location, RailEntry, State,
     state::{Badge, RailItem as Item},
 };
+use turbocord_plugin_host::Target;
 use turbocord_ui::{
     UiExt,
     icons::Glyph,
@@ -122,7 +124,8 @@ impl Rail {
                 cx.notify();
             }
         });
-        Self { known: Vec::new(), _follow: follow }
+        let ornaments = shown::follow(cx, |_, t| matches!(t, Target::Guild(_)));
+        Self { known: Vec::new(), _follow: Subscription::join(follow, ornaments) }
     }
 
     fn number(&mut self, instance: InstanceId, place: Place) -> u64 {
@@ -159,6 +162,7 @@ impl Rail {
             .unread(face.badge.unread)
             .mentions(face.badge.mentions)
             .muted(!face.available)
+            .ornaments(shown::ornaments(Target::Guild(key), cx))
             .on_click(move |e, _, cx| {
                 let entrance = cx.core().read(|s| s.entrance(key));
                 follow_click(entrance, e, cx);

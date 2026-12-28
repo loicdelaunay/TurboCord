@@ -34,6 +34,7 @@ use crate::{
     inspect::{is_secret_path, redact, watching},
     tls,
 };
+pub use limits::RateLimit;
 use limits::{Limiter, route_key};
 use parking_lot::{Mutex, RwLock};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -131,6 +132,11 @@ impl Rest {
             }),
             reason: None,
         })
+    }
+
+    /// What servers told about their limits, for the developer mode.
+    pub fn rate_limits(&self) -> Vec<RateLimit> {
+        self.inner.limits.current()
     }
 
     pub fn endpoints(&self) -> &Endpoints {

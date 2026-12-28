@@ -66,5 +66,6 @@ fn entries(category: Key, cx: &App) -> Vec<MenuEntry> {
         );
     }
     entries.extend(copy_id(t::COPY_CHANNEL_ID, category.id, cx));
+    entries.extend(crate::dev::raw::entry(crate::dev::raw::Object::Channel(category), cx));
     entries
 }

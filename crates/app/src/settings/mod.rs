@@ -6,8 +6,9 @@
 mod about;
 mod accounts;
 mod advanced;
-mod appearance;
+mod background;
 mod chat;
+mod extensions;
 mod gifs;
 mod language;
 mod notifications;
@@ -15,6 +16,8 @@ mod shortcuts;
 
 pub use notifications::level_name;
 pub use shortcuts::list as shortcuts;
+mod look;
+mod updates;
 
 use crate::{
     i18n::{Text, Translate, preferences, settings as t},
@@ -35,7 +38,10 @@ pub enum Page {
     Gifs,
     Notifications,
     Shortcuts,
+    Background,
+    Extensions,
     Language,
+    Updates,
     Advanced,
     About,
 }
@@ -50,8 +56,11 @@ const SECTIONS: &[(Text, &[Page])] = &[
             Page::Chat,
             Page::Gifs,
             Page::Notifications,
+            Page::Background,
+            Page::Extensions,
             Page::Shortcuts,
             Page::Language,
+            Page::Updates,
             Page::Advanced,
             Page::About,
         ],
@@ -68,6 +77,9 @@ impl Page {
             Self::Gifs => "gifs",
             Self::Notifications => "notifications",
             Self::Shortcuts => "shortcuts",
+            Self::Background => "background",
+            Self::Extensions => "extensions",
+            Self::Updates => "updates",
             Self::Language => "language",
             Self::Advanced => "advanced",
             Self::About => "about",
@@ -82,20 +94,26 @@ impl Page {
             Self::Gifs => (preferences::GIFS, Glyph::Gif),
             Self::Notifications => (preferences::NOTIFICATIONS, Glyph::Bell),
             Self::Shortcuts => (preferences::SHORTCUTS, Glyph::Keyboard),
+            Self::Background => (crate::i18n::background::PAGE, Glyph::Tab),
+            Self::Extensions => (crate::i18n::extensions::TITLE, Glyph::Extension),
+            Self::Updates => (crate::i18n::updates::TITLE, Glyph::Update),
             Self::Language => (t::LANGUAGE, Glyph::Language),
             Self::Advanced => (t::ADVANCED, Glyph::Terminal),
             Self::About => (t::ABOUT, Glyph::Info),
         }
     }
 
-    fn view(self, window: &mut Window, cx: &mut App) -> AnyView {
+    fn view(self, scroll: &ScrollHandle, window: &mut Window, cx: &mut App) -> AnyView {
         match self {
             Self::Accounts => cx.new(accounts::Accounts::new).into(),
-            Self::Appearance => cx.new(appearance::Appearance::new).into(),
+            Self::Appearance => cx.new(|cx| look::Appearance::new(scroll.clone(), window, cx)).into(),
             Self::Chat => cx.new(chat::Chat::new).into(),
             Self::Gifs => cx.new(gifs::Gifs::new).into(),
             Self::Notifications => cx.new(|cx| notifications::Notifications::new(window, cx)).into(),
             Self::Shortcuts => cx.new(|_| shortcuts::Shortcuts).into(),
+            Self::Background => cx.new(background::Background::new).into(),
+            Self::Extensions => cx.new(|cx| extensions::Extensions::new(window, cx)).into(),
+            Self::Updates => cx.new(updates::Updates::new).into(),
             Self::Language => cx.new(language::Language::new).into(),
             Self::Advanced => cx.new(advanced::Advanced::new).into(),
             Self::About => cx.new(|_| about::About).into(),
@@ -115,18 +133,22 @@ struct Settings {
     scroll: ScrollHandle,
     /// In a narrow window: the content, or the categories.
     reading: bool,
+    focus: FocusHandle,
 }
 
 impl Settings {
     fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self { page, content: page.view(window, cx), scroll: ScrollHandle::new(), reading: true }
+        let scroll = ScrollHandle::new();
+        Self { page, content: page.view(&scroll, window, cx), scroll, reading: true, focus: cx.focus_handle() }
     }
 
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.reading = true;
+        // The entry pressed may be gone: Escape and the shortcuts need someone.
+        window.focus(&self.focus, cx);
         if self.page != page {
             self.page = page;
-            self.content = page.view(window, cx);
+            self.content = page.view(&self.scroll, window, cx);
             self.scroll.set_offset(Point::default());
         }
         cx.notify();
@@ -160,13 +182,14 @@ impl Render for Settings {
         if window.bounds().size.width < px(700.0) {
             view = view.narrow(
                 self.reading,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
                     this.reading = false;
+                    window.focus(&this.focus, cx);
                     cx.notify();
                 }),
             );
         }
-        view.child(self.content.clone())
+        div().size_full().track_focus(&self.focus).child(view.child(self.content.clone()))
     }
 }
 

@@ -57,6 +57,7 @@ pub struct MessageRow {
     marked: bool,
     focused: bool,
     state: MessageState,
+    deleted_note: Option<SharedString>,
     reply: Option<ReplyPreview>,
     children: Vec<AnyElement>,
     toolbar: Option<Buttons>,
@@ -90,6 +91,7 @@ impl MessageRow {
             marked: false,
             focused: false,
             state: MessageState::Normal,
+            deleted_note: None,
             reply: None,
             children: Vec::new(),
             toolbar: None,
@@ -146,6 +148,12 @@ impl MessageRow {
 
     pub fn state(mut self, state: MessageState) -> Self {
         self.state = state;
+        self
+    }
+
+    /// What to say under a deleted message, instead of just that.
+    pub fn deleted_note(mut self, note: Option<SharedString>) -> Self {
+        self.deleted_note = note;
         self
     }
 
@@ -229,6 +237,8 @@ impl RenderOnce for MessageRow {
             Some(
                 mention.map_or_else(|| tint(ColorRole::TERTIARY_CONTAINER, 0.45), |c| Hsla::from(rgb(c)).opacity(0.16)),
             )
+        } else if self.state == MessageState::Deleted {
+            Some(Hsla::from(color(crate::theme::danger().0)).opacity(0.10))
         } else if self.own {
             own.map(|c| Hsla::from(rgb(c)).opacity(0.10))
         } else {
@@ -278,7 +288,8 @@ impl RenderOnce for MessageRow {
                 ),
             ),
             MessageState::Deleted => {
-                Some(status_line(Glyph::Delete, cx.tr(Label::Deleted), color(ColorRole::ERROR).into(), None))
+                let text = self.deleted_note.unwrap_or_else(|| cx.tr(Label::Deleted));
+                Some(status_line(Glyph::Delete, text, color(ColorRole::ERROR).into(), None))
             }
             MessageState::Failed(reason) => {
                 let text = format!("{} — {reason}", cx.tr(Label::SendFailed));
@@ -540,13 +551,14 @@ impl RenderOnce for SystemRow {
 
 /// Above the first unread message.
 pub fn new_messages_divider(cx: &App) -> Div {
-    let line = || div().flex_1().h(px(1.0)).bg(color(ColorRole::ERROR));
+    let (container, content) = crate::theme::danger();
+    let line = || div().flex_1().h(px(1.0)).bg(color(container));
     div().flex().w_full().items_center().pt(px(4.0)).px(px(cx.ui().metrics().padding)).child(line()).child(
         div()
             .px(px(8.0))
             .rounded_full()
-            .bg(color(ColorRole::ERROR))
-            .text_color(color(ColorRole::ON_ERROR))
+            .bg(color(container))
+            .text_color(color(content))
             .text_size(text_px(11.0))
             .line_height(text_px(16.0))
             .font_weight(FontWeight::SEMIBOLD)

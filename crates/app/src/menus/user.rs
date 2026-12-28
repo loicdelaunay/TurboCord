@@ -136,6 +136,7 @@ fn entries(place: Key, user: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
         });
     }
     entries.extend(copy_id(t::COPY_USER_ID, user, cx));
+    entries.extend(crate::dev::raw::entry(crate::dev::raw::Object::User { channel: place, id: user }, cx));
     entries
 }
 

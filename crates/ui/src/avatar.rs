@@ -28,7 +28,7 @@ impl Presence {
         match self {
             Self::Online => ColorRole::SUCCESS,
             Self::Idle => ColorRole::WARNING,
-            Self::DoNotDisturb => ColorRole::ERROR,
+            Self::DoNotDisturb => crate::theme::danger().0,
             Self::Offline => ColorRole::OUTLINE,
         }
     }
@@ -64,7 +64,9 @@ pub fn initials(name: &str, max: usize) -> SharedString {
 /// The same name always gets the same of Material's tints.
 fn tint_of(name: &str) -> Tint {
     let hash = name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
-    Tint::ALL[hash as usize % Tint::ALL.len()]
+    // The last one is that of errors: nobody is one.
+    let tints = &Tint::ALL[..Tint::ALL.len() - 1];
+    tints[hash as usize % tints.len()]
 }
 
 /// Someone's picture, or their initials, with an optional presence dot.

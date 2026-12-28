@@ -78,6 +78,33 @@ moves the data folder, and `TURBOCORD_LOG` (`info`, `turbocord_core=debug`) says
 in the terminal; the network libraries stay quiet whatever it says, since they would
 write tokens.
 
+## Updates and extensions without GitHub
+
+A debug build can be told to take a server of this computer for GitHub, which allows
+trying installations and updates from end to end, with keys made for the occasion:
+
+| Variable | Meaning |
+|---|---|
+| `TURBOCORD_GITHUB` | `127.0.0.1:8443`: where `github.com` and `raw.githubusercontent.com` lead |
+| `TURBOCORD_UPDATE_KEY` | public key to trust for the application, which then replaces the program running |
+| `SSL_CERT_FILE` | the authorities to trust, including the one of that server |
+
+The server answers over HTTPS under both names, with the files of `docs/RELEASING.md` at
+the same paths as GitHub. Release builds ignore these variables.
+
+An extension under development needs none of this: turn the developer mode on and load its
+folder from **Settings › Extensions** or from the console (Ctrl+Shift+I).
+
+## What goes on without a window
+
+Closing the window gives back everything that was there to draw it, down to the connection
+to the display; the core goes on. Anything that must work then belongs in `background`,
+`plugins` or `updates`, never in a view. `shared::with_window` does nothing meanwhile, and
+`shell::window::show` brings the window back. `turbocord --hidden` starts this way.
+
+On Linux the icon and the notifications go through D-Bus. `dbus-run-session` gives a bus to
+try them on; `dunst` shows notifications without any desktop.
+
 ## Where things are in the application
 
 | To add | Do |
@@ -90,6 +117,10 @@ write tokens.
 | An action on the server | `shared::act`, which tells the user when it fails |
 | A text | `i18n`, in the file of its area, in both languages side by side |
 | A shortcut | an action in `keys.rs`, handled in `shell/mod.rs` |
+| Something extensions are told | `plugins/hooks.rs` |
+| Something extensions show | `plugins/shown.rs`, drawn with `turbocord_ui::ornament` |
+| A developer tool | a file in `dev`, a variant of its `Tab` |
+| A colour or a size of themes | `turbocord-theme`, then `look.rs` and `settings/look/editor.rs` |
 
 Two rules avoid most surprises: never call the core again from inside `core.read`, and
 never use `with_shell` or `with_composer` from a listener of that same view.
@@ -147,6 +178,25 @@ component that keeps asking for frames, or a timer that comes back, shows there.
 process itself then uses about 0.4 % of a core on X11, where GPUI polls the display,
 and next to nothing on Wayland. Animated images redraw the window at their own pace,
 only while they are visible and the window has the focus.
+
+## Weight
+
+Measured on Linux with the release profile, one account on `turbocord-server`, X11 and
+Mesa's software renderer, which alone maps about 100 MB of shared libraries:
+
+| | Resident | Of its own (`RssAnon`) | Processor |
+|---|---|---|---|
+| Window open, idle | 200 MB | 61 MB | 0.4-0.6 % of a core |
+| Window closed | 123 MB | 23 MB | none measured in 20 s |
+| Started with `--hidden` | 31 MB | 4 MB | 10 ms in 40 s |
+
+The window appears about 0.2 s after the start, or after a click on the icon. The program
+is 42 MB (12 MB once compressed with `xz`), of which about 5 MB are the engine of the
+extensions. A real graphics card was never measured.
+
+The allocator stays the one of the system, which gives its free pages back when the window
+closes (`malloc_trim`). Preloaded in its place, without an equivalent call, mimalloc and
+jemalloc used 64 to 66 MB with the window open and kept 59 to 61 MB once it was closed.
 
 ## Generated files
 

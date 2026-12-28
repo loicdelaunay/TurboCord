@@ -39,8 +39,6 @@ texts! {
     COMPACT = "Compact" | "Compact";
     NORMAL = "Normal" | "Normal";
     LARGE = "Large" | "Grand";
-    AUTO_DENSITY = "Follow the width of the window" | "Suivre la largeur de la fenêtre";
-    AUTO_DENSITY_DETAIL = "Small windows get tighter, big ones breathe." | "Les petites fenêtres se resserrent, les grandes respirent.";
     ZOOM = "Zoom" | "Zoom";
     ANIMATIONS = "Animated pictures" | "Images animées";
     ALWAYS = "Always" | "Toujours";

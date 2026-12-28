@@ -58,6 +58,7 @@ shapes, state layers, type scale and motion come from Material 3.
   `surface-container-low`, chat `surface`, menus and pop-ups `surface-container-high`.
 - State layers on hover, focus and press; ripple on press; selected rows use
   `secondary-container`. Mentions tint with `tertiary-container`, errors use `error`.
+  Counters and buttons that delete are full and red: `turbocord_ui::theme::danger`.
 - Material shape scale: rows and the composer fully or largely rounded, cards 12-16 px,
   dialogs 28 px. Elevation only for what floats.
 - Material type scale; emphasised weight for unread channels.

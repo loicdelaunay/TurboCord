@@ -48,6 +48,9 @@ pub enum Label {
     Percent(u8),
     PollEnded,
     PollSelectSeveral,
+    // Colours.
+    /// Of a field for `#RRGGBB`.
+    ColorCode,
     // Composer.
     Attach,
     Gif,

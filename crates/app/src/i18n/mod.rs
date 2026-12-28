@@ -11,12 +11,15 @@
 //! Both languages are written side by side: one cannot be forgotten.
 
 pub mod accounts;
+pub mod background;
 pub mod bots;
 pub mod chat;
 pub mod common;
 pub mod compose;
+pub mod dev;
 pub mod dialogs;
 pub mod errors;
+pub mod extensions;
 pub mod find;
 pub mod labels;
 pub mod media;
@@ -28,6 +31,8 @@ pub mod settings;
 pub mod shell;
 pub mod social;
 pub mod system;
+pub mod themes;
+pub mod updates;
 
 use gpui_kit::{App, SharedString};
 use turbocord_core::Language;
@@ -132,6 +137,7 @@ mod tests {
     const AREAS: &[Area] = &[
         ("accounts", accounts::TEXTS),
         ("bots", bots::TEXTS),
+        ("background", background::TEXTS),
         ("chat", chat::TEXTS),
         ("compose", compose::TEXTS),
         ("find", find::TEXTS),
@@ -139,14 +145,18 @@ mod tests {
         ("preferences", preferences::TEXTS),
         ("social", social::TEXTS),
         ("common", common::TEXTS),
+        ("dev", dev::TEXTS),
         ("dialogs", dialogs::TEXTS),
         ("errors", errors::TEXTS),
+        ("extensions", extensions::TEXTS),
         ("menus", menus::TEXTS),
         ("pages", pages::TEXTS),
         ("popups", popups::TEXTS),
         ("settings", settings::TEXTS),
         ("shell", shell::TEXTS),
         ("system", system::TEXTS),
+        ("themes", themes::TEXTS),
+        ("updates", updates::TEXTS),
     ];
 
     /// The names between braces, sorted.

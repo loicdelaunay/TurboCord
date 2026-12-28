@@ -191,6 +191,16 @@ fn commands(channel: Key, typed: &str, end: usize, cx: &App) -> Option<Suggestio
             found.push(item, Insert::Command(command));
         }
     }
+    let installed = crate::plugins::commands(cx).into_iter().filter(|(_, c)| slash::matches(&c.name, typed));
+    let mut former = None;
+    for (extension, command) in installed {
+        let icon = CompletionIcon::Glyph(Glyph::Extension);
+        let detail = command.description.get(crate::plugins::code(lang)).to_owned();
+        let mut item = CompletionItem::new(icon, format!("/{}", command.name), Some(detail.into()));
+        item.section = (former.as_ref() != Some(&extension)).then(|| extension.clone());
+        former = Some(extension);
+        found.push(item, Insert::Word(format!("/{}", command.name), None));
+    }
     let own = BUILT_IN.iter().filter(|b| slash::matches(b.name, typed) && (guild || !b.guild_only));
     for (i, command) in own.enumerate() {
         let icon = CompletionIcon::Glyph(Glyph::Terminal);
