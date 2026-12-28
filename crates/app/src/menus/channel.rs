@@ -32,7 +32,7 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
         Some(Known {
             name: s.channel_name(channel),
             unread: badge.unread || badge.mentions > 0 || instance.is_unread(channel.id),
-            muted: instance.channel_settings(channel.id).muted,
+            muted: instance.is_own_muted(channel.id),
             thread: info.kind.is_thread(),
             follows: instance.follows(channel.id),
             category: info.parent_id.map(|id| channel.with(id)),

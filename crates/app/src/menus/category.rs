@@ -24,7 +24,7 @@ fn entries(category: Key, cx: &App) -> Vec<MenuEntry> {
         let all: Vec<_> =
             channels.values().filter(|c| c.kind == ChannelKind::Category).map(|c| category.with(c.id)).collect();
         let unread: Vec<_> = inside.into_iter().filter(|c| instance.is_unread(c.id)).collect();
-        let muted = instance.channel_settings(category.id).muted;
+        let muted = instance.is_own_muted(category.id);
         let manages = s.permissions(category).contains(Permissions::MANAGE_CHANNELS);
         Some((guild, s.channel_name(category), all, unread, muted, manages, s.saved.collapsed.contains(&category)))
     });

@@ -133,8 +133,13 @@ guilds goes to the account, except on official Discord, where it stays local: it
 current settings format is not implemented, and a mistake would undo the user's folders.
 Results of GIF providers are never merged: KLIPY's rules want its own section, uncached.
 
+Numbers of one instance mean nothing on another. A message forwarded elsewhere goes
+through `markup::portable`, which writes mentions, channels, roles and custom emoji
+by their name, and it leaves without the right to notify anyone.
+
 Data directory: `config.toml` (settings, instances, no secrets), `state.json`
-(tabs, last channels, drafts, GIF favourites), `plugins/`, `themes/`, `cache/`.
+(tabs, last channels, drafts, GIF favourites), `plugins/`, `themes/`, `cache/`
+(pictures already seen, oldest out first, within the size chosen in the settings).
 
 ### plugin-host and plugin-sdk
 

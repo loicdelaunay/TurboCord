@@ -30,7 +30,7 @@ fn entries(channel: Key, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
         let instance = s.instance(channel.instance)?;
         let info = instance.private_channels.get(&channel.id)?;
         let person = info.recipient_ids.first().copied().filter(|_| info.kind == ChannelKind::Dm);
-        Some((person, instance.is_unread(channel.id), instance.channel_settings(channel.id).muted))
+        Some((person, instance.is_unread(channel.id), instance.is_own_muted(channel.id)))
     });
     let Some((person, unread, muted)) = known else { return Vec::new() };
     let mut entries = vec![

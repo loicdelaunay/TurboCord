@@ -61,7 +61,8 @@ pub fn expand_command(content: &str) -> Option<String> {
     let rest = rest.trim();
     let after = |ending: &str| if rest.is_empty() { ending.to_owned() } else { format!("{rest} {ending}") };
     Some(match name {
-        "shrug" => after(r"¯\\_(ツ)_/¯"),
+        // Escaped, or the underscores would make the face italic.
+        "shrug" => after(r"¯\\\_(ツ)\_/¯"),
         "tableflip" => after("(╯°□°)╯︵ ┻━┻"),
         "unflip" => after("┬─┬ノ( º _ ºノ)"),
         "me" if !rest.is_empty() => format!("_{rest}_"),
@@ -191,7 +192,7 @@ mod tests {
 
     #[test]
     fn text_commands() {
-        assert_eq!(expand_command("/shrug").unwrap(), r"¯\\_(ツ)_/¯");
+        assert_eq!(expand_command("/shrug").unwrap(), r"¯\\\_(ツ)\_/¯");
         assert_eq!(expand_command("/spoiler no way").unwrap(), "||no way||");
         assert_eq!(expand_command("/me"), None);
         assert_eq!(expand_command("hello"), None);

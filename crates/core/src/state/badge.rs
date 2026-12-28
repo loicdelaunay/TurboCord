@@ -3,8 +3,8 @@
 use super::{Fx, GuildState, Instance, Item, State};
 use crate::{clock, markup};
 use turbocord_model::{
-    Channel, GuildNotificationSettings, InstanceId, Key, Message, MessageFlags, MessageKind, MuteEnd,
-    NotificationLevel, Permissions, RelationshipKind, Snowflake, Status,
+    Channel, ChannelNotificationSettings, GuildNotificationSettings, InstanceId, Key, Message, MessageFlags,
+    MessageKind, MuteEnd, NotificationLevel, Permissions, RelationshipKind, Snowflake, Status,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -95,9 +95,18 @@ impl Instance {
 
     /// What was chosen for this very channel or category, `Inherit` by default.
     pub fn own_level(&self, channel: Snowflake) -> NotificationLevel {
-        let settings = self.guild_settings(self.homes.get(&channel).copied());
-        let own = settings.and_then(|s| s.channel_overrides.iter().find(|o| o.channel_id == channel));
-        own.map_or(NotificationLevel::Inherit, |o| o.message_notifications)
+        self.own_settings(channel).map_or(NotificationLevel::Inherit, |o| o.message_notifications)
+    }
+
+    /// Whether this very channel or category was muted: turning that off has no
+    /// effect on a channel whose category is.
+    pub fn is_own_muted(&self, channel: Snowflake) -> bool {
+        self.own_settings(channel).is_some_and(|o| o.muted)
+    }
+
+    fn own_settings(&self, channel: Snowflake) -> Option<&ChannelNotificationSettings> {
+        let settings = self.guild_settings(self.homes.get(&channel).copied())?;
+        settings.channel_overrides.iter().find(|o| o.channel_id == channel)
     }
 
     /// The level of a guild, its own default included.

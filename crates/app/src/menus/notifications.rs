@@ -30,7 +30,7 @@ pub fn options(channel: Key, cx: &App) -> MenuEntry {
 }
 
 fn is_muted(channel: Key, cx: &App) -> bool {
-    cx.core().read(|s| s.instance(channel.instance).is_some_and(|i| i.channel_settings(channel.id).muted))
+    cx.core().read(|s| s.instance(channel.instance).is_some_and(|i| i.is_own_muted(channel.id)))
 }
 
 const HOUR: u64 = 3600;

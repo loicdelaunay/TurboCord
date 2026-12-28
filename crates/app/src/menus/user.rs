@@ -61,7 +61,7 @@ fn entries(place: Key, user: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
                 shell.composer().update(cx, |c, cx| c.insert_name(label, wire, window, cx));
             });
         })
-        .icon(Glyph::Text),
+        .icon(Glyph::At),
     );
     if !me && !private {
         entries.push(MenuEntry::new(cx.t(t::MESSAGE), move |_, cx| message(person, cx)).icon(Glyph::Direct));

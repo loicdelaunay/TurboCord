@@ -192,8 +192,7 @@ impl Render for ConfirmView {
             "confirm",
             q.title.clone(),
             q.text.clone(),
-            (q.action.clone(), q.danger),
-            &self.focus,
+            (q.action.clone(), q.danger, &self.focus),
             move |window, cx| {
                 close(window, cx);
                 run(window, cx);

@@ -42,7 +42,14 @@ target/debug/examples/demo serve 3190 "Chez Kenji" /tmp/demo-b
 
 target/debug/examples/demo say 3180 omar general "Hello"      # someone else writes
 target/debug/examples/demo type 3180 omar general             # or is typing
+target/debug/examples/demo bots 3200                          # applications, see below
 ```
+
+TurboCord Server has no bots, so `demo bots` pretends to be a server that has some:
+buttons, menus, forms, layouts, slash commands and stickers, each answering with what
+it received. It holds everything in memory and only knows the routes this needs:
+editing a message there fails, for instance. It also stands for KLIPY and GIPHY when
+`TURBOCORD_DEV_GIFS=http://127.0.0.1:3200` is set, with any text as the key.
 
 Build both at once, as above: the example turns on features of GPUI meant for tests,
 and building the application alone afterwards compiles everything a second time.
@@ -66,9 +73,10 @@ scripts/try-app.sh stop
 | `SCREEN` | number of the X display, `97` by default: use another one for a second person |
 
 It relies on `TURBOCORD_DEV_LOGIN`, which only exists in debug builds and refuses
-official Discord. `TURBOCORD_DATA_DIR` moves the data folder, and `TURBOCORD_LOG`
-(`info`, `turbocord_core=debug`) says more in the terminal; the network libraries stay
-quiet whatever it says, since they would write tokens.
+official Discord; `TURBOCORD_DEV_GIFS` only exists there too. `TURBOCORD_DATA_DIR`
+moves the data folder, and `TURBOCORD_LOG` (`info`, `turbocord_core=debug`) says more
+in the terminal; the network libraries stay quiet whatever it says, since they would
+write tokens.
 
 ## Where things are in the application
 

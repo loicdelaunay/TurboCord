@@ -259,6 +259,7 @@ impl Row {
             row = row.on_author(move |e, window, cx| {
                 popups::profile::open(channel, author_id, e.position(), window, cx);
             });
+            row = row.on_author_menu(move |at, window, cx| menus::user::open(channel, author_id, at, window, cx));
         }
         if let Some((channel, message)) = known.replied {
             row = row.on_reply(move |_, window, cx| crate::shell::jump(channel, message, window, cx));
