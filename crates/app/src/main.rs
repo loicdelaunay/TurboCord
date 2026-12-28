@@ -6,10 +6,13 @@
 //! - `shared`, `bridge`: reaching the core, and hearing from it;
 //! - `look`, `i18n`, `format`, `keys`: how everything looks, reads and is typed;
 //! - `shell`: the parts around the messages; `chat`: the messages themselves;
+//! - `plugins`, `updates`, `background`: extensions, new versions, and what goes on
+//!   without a window;
 //! - `menus`, `dialogs`, `popups`, `settings`, `pages`, `accounts`: one file for each.
 
 mod accounts;
 mod assets;
+mod background;
 mod bridge;
 mod chat;
 mod dialogs;
@@ -27,18 +30,30 @@ mod notices;
 mod overlay;
 mod pages;
 mod people;
+mod plugins;
 mod popups;
 mod settings;
 mod shared;
 mod shell;
 mod start;
+mod updates;
 
 use futures::StreamExt;
 use gpui_kit::{prelude::*, *};
 use shared::{AppExt, Shared};
 use start::{args::Args, single::Launch};
-use std::{ffi::OsString, path::Path, process::ExitCode, sync::Arc};
-use turbocord_core::{Change, ChangeReceiver, Core, CoreConfig, NoHooks};
+use std::{
+    cell::RefCell,
+    ffi::OsString,
+    path::Path,
+    process::ExitCode,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use turbocord_core::{Change, ChangeReceiver, Core, CoreConfig};
 use turbocord_update::Installation;
 
 /// Decoded pictures kept in memory.
@@ -48,8 +63,9 @@ fn main() -> ExitCode {
     // Compiling a plugin happens in a process of its own, which this may be.
     turbocord_plugin_host::run_compiler();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    match Args::parse(&args) {
-        Args::Run => {}
+    let hidden = match Args::parse(&args) {
+        Args::Run => false,
+        Args::Hidden => true,
         Args::Help => {
             println!("{}", start::args::HELP);
             return ExitCode::SUCCESS;
@@ -62,9 +78,9 @@ fn main() -> ExitCode {
             eprintln!("turbocord: unknown option {option}\n\n{}", start::args::HELP);
             return ExitCode::from(2);
         }
-    }
+    };
     start::logs::init();
-    match launch(&args) {
+    match launch(&args, hidden) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("TurboCord cannot start: {e:#}");
@@ -73,7 +89,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn launch(args: &[OsString]) -> anyhow::Result<()> {
+fn launch(args: &[OsString], hidden: bool) -> anyhow::Result<()> {
     let data_dir: Arc<Path> =
         start::paths::data_dir().ok_or_else(|| anyhow::anyhow!("no folder for the data of the user"))?.into();
     let mut instance = match start::single::acquire(&data_dir)? {
@@ -85,30 +101,77 @@ fn launch(args: &[OsString]) -> anyhow::Result<()> {
         return Ok(());
     }
     let config = CoreConfig::new(&*data_dir, i18n::system_locale());
-    let (core, changes) = futures::executor::block_on(Core::start(config, Arc::new(NoHooks)))?;
+    let (bridge, mail) = plugins::start(&data_dir, i18n::choose(Default::default(), &i18n::system_locale()));
+    let (core, changes) = futures::executor::block_on(Core::start(config, bridge.clone()))?;
     let raised = instance.as_mut().map(|i| std::mem::replace(&mut i.raised, futures::channel::mpsc::unbounded().1));
-    let closing = core.clone();
-    gpui_kit::application()
+    let restart = Arc::<AtomicBool>::default();
+    let end = Ending {
+        core: core.clone(),
+        installation: installation.clone(),
+        args: args.to_vec(),
+        restart: restart.clone(),
+        instance,
+    };
+    let end = Rc::new(RefCell::new(Some(end)));
+    let quitting = end.clone();
+    let application = gpui_kit::application()
         .with_assets(turbocord_ui::icons::Assets(assets::Own))
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(move |cx| run(core, changes, data_dir, installation, raised, cx));
-    // Read states and drafts still have to leave.
-    futures::executor::block_on(closing.shutdown());
-    drop(instance);
+        // The window can close without us: `background` decides when to quit.
+        .with_quit_mode(QuitMode::Explicit);
+    let application = if hidden { application.with_windowing(WindowingRequest::Headless) } else { application };
+    application.run(move |cx| {
+        if cfg!(target_os = "macos") {
+            // The system ends the process there, without coming back from `run`.
+            cx.on_app_quit(move |_| {
+                quitting.take().into_iter().for_each(Ending::finish);
+                std::future::ready(())
+            })
+            .detach();
+        }
+        run(core, changes, data_dir, installation, raised, (bridge, mail), restart, hidden, cx);
+    });
+    end.take().into_iter().for_each(Ending::finish);
     Ok(())
 }
 
+/// What is left to do once the application quits.
+struct Ending {
+    core: Core,
+    installation: Installation,
+    args: Vec<OsString>,
+    /// The user wants the new version now.
+    restart: Arc<AtomicBool>,
+    instance: Option<start::single::Instance>,
+}
+
+impl Ending {
+    fn finish(self) {
+        // Read states and drafts still have to leave.
+        futures::executor::block_on(self.core.shutdown());
+        let instance = self.instance;
+        if self.restart.load(Ordering::Acquire) {
+            start::update::on_start(&self.installation, &self.args, || drop(instance));
+        }
+    }
+}
+
+#[expect(clippy::too_many_arguments, reason = "called once, with everything made before the window")]
 fn run(
     core: Core,
     changes: ChangeReceiver,
     data_dir: Arc<Path>,
     installation: Installation,
     raised: Option<futures::channel::mpsc::UnboundedReceiver<()>>,
+    (bridge, mail): (Arc<plugins::Bridge>, Arc<plugins::Mail>),
+    restart: Arc<AtomicBool>,
+    hidden: bool,
     cx: &mut App,
 ) {
+    cx.set_app_identity(shell::window::APP_ID, "TurboCord");
     let themes = turbocord_theme::Library::load(&data_dir.join("themes"));
     let hub = cx.new(|_| bridge::Hub);
     let runtime = core.runtime().clone();
+    let cache = data_dir.join("cache");
     cx.set_global(Shared { core, hub: hub.clone(), data_dir, window: None });
     look::init(themes, cx);
     keys::init(cx);
@@ -126,12 +189,20 @@ fn run(
     bridge::pump(changes, cx);
     // The connections died while the computer slept: no need to wait to notice.
     cx.on_system_wake(|cx| cx.core().network_changed()).detach();
-    shell::window::show(cx, move |_| {
-        // The new version draws its window: it works.
+    plugins::init(&bridge, mail, cx);
+    updates::init(installation.clone(), restart, &cache, cx);
+    background::init(hidden, cx);
+    // The new version draws its window, or runs without one: it works.
+    let confirm = move |_: &mut App| {
         if let Err(e) = installation.confirm() {
             tracing::warn!("cannot confirm the update: {e}");
         }
-    });
+    };
+    if hidden {
+        confirm(cx);
+    } else {
+        shell::window::show(cx, confirm);
+    }
     #[cfg(debug_assertions)]
     accounts::dev::log_in(cx);
     if let Some(mut raised) = raised {

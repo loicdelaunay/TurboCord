@@ -8,7 +8,9 @@ use super::{
 use crate::{
     format,
     i18n::{Lang, Translate, chat as t, shell},
-    images, menus, popups,
+    images, menus,
+    plugins::shown,
+    popups,
     shared::{AppExt, act},
 };
 use gpui_kit::{prelude::*, *};
@@ -240,6 +242,9 @@ impl Row {
             parts.push(only_you(channel, id, cx));
         }
         let state = state_of(&self.item, lang);
+        let note = shown::note(channel.with(id), state == MessageState::Deleted, cx);
+        let (deleted_note, lines) = note.map(|n| (n.badge, n.lines)).unwrap_or_default();
+        parts.extend(lines);
         let live = sent && !ephemeral && state == MessageState::Normal;
         let mut row = MessageRow::new(number(&self.key), known.author.name, when, full_time)
             .author_color(known.author.color)
@@ -250,6 +255,7 @@ impl Row {
             .own(known.mine)
             .marked(around.marked)
             .state(state)
+            .deleted_note(deleted_note)
             .reply(known.reply)
             .children(parts);
         if is_person {

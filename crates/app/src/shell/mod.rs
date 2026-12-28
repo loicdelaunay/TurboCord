@@ -26,11 +26,13 @@ use crate::{
     keys, look, menus,
     overlay::{self, Overlays},
     pages::{Forum, Friends},
+    plugins,
     popups, settings,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
 use turbocord_core::{Appearance, Change, Key, Location};
+use turbocord_plugin_host::Target;
 use turbocord_theme::{Panels, Placement};
 use turbocord_ui::{
     Metrics, UiExt,
@@ -93,6 +95,7 @@ impl Shell {
                 }
                 title::refresh(cx);
             }),
+            plugins::shown::follow(cx, |this, t| matches!(t, Target::Composer(c) if this.location.channel() == Some(*c))),
             cx.observe_window_bounds(window, |this, window, cx| {
                 look::apply(window, cx);
                 window::remember(window, cx);
@@ -356,6 +359,7 @@ impl Shell {
                     .size_full()
                     .child(self.messages.clone().cached(StyleRefinement::default().flex_1().min_h_0().w_full()))
                     .child(self.composer.clone().cached(StyleRefinement::default().flex_none().w_full().h(height)))
+                    .children(self.location.channel().and_then(|c| plugins::shown::under_composer(c, cx)))
                     .into_any_element()
             }
         }

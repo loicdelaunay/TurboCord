@@ -5,6 +5,7 @@ use crate::{
     i18n::{Lang, Translate, shell as t},
     images, menus,
     people::{presence, status_text},
+    plugins::shown,
     popups,
     shared::AppExt,
 };
@@ -14,6 +15,7 @@ use turbocord_core::{
     state::{Instance, MemberRow as Line},
 };
 use turbocord_model::{ChannelKind, User};
+use turbocord_plugin_host::Target;
 use turbocord_ui::{
     UiExt,
     avatar::Presence,
@@ -94,6 +96,8 @@ impl Members {
                 cx.notify();
             }
         });
+        let ornaments = shown::follow(cx, |_, t| matches!(t, Target::Member(_)));
+        let follow = Subscription::join(follow, ornaments);
         Self { scroll: UniformListScrollHandle::new(), shown: None, _follow: follow }
     }
 
@@ -137,6 +141,7 @@ impl Members {
                 .tag(p.bot.then(|| cx.t(t::APP_TAG)))
                 .owner(p.owner.then(|| cx.t(t::OWNER)))
                 .typing(p.typing)
+                .ornaments(shown::ornaments(Target::Member(channel.with(id)), cx))
                 .on_click(move |e, window, cx| popups::profile::open(channel, id, e.position(), window, cx))
                 .on_menu(move |at, window, cx| menus::user::open(channel, id, at, window, cx))
                 .into_any_element(),

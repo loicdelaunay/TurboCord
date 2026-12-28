@@ -26,7 +26,7 @@ pub use config::{
     Animations, Appearance, Density, GifSettings, InstanceConfig, Language, NotificationSettings, PluginSettings,
     RailEntry, RailFolder, RailSection, Saved, Settings, UpdateSettings,
 };
-pub use core::{Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep};
+pub use core::{Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, WeakCore};
 pub use error::{Error, Result};
 pub use hooks::{DeleteDecision, Hooks, NoHooks};
 pub use secrets::{MemoryStore, SecretStore, SystemKeyring};

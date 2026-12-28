@@ -6,9 +6,10 @@ use super::{
     rows::{Row, RowKey, rows},
 };
 use crate::{
-    bridge::{Batch, follow},
+    bridge::{Batch, Hub, follow},
     format,
     i18n::{Translate, chat as t, common},
+    plugins,
     shared::{AppExt, act},
     shell::Rows,
 };
@@ -24,6 +25,7 @@ use turbocord_core::{
     state::{Item, LoadFailure},
 };
 use turbocord_model::{ChannelKind, MessageKind};
+use turbocord_plugin_host::Target;
 use turbocord_ui::{
     Metrics, UiExt,
     controls::{Emphasis, button},
@@ -92,6 +94,7 @@ pub struct Messages {
 impl Messages {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let list = ListState::new(0, ListAlignment::Bottom, px(400.0));
+        let hub = cx.hub();
         let mut this = Self {
             channel: None,
             rows: Rows::new(list),
@@ -110,7 +113,7 @@ impl Messages {
             choices: HashMap::new(),
             unfolded: HashSet::new(),
             measured: None,
-            _follow: follow(cx, Self::changed),
+            _follow: Subscription::join(follow(cx, Self::changed), cx.subscribe(&hub, Self::decorated)),
         };
         this.refresh(cx);
         this
@@ -124,6 +127,20 @@ impl Messages {
             let guild = cx.core().read(|s| s.guild_of(channel));
             if batch.names(guild) || batch.connection(channel.instance) {
                 // Names and colours are read while drawing.
+                cx.notify();
+            }
+        }
+    }
+
+    /// Extensions wrote something on messages, or took it away.
+    fn decorated(&mut self, _: Entity<Hub>, changed: &plugins::Changed, cx: &mut Context<Self>) {
+        let (plugins::Changed::Shown(targets), Some(channel)) = (changed, self.channel) else { return };
+        for target in targets.iter() {
+            if let Target::Message(message) = target
+                && message.instance == channel.instance
+                && let Some(index) = self.position(message.id)
+            {
+                self.rows.list.remeasure_items(index..index + 1);
                 cx.notify();
             }
         }

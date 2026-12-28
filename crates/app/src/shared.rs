@@ -94,6 +94,17 @@ pub fn copy(text: impl Into<String>, cx: &mut App) {
     crate::overlay::toast(cx.t(crate::i18n::common::COPIED), cx);
 }
 
+/// Runs something on the network runtime, which the clients of the web need. It
+/// goes on when nobody waits for it any more.
+pub fn on_network<T, F>(cx: &App, work: F) -> impl Future<Output = anyhow::Result<T>> + use<T, F>
+where
+    T: Send + 'static,
+    F: Future<Output = T> + Send + 'static,
+{
+    let running = cx.core().runtime().spawn(work);
+    async move { Ok(running.await?) }
+}
+
 /// Waits on the timer of the network runtime, from any executor.
 pub async fn sleep(core: &Core, duration: std::time::Duration) {
     let _ = core.runtime().spawn(async move { tokio::time::sleep(duration).await }).await;

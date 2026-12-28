@@ -59,6 +59,16 @@ impl CoreConfig {
 #[derive(Clone)]
 pub struct Core(Arc<Inner>);
 
+/// Reaches the application without keeping it open, for what it holds itself.
+#[derive(Clone)]
+pub struct WeakCore(Weak<Inner>);
+
+impl WeakCore {
+    pub fn upgrade(&self) -> Option<Core> {
+        self.0.upgrade().map(Core)
+    }
+}
+
 pub(crate) struct Inner {
     state: RwLock<State>,
     links: Mutex<HashMap<InstanceId, Link>>,
@@ -143,6 +153,10 @@ impl Core {
     /// other methods from there.
     pub fn read<R>(&self, f: impl FnOnce(&State) -> R) -> R {
         f(&self.0.state.read())
+    }
+
+    pub fn downgrade(&self) -> WeakCore {
+        WeakCore(Arc::downgrade(&self.0))
     }
 
     /// The runtime of the network, to share it.

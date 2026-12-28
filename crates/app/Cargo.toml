@@ -21,6 +21,8 @@ anyhow.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 futures.workspace = true
+# The logo with its badge, next to the clock.
+image = { version = "0.25", default-features = false, features = ["png"] }
 parking_lot.workspace = true
 # QR codes of the login by phone.
 qrcodegen = "1"
@@ -36,9 +38,22 @@ tracing-subscriber.workspace = true
 gpui-kit.workspace = true
 gpui-kit-material.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.29", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.101"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Media_Audio"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSGraphics"] }
+
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
 turbocord-server = { path = "../server" }
 
 [target.'cfg(windows)'.build-dependencies]

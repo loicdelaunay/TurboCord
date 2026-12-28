@@ -12,6 +12,8 @@ pub struct Interface {
     pub window: Option<SavedWindow>,
     /// Tone of the emoji of people, from 0 (yellow) to 5.
     pub skin_tone: u8,
+    /// The user knows that closing the window does not quit.
+    pub background_told: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

@@ -15,7 +15,14 @@ pub const APP_ID: &str = "io.github.loicdelaunay.TurboCord";
 pub fn show(cx: &mut App, ready: impl FnOnce(&mut App) + 'static) {
     if let Some(window) = cx.shared().window.clone() {
         let _ = window.handle.update(cx, |_, window, _| window.activate_window());
-        return;
+        return ready(cx);
+    }
+    crate::background::with_display(cx, |cx| open(cx, ready));
+}
+
+fn open(cx: &mut App, ready: impl FnOnce(&mut App) + 'static) {
+    if cx.shared().window.is_some() {
+        return ready(cx);
     }
     let screens: Vec<_> = cx.displays().iter().map(|d| d.bounds()).collect();
     let saved = interface::read(cx.core()).window.and_then(|w| w.restore(&screens));
@@ -35,8 +42,7 @@ pub fn show(cx: &mut App, ready: impl FnOnce(&mut App) + 'static) {
         look::apply(window, cx);
         window.on_window_should_close(cx, |window, cx| {
             remember(window, cx);
-            cx.core().view(|v| v.visible = false);
-            true
+            crate::background::closing(window, cx)
         });
         let shell = cx.new(|cx| Shell::new(overlays, window, cx));
         if let Some(main) = &mut cx.global_mut::<Shared>().window {

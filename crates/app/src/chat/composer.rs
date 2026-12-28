@@ -347,6 +347,10 @@ impl Composer {
         if !self.can_send(&now, &text) {
             return;
         }
+        if self.files.is_empty() && crate::plugins::run_command(&text, channel, cx) {
+            self.cancel(window, cx);
+            return self.set_text(String::new(), window, cx);
+        }
         let outgoing = Outgoing {
             content: text,
             reply_to: if let Mode::Reply(id) = self.mode { Some((id, true)) } else { None },

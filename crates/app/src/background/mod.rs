@@ -1,0 +1,261 @@
+//! TurboCord without its window: the icon next to the clock, notifications, and
+//! what happens when the window closes and comes back.
+
+pub mod autostart;
+mod icon;
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod system;
+#[cfg(not(target_os = "linux"))]
+#[path = "desktop.rs"]
+mod system;
+pub mod notify;
+
+use crate::{
+    bridge::Batch,
+    i18n::{Lang, Text, Translate, background as t},
+    interface, overlay,
+    shared::{AppExt, Shared},
+    shell::window,
+    updates,
+};
+use futures::{StreamExt, channel::mpsc};
+use gpui_kit::{prelude::*, *};
+use turbocord_core::Change;
+use turbocord_ui::Media;
+
+/// What the desktop tells about our icon and our notifications.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Signal {
+    /// Whether an icon of ours is visible somewhere.
+    Tray(bool),
+    Command(Command),
+    /// A notification was used, known by its tag.
+    Notification { tag: String, action: notify::Answer },
+    /// Another network, or none any more.
+    NetworkChanged,
+}
+
+/// Entries of the menu of the icon, in this order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Command {
+    Open,
+    Silence,
+    CheckUpdates,
+    Quit,
+}
+
+impl Command {
+    pub const ALL: [Self; 4] = [Self::Open, Self::Silence, Self::CheckUpdates, Self::Quit];
+
+    pub const fn label(self) -> Text {
+        match self {
+            Self::Open => t::OPEN,
+            Self::Silence => t::SILENCE,
+            Self::CheckUpdates => t::CHECK_UPDATES,
+            Self::Quit => t::QUIT,
+        }
+    }
+}
+
+/// What the icon says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Look {
+    pub lang: Lang,
+    pub mentions: u32,
+    pub unread: bool,
+    pub silent: bool,
+}
+
+pub struct Background {
+    system: system::System,
+    look: Look,
+    tray: bool,
+    /// The connection to the display was given up with the window.
+    headless: bool,
+    notify: notify::Shown,
+}
+
+impl Global for Background {}
+
+fn look(cx: &App) -> Look {
+    let (badge, silent) = cx.core().read(|s| {
+        let badge = s.settings.notifications.badge.then(|| s.total_badge()).unwrap_or_default();
+        (badge, !s.settings.notifications.enabled)
+    });
+    Look { lang: cx.lang(), mentions: badge.mentions, unread: badge.unread, silent }
+}
+
+/// `hidden`: the display was not even opened.
+pub fn init(hidden: bool, cx: &mut App) {
+    let (signals, mut received) = mpsc::unbounded();
+    let look = look(cx);
+    let system = system::System::new(look, signals.clone(), cx);
+    cx.set_global(Background { system, look, tray: false, headless: hidden, notify: notify::Shown::default() });
+    let hub = cx.hub();
+    cx.subscribe(&hub, |_, batch: &Batch, cx| {
+        let mine = |c: &Change| {
+            matches!(c, Change::Unread(_) | Change::Guilds | Change::PrivateChannels | Change::Settings | Change::Instances)
+        };
+        if batch.any(mine) {
+            refresh(cx);
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Some(signal) = received.next().await {
+            cx.update(|cx| receive(signal, cx));
+        }
+    })
+    .detach();
+}
+
+fn refresh(cx: &mut App) {
+    let look = look(cx);
+    let background = cx.global_mut::<Background>();
+    if std::mem::replace(&mut background.look, look) != look {
+        background.system.show(look);
+    }
+}
+
+fn receive(signal: Signal, cx: &mut App) {
+    match signal {
+        Signal::Tray(visible) => cx.global_mut::<Background>().tray = visible,
+        Signal::Command(command) => run(command, cx),
+        Signal::Notification { tag, action } => notify::answered(&tag, action, cx),
+        Signal::NetworkChanged => cx.core().network_changed(),
+    }
+}
+
+fn run(command: Command, cx: &mut App) {
+    match command {
+        Command::Open => window::show(cx, |_| ()),
+        Command::Silence => {
+            cx.core().update_settings(|s| s.notifications.enabled = !s.notifications.enabled);
+        }
+        Command::CheckUpdates => {
+            if let Some(updater) = updates::updater(cx) {
+                updater.update(cx, |updater, cx| updater.check(false, cx));
+            }
+            window::show(cx, |cx| {
+                crate::shared::with_window(cx, |window, cx| {
+                    crate::settings::open(crate::settings::Page::Updates, window, cx);
+                });
+            });
+        }
+        Command::Quit => cx.quit(),
+    }
+}
+
+/// The user closes the window. Returns whether it may go now.
+pub fn closing(window: &mut Window, cx: &mut App) -> bool {
+    if !cx.core().read(|s| s.settings.run_in_background) {
+        cx.quit();
+        return true;
+    }
+    let told = interface::read(cx.core()).background_told;
+    let tray = cx.global::<Background>().tray;
+    if !tray && !told {
+        ask(window, cx);
+        return false;
+    }
+    if !told {
+        interface::update(cx, |i| i.background_told = true);
+        notify::plain("background".into(), cx.t(t::STILL_TITLE).into(), cx.t(t::STILL_TRAY).into(), cx);
+    }
+    leave(cx);
+    true
+}
+
+/// Without an icon, staying there unseen would be a surprise: asked once.
+fn ask(window: &mut Window, cx: &mut App) {
+    let view = cx.new(|_| Keep);
+    overlay::dialog(view, window, cx);
+}
+
+struct Keep;
+
+impl Render for Keep {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use turbocord_ui::{
+            controls::{Emphasis, button},
+            overlay::dialog,
+        };
+        fn choose(keep: bool, window: &mut Window, cx: &mut App) {
+            interface::update(cx, |i| i.background_told = true);
+            if keep {
+                overlay::close(window, cx);
+                window::remember(window, cx);
+                leave(cx);
+                window.remove_window();
+            } else {
+                cx.core().update_settings(|s| s.run_in_background = false);
+                cx.quit();
+            }
+        }
+        dialog("keep", cx.t(t::KEEP_TITLE), |window, cx| _ = overlay::close(window, cx))
+            .supporting_text(cx.t(t::KEEP_TEXT))
+            .action(
+                button("stop", cx.t(t::STOP), Emphasis::Text, cx).on_click(|_, window, cx| choose(false, window, cx)),
+            )
+            .action(
+                button("keep", cx.t(t::KEEP), Emphasis::Filled, cx).on_click(|_, window, cx| choose(true, window, cx)),
+            )
+    }
+}
+
+/// The window is about to go: gives back all that was only there to draw it.
+fn leave(cx: &mut App) {
+    cx.global_mut::<Shared>().window = None;
+    cx.core().view(|v| (v.visible, v.focused, v.members) = (false, false, None));
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        // The window is removed once the current update is over.
+        let headless = cx.update(|cx| {
+            Media::clear(cx);
+            cx.request_windowing(WindowingRequest::Headless)
+        });
+        // Windows has no such mode: the window is gone all the same.
+        let headless = headless.await.inspect_err(|e| tracing::debug!("the display stays open: {e:#}")).is_ok();
+        let reopened = cx.update(|cx| {
+            cx.global_mut::<Background>().headless = headless;
+            cx.shared().window.is_some()
+        });
+        if !reopened {
+            release_memory();
+        }
+    })
+    .detach();
+}
+
+/// Gives the pages freed with the window back to the system. Allocators keep
+/// them for themselves otherwise.
+pub fn release_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[allow(unsafe_code)]
+    // SAFETY: only returns free memory; callable at any time from any thread.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// Goes back to a mode where a window can be opened, then runs `then`.
+pub fn with_display(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    let headless = cx.try_global::<Background>().is_some_and(|b| b.headless);
+    if !headless {
+        return then(cx);
+    }
+    let windowed = cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()));
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        match windowed.await {
+            Ok(()) => cx.update(|cx| {
+                cx.global_mut::<Background>().headless = false;
+                then(cx);
+            }),
+            Err(e) => {
+                tracing::error!("no display to open the window on: {e:#}");
+                eprintln!("TurboCord cannot reach the display: {e:#}");
+            }
+        }
+    })
+    .detach();
+}

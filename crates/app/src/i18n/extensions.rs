@@ -1,0 +1,95 @@
+use super::texts;
+
+texts! {
+    TITLE = "Extensions" | "Extensions";
+    INTRO = "Small programs made by the community, kept apart from your account: none of them can see your tokens or your password." | "De petits programmes faits par la communauté, tenus à l’écart de votre compte : aucun ne peut voir vos jetons ni votre mot de passe.";
+    UNAVAILABLE = "The folder of the extensions cannot be used. See the log for the reason." | "Le dossier des extensions est inutilisable. Le journal en donne la raison.";
+    INSTALLED = "Installed" | "Installées";
+    NONE_INSTALLED = "No extension yet" | "Aucune extension pour l’instant";
+    CATALOGUE = "Catalogue" | "Catalogue";
+    CATALOGUE_FAILED = "The catalogue could not be loaded" | "Le catalogue n’a pas pu être chargé";
+    CATALOGUE_EMPTY = "Everything in the catalogue is installed." | "Tout le catalogue est installé.";
+    FROM_GITHUB = "Add from GitHub" | "Ajouter depuis GitHub";
+    FROM_GITHUB_DETAIL = "Any repository that publishes a signed extension. Only add those whose author you trust." | "N’importe quel dépôt qui publie une extension signée. N’ajoutez que celles dont l’auteur a votre confiance.";
+    REPOSITORY = "owner/repository" | "propriétaire/dépôt";
+    FIND = "Find" | "Chercher";
+    NOT_A_REPOSITORY = "Expected something like owner/repository, or the address of a GitHub page." | "Il faut quelque chose comme propriétaire/dépôt, ou l’adresse d’une page GitHub.";
+    FROM_FOLDER = "Load a local folder" | "Charger un dossier local";
+    FROM_FOLDER_DETAIL = "For an extension under development: it is reloaded each time it is built." | "Pour une extension en cours d’écriture : elle est rechargée à chaque compilation.";
+    CHOOSE = "Choose…" | "Choisir…";
+
+    INSTALL = "Install" | "Installer";
+    INSTALLING = "Installing…" | "Installation…";
+    LOOKING = "Looking for the last version…" | "Recherche de la dernière version…";
+    UPDATE = "Update" | "Mettre à jour";
+    REVIEW = "Review" | "Examiner";
+    UNINSTALL = "Uninstall" | "Désinstaller";
+    RELOAD = "Reload" | "Recharger";
+    ENABLED = "Enabled" | "Activée";
+    DETAILS = "Details" | "Détails";
+    HIDE_DETAILS = "Hide details" | "Masquer les détails";
+    SOURCE = "Source" | "Source";
+    by(author) = "by {author}" | "par {author}";
+    version(number) = "Version {number}" | "Version {number}";
+    uninstall_title(name) = "Uninstall {name}?" | "Désinstaller {name} ?";
+    UNINSTALL_TEXT = "Its settings and what it kept are deleted too." | "Ses réglages et ce qu’elle a gardé sont supprimés aussi.";
+    installed(name) = "{name} is installed" | "{name} est installée";
+    updated(name, version) = "{name} is now at version {version}" | "{name} est passée à la version {version}";
+    available(version) = "Version {version} is available" | "La version {version} est disponible";
+    needs_consent(version) = "Version {version} is waiting for your agreement" | "La version {version} attend votre accord";
+    needs_app(version) = "Its last version needs TurboCord {version}" | "Sa dernière version demande TurboCord {version}";
+    crashed(reason) = "Stopped after several failures: {reason}" | "Arrêtée après plusieurs échecs : {reason}";
+    not_loaded(reason) = "Could not be loaded: {reason}" | "N’a pas pu être chargée : {reason}";
+
+    PERMISSIONS = "It can" | "Elle peut";
+    NO_PERMISSION = "Nothing: it asks for no permission." | "Rien : elle ne demande aucune permission.";
+    SETTINGS = "Settings" | "Réglages";
+    ORIGIN = "Origin" | "Provenance";
+    ORIGIN_FOLDER = "Local folder" | "Dossier local";
+    ORIGIN_FILE = "Local file" | "Fichier local";
+    KEY = "Signing key" | "Clé de signature";
+    FINGERPRINT = "Fingerprint of the code (SHA-256)" | "Empreinte du code (SHA-256)";
+    COMMANDS = "Commands" | "Commandes";
+
+    install_title(name) = "Install {name}?" | "Installer {name} ?";
+    update_title(name) = "Update {name}?" | "Mettre à jour {name} ?";
+    ASKS = "It asks to:" | "Elle demande à :";
+    ASKS_MORE = "Its new version also asks to:" | "Sa nouvelle version demande aussi à :";
+    ASKS_NOTHING = "It asks for no permission." | "Elle ne demande aucune permission.";
+    FIRST_KEY = "The next versions will have to be signed with this key:" | "Les prochaines versions devront être signées avec cette clé :";
+    KNOWN_KEY = "Signed with the key announced by the catalogue:" | "Signée avec la clé annoncée par le catalogue :";
+    KEY_CHANGED = "It is signed with another key than before. Either its author lost the former one, or someone else publishes in their place. Ask them before accepting." | "Elle est signée avec une autre clé qu’avant. Soit son auteur a perdu l’ancienne, soit quelqu’un d’autre publie à sa place. Demandez-lui avant d’accepter.";
+    FORMER_KEY = "Former key:" | "Ancienne clé :";
+    NEW_KEY = "New key:" | "Nouvelle clé :";
+    UNSIGNED = "It comes from this computer: nobody signed it." | "Elle vient de cet ordinateur : personne ne l’a signée.";
+    ACCEPT_INSTALL = "Accept and install" | "Accepter et installer";
+    ACCEPT_UPDATE = "Accept and update" | "Accepter et mettre à jour";
+
+    CAN_READ = "Read the messages you receive" | "Lire les messages que vous recevez";
+    CAN_READ_DETAIL = "In every channel of every account, while TurboCord runs." | "Dans tous les salons de tous les comptes, tant que TurboCord fonctionne.";
+    CAN_READ_DELETED = "Read deleted messages and leave them on screen" | "Lire les messages supprimés et les laisser à l’écran";
+    CAN_READ_DELETED_DETAIL = "Their author does not know that you can still see them." | "Leur auteur ne sait pas que vous les voyez encore.";
+    CAN_SEND = "Send a message in your name" | "Envoyer un message en votre nom";
+    CAN_SEND_DETAIL = "Only right after you type one of its commands, and only in that channel." | "Seulement juste après que vous avez tapé une de ses commandes, et seulement dans ce salon.";
+    CAN_TYPING = "Know who is typing, and where" | "Savoir qui écrit, et où";
+    CAN_TYPING_DETAIL = "TurboCord then follows every server, which uses a little more network." | "TurboCord suit alors tous les serveurs, ce qui utilise un peu plus de réseau.";
+    CAN_PRESENCE = "Know who is online" | "Savoir qui est en ligne";
+    CAN_PRESENCE_DETAIL = "The status of the people you share a server with." | "Le statut des personnes avec qui vous partagez un serveur.";
+    CAN_DECORATE = "Add avatars, badges and lines to the interface" | "Ajouter des avatars, des pastilles et des lignes à l’interface";
+    CAN_DECORATE_DETAIL = "It also knows which channel is open." | "Elle sait aussi quel salon est ouvert.";
+    CAN_COMMANDS = "Add commands starting with /" | "Ajouter des commandes commençant par /";
+    CAN_COMMANDS_DETAIL = "Its answers are only seen by you." | "Ses réponses ne sont vues que par vous.";
+    CAN_NOTIFY = "Show notifications" | "Afficher des notifications";
+    CAN_NOTIFY_DETAIL = "With its name, 30 a minute at most." | "Avec son nom, 30 par minute au plus.";
+    CAN_STORE = "Keep data on this computer" | "Garder des données sur cet ordinateur";
+    CAN_STORE_DETAIL = "1 MB at most, deleted with it." | "1 Mo au plus, supprimé avec elle.";
+    can_reach(domain) = "Exchange data with {domain}" | "Échanger des données avec {domain}";
+    CAN_REACH_DETAIL = "It can send there everything else it is allowed to read. This server sees your IP address." | "Elle peut y envoyer tout ce qu’elle a le droit de lire. Ce serveur voit votre adresse IP.";
+
+    ERROR_NOT_FOUND = "This repository does not publish an extension, or not yet." | "Ce dépôt ne publie pas d’extension, ou pas encore.";
+    ERROR_NETWORK = "GitHub does not answer. Check your connection." | "GitHub ne répond pas. Vérifiez votre connexion.";
+    ERROR_SIGNATURE = "The signature is not valid: the files may have been changed. Nothing was installed." | "La signature n’est pas valable : les fichiers ont peut-être été modifiés. Rien n’a été installé.";
+    ERROR_PERMISSIONS = "The extension asks for more than what was announced. Nothing was installed." | "L’extension demande plus que ce qui était annoncé. Rien n’a été installé.";
+    ERROR_ORIGIN = "An extension with the same identifier is installed from elsewhere. Uninstall it first." | "Une extension avec le même identifiant est installée depuis un autre endroit. Désinstallez-la d’abord.";
+    error(reason) = "Nothing was installed: {reason}" | "Rien n’a été installé : {reason}";
+}

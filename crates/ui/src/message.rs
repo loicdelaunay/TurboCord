@@ -56,6 +56,7 @@ pub struct MessageRow {
     /// The message just jumped to.
     marked: bool,
     state: MessageState,
+    deleted_note: Option<SharedString>,
     reply: Option<ReplyPreview>,
     children: Vec<AnyElement>,
     toolbar: Option<Buttons>,
@@ -87,6 +88,7 @@ impl MessageRow {
             own: false,
             marked: false,
             state: MessageState::Normal,
+            deleted_note: None,
             reply: None,
             children: Vec::new(),
             toolbar: None,
@@ -136,6 +138,12 @@ impl MessageRow {
 
     pub fn state(mut self, state: MessageState) -> Self {
         self.state = state;
+        self
+    }
+
+    /// What to say under a deleted message, instead of just that.
+    pub fn deleted_note(mut self, note: Option<SharedString>) -> Self {
+        self.deleted_note = note;
         self
     }
 
@@ -257,7 +265,8 @@ impl RenderOnce for MessageRow {
                 ),
             ),
             MessageState::Deleted => {
-                Some(status_line(Glyph::Delete, cx.tr(Label::Deleted), color(ColorRole::ERROR).into(), None))
+                let text = self.deleted_note.unwrap_or_else(|| cx.tr(Label::Deleted));
+                Some(status_line(Glyph::Delete, text, color(ColorRole::ERROR).into(), None))
             }
             MessageState::Failed(reason) => {
                 let text = format!("{} — {reason}", cx.tr(Label::SendFailed));
