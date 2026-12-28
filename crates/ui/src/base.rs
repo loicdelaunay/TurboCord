@@ -44,6 +44,28 @@ pub(crate) trait StatesExt: StatefulInteractiveElement + Styled + Sized {
 
 impl<E: StatefulInteractiveElement + Styled> StatesExt for E {}
 
+pub(crate) trait InputExt: StatefulInteractiveElement + Sized {
+    fn middle_click(self, f: Option<OnClick>) -> Self {
+        let Some(f) = f else { return self };
+        self.on_aux_click(move |e, window, cx| {
+            if e.is_middle_click() {
+                f(e, window, cx);
+            }
+        })
+    }
+
+    /// A right click, with its position in the window.
+    fn context_menu(self, f: Option<OnMenu>) -> Self {
+        let Some(f) = f else { return self };
+        self.on_mouse_down(MouseButton::Right, move |e, window, cx| {
+            cx.stop_propagation();
+            f(e.position, window, cx);
+        })
+    }
+}
+
+impl<E: StatefulInteractiveElement> InputExt for E {}
+
 /// Adds the Material press wave to a rounded surface.
 pub(crate) fn ripple(id: impl Into<ElementId>, radius: Pixels, content: ColorRole, child: impl IntoElement) -> Ripple {
     Ripple::new(id, child).corners(Corners::all(radius)).ink(color(content))
@@ -225,7 +247,7 @@ impl RenderOnce for IconBtn {
         let size = self.size.unwrap_or(metrics.touch_target);
         let icon_size = self.icon_size.unwrap_or(metrics.icon).min(size - 2.0);
         // Selection changes the shape, as Material's expressive toggle buttons do.
-        let radius = if self.selected { cx.ui().radius(size * 0.3) } else { cx.ui().radius(size / 2.0) };
+        let radius = if self.selected { cx.ui().radius(size * 0.3) } else { cx.ui().round(size) };
         let (container, content) = match (self.selected, self.tone) {
             (true, _) => (Some(ColorRole::SECONDARY_CONTAINER), ColorRole::ON_SECONDARY_CONTAINER),
             (_, Tone::Standard) => (None, ColorRole::ON_SURFACE_VARIANT),

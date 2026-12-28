@@ -1,7 +1,7 @@
 //! Rows of the sidebar and of the member list.
 
 use crate::avatar::{Avatar, Presence};
-use crate::base::{Buttons, IconBtn, OnClick, StatesExt, count_badge, ripple, tip, tip_with};
+use crate::base::{Buttons, IconBtn, InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip, tip_with};
 use crate::icons::{Glyph, icon};
 use crate::media::Source;
 use crate::strings::Label;
@@ -18,6 +18,8 @@ pub enum ChannelIcon {
     Media,
     Stage,
     Thread,
+    /// The entry above the private conversations.
+    Friends,
 }
 
 impl ChannelIcon {
@@ -30,6 +32,7 @@ impl ChannelIcon {
             Self::Media => Glyph::Media,
             Self::Stage => Glyph::Stage,
             Self::Thread => Glyph::Thread,
+            Self::Friends => Glyph::Friends,
         }
     }
 }
@@ -84,6 +87,7 @@ pub struct ChannelRow {
     actions: Option<Buttons>,
     on_click: Option<OnClick>,
     on_middle_click: Option<OnClick>,
+    on_menu: Option<OnMenu>,
 }
 
 impl ChannelRow {
@@ -104,6 +108,7 @@ impl ChannelRow {
             actions: None,
             on_click: None,
             on_middle_click: None,
+            on_menu: None,
         }
     }
 
@@ -174,6 +179,12 @@ impl ChannelRow {
 
     pub fn on_middle_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_middle_click = Some(Box::new(f));
+        self
+    }
+
+    /// A right click, with its position in the window.
+    pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.on_menu = Some(Box::new(f));
         self
     }
 }
@@ -273,13 +284,8 @@ impl RenderOnce for ChannelRow {
             .children(actions)
             .when(self.mentions > 0, |d| d.child(count_badge(self.mentions, cx)))
             .when_some(self.on_click, |d, f| d.on_click(f))
-            .when_some(self.on_middle_click, |d, f| {
-                d.on_aux_click(move |e, window, cx| {
-                    if e.is_middle_click() {
-                        f(e, window, cx);
-                    }
-                })
-            });
+            .middle_click(self.on_middle_click)
+            .context_menu(self.on_menu);
         // The unread mark sticks to the edge of the panel, as in Discord.
         let mark = (strong && !self.selected).then(|| {
             let size = (m.channel_row * 0.24).max(4.0);
@@ -317,11 +323,12 @@ pub struct CategoryHeader {
     collapsed: bool,
     on_toggle: Option<OnClick>,
     on_add: Option<OnClick>,
+    on_menu: Option<OnMenu>,
 }
 
 impl CategoryHeader {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, collapsed: bool) -> Self {
-        Self { id: id.into(), name: name.into(), collapsed, on_toggle: None, on_add: None }
+        Self { id: id.into(), name: name.into(), collapsed, on_toggle: None, on_add: None, on_menu: None }
     }
 
     pub fn on_toggle(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -332,6 +339,12 @@ impl CategoryHeader {
     /// Shows a button to create a channel, on hover.
     pub fn on_add(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_add = Some(Box::new(f));
+        self
+    }
+
+    /// A right click, with its position in the window.
+    pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.on_menu = Some(Box::new(f));
         self
     }
 }
@@ -382,6 +395,7 @@ impl RenderOnce for CategoryHeader {
             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
             .child(title)
             .children(add)
+            .context_menu(self.on_menu)
     }
 }
 
@@ -414,6 +428,7 @@ pub struct MemberRow {
     owner: Option<SharedString>,
     typing: bool,
     on_click: Option<OnClick>,
+    on_menu: Option<OnMenu>,
 }
 
 impl MemberRow {
@@ -429,6 +444,7 @@ impl MemberRow {
             owner: None,
             typing: false,
             on_click: None,
+            on_menu: None,
         }
     }
 
@@ -468,6 +484,12 @@ impl MemberRow {
 
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Box::new(f));
+        self
+    }
+
+    /// A right click, with its position in the window.
+    pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.on_menu = Some(Box::new(f));
         self
     }
 }
@@ -529,7 +551,8 @@ impl RenderOnce for MemberRow {
             )
             .child(div().flex().flex_col().flex_1().min_w_0().child(title).children(status))
             .when(self.typing, |d| d.child(typing_dots(4.0, ColorRole::PRIMARY)))
-            .when_some(self.on_click, |d, f| d.on_click(f));
+            .when_some(self.on_click, |d, f| d.on_click(f))
+            .context_menu(self.on_menu);
         ripple(ElementId::from((self.id, "ripple")), radius, ColorRole::ON_SURFACE, row)
     }
 }

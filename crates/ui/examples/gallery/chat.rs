@@ -333,7 +333,7 @@ impl Gallery {
         let grouped = i > 0 && samples[i - 1].author == sample.author && !matches!(i, 11);
         let suffix = (i == 2).then(|| "(edited)".into());
         let state = match i {
-            13 => MessageState::Pending,
+            13 => MessageState::Pending(Some(0.4)),
             14 => MessageState::Failed("You cannot write here".into()),
             15 => MessageState::Deleted,
             _ => MessageState::Normal,

@@ -350,6 +350,11 @@ pub fn dialog(
     MaterialDialog::new(id).modal(true).headline(headline).on_dismiss(on_dismiss)
 }
 
+/// The content of a dialog, in line with its headline.
+pub fn dialog_body() -> Div {
+    div().flex().flex_col().w_full().px(px(24.0)).gap(px(12.0))
+}
+
 /// A question with a way out and one action, which is red when `danger`.
 pub fn confirm_dialog(
     id: impl Into<ElementId>,

@@ -499,7 +499,7 @@ pub fn message_skeletons(count: usize, cx: &App) -> Div {
             .flex()
             .w_full()
             .gap(px(m.gap * 1.5))
-            .when(avatar > 0.0, |d| d.child(skeleton(px(avatar), px(avatar), cx).rounded(cx.ui().radius(avatar / 2.0))))
+            .when(avatar > 0.0, |d| d.child(skeleton(px(avatar), px(avatar), cx).rounded(cx.ui().round(avatar))))
             .child(
                 div()
                     .flex()
@@ -523,7 +523,7 @@ pub fn row_skeletons(count: usize, row: f32, round: f32, cx: &App) -> Div {
             .items_center()
             .h(px(row))
             .gap(px(gap))
-            .child(skeleton(px(round), px(round), cx).rounded(cx.ui().radius(round / 2.0)))
+            .child(skeleton(px(round), px(round), cx).rounded(cx.ui().round(round)))
             .child(skeleton(relative(WIDTHS[i % WIDTHS.len()]), text_px(12.0), cx))
     }))
 }

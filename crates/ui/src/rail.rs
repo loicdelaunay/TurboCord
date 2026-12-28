@@ -1,11 +1,11 @@
 //! The guild rail.
 
 use crate::avatar::Avatar;
-use crate::base::{OnClick, StatesExt, count_badge, ripple, tip};
+use crate::base::{InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip};
 use crate::icons::{Glyph, icon};
 use crate::media::{Picture, Source};
 use crate::strings::Label;
-use crate::theme::{ColorRole, Type, TypeExt, UiExt, color};
+use crate::theme::{ColorRole, Type, TypeExt, UiExt, color, readable, tint};
 use gpui_kit::{prelude::*, *};
 use std::rc::Rc;
 
@@ -16,6 +16,8 @@ enum Face {
     Guild(Option<Source>),
     /// A button of the application.
     Action(Glyph),
+    /// A group of guilds: a preview of the first ones, or an icon when it is open.
+    Folder { color: Option<u32>, open: bool, guilds: Vec<(SharedString, Option<Source>)> },
 }
 
 /// Payload of a dragged guild: its key among the items of the rail.
@@ -42,6 +44,8 @@ pub struct RailItem {
     typing: bool,
     accent: bool,
     on_click: Option<OnClick>,
+    on_middle_click: Option<OnClick>,
+    on_menu: Option<OnMenu>,
     on_drop: Option<OnDrop>,
 }
 
@@ -59,6 +63,8 @@ impl RailItem {
             typing: false,
             accent: false,
             on_click: None,
+            on_middle_click: None,
+            on_menu: None,
             on_drop: None,
         }
     }
@@ -70,6 +76,17 @@ impl RailItem {
 
     pub fn action(key: u64, name: impl Into<SharedString>, glyph: Glyph) -> Self {
         Self::new(key, name, Face::Action(glyph))
+    }
+
+    /// `guilds` are the names and icons of its content, whose first four are drawn.
+    pub fn folder(
+        key: u64,
+        name: impl Into<SharedString>,
+        color: Option<u32>,
+        open: bool,
+        guilds: Vec<(SharedString, Option<Source>)>,
+    ) -> Self {
+        Self::new(key, name, Face::Folder { color, open, guilds })
     }
 
     pub fn selected(mut self, selected: bool) -> Self {
@@ -115,6 +132,17 @@ impl RailItem {
         self
     }
 
+    pub fn on_middle_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_middle_click = Some(Box::new(f));
+        self
+    }
+
+    /// A right click, with its position in the window.
+    pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.on_menu = Some(Box::new(f));
+        self
+    }
+
     /// Lets guilds be reordered. Called with the key of the guild dropped on this
     /// item, and whether it goes after it rather than before.
     pub fn on_drop(mut self, f: impl Fn(u64, bool, &mut Window, &mut App) + 'static) -> Self {
@@ -129,9 +157,12 @@ impl RenderOnce for RailItem {
         let size = metrics.rail_item;
         let hovered = window.use_keyed_state(("rail-hover", self.key), cx, |_, _| false);
         let group = SharedString::from(format!("rail-{}", self.key));
-        let radius = cx.ui().radius(if self.selected || *hovered.read(cx) { size * 0.3 } else { size / 2.0 });
+        let is_folder = matches!(self.face, Face::Folder { .. });
+        let square = self.selected || is_folder || *hovered.read(cx);
+        let radius = if square { cx.ui().radius(size * 0.4) } else { cx.ui().round(size) };
         let (container, content) = match (&self.face, self.selected, self.accent) {
-            (Face::Guild(_), ..) => (None, ColorRole::ON_SURFACE),
+            (Face::Guild(_) | Face::Folder { open: true, .. }, ..) => (None, ColorRole::ON_SURFACE),
+            (Face::Folder { .. }, ..) => (Some(ColorRole::SURFACE_CONTAINER_HIGH), ColorRole::ON_SURFACE),
             (_, true, _) => (Some(ColorRole::PRIMARY_CONTAINER), ColorRole::ON_PRIMARY_CONTAINER),
             (_, _, true) => (Some(ColorRole::SURFACE_CONTAINER_HIGH), ColorRole::TERTIARY),
             _ => (Some(ColorRole::SURFACE_CONTAINER_HIGH), ColorRole::ON_SURFACE_VARIANT),
@@ -143,6 +174,24 @@ impl RenderOnce for RailItem {
                 .radius(radius)
                 .into_any_element(),
             Face::Action(glyph) => icon(*glyph, px(metrics.icon * 1.2)).into_any_element(),
+            Face::Folder { color: ink, open: true, .. } => icon(Glyph::Folder, px(metrics.icon * 1.2))
+                .text_color(ink.map_or_else(|| color(ColorRole::PRIMARY).into(), readable))
+                .into_any_element(),
+            Face::Folder { guilds, .. } => {
+                let side = (size * 0.36).round();
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .content_center()
+                    .justify_center()
+                    .size(px(size))
+                    .p(px(size * 0.08))
+                    .gap(px(size * 0.06))
+                    .children(guilds.iter().take(4).enumerate().map(|(i, (name, image))| {
+                        Avatar::new(("folder", i), name.clone(), side).image(image.clone()).letters(1)
+                    }))
+                    .into_any_element()
+            }
         };
 
         // Small when unread, medium on hover, tall when selected.
@@ -220,11 +269,13 @@ impl RenderOnce for RailItem {
             .when(self.muted && !self.selected, |b| b.opacity(0.55))
             .tooltip(tip(name))
             .child(face)
-            .when_some(self.on_click, |b, f| b.on_click(f));
+            .when_some(self.on_click, |b, f| b.on_click(f))
+            .middle_click(self.on_middle_click)
+            .context_menu(self.on_menu);
 
         let image = match self.face {
             Face::Guild(image) => image,
-            Face::Action(_) => None,
+            Face::Action(_) | Face::Folder { .. } => None,
         };
         let drag = DraggedGuild { key: self.key, name: self.name, image };
         div()
@@ -270,7 +321,7 @@ impl RenderOnce for RailItem {
 impl Render for DraggedGuild {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = cx.ui().metrics().rail_item;
-        let radius = cx.ui().radius(size * 0.3);
+        let radius = cx.ui().radius(size * 0.4);
         div().opacity(0.85).child(match &self.image {
             Some(image) => Picture::square("dragged", image.clone(), size).radius(radius).into_any_element(),
             None => Avatar::new("dragged", self.name.clone(), size).letters(3).radius(radius).into_any_element(),
@@ -293,5 +344,22 @@ pub fn rail_separator(label: Option<SharedString>, cx: &App) -> Div {
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .child(label)
         }),
+    )
+}
+
+/// The background tying an open folder to the guilds below it, which are its children.
+pub fn rail_folder(color_value: Option<u32>, cx: &App) -> Div {
+    let m = cx.ui().metrics();
+    let side = m.rail_item + m.gap;
+    let shade = color_value.map_or_else(|| tint(ColorRole::ON_SURFACE, 0.08), |c| readable(c).opacity(0.18));
+    div().relative().flex().flex_col().flex_none().w(px(m.rail_width)).gap(px(m.gap)).child(
+        div()
+            .absolute()
+            .top(px(-m.gap / 2.0))
+            .bottom(px(-m.gap / 2.0))
+            .left(px((m.rail_width - side) / 2.0))
+            .w(px(side))
+            .rounded(cx.ui().radius(side * 0.32))
+            .bg(shade),
     )
 }

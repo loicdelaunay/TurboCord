@@ -125,7 +125,7 @@ impl Avatar {
 impl RenderOnce for Avatar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let size = self.size;
-        let radius = self.radius.unwrap_or_else(|| cx.ui().radius(size / 2.0));
+        let radius = self.radius.unwrap_or_else(|| cx.ui().round(size));
         let letters = |max| {
             let tint = tint_of(&self.name);
             let text = initials(&self.name, max);

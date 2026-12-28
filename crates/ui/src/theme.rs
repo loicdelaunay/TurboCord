@@ -167,6 +167,12 @@ impl Ui {
         px(material * self.theme.shape_scale)
     }
 
+    /// The radius of what is round, such as an avatar, for its side. A theme with
+    /// sharper corners leaves it round, unless it asks for squares.
+    pub fn round(&self, side: f32) -> Pixels {
+        px(side / 2.0 * (self.theme.shape_scale * 2.0).min(1.0))
+    }
+
     /// Roboto, which the Material components ask for, if installed; the theme may
     /// name another.
     pub fn font_family(&self) -> SharedString {

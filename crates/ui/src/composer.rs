@@ -56,6 +56,7 @@ pub struct Composer {
     blocked: Option<SharedString>,
     completion: Option<Completion>,
     typing: Option<(Vec<Typist>, SharedString)>,
+    notice: Option<SharedString>,
     on_button: Option<OnButton>,
     on_send: Option<OnClick>,
     on_cancel: Option<OnClick>,
@@ -75,6 +76,7 @@ impl Composer {
             blocked: None,
             completion: None,
             typing: None,
+            notice: None,
             on_button: None,
             on_send: None,
             on_cancel: None,
@@ -116,6 +118,12 @@ impl Composer {
     /// People typing here, and the sentence that names them.
     pub fn typing(mut self, typists: Vec<Typist>, sentence: impl Into<SharedString>) -> Self {
         self.typing = (!typists.is_empty()).then(|| (typists, sentence.into()));
+        self
+    }
+
+    /// A few words under the field, on the right: slow mode, length.
+    pub fn notice(mut self, notice: Option<SharedString>) -> Self {
+        self.notice = notice;
         self
     }
 
@@ -214,49 +222,47 @@ impl RenderOnce for Composer {
                 .border_color(color(ColorRole::OUTLINE_VARIANT))
                 .children(cards)
         });
-        let field = match self.blocked {
-            Some(reason) => div()
-                .flex()
-                .items_center()
-                .gap(px(m.gap))
-                .min_h(px(height))
-                .px(px(m.padding))
-                .text_color(muted)
-                .child(icon(Glyph::Lock, px(m.icon_small)))
-                .child(div().min_w_0().child(reason)),
-            None => div()
-                .flex()
-                .items_end()
-                .min_h(px(height))
-                .px(px(4.0))
-                .gap(px(2.0))
-                .child(div().flex().py(px((height - button_side) / 2.0)).children(leading))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h(px(height))
-                        .items_center()
-                        .px(px(4.0))
-                        .child(Textarea::new(&self.state).appearance(false).bordered(false).p_0().w_full()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .gap(px(2.0))
-                        .py(px((height - button_side) / 2.0))
-                        .children(trailing)
-                        .children(send),
-                ),
-        };
+        // The field has a text size of its own, which would not follow the messages.
+        let text = text_px(if m.composer_height < 36.0 { 14.0 } else { 15.0 });
+        let field =
+            match self.blocked {
+                Some(reason) => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(m.gap))
+                    .min_h(px(height))
+                    .px(px(m.padding))
+                    .text_color(muted)
+                    .child(icon(Glyph::Lock, px(m.icon_small)))
+                    .child(div().min_w_0().child(reason)),
+                None => div()
+                    .flex()
+                    .items_end()
+                    .min_h(px(height))
+                    .px(px(4.0))
+                    .gap(px(2.0))
+                    .child(div().flex().py(px((height - button_side) / 2.0)).children(leading))
+                    .child(div().flex().flex_1().min_w_0().min_h(px(height)).items_center().px(px(4.0)).child(
+                        Textarea::new(&self.state).appearance(false).bordered(false).p_0().w_full().text_size(text),
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap(px(2.0))
+                            .py(px((height - button_side) / 2.0))
+                            .children(trailing)
+                            .children(send),
+                    ),
+            };
         let completion = self.completion.filter(|_| !blocked).map(|c| {
             div().absolute().left(px(m.padding)).right(px(m.padding)).bottom(relative(1.0)).pb(px(6.0)).child(c)
         });
         // Always there, so that the messages above do not move when someone types.
-        let typing = div().flex().items_center().w_full().h(text_px(20.0)).px(px(m.gap)).gap(px(6.0)).children(
-            self.typing.map(|(typists, sentence)| {
+        let typing = div().flex().items_center().w_full().h(text_px(20.0)).px(px(m.gap)).gap(px(6.0));
+        let notice = self.notice.map(|n| div().flex_none().type_scale(Type::Small).text_color(muted).child(n));
+        let typing = typing
+            .children(self.typing.map(|(typists, sentence)| {
                 div()
                     .flex()
                     .items_center()
@@ -266,8 +272,9 @@ impl RenderOnce for Composer {
                     .text_color(muted)
                     .child(typing_avatars("typing", &typists, 14.0, cx))
                     .child(div().min_w_0().truncate().child(sentence))
-            }),
-        );
+            }))
+            .child(div().flex_1())
+            .children(notice);
         div()
             .id(self.id)
             .relative()
@@ -284,7 +291,7 @@ impl RenderOnce for Composer {
                     .w_full()
                     .rounded(radius)
                     .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
-                    .text_size(text_px(if m.composer_height < 36.0 { 14.0 } else { 15.0 }))
+                    .text_size(text)
                     .line_height(text_px(21.0))
                     .children(mode)
                     .children(tray)

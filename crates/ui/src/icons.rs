@@ -114,6 +114,7 @@ glyphs! {
     ChevronDown = "keyboard_arrow_down" 0 "keyboard_arrow_down",
     ChevronUp = "keyboard_arrow_up" 0 "keyboard_arrow_up",
     ArrowBack = "arrow_back" 0 "arrow_back",
+    ArrowForward = "arrow_forward" 0 "arrow_forward",
     ArrowDown = "arrow_downward" 0 "arrow_downward",
     DropDown = "arrow_drop_down" 0 "arrow_drop_down",
     DropRight = "arrow_right" 0 "arrow_right",

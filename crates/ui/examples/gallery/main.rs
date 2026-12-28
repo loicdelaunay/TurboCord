@@ -7,6 +7,8 @@
 mod chat;
 mod data;
 mod pages;
+// The table of the application: one is enough.
+#[path = "../../../app/src/i18n/labels.rs"]
 mod strings;
 
 use data::Painter;

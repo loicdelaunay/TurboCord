@@ -2,7 +2,8 @@
 
 use crate::avatar::Avatar;
 use crate::base::{
-    Buttons, IconBtn, OnClick, OnIndex, OnMenu, SharedClick, StatesExt, emoji_glyph, floating, focus_ring, tag, tip,
+    Buttons, IconBtn, InputExt, OnClick, OnIndex, OnMenu, SharedClick, StatesExt, emoji_glyph, floating, focus_ring,
+    tag, tip,
 };
 use crate::icons::{Glyph, icon};
 use crate::media::{Picture, Source};
@@ -14,14 +15,14 @@ use std::rc::Rc;
 
 /// Width of the author's column in the inline layout, at the nominal text scale.
 const INLINE_NAME: f32 = 96.0;
-const INLINE_TIME: f32 = 38.0;
+const INLINE_TIME: f32 = 50.0;
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub enum MessageState {
     #[default]
     Normal,
-    /// Sent, not yet confirmed by the server.
-    Pending,
+    /// Sent, not yet confirmed by the server. Files being uploaded have a progress, from 0 to 1.
+    Pending(Option<f32>),
     /// Not sent, with the reason.
     Failed(SharedString),
     /// Deleted on the server and kept here.
@@ -221,6 +222,7 @@ impl RenderOnce for MessageRow {
         let time_text = |text: SharedString| {
             div()
                 .flex_none()
+                .whitespace_nowrap()
                 .text_size(text_px(11.0))
                 .line_height(text_px(if inline { 18.0 } else { 20.0 }))
                 .text_color(muted)
@@ -241,8 +243,19 @@ impl RenderOnce for MessageRow {
                 .when_some(self.on_author.clone(), |d, f| d.on_click(move |e, window, cx| f(e, window, cx)))
         };
         let status = match &self.state {
-            MessageState::Normal => None,
-            MessageState::Pending => Some(status_line(Glyph::Schedule, cx.tr(Label::Sending), muted.into(), None)),
+            // Without a line of its own: the height must not change once it is confirmed.
+            MessageState::Normal | MessageState::Pending(None) => None,
+            MessageState::Pending(Some(progress)) => Some(
+                status_line(Glyph::Upload, cx.tr(Label::Sending), muted.into(), None).child(
+                    div().w(px(160.0)).h(px(4.0)).rounded_full().bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST)).child(
+                        div()
+                            .h_full()
+                            .w(relative(progress.clamp(0.0, 1.0)))
+                            .rounded_full()
+                            .bg(color(ColorRole::PRIMARY)),
+                    ),
+                ),
+            ),
             MessageState::Deleted => {
                 Some(status_line(Glyph::Delete, cx.tr(Label::Deleted), color(ColorRole::ERROR).into(), None))
             }
@@ -258,7 +271,7 @@ impl RenderOnce for MessageRow {
             .flex_1()
             .min_w_0()
             .gap(px(4.0))
-            .when(self.state == MessageState::Pending, |d| d.opacity(0.6))
+            .when(matches!(self.state, MessageState::Pending(_)), |d| d.opacity(0.6))
             .text_color(ink);
 
         let body =
@@ -389,9 +402,7 @@ impl RenderOnce for MessageRow {
                         cx.notify();
                     });
                 })
-                .when_some(self.on_menu, |d, f| {
-                    d.on_mouse_down(MouseButton::Right, move |e, window, cx| f(e.position, window, cx))
-                })
+                .context_menu(self.on_menu)
                 .children(bar)
                 .child(body)
                 .children(toolbar),
@@ -488,6 +499,7 @@ impl RenderOnce for SystemRow {
         } else {
             Length::from(px(m.avatar_message))
         };
+        let time = div().flex_none().whitespace_nowrap().text_size(text_px(11.0)).child(self.time);
         div()
             .id(("system", self.key))
             .flex()
@@ -499,7 +511,7 @@ impl RenderOnce for SystemRow {
             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
             .child(div().flex().flex_none().justify_end().w(gutter).child(icon(self.glyph, px(m.icon_small))))
             .child(div().flex_1().min_w_0().children(self.children))
-            .child(div().flex_none().type_scale(Type::Small).child(self.time))
+            .child(time)
     }
 }
 
