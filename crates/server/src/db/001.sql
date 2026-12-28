@@ -182,11 +182,11 @@ END;
 CREATE TRIGGER messages_delete AFTER DELETE ON messages WHEN old.content <> '' BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
 END;
-CREATE TRIGGER messages_edit_old AFTER UPDATE OF content ON messages WHEN old.content <> '' BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
-END;
-CREATE TRIGGER messages_edit_new AFTER UPDATE OF content ON messages WHEN new.content <> '' BEGIN
-    INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+-- One trigger: the order between two of them is not defined, and the words the
+-- edit keeps would be lost if the old text were removed last.
+CREATE TRIGGER messages_edit AFTER UPDATE OF content ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, content) SELECT 'delete', old.id, old.content WHERE old.content <> '';
+    INSERT INTO messages_fts(rowid, content) SELECT new.id, new.content WHERE new.content <> '';
 END;
 
 -- `id` is random rather than a snowflake: it is what makes a link unguessable.

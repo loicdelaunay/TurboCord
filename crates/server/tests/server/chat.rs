@@ -138,6 +138,8 @@ async fn search_finds_words() {
     bob.patch(&format!("/channels/{channel}/messages/{id}"), json!({"content": "changed"})).await.ok();
     assert_eq!(search("content=example").await.0, 0);
     assert_eq!(search("content=changed").await.0, 1);
+    bob.patch(&format!("/channels/{channel}/messages/{id}"), json!({"content": "changed again"})).await.ok();
+    assert_eq!(search("content=changed").await.0, 1, "an edit keeps the words it does not touch");
 }
 
 #[tokio::test]

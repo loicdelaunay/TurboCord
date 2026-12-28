@@ -393,8 +393,10 @@ async fn interactions_and_edits_have_the_expected_shape() {
     let files = [upload(&tempdir("command"))];
     mock.rest().run_command_with_files(&context, &command, &[file], &files, None).await.unwrap();
     let body = String::from_utf8_lossy(&mock.seen()[1].body).into_owned();
-    assert!(body.contains(r#""options":[{"name":"file","type":11,"value":0}]"#), "{}", &body[..900]);
-    assert!(body.contains(r#""attachments":[{"description":"alt","filename":"big file.bin","id":"0"}]"#));
+    let payload = body.lines().find(|line| line.starts_with('{')).unwrap();
+    let data = &serde_json::from_str::<serde_json::Value>(payload).unwrap()["data"];
+    assert_eq!(data["options"], json!([{ "type": 11, "name": "file", "value": 0 }]));
+    assert_eq!(data["attachments"], json!([{ "id": "0", "filename": "big file.bin", "description": "alt" }]));
 }
 
 #[tokio::test]
