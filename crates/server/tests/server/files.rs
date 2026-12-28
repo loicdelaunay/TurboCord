@@ -285,3 +285,36 @@ async fn avatars_and_emojis_are_resized() {
     alice.patch("/users/@me", json!({"avatar": Value::Null})).await.ok();
     assert_eq!(fetch(format!("/avatars/{}/{avatar}.png", alice.id)).await.status(), 404);
 }
+
+/// A message with a file, sent as a form.
+fn form(client: &Client, channel: &str, nonce: &str) -> reqwest::RequestBuilder {
+    let payload = json!({"content": "look", "nonce": nonce, "enforce_nonce": true}).to_string();
+    let file = reqwest::multipart::Part::bytes(vec![7; 1000]).file_name("a.bin");
+    let form = reqwest::multipart::Form::new().text("payload_json", payload).part("files[0]", file);
+    let url = format!("{}/api/v9/channels/{channel}/messages", client.url);
+    client.http().post(url).header("authorization", client.token.as_ref().unwrap()).multipart(form)
+}
+
+#[tokio::test]
+async fn sending_a_file_again_leaves_nothing_behind() {
+    let server = TestServer::start();
+    let (alice, channel) = setup(&server).await;
+    let sent = alice.reply(form(&alice, &channel, "n1")).await.ok();
+    assert_eq!(stored_files(&server), 1);
+    let again = alice.reply(form(&alice, &channel, "n1")).await.ok();
+    assert_eq!((&again["id"], &again["attachments"]), (&sent["id"], &sent["attachments"]));
+    assert_eq!(stored_files(&server), 1);
+    // Both on their way at once.
+    let (one, two) = tokio::join!(alice.reply(form(&alice, &channel, "n2")), alice.reply(form(&alice, &channel, "n2")));
+    assert_eq!(one.ok()["id"], two.ok()["id"]);
+    assert_eq!(stored_files(&server), 2);
+    // Sent apart from the message, as large ones are.
+    let slot = book(&alice, &channel, "b.bin", 1000).await;
+    alice.http().put(slot["upload_url"].as_str().unwrap()).body(vec![7; 1000]).send().await.unwrap();
+    let message =
+        json!({"nonce": "n1", "enforce_nonce": true, "attachments": [{"uploaded_filename": slot["upload_filename"]}]});
+    assert_eq!(alice.post(&format!("/channels/{channel}/messages"), message).await.ok()["id"], sent["id"]);
+    assert_eq!(stored_files(&server), 2);
+    let file = alice.http().get(sent["attachments"][0]["url"].as_str().unwrap()).send().await.unwrap();
+    assert_eq!(file.bytes().await.unwrap(), vec![7; 1000]);
+}

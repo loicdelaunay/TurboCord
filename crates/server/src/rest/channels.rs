@@ -403,8 +403,9 @@ fn edit_thread(tx: &mut Tx, me: Snowflake, access: &Access, f: Fields) -> Result
     let id = access.channel.id;
     let manages = access.can(Permissions::MANAGE_THREADS);
     let meta = access.channel.thread_metadata.clone().unwrap_or_default();
-    // Its name is a way to say something.
-    let own = access.channel.owner_id == Some(me) && !meta.locked && access.can(Permissions::SEND_MESSAGES);
+    // Its name is a way to say something; the rest is not, even where nobody may answer.
+    let may_edit = f.name.is_none() || access.can(Permissions::SEND_MESSAGES);
+    let own = access.channel.owner_id == Some(me) && !meta.locked && may_edit && access.refuse_timed_out(me).is_ok();
     // Anyone who can write in an unlocked thread may bring it back.
     let only_reopens = f.archived == Some(false)
         && f.name.is_none()

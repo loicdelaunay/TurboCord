@@ -43,9 +43,10 @@ const MAX_CACHE: u64 = 256 << 20;
 pub const MAX_SIDE: u32 = 1024;
 /// Raw GIFs are kept as they are, to stay animated.
 const MAX_GIF: usize = 4 << 20;
-/// Phones make pictures of 24 million pixels. Reading one takes up to nine bytes of
-/// memory for each (a progressive JPEG), however small the file.
-const MAX_PIXELS: u64 = 30_000_000;
+/// Phones make pictures of 24 million pixels, some of them and many cameras of 32 or a
+/// little more. Reading one takes up to nine bytes of memory for each (a progressive
+/// JPEG), however small the file.
+const MAX_PIXELS: u64 = 33_000_000;
 const STALE_UPLOAD_MS: u64 = 24 * 3_600_000;
 /// An upload that stops moving is abandoned.
 const SILENCE: Duration = Duration::from_secs(60);
@@ -642,6 +643,10 @@ mod tests {
         // A few kilobytes that would take a hundred million bytes to read.
         let grey = |side| encode(DynamicImage::new_luma8(side, side));
         assert!(shrink(&grey(10_000), 64).is_err() && shrink(&grey(5000), 64).is_ok());
+        // What cameras of 32 and 33 million pixels make.
+        for (width, height) in [(6960, 4640), (6528, 4896), (7008, 4672)] {
+            assert!(shrink(&encode(DynamicImage::new_luma8(width, height)), 64).is_ok(), "{width}x{height}");
+        }
     }
 
     #[test]
