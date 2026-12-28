@@ -4,7 +4,7 @@ use crate::{
     format,
     i18n::{Lang, Translate, dev as t},
     plugins::{self, Changed, Plugins},
-    shared::AppExt,
+    shared::{AppExt, sleep},
 };
 use gpui_kit::{prelude::*, *};
 use std::{collections::VecDeque, time::Duration};
@@ -19,6 +19,7 @@ use turbocord_ui::{
 
 /// As many as the host remembers.
 const MAX_LINES: usize = 1000;
+const STEP: Duration = Duration::from_secs(1);
 
 pub struct Console {
     lines: VecDeque<LogEntry>,
@@ -27,6 +28,7 @@ pub struct Console {
     plugin: Option<String>,
     list: ListState,
     _subscription: Subscription,
+    _tick: Task<()>,
 }
 
 impl Console {
@@ -34,8 +36,14 @@ impl Console {
         let hub = cx.hub();
         let subscription = cx.subscribe(&hub, |this, _, changed: &Changed, cx| match changed {
             Changed::Logged => this.read(cx),
-            // They were called: what they cost changed too.
             Changed::Status | Changed::Shown(_) => cx.notify(),
+        });
+        // What extensions cost changes without a word: looked at while shown.
+        let core = cx.core().clone();
+        let tick = cx.spawn(async move |this, cx| {
+            while this.update(cx, |_, cx| cx.notify()).is_ok() {
+                sleep(&core, STEP).await;
+            }
         });
         let mut this = Self {
             lines: VecDeque::new(),
@@ -43,6 +51,7 @@ impl Console {
             plugin: None,
             list: ListState::new(0, ListAlignment::Bottom, px(200.0)),
             _subscription: subscription,
+            _tick: tick,
         };
         this.read(cx);
         this
