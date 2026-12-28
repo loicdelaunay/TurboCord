@@ -15,6 +15,21 @@ async fn setup(server: &TestServer) -> (Client, String) {
     (alice, channel)
 }
 
+/// Books a place for a file; its content is still to be sent.
+pub async fn book(client: &Client, channel: &str, name: &str, size: usize) -> Value {
+    let files = json!({"files": [{"id": "0", "filename": name, "file_size": size}]});
+    client.post(&format!("/channels/{channel}/attachments"), files).await.ok()["attachments"][0].clone()
+}
+
+/// Posts a message with one file and returns it.
+pub async fn send_file(client: &Client, channel: &str, name: &str, content: Vec<u8>) -> Value {
+    let slot = book(client, channel, name, content.len()).await;
+    let put = client.http().put(slot["upload_url"].as_str().unwrap()).body(content).send().await.unwrap();
+    assert_eq!(put.status(), 200);
+    let message = json!({"attachments": [{"uploaded_filename": slot["upload_filename"]}]});
+    client.post(&format!("/channels/{channel}/messages"), message).await.ok()
+}
+
 #[tokio::test]
 async fn upload_then_download() {
     let server = TestServer::start();
@@ -111,6 +126,36 @@ async fn files_disappear_with_their_last_message() {
 }
 
 #[tokio::test]
+async fn backups_are_whole_and_never_replace_the_data() {
+    let server = TestServer::start();
+    let (alice, channel) = setup(&server).await;
+    send_file(&alice, &channel, "a.txt", b"precious".to_vec()).await;
+    let data = server.dir.path().join("data");
+    for bad in ["", ".", "files", "files/backup", "cache"] {
+        assert!(server.admin.backup(&data.join(bad)).is_err(), "{bad:?}");
+    }
+    assert!(!data.join("files/backup").exists() && !data.join("files/files").exists());
+
+    // As documented: a directory of its own beside the data.
+    let backup = data.join("backup");
+    server.admin.backup(&backup).unwrap();
+    let copies = || {
+        let dirs = std::fs::read_dir(backup.join("files")).unwrap().flatten();
+        dirs.flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten()).map(|f| f.path()).collect::<Vec<_>>()
+    };
+    let [copy] = &copies()[..] else { panic!("{:?}", copies()) };
+    // What a full disk and an interruption left before.
+    std::fs::write(copy, b"prec").unwrap();
+    std::fs::write(copy.with_extension("partial"), b"p").unwrap();
+    std::fs::write(backup.join("turbocord.db.1700000000000"), b"p").unwrap();
+    server.admin.backup(&backup).unwrap();
+    assert_eq!(copies(), std::slice::from_ref(copy));
+    assert_eq!(std::fs::read(copy).unwrap(), b"precious");
+    let names = std::fs::read_dir(&backup).unwrap().flatten().map(|f| f.file_name());
+    assert_eq!(names.filter(|n| n != "files" && n != "turbocord.db").count(), 0);
+}
+
+#[tokio::test]
 async fn storage_is_limited() {
     let server = TestServer::with(|c| (c.limits.file_mb, c.limits.user_storage_mb) = (1, 2));
     let (alice, channel) = setup(&server).await;
@@ -122,6 +167,95 @@ async fn storage_is_limited() {
     reserve(1 << 20).await.ok();
     reserve(1 << 20).await.ok();
     reserve(1).await.denied(400, 30061);
+}
+
+#[tokio::test]
+async fn a_file_counts_once_however_often_it_is_forwarded() {
+    let server = TestServer::with(|c| {
+        (c.limits.file_mb, c.limits.user_storage_mb, c.limits.total_storage_mb) = (1, 2, 3);
+    });
+    let (alice, channel) = setup(&server).await;
+    let sent = send_file(&alice, &channel, "a.bin", vec![1; 1 << 20]).await;
+    let forward = json!({"message_reference": {"type": 1, "message_id": sent["id"], "channel_id": channel}});
+    for _ in 0..4 {
+        alice.post(&format!("/channels/{channel}/messages"), forward.clone()).await.ok();
+    }
+    // One megabyte is stored: there is room for another, not for a third.
+    book(&alice, &channel, "b", 1 << 20).await;
+    let more = json!({"files": [{"id": "0", "filename": "c", "file_size": 1}]});
+    alice.post(&format!("/channels/{channel}/attachments"), more).await.denied(400, 30061);
+}
+
+/// An animation padded to `size` bytes, each `n` making another one.
+fn gif(size: usize, n: u8) -> String {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    let mut out = Cursor::new(Vec::new());
+    image::RgbaImage::new(1, 1).write_to(&mut out, image::ImageFormat::Gif).unwrap();
+    let mut data = out.into_inner();
+    data.resize(size, n);
+    format!("data:image/gif;base64,{}", BASE64_STANDARD.encode(data))
+}
+
+#[tokio::test]
+async fn pictures_count_in_the_storage_of_the_server() {
+    let server = TestServer::with(|c| c.limits.total_storage_mb = 1);
+    let (alice, channel) = setup(&server).await;
+    let guild = alice.get("/users/@me/guilds").await.ok()[0]["id"].as_str().unwrap().to_owned();
+    let emoji = async |size, n: u8| {
+        let new = json!({"name": format!("party{n}"), "image": gif(size, n)});
+        alice.post(&format!("/guilds/{guild}/emojis"), new).await
+    };
+    let refused = emoji((256 << 10) + 1, 0).await;
+    assert_eq!(refused.body["errors"]["image"]["_errors"][0]["code"], "BINARY_TYPE_MAX_SIZE");
+    for n in 0..4 {
+        emoji(256 << 10, n).await.ok();
+    }
+    emoji(100, 5).await.denied(400, 30061);
+    alice.patch("/users/@me", json!({"avatar": gif(100, 1)})).await.denied(400, 30061);
+    let file = json!({"files": [{"id": "0", "filename": "a", "file_size": 1}]});
+    alice.post(&format!("/channels/{channel}/attachments"), file.clone()).await.denied(400, 30061);
+    // Deleting one makes room.
+    let first = alice.get(&format!("/guilds/{guild}/emojis")).await.ok()[0]["id"].as_str().unwrap().to_owned();
+    alice.delete(&format!("/guilds/{guild}/emojis/{first}")).await.ok();
+    alice.post(&format!("/channels/{channel}/attachments"), file).await.ok();
+}
+
+#[tokio::test]
+async fn an_unreadable_picture_is_only_tried_once() {
+    let server = TestServer::start();
+    let (alice, channel) = setup(&server).await;
+    let mut cut = png(300);
+    cut.truncate(cut.len() - 20);
+    let sent = send_file(&alice, &channel, "a.png", cut).await;
+    let url = sent["attachments"][0]["url"].as_str().unwrap();
+    for _ in 0..2 {
+        assert_eq!(alice.http().get(format!("{url}?size=64")).send().await.unwrap().status(), 400);
+    }
+    let cache = std::fs::read_dir(server.dir.path().join("data/cache")).unwrap().flatten().next().unwrap();
+    assert_eq!(std::fs::metadata(cache.path().join("64")).unwrap().len(), 0, "remembered");
+}
+
+#[tokio::test]
+async fn a_late_upload_does_not_touch_a_file_already_sent() {
+    let server = TestServer::start();
+    let (alice, channel) = setup(&server).await;
+    let slot = book(&alice, &channel, "a.txt", 100).await;
+    let put = |body: reqwest::Body| alice.http().put(slot["upload_url"].as_str().unwrap()).body(body).send();
+    // The first attempt stalls, the client tries again.
+    let (stalled, body) = futures::channel::mpsc::unbounded::<Result<Vec<u8>, std::io::Error>>();
+    let first = tokio::spawn(put(reqwest::Body::wrap_stream(body)));
+    stalled.unbounded_send(Ok(b"slow".to_vec())).unwrap();
+    while stored_files(&server) == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(put("complete".into()).await.unwrap().status(), 200);
+    let message = json!({"attachments": [{"uploaded_filename": slot["upload_filename"]}]});
+    let sent = alice.post(&format!("/channels/{channel}/messages"), message).await.ok();
+    drop(stalled);
+    first.await.unwrap().unwrap();
+    let file = alice.http().get(sent["attachments"][0]["url"].as_str().unwrap()).send().await.unwrap();
+    assert_eq!(file.text().await.unwrap(), "complete");
+    assert_eq!(stored_files(&server), 1, "nothing left of the first attempt");
 }
 
 #[tokio::test]

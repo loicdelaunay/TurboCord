@@ -10,7 +10,7 @@ use crate::{
     store::{RowExt, Sql},
 };
 use anyhow::{Context, Result, anyhow, bail};
-use std::{fs, path::Path, sync::Arc};
+use std::{fs, io, path::Path, sync::Arc};
 use turbocord_model::Snowflake;
 
 /// Direct access to the data. Works beside a running server, which notices
@@ -86,36 +86,57 @@ impl Admin {
         &self.0.urls.http
     }
 
+    /// Whether something written into `dest`, which exists, would take the place of
+    /// what the server is using. A directory of its own beside is fine.
+    fn keeps_data_in(&self, dest: &Path) -> Result<bool> {
+        let (config, dest) = (&self.0.config, dest.canonicalize()?);
+        Ok(dest == config.data_dir.canonicalize()?
+            || dest.starts_with(config.files().canonicalize()?)
+            || dest.starts_with(config.cache().canonicalize()?))
+    }
+
     /// Copies everything needed to restore the server into `dest`. Files already
     /// there from an earlier backup are not copied again: they never change.
     pub fn backup(&self, dest: &Path) -> Result<()> {
         let files = dest.join("files");
         let new = !dest.exists();
+        fs::create_dir_all(dest).with_context(|| format!("cannot create {}", dest.display()))?;
+        if self.keeps_data_in(dest)? {
+            if new {
+                let _ = fs::remove_dir(dest);
+            }
+            bail!("{} is where the server keeps its data: choose another directory", dest.display());
+        }
         fs::create_dir_all(&files).with_context(|| format!("cannot create {}", files.display()))?;
         if new {
             restrict(dest)?;
         }
+        forget_interrupted(dest)?;
         // The database first: it must not mention a file that is not copied.
-        let partial = dest.join(format!("turbocord.db.{}", now_ms()));
-        self.0.db.snapshot(&partial)?;
-        fs::rename(&partial, dest.join("turbocord.db"))?;
+        let partial = dest.join(format!("{PARTIAL_DB}{}", now_ms()));
+        let copied = self.0.db.snapshot(&partial).and_then(|()| Ok(fs::rename(&partial, dest.join("turbocord.db"))?));
+        if copied.is_err() {
+            let _ = fs::remove_file(&partial);
+        }
+        copied?;
         for dir in fs::read_dir(self.0.config.files())?.flatten() {
             let target = files.join(dir.file_name());
             fs::create_dir_all(&target)?;
             for file in fs::read_dir(dir.path())?.flatten() {
                 let to = target.join(file.file_name());
                 // Files with an extension are uploads in progress.
-                if Path::new(&file.file_name()).extension().is_some() || to.exists() {
+                if Path::new(&file.file_name()).extension().is_some() {
                     continue;
                 }
-                match fs::copy(file.path(), &to) {
+                match copy_whole(&file.path(), &to) {
                     // Deleted since it was listed.
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    copied => drop(copied.with_context(|| format!("cannot copy {}", file.path().display()))?),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    copied => copied.with_context(|| format!("cannot copy {}", file.path().display()))?,
                 }
             }
         }
-        // Files deleted since the previous backup, so that it does not only grow.
+        // Files deleted since the previous backup, so that it does not only grow, and
+        // what remains of an interrupted one.
         let reader = self.0.db.reader();
         for file in fs::read_dir(&files)?.flatten().filter_map(|d| fs::read_dir(d.path()).ok()).flatten().flatten() {
             let blob = file.file_name().to_string_lossy().into_owned();
@@ -126,6 +147,38 @@ impl Admin {
         }
         Ok(())
     }
+}
+
+/// Starts the name of a copy of the database until it is whole; its date follows.
+const PARTIAL_DB: &str = "turbocord.db.";
+
+/// Deletes the copies of the database left by backups that were stopped.
+fn forget_interrupted(dest: &Path) -> Result<()> {
+    // Another one may be at work.
+    let old = now_ms().saturating_sub(24 * 3_600_000);
+    for file in fs::read_dir(dest)?.flatten() {
+        let name = file.file_name();
+        let date = name.to_str().and_then(|n| n.strip_prefix(PARTIAL_DB)).and_then(|d| d.parse::<u64>().ok());
+        if date.is_some_and(|d| d < old) {
+            fs::remove_file(file.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies a file that never changes, unless it is there already. It only takes its
+/// name once whole: a copy cut short must not pass for a good one the next time.
+fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
+    let length = fs::metadata(from)?.len();
+    if fs::metadata(to).is_ok_and(|m| m.len() == length) {
+        return Ok(());
+    }
+    let partial = to.with_extension("partial");
+    let copied = fs::copy(from, &partial).and_then(|_| fs::rename(&partial, to));
+    if copied.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    copied
 }
 
 fn found(changed: crate::error::Result<usize>, username: &str) -> Result<()> {

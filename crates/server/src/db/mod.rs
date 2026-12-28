@@ -2,7 +2,10 @@
 
 use anyhow::{Context, Result, bail};
 use parking_lot::{Condvar, Mutex, MutexGuard};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{
+    Connection, OpenFlags,
+    backup::{Backup, StepResult},
+};
 use std::{
     ops::Deref,
     path::{Path, PathBuf},
@@ -10,7 +13,8 @@ use std::{
 };
 
 /// Applied in order; `user_version` counts those already applied.
-const MIGRATIONS: &[&str] = &[include_str!("001.sql"), include_str!("002.sql"), include_str!("003.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("001.sql"), include_str!("002.sql"), include_str!("003.sql"), include_str!("004.sql")];
 const READERS: usize = 3;
 
 pub struct Db {
@@ -50,9 +54,13 @@ impl Db {
     pub fn snapshot(&self, dest: &Path) -> Result<()> {
         let mut out = Connection::open(dest)?;
         let source = self.reader();
-        rusqlite::backup::Backup::new(&source, &mut out)?
-            .run_to_completion(256, Duration::from_millis(5), None)
-            .with_context(|| format!("cannot copy {}", self.path.display()))
+        let context = || format!("cannot copy {}", self.path.display());
+        // All in one step: between two, a change made by the server would start the
+        // copy over, for ever on a busy one. Nobody waits for it meanwhile.
+        match Backup::new(&source, &mut out)?.step(-1).with_context(context)? {
+            StepResult::Done => Ok(()),
+            unfinished => bail!("{}: {unfinished:?}", context()),
+        }
     }
 }
 
@@ -128,6 +136,72 @@ mod tests {
             })
             .unwrap();
         assert_eq!((state, webhook), (0, None));
+    }
+
+    #[test]
+    fn a_copy_ends_however_busy_the_server_is() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("t.db")).unwrap();
+        let fill = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+                    INSERT INTO images (owner_id, hash, mime, data) SELECT i, '', '', randomblob(4000) FROM n";
+        db.writer().execute(fill, []).unwrap();
+        let copied = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !copied.load(Relaxed) {
+                    // Another process: the command and the server are two.
+                    let server = connect(&dir.path().join("t.db"), OpenFlags::default()).unwrap();
+                    server.execute("UPDATE images SET mime = mime || 'x' WHERE owner_id < 3", []).unwrap();
+                }
+            });
+            let copy = dir.path().join("copy.db");
+            let (done, ended) = std::sync::mpsc::channel();
+            let db = &db;
+            scope.spawn({
+                let copy = copy.clone();
+                move || done.send(db.snapshot(&copy))
+            });
+            let end = ended.recv_timeout(Duration::from_secs(20));
+            // Before anything can fail: the other thread waits for it.
+            copied.store(true, Relaxed);
+            end.expect("still copying").unwrap();
+            // Whole, and of a single moment.
+            let copy = Connection::open(copy).unwrap();
+            let sql = "SELECT count(*), count(DISTINCT mime) FROM images WHERE owner_id < 3 OR owner_id = 3000";
+            let (rows, states): (u32, u32) = copy.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            assert!(rows == 3 && states <= 2, "{rows} {states}");
+        });
+    }
+
+    #[test]
+    fn data_survives_the_fourth_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let old = connect(&path, OpenFlags::default()).unwrap();
+        MIGRATIONS[..3].iter().for_each(|sql| old.execute_batch(sql).unwrap());
+        old.execute_batch(
+            "PRAGMA user_version = 3; INSERT INTO users (id, username, password) VALUES (1, 'ana', 'x');
+             INSERT INTO channels (id, kind) VALUES (2, 1);
+             INSERT INTO messages (id, channel_id, author_id, kind, content) VALUES (3, 2, 1, 0, 'hello');
+             INSERT INTO attachments (id, message_id, channel_id, user_id, position, blob, filename, content_type, size)
+             VALUES (4, 3, 2, 1, 0, 'b', 'f', 't', 10), (5, 3, 2, 1, 1, 'b', 'f', 't', 10);
+             INSERT INTO images VALUES (1, 'h', 'image/png', x'010203');",
+        )
+        .unwrap();
+        drop(old);
+        let db = Db::open(&path).unwrap();
+        let taken = "SELECT (SELECT sum(size) FROM (SELECT DISTINCT blob, size FROM attachments)),
+                            (SELECT sum(length(data)) FROM images)";
+        let reader = db.reader();
+        let sums: (u32, u32) = reader.query_row(taken, [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(sums, (10, 3));
+        // Neither the rows nor the pictures are read for that.
+        let mut plan = reader.prepare(&format!("EXPLAIN QUERY PLAN {taken}")).unwrap();
+        let steps = plan.query_map([], |r| r.get::<_, String>(3)).unwrap().map(Result::unwrap).collect::<Vec<_>>();
+        for index in ["attachments_blob", "images_size"] {
+            assert!(steps.iter().any(|s| s.contains(&format!("COVERING INDEX {index}"))), "{steps:?}");
+        }
     }
 
     #[test]

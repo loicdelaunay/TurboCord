@@ -31,6 +31,10 @@ Chez le fournisseur du domaine, créez un enregistrement :
 | `A` | `chat` | l'adresse IPv4 du VPS |
 | `AAAA` | `chat` | son adresse IPv6, si elle en a une ; sinon ne créez rien |
 
+Avec une version de Docker antérieure à 27, ne créez pas l'enregistrement `AAAA` :
+tous les visiteurs en IPv6 y sembleraient avoir la même adresse, et partageraient
+les limites prévues pour un seul.
+
 Attendez quelques minutes puis vérifiez : `ping chat.exemple.fr` doit afficher
 l'adresse du VPS. Tant que ce n'est pas le cas, le certificat HTTPS sera refusé.
 
@@ -125,7 +129,7 @@ déconnecte tous les appareils du compte. Téléphone et codes de secours perdus
 ```sh
 # Docker : la copie arrive dans ./sauvegarde
 docker compose exec server turbocord-server backup /data/backup
-docker compose cp server:/data/backup ./sauvegarde
+docker compose cp server:/data/backup/. ./sauvegarde
 # Sans Docker
 sudo -u turbocord turbocord-server --config /etc/turbocord/turbocord-server.toml backup /var/lib/turbocord/backup
 ```
@@ -194,6 +198,10 @@ At your domain provider, create a record:
 |---|---|---|
 | `A` | `chat` | the IPv4 address of the VPS |
 | `AAAA` | `chat` | its IPv6 address if it has one; otherwise create nothing |
+
+With a version of Docker older than 27, do not create the `AAAA` record: all the
+visitors coming over IPv6 would seem to have the same address, and share the limits
+meant for one.
 
 Wait a few minutes, then check: `ping chat.example.org` must show the address of
 the VPS. Until it does, the HTTPS certificate will be refused.
@@ -287,7 +295,7 @@ opens it again.
 ```sh
 # Docker: the copy ends up in ./backup
 docker compose exec server turbocord-server backup /data/backup
-docker compose cp server:/data/backup ./backup
+docker compose cp server:/data/backup/. ./backup
 # Without Docker
 sudo -u turbocord turbocord-server --config /etc/turbocord/turbocord-server.toml backup /var/lib/turbocord/backup
 ```
@@ -363,7 +371,9 @@ trusted_proxies = ["127.0.0.1/32"]
 ```
 
 The proxy must provide HTTPS, pass WebSocket upgrades on `/`, set
-`X-Forwarded-For`, and accept bodies as large as `file_mb`. With Caddy:
+`X-Forwarded-For`, and accept bodies as large as `file_mb`. Without
+`trusted_proxies`, everyone behind it shares the limits of one address: the
+attempts to log in, and 256 connections. With Caddy:
 
 ```
 chat.example.org {

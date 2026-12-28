@@ -8,6 +8,7 @@ mod files;
 mod gateway;
 mod harness;
 mod management;
+mod moderation;
 mod privacy;
 mod security;
 mod social;

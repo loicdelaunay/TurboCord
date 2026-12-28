@@ -349,28 +349,6 @@ impl Ctx<'_> {
         let too_recent = level >= 2 && age(user.timestamp_ms()) < 5 * MINUTE || level >= 3 && age(joined) < 10 * MINUTE;
         if too_recent { Err(Error::NOT_VERIFIED) } else { Ok(()) }
     }
-
-    /// Refuses a message sent too soon in a channel in slow mode.
-    pub fn check_slowmode(&self, user: Snowflake, access: &Access) -> Result<()> {
-        let period = u64::from(access.channel.rate_limit_per_user) * 1000;
-        if period == 0 || access.can(Permissions::MANAGE_MESSAGES) || access.can(Permissions::MANAGE_CHANNELS) {
-            return Ok(());
-        }
-        let last = self.one(
-            "SELECT id FROM messages WHERE author_id = ? AND channel_id = ? AND kind IN (0, 19) AND webhook_id IS NULL
-             ORDER BY id DESC LIMIT 1",
-            [user.db(), access.channel.id.db()],
-            |r| r.id(0),
-        )?;
-        let next = last.map_or(0, |id| id.timestamp_ms() + period);
-        match next.checked_sub(now_ms()).filter(|ms| *ms > 0) {
-            None => Ok(()),
-            Some(ms) => {
-                let after = Duration::from_millis(ms);
-                Err(Error::RateLimited(Limited { after, global: false, limit: 1, code: 20016 }))
-            }
-        }
-    }
 }
 
 fn read_poll(new: NewPoll) -> Result<Poll> {
@@ -405,6 +383,29 @@ fn json_list(ids: &[Snowflake]) -> Result<Option<String>> {
 }
 
 impl Tx<'_> {
+    /// Refuses a message sent too soon in a channel in slow mode, or a post opened too
+    /// soon in such a forum. Remembers the others.
+    pub fn check_slowmode(&self, user: Snowflake, access: &Access) -> Result<()> {
+        let period = u64::from(access.channel.rate_limit_per_user) * 1000;
+        if period == 0 || access.can(Permissions::MANAGE_MESSAGES) || access.can(Permissions::MANAGE_CHANNELS) {
+            return Ok(());
+        }
+        let (now, key) = (now_ms(), [access.channel.id.db(), user.db()]);
+        let sql = "SELECT at FROM last_posts WHERE channel_id = ? AND user_id = ?";
+        let next = self.one(sql, key, |r| r.uint(0))?.map_or(0, |last| last + period);
+        match next.checked_sub(now).filter(|ms| *ms > 0) {
+            None => {
+                let sql = "INSERT OR REPLACE INTO last_posts (channel_id, user_id, at) VALUES (?, ?, ?)";
+                self.run(sql, [key[0], key[1], now.db()])?;
+                Ok(())
+            }
+            Some(ms) => {
+                let after = Duration::from_millis(ms);
+                Err(Error::RateLimited(Limited { after, global: false, limit: 1, code: 20016 }))
+            }
+        }
+    }
+
     /// Posts a message in a channel where the caller checked that `author` may.
     pub fn post(&mut self, author: Snowflake, access: &Access, draft: Draft) -> Result<Message> {
         let channel = &access.channel;
@@ -509,7 +510,11 @@ impl Tx<'_> {
         }
         if let Some(source) = forwarded {
             // A copy of its own for each message, all sharing the same file.
-            for blob in self.all("SELECT id FROM attachments WHERE message_id = ?", [source.db()], |r| r.id(0))? {
+            let files = self.all("SELECT id FROM attachments WHERE message_id = ?", [source.db()], |r| r.id(0))?;
+            if !files.is_empty() {
+                access.require(Permissions::ATTACH_FILES)?;
+            }
+            for blob in files {
                 self.run(
                     "INSERT INTO attachments SELECT ?1, ?2, ?3, ?4, position, blob, filename, content_type, size, width,
                             height, description, duration, waveform FROM attachments WHERE id = ?5",

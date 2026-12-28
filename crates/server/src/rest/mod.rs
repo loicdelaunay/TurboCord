@@ -86,7 +86,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/gateway", get(gateway::connect))
         .route("/gateway/", get(gateway::connect))
         .merge(instance::discovery())
-        .merge(media::router())
+        .merge(media::router().layer(middleware::from_fn_with_state(app.clone(), limit_media)))
         .nest("/api", api)
         .fallback(async || Error::NOT_FOUND)
         .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -102,6 +102,16 @@ async fn limit_address(
     next: Next,
 ) -> Result<Response> {
     app.limits.check(limit::ADDRESS, ip)?;
+    Ok(next.run(request).await)
+}
+
+async fn limit_media(
+    State(app): State<Arc<App>>,
+    ClientIp(ip): ClientIp,
+    request: Request,
+    next: Next,
+) -> Result<Response> {
+    app.limits.check(limit::MEDIA, ip)?;
     Ok(next.run(request).await)
 }
 

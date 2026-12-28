@@ -19,11 +19,26 @@ services:
       - "443:443"
     volumes:
       - data:/data
+    # Each connection takes one, and 1024 are quickly held.
+    ulimits:
+      nofile: 65536
     # Leave time to finish current requests.
     stop_grace_period: 15s
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+
+# Without IPv6 here, Docker relays the visitors who come over it, and they all
+# seem to have the same address: one of them could use up the limits of everyone.
+# That takes Docker 27 or later. On a server already installed, run
+# `docker compose down` before the next `docker compose up -d`.
+networks:
+  default:
+    enable_ipv6: true
+    ipam:
+      config:
+        # Private addresses; versions before 27 do not choose them by themselves.
+        - subnet: fd74:7572:626f::/64
 
 volumes:
   data:

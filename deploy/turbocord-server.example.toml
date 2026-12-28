@@ -54,7 +54,8 @@ guild_invites = false
 [limits]
 # Largest file, in megabytes.
 file_mb = 25
-# Files kept for each account, then for the whole server.
+# Files kept for each account, then for the whole server. The latter also counts
+# avatars, emojis and other pictures.
 user_storage_mb = 2000
 total_storage_mb = 20000
 # Guilds each account can own.

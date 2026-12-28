@@ -95,7 +95,14 @@ struct Fields {
 fn check_overwrite(guild: &GuildState, held: Permissions, old: Option<&Overwrite>, new: &Overwrite) -> Result<()> {
     let known = match new.kind {
         OverwriteKind::Role => guild.roles.iter().any(|r| r.id == new.id),
-        OverwriteKind::Member => guild.members.contains_key(&new.id),
+        // What was denied to someone who left stays: it can be saved and copied.
+        OverwriteKind::Member => {
+            guild.members.contains_key(&new.id)
+                || guild
+                    .channels
+                    .values()
+                    .any(|c| c.permission_overwrites.iter().any(|o| (o.id, o.kind) == (new.id, new.kind)))
+        }
         OverwriteKind::Unknown(_) => false,
     };
     if !known {
@@ -121,6 +128,9 @@ fn tag_list(tx: &Tx, tags: Vec<ForumTag>) -> Result<String> {
     }
     let mut out = Vec::with_capacity(tags.len());
     for tag in tags {
+        if tag.emoji_name.as_ref().is_some_and(|n| n.len() > 64) {
+            return Err(Error::field("available_tags", "INVALID_EMOJI", "Must be an emoji."));
+        }
         // New tags come without an identifier, or with 0.
         let id = if tag.id == Snowflake::default() { tx.app.ids.next() } else { tag.id };
         out.push(ForumTag { id, name: name("available_tags", &tag.name, 50)?, ..tag });
@@ -296,13 +306,8 @@ async fn reorder(
             if p.lock_permissions == Some(true)
                 && let Some(category) = parent.flatten().and_then(|c| guild.channels.get(&c))
             {
-                if !guild.channel_permissions(me.user, p.id).contains(Permissions::MANAGE_ROLES) {
-                    return Err(Error::MISSING_PERMISSIONS);
-                }
-                tx.run("DELETE FROM overwrites WHERE channel_id = ?", [p.id.db()])?;
-                for o in &category.permission_overwrites {
-                    write_overwrite(tx, p.id, o)?;
-                }
+                let access = tx.access(me.user, p.id)?;
+                replace_overwrites(tx, &access, &category.permission_overwrites)?;
             }
             let new = channel_changed(tx, id, p.id)?;
             tx.audit_change(&me, id, (action::CHANNEL_UPDATE, audit::CHANNEL), p.id, Some(channel), Some(&new))?;
@@ -370,9 +375,13 @@ fn edit_group(tx: &mut Tx, me: Snowflake, access: &Access, f: Fields) -> Result<
     let id = access.channel.id;
     if let Some(new) = f.name {
         let new = text("name", Some(new), 100)?;
-        tx.run("UPDATE channels SET name = ? WHERE id = ?", (&new, id.db()))?;
-        let content = new.unwrap_or_default();
-        tx.post(me, access, Draft { kind: MessageKind::ChannelNameChange, content, ..Default::default() })?;
+        if new != access.channel.name {
+            // It says so in a message, which counts as any other.
+            tx.app.limits.check(limit::MESSAGE, (me, id))?;
+            tx.run("UPDATE channels SET name = ? WHERE id = ?", (&new, id.db()))?;
+            let content = new.unwrap_or_default();
+            tx.post(me, access, Draft { kind: MessageKind::ChannelNameChange, content, ..Default::default() })?;
+        }
     }
     if let Some(owner) = f.owner {
         if access.channel.owner_id != Some(me) {
@@ -394,7 +403,8 @@ fn edit_thread(tx: &mut Tx, me: Snowflake, access: &Access, f: Fields) -> Result
     let id = access.channel.id;
     let manages = access.can(Permissions::MANAGE_THREADS);
     let meta = access.channel.thread_metadata.clone().unwrap_or_default();
-    let own = access.channel.owner_id == Some(me) && !meta.locked;
+    // Its name is a way to say something.
+    let own = access.channel.owner_id == Some(me) && !meta.locked && access.can(Permissions::SEND_MESSAGES);
     // Anyone who can write in an unlocked thread may bring it back.
     let only_reopens = f.archived == Some(false)
         && f.name.is_none()
@@ -543,6 +553,7 @@ async fn typing(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> 
     app.limits.check(limit::TYPING, (me.user, id))?;
     app.read(move |cx| {
         let access = cx.access_with(me.user, id, Permissions::SEND_MESSAGES)?;
+        cx.refuse_blocked(me.user, &access)?;
         let guild_id = access.channel.guild_id;
         let member = guild_id.map(|g| store::member(cx, g, me.user)).transpose()?.flatten();
         let event =

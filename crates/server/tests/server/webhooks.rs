@@ -20,6 +20,11 @@ async fn a_program_writes_through_a_webhook() {
 
     // Without any account.
     let robot = server.anonymous();
+    // Knowing its number is not enough to use up what it may send.
+    for _ in 0..6 {
+        let wrong = robot.http().post(format!("{}/api/webhooks/{id}/nope", server.url)).json(&json!({"content": "x"}));
+        robot.reply(wrong).await.denied(401, 50027);
+    }
     let send = |query: &str, body: Value| robot.reply(robot.http().post(format!("{url}{query}")).json(&body));
     let embeds = json!([{"title": "Failed", "image": {"url": "https://tracker/x.png"}}]);
     let ping = format!("done <@{}>", bob.id);
@@ -83,6 +88,8 @@ async fn webhooks_are_managed_where_they_are_seen() {
     alice.put(&format!("/guilds/{guild}/members/{}/roles/{role}", bob.id), json!({})).await.ok();
     let hidden =
         json!({"name": "hidden", "permission_overwrites": [{"id": guild, "type": 0, "allow": "0", "deny": "1024"}]});
+    let category = json!({"name": "Rooms", "type": 4});
+    let category = alice.post(&format!("/guilds/{guild}/channels"), category).await.ok()["id"].clone();
     let hidden = alice.post(&format!("/guilds/{guild}/channels"), hidden).await.ok()["id"].as_str().unwrap().to_owned();
     let secret = alice.post(&format!("/channels/{hidden}/webhooks"), json!({"name": "secret"})).await.ok();
     let secret = secret["id"].as_str().unwrap();
@@ -95,6 +102,7 @@ async fn webhooks_are_managed_where_they_are_seen() {
     bob.get(&format!("/webhooks/{secret}")).await.denied(404, 10015);
     bob.delete(&format!("/webhooks/{secret}")).await.denied(404, 10015);
     bob.patch(&path, json!({"channel_id": hidden})).await.denied(404, 10003);
+    alice.patch(&path, json!({"channel_id": category})).await.denied(400, 50008);
     let mut a = alice.connect().await;
     let edited = bob.patch(&path, json!({"name": "Renamed", "avatar": crate::administration::image(1)})).await.ok();
     assert_eq!((&edited["name"], &edited["token"]), (&json!("Renamed"), &hook["token"]));

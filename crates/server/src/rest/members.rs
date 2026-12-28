@@ -56,6 +56,12 @@ impl Tx<'_> {
         if joined == 0 {
             return Ok(false);
         }
+        // Leaving and coming back does not end a timeout.
+        let sql = "DELETE FROM past_timeouts WHERE guild_id = ? AND user_id = ? RETURNING until";
+        if let Some(until) = self.one(sql, [id.db(), user.db()], |r| r.uint(0))? {
+            let sql = "UPDATE members SET timeout_until = ? WHERE guild_id = ? AND user_id = ?";
+            self.run(sql, [until.db(), id.db(), user.db()])?;
+        }
         self.touch(id);
         super::settings::restrict_joined(self, user, id)?;
         let state = GuildState::load(self, id)?.map(Arc::new).ok_or(Error::UNKNOWN_GUILD)?;
@@ -81,6 +87,12 @@ impl Tx<'_> {
     }
 
     pub fn remove_member(&mut self, guild: &GuildState, user: Snowflake) -> Result<()> {
+        self.run("DELETE FROM past_timeouts WHERE until <= ?", [now_ms().db()])?;
+        self.run(
+            "INSERT OR REPLACE INTO past_timeouts SELECT guild_id, user_id, timeout_until FROM members
+             WHERE guild_id = ? AND user_id = ? AND timeout_until > ?",
+            [guild.id.db(), user.db(), now_ms().db()],
+        )?;
         self.run("DELETE FROM members WHERE guild_id = ? AND user_id = ?", [guild.id.db(), user.db()])?;
         for table in ["thread_members", "read_states"] {
             self.run(
@@ -90,11 +102,13 @@ impl Tx<'_> {
                 [user.db(), guild.id.db()],
             )?;
         }
-        self.run(
-            "DELETE FROM overwrites WHERE kind = 1 AND target_id = ? AND channel_id IN
-             (SELECT id FROM channels WHERE guild_id = ?)",
-            [user.db(), guild.id.db()],
-        )?;
+        // What was given to them ends; what was denied waits for their return.
+        for sql in ["DELETE FROM overwrites WHERE deny = 0", "UPDATE overwrites SET allow = 0 WHERE deny <> 0"] {
+            self.run(
+                &format!("{sql} AND kind = 1 AND target_id = ? AND channel_id IN (SELECT id FROM channels WHERE guild_id = ?)"),
+                [user.db(), guild.id.db()],
+            )?;
+        }
         self.tidy_pictures(user)?;
         self.touch(guild.id);
         let gone = gateway::GuildDelete { id: guild.id, unavailable: false };

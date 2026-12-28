@@ -21,6 +21,7 @@ use axum::{
 use base64::{Engine, prelude::BASE64_STANDARD};
 use futures::{Stream, StreamExt};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
+use rusqlite::Connection;
 use serde::Deserialize;
 use std::{
     fs,
@@ -42,6 +43,9 @@ const MAX_CACHE: u64 = 256 << 20;
 pub const MAX_SIDE: u32 = 1024;
 /// Raw GIFs are kept as they are, to stay animated.
 const MAX_GIF: usize = 4 << 20;
+/// Phones make pictures of 24 million pixels. Reading one takes up to nine bytes of
+/// memory for each (a progressive JPEG), however small the file.
+const MAX_PIXELS: u64 = 30_000_000;
 const STALE_UPLOAD_MS: u64 = 24 * 3_600_000;
 /// An upload that stops moving is abandoned.
 const SILENCE: Duration = Duration::from_secs(60);
@@ -97,26 +101,50 @@ impl Cache {
     }
 }
 
-fn decode(data: &[u8]) -> Result<DynamicImage> {
-    let invalid = |_| Error::field("image", "IMAGE_INVALID", "This picture cannot be read.");
+fn unreadable() -> Error {
+    Error::field("image", "IMAGE_INVALID", "This picture cannot be read.")
+}
+
+/// The picture as it is stored, and how it has to be turned.
+fn decode(data: &[u8]) -> Result<(DynamicImage, Orientation)> {
+    let invalid = |_| unreadable();
     let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
     let mut limits = Limits::default();
     (limits.max_image_width, limits.max_image_height, limits.max_alloc) = (Some(10_000), Some(10_000), Some(128 << 20));
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(invalid)?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(unreadable());
+    }
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut image = DynamicImage::from_decoder(decoder).map_err(invalid)?;
+    Ok((DynamicImage::from_decoder(decoder).map_err(invalid)?, orientation))
+}
+
+/// Upright, with at most `side` pixels on each side.
+fn fit(mut image: DynamicImage, orientation: Orientation, side: u32) -> DynamicImage {
+    let (width, height) = (image.width(), image.height());
+    let longest = width.max(height);
+    if longest > side {
+        let scale = |n: u32| (f64::from(n) * f64::from(side) / f64::from(longest)).round().max(1.0) as u32;
+        let (to_width, to_height) = (scale(width), scale(height));
+        // Resizing works on a copy of sixteen bytes for each pixel: a small file could
+        // take all the memory of a small server. This coarser reduction first does not.
+        if longest > 2 * side {
+            image = image.thumbnail_exact((2 * to_width).min(width), (2 * to_height).min(height));
+        }
+        image = image.resize_exact(to_width, to_height, image::imageops::FilterType::Triangle);
+    }
+    // Last, for turning makes a copy too.
     image.apply_orientation(orientation);
-    Ok(image)
+    image
 }
 
 /// At most `side` pixels on each side, as PNG if something is transparent and
 /// as JPEG otherwise. Metadata such as the location does not survive.
 fn shrink(data: &[u8], side: u32) -> Result<Vec<u8>> {
-    let mut image = decode(data)?;
-    if image.width() > side || image.height() > side {
-        image = image.resize(side, side, image::imageops::FilterType::Triangle);
-    }
+    let (image, orientation) = decode(data)?;
+    let image = fit(image, orientation, side);
     let mut out = Cursor::new(Vec::new());
     if image.color().has_alpha() && image.to_rgba8().pixels().any(|p| p.0[3] < 255) {
         image.write_to(&mut out, ImageFormat::Png)?;
@@ -139,10 +167,19 @@ async fn resized(
     let data = match tokio::fs::read(&path).await {
         Ok(data) => data,
         Err(_) => {
-            let _permit = app.imaging.acquire().await?;
+            let permit = app.imaging.clone().acquire_owned().await?;
             let app = app.clone();
             tokio::task::spawn_blocking(move || {
-                let data = shrink(&original(&app)?, side)?;
+                let _permit = permit;
+                // Several people may have asked for it while it was being made.
+                if let Ok(data) = fs::read(&path) {
+                    return Ok(data);
+                }
+                let data = match shrink(&original(&app)?, side) {
+                    // Kept empty: failing takes as long as succeeding.
+                    Err(Error::Field(..)) => Vec::new(),
+                    made => made?,
+                };
                 if let Err(e) = app.cache.put(&key, side, &data) {
                     tracing::warn!("resized picture not cached: {e}");
                 }
@@ -151,6 +188,9 @@ async fn resized(
             .await??
         }
     };
+    if data.is_empty() {
+        return Err(unreadable());
+    }
     let mime = image::guess_format(&data).map_or("application/octet-stream", |f| f.to_mime_type());
     Ok(file_response(mime, data))
 }
@@ -221,10 +261,18 @@ pub struct Picture {
     data: Vec<u8>,
 }
 
+impl Picture {
+    /// In bytes.
+    pub fn size(&self) -> usize {
+        self.data.len()
+    }
+}
+
 impl App {
     pub async fn read_picture(self: &Arc<Self>, field: &'static str, uri: String, side: u32) -> Result<Picture> {
-        let _permit = self.imaging.acquire().await?;
+        let permit = self.imaging.clone().acquire_owned().await?;
         tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             let invalid = || Error::field(field, "IMAGE_INVALID", "Must be a PNG, JPEG, GIF or WebP picture.");
             let (_, encoded) =
                 uri.strip_prefix("data:image/").and_then(|r| r.split_once(";base64,")).ok_or_else(invalid)?;
@@ -257,6 +305,9 @@ impl App {
 
 impl Tx<'_> {
     pub fn store_picture(&self, owner: Snowflake, hash: &str, p: &Picture) -> Result<()> {
+        if stored(self)? + p.size() as u64 > self.app.config.limits.total_storage_mb << 20 {
+            return Err(Error::STORAGE_FULL);
+        }
         self.run(
             "INSERT OR REPLACE INTO images (owner_id, hash, mime, data) VALUES (?, ?, ?, ?)",
             (owner.db(), hash, p.mime, &p.data),
@@ -362,7 +413,7 @@ pub fn read_sticker(data: Vec<u8>) -> Result<(turbocord_model::StickerFormat, Pi
         }
         _ => StickerFormat::Png,
     };
-    let image = decode(&data).map_err(|_| invalid())?;
+    let (image, orientation) = decode(&data).map_err(|_| invalid())?;
     let fits = image.width() <= STICKER_SIDE && image.height() <= STICKER_SIDE;
     let animated = format != StickerFormat::Png;
     if animated && (!fits || data.len() > MAX_STICKER) {
@@ -373,8 +424,7 @@ pub fn read_sticker(data: Vec<u8>) -> Result<(turbocord_model::StickerFormat, Pi
         data
     } else {
         // Written again even when it fits: metadata does not survive.
-        let small =
-            if fits { image } else { image.resize(STICKER_SIDE, STICKER_SIDE, image::imageops::FilterType::Triangle) };
+        let small = fit(image, orientation, STICKER_SIDE);
         let mut out = Cursor::new(Vec::new());
         small.write_to(&mut out, ImageFormat::Png)?;
         out.into_inner()
@@ -444,6 +494,17 @@ pub struct Upload {
     pub size: u64,
 }
 
+/// Bytes kept for everyone. A forwarded file is only there once.
+fn stored(conn: &Connection) -> Result<u64> {
+    let sum: i64 = conn.value(
+        "SELECT (SELECT coalesce(sum(size), 0) FROM (SELECT DISTINCT blob, size FROM attachments))
+              + (SELECT coalesce(sum(size), 0) FROM uploads)
+              + (SELECT coalesce(sum(length(data)), 0) FROM images)",
+        [],
+    )?;
+    Ok(sum as u64)
+}
+
 /// Books space for files about to be sent and returns the names they are
 /// stored under. Abandoned ones are cleared on the way.
 pub fn reserve(tx: &mut Tx, user: Snowflake, files: &[Upload]) -> Result<Vec<String>> {
@@ -458,18 +519,16 @@ pub fn reserve(tx: &mut Tx, user: Snowflake, files: &[Upload]) -> Result<Vec<Str
         return Err(Error::TOO_LARGE);
     }
     let pending: u32 = tx.value("SELECT count(*) FROM uploads WHERE user_id = ?", [user.db()])?;
-    let sum = |sql, params: &[i64]| tx.value::<i64>(sql, rusqlite::params_from_iter(params)).map(|v| v as u64);
     let wanted: u64 = files.iter().map(|f| f.size).sum();
-    let own = sum(
-        "SELECT (SELECT coalesce(sum(size), 0) FROM attachments WHERE user_id = ?1)
+    let own: i64 = tx.value(
+        "SELECT (SELECT coalesce(sum(size), 0) FROM (SELECT DISTINCT blob, size FROM attachments WHERE user_id = ?1))
               + (SELECT coalesce(sum(size), 0) FROM uploads WHERE user_id = ?1)",
-        &[user.db()],
+        [user.db()],
     )?;
-    let total = sum(
-        "SELECT (SELECT coalesce(sum(size), 0) FROM attachments) + (SELECT coalesce(sum(size), 0) FROM uploads)",
-        &[],
-    )?;
-    if pending + files.len() as u32 > MAX_PENDING_UPLOADS || own + wanted > max_user || total + wanted > max_total {
+    if pending + files.len() as u32 > MAX_PENDING_UPLOADS
+        || own as u64 + wanted > max_user
+        || stored(tx)? + wanted > max_total
+    {
         return Err(Error::STORAGE_FULL);
     }
     let mut blobs = Vec::with_capacity(files.len());
@@ -519,8 +578,6 @@ pub async fn receive<E: Into<axum::BoxError>>(
             file.write_all(&chunk).await?;
         }
         file.flush().await?;
-        drop(file);
-        tokio::fs::rename(&partial, &path).await?;
         Ok(size)
     };
     let size = match write.await {
@@ -530,18 +587,24 @@ pub async fn receive<E: Into<axum::BoxError>>(
             return Err(e);
         }
     };
-    let blob = blob.to_owned();
-    app.write(move |tx| {
-        // Only the header is read.
-        let dimensions = ImageReader::open(&path)?.with_guessed_format()?.into_dimensions().ok().unzip();
-        let sql = "UPDATE uploads SET stored = 1, size = ?, width = ?, height = ? WHERE blob = ?";
-        if tx.run(sql, (size.db(), dimensions.0, dimensions.1, &blob))? == 0 {
-            // Cancelled in the meantime.
-            tx.delete_blobs(vec![blob]);
-        }
-        Ok(())
-    })
-    .await
+    let (blob, received) = (blob.to_owned(), partial.clone());
+    let kept = app
+        .write(move |tx| {
+            // Only the header is read.
+            let dimensions = ImageReader::open(&received)?.with_guessed_format()?.into_dimensions().ok().unzip();
+            let sql = "UPDATE uploads SET stored = 1, size = ?, width = ?, height = ? WHERE blob = ? AND stored = 0";
+            let kept = tx.run(sql, (size.db(), dimensions.0, dimensions.1, &blob))? > 0;
+            if kept {
+                fs::rename(&received, &path)?;
+            }
+            Ok(kept)
+        })
+        .await;
+    if !matches!(kept, Ok(true)) {
+        // Cancelled in the meantime, or sent twice: a message may already show the first.
+        let _ = tokio::fs::remove_file(&partial).await;
+    }
+    kept.map(drop)
 }
 
 pub fn content_type(filename: &str) -> &'static str {
@@ -576,5 +639,20 @@ mod tests {
         let clear = shrink(&encode(DynamicImage::new_rgba8(10, 10)), 64).unwrap();
         assert_eq!(image::guess_format(&clear).unwrap(), ImageFormat::Png);
         assert!(shrink(b"<svg/>", 64).is_err());
+        // A few kilobytes that would take a hundred million bytes to read.
+        let grey = |side| encode(DynamicImage::new_luma8(side, side));
+        assert!(shrink(&grey(10_000), 64).is_err() && shrink(&grey(5000), 64).is_ok());
+    }
+
+    #[test]
+    fn large_pictures_are_reduced_in_two_steps_then_turned() {
+        // Red on the left, blue on the right, to be turned a quarter clockwise.
+        let image =
+            image::RgbImage::from_fn(1200, 400, |x, _| image::Rgb(if x < 600 { [255, 0, 0] } else { [0, 0, 255] }));
+        let upright = fit(image.into(), Orientation::Rotate90, 60).to_rgb8();
+        assert_eq!(upright.dimensions(), (20, 60));
+        let line = image::RgbImage::new(5000, 1).into();
+        assert_eq!(fit(line, Orientation::NoTransforms, 64).to_rgb8().dimensions(), (64, 1));
+        assert_eq!((upright.get_pixel(10, 2).0, upright.get_pixel(10, 57).0), ([255, 0, 0], [0, 0, 255]));
     }
 }
