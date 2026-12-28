@@ -176,6 +176,7 @@ impl Shell {
 
     /// Covers the window with a page, until [`Self::close_page`].
     pub fn open_page(&mut self, page: impl Into<AnyView>, window: &mut Window, cx: &mut Context<Self>) {
+        overlay::hide_tooltip(window);
         self.page = Some(page.into());
         self.drawer = None;
         window.focus(&self.focus, cx);

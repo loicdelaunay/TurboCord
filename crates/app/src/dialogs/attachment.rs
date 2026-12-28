@@ -3,7 +3,11 @@ use crate::{
     overlay,
     shell::with_composer,
 };
-use gpui_kit::{base::input::InputState, prelude::*, *};
+use gpui_kit::{
+    base::input::{InputEvent, InputState},
+    prelude::*,
+    *,
+};
 use turbocord_ui::{
     Label, UiExt,
     controls::{Emphasis, button, switch, text_field},
@@ -13,11 +17,17 @@ use turbocord_ui::{
 /// The name, the description and the spoiler mark of a file about to be sent.
 pub fn open(index: usize, file: (String, Option<String>, bool), window: &mut Window, cx: &mut App) {
     let (name, description, spoiler) = file;
-    let view = cx.new(|cx| Attachment {
-        index,
-        name: cx.new(|cx| InputState::new(window, cx).default_value(name)),
-        description: cx.new(|cx| InputState::new(window, cx).default_value(description.unwrap_or_default())),
-        spoiler,
+    let view = cx.new(|cx| {
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(name));
+        let description = cx.new(|cx| InputState::new(window, cx).default_value(description.unwrap_or_default()));
+        let enter = [&name, &description].map(|field| {
+            cx.subscribe_in(field, window, |this: &mut Attachment, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.save(window, cx);
+                }
+            })
+        });
+        Attachment { index, name, description, spoiler, _enter: enter }
     });
     overlay::dialog(view.clone(), window, cx);
     overlay::focus_field(&view.read(cx).description, window);
@@ -28,6 +38,28 @@ struct Attachment {
     name: Entity<InputState>,
     description: Entity<InputState>,
     spoiler: bool,
+    _enter: [Subscription; 2],
+}
+
+impl Attachment {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (index, spoiler) = (self.index, self.spoiler);
+        let name = self.name.read(cx).value();
+        let description = self.description.read(cx).value().trim().to_owned();
+        window.defer(cx, move |window, cx| {
+            overlay::close(window, cx);
+            with_composer(window, cx, |c, _, cx| {
+                c.change_file(
+                    index,
+                    |file| {
+                        file.rename(&name, spoiler);
+                        file.upload.description = Some(description).filter(|d| !d.is_empty());
+                    },
+                    cx,
+                );
+            });
+        });
+    }
 }
 
 impl Render for Attachment {
@@ -53,25 +85,9 @@ impl Render for Attachment {
                 button("cancel", cx.tr(Label::Cancel), Emphasis::Text, cx)
                     .on_click(|_, window, cx| _ = overlay::close(window, cx)),
             )
-            .action(button("save", cx.t(common::SAVE), Emphasis::Filled, cx).on_click(cx.listener(
-                |this, _, window, cx| {
-                    let (index, spoiler) = (this.index, this.spoiler);
-                    let name = this.name.read(cx).value();
-                    let description = this.description.read(cx).value().trim().to_owned();
-                    window.defer(cx, move |window, cx| {
-                        overlay::close(window, cx);
-                        with_composer(window, cx, |c, _, cx| {
-                            c.change_file(
-                                index,
-                                |file| {
-                                    file.rename(&name, spoiler);
-                                    file.upload.description = Some(description).filter(|d| !d.is_empty());
-                                },
-                                cx,
-                            );
-                        });
-                    });
-                },
-            )))
+            .action(
+                button("save", cx.t(common::SAVE), Emphasis::Filled, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+            )
     }
 }

@@ -261,14 +261,14 @@ pub fn edit(channel: Key, window: &mut Window, cx: &mut App) {
         Some((info.name.clone().unwrap_or_default(), example, images::conversation(instance, info, 80.0)))
     });
     let Some((name, example, icon)) = known else { return };
-    let view = cx.new(|cx| Edit {
-        channel,
-        name: cx.new(|cx| InputState::new(window, cx).default_value(name)),
-        example: example.into(),
-        icon,
-        chosen: None,
-        problem: None,
-        busy: false,
+    let view = cx.new(|cx| {
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(name));
+        let enter = cx.subscribe_in(&name, window, |this: &mut Edit, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.save(window, cx);
+            }
+        });
+        Edit { channel, name, example: example.into(), icon, chosen: None, problem: None, busy: false, _enter: enter }
     });
     overlay::dialog(view.clone(), window, cx);
     overlay::focus_field(&view.read(cx).name, window);
@@ -283,6 +283,7 @@ struct Edit {
     chosen: Option<Option<ImageData>>,
     problem: Option<SharedString>,
     busy: bool,
+    _enter: Subscription,
 }
 
 impl Edit {
@@ -309,6 +310,9 @@ impl Edit {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         self.busy = true;
         cx.notify();
         let name = self.name.read(cx).value().trim().to_owned();

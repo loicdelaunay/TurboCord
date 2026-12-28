@@ -62,8 +62,12 @@ fn open(overlay: Overlay, window: &mut Window, cx: &mut App) {
         this.layers.push(Layer { id: this.next, overlay, focus });
         cx.notify();
     });
-    // A tooltip only looks at the pointer when it moves, and would come over what
-    // was just opened.
+    hide_tooltip(window);
+}
+
+/// A tooltip only looks at the pointer when it moves, and would come over what was
+/// just opened.
+pub fn hide_tooltip(window: &mut Window) {
     window.on_next_frame(|window, _| {
         window.on_next_frame(|window, cx| {
             let still = MouseMoveEvent {
