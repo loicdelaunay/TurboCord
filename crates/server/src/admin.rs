@@ -105,7 +105,7 @@ impl Admin {
             if new {
                 let _ = fs::remove_dir(dest);
             }
-            bail!("{} belongs to the running server: choose another directory", dest.display());
+            bail!("{} is where the server keeps its data: choose another directory", dest.display());
         }
         fs::create_dir_all(&files).with_context(|| format!("cannot create {}", files.display()))?;
         if new {

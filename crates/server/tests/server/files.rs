@@ -149,7 +149,7 @@ async fn backups_are_whole_and_never_replace_the_data() {
     std::fs::write(copy.with_extension("partial"), b"p").unwrap();
     std::fs::write(backup.join("turbocord.db.1700000000000"), b"p").unwrap();
     server.admin.backup(&backup).unwrap();
-    assert_eq!(copies(), [copy.clone()]);
+    assert_eq!(copies(), std::slice::from_ref(copy));
     assert_eq!(std::fs::read(copy).unwrap(), b"precious");
     let names = std::fs::read_dir(&backup).unwrap().flatten().map(|f| f.file_name());
     assert_eq!(names.filter(|n| n != "files" && n != "turbocord.db").count(), 0);
