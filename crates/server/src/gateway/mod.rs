@@ -480,12 +480,11 @@ pub fn search_members(
     query: &str,
     limit: u32,
 ) -> anyhow::Result<Vec<Member>> {
-    let pattern = format!("{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
     store::members(
         conn,
-        "m.guild_id = ?1 AND (m.nick LIKE ?2 ESCAPE '\\' OR u.global_name LIKE ?2 ESCAPE '\\'
-            OR u.username LIKE ?2 ESCAPE '\\') ORDER BY u.username LIMIT ?3",
-        (guild.db(), pattern, limit),
+        "m.guild_id = ?1 AND (instr(fold(m.nick), ?2) = 1 OR instr(fold(u.global_name), ?2) = 1
+            OR instr(fold(u.username), ?2) = 1) ORDER BY u.username LIMIT ?3",
+        (guild.db(), turbocord_model::text::folded(query), limit),
     )
 }
 

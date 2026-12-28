@@ -9,6 +9,7 @@ pub mod entity;
 pub mod gateway;
 pub mod id;
 pub mod permissions;
+pub mod text;
 
 pub use component::Component;
 pub use entity::*;
