@@ -8,6 +8,7 @@
 //! - `shell`: the parts around the messages; `chat`: the messages themselves;
 //! - `plugins`, `updates`, `background`: extensions, new versions, and what goes on
 //!   without a window;
+//! - `dev`: what the developer mode adds;
 //! - `menus`, `dialogs`, `popups`, `settings`, `pages`, `accounts`: one file for each.
 
 mod accounts;
@@ -15,6 +16,7 @@ mod assets;
 mod background;
 mod bridge;
 mod chat;
+mod dev;
 mod dialogs;
 mod errors;
 mod files;

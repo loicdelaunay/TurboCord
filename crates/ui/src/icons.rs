@@ -127,6 +127,7 @@ glyphs! {
     Archive = "folder_zip" 0 "folder_zip",
     Code = "code" 0 "code",
     Play = "play_arrow" 1 "play_arrow-fill",
+    Pause = "pause" 1 "pause-fill",
     // Status and settings.
     Info = "info" 0 "info",
     Error = "error" 0 "error",

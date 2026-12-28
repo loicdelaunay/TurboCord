@@ -38,6 +38,16 @@ struct Window {
     reset: Option<Instant>,
 }
 
+/// What is left of a limit, for the developer mode.
+#[derive(Clone, PartialEq, Debug)]
+pub struct RateLimit {
+    /// Method and path, or the name the server gives to a limit of several routes.
+    pub route: String,
+    pub limit: Option<u32>,
+    pub remaining: u32,
+    pub resets_in: Duration,
+}
+
 /// Requests sharing a key are assumed to share a limit: same method, same
 /// path, whatever the identifiers except those Discord counts separately.
 pub(super) fn route_key(method: &Method, path: &str) -> String {
@@ -59,6 +69,28 @@ fn major(route: &str) -> &str {
 }
 
 impl Limiter {
+    /// The limits in force now, the closest to exhaustion first.
+    pub fn current(&self) -> Vec<RateLimit> {
+        let now = Instant::now();
+        let mut found: Vec<_> = {
+            let state = self.state.lock();
+            let one = |(route, bucket): (&String, &Arc<Bucket>)| {
+                let window = bucket.window.lock();
+                Some(RateLimit {
+                    route: route.clone(),
+                    limit: window.limit,
+                    remaining: window.remaining?,
+                    resets_in: window.reset.filter(|r| *r > now)? - now,
+                })
+            };
+            // Limits are also known by the name servers give them: the routes say more.
+            let routes = state.buckets.iter().filter(|(route, _)| route.starts_with(|c: char| c.is_ascii_uppercase()));
+            routes.filter_map(one).collect()
+        };
+        found.sort_by(|a, b| (a.remaining, &a.route).cmp(&(b.remaining, &b.route)));
+        found
+    }
+
     pub fn bucket(&self, route: &str) -> Arc<Bucket> {
         let mut state = self.state.lock();
         if let Some(bucket) = state.buckets.get(route) {
@@ -160,6 +192,22 @@ fn seconds(n: f64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn what_is_left_can_be_seen() {
+        let limiter = Limiter::default();
+        let mut headers = HeaderMap::new();
+        for (k, v) in [("limit", "5"), ("remaining", "3"), ("reset-after", "10"), ("bucket", "abc")] {
+            headers.insert(format!("x-ratelimit-{k}").parse::<reqwest::header::HeaderName>().unwrap(), v.parse().unwrap());
+        }
+        let route = "GET/channels/1/messages";
+        limiter.learn(route, &limiter.bucket(route), &headers);
+        limiter.bucket("GET/users/@me");
+        let current = limiter.current();
+        assert_eq!(current.len(), 1, "{current:?}");
+        assert_eq!((current[0].route.as_str(), current[0].limit, current[0].remaining), (route, Some(5), 3));
+        assert!(current[0].resets_in > Duration::from_secs(8));
+    }
 
     #[test]
     fn routes_group_what_shares_a_limit() {

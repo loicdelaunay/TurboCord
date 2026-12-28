@@ -230,6 +230,11 @@ impl Core {
         self.0.tools.stats(&self.0.state.read(), network)
     }
 
+    /// The limits an instance announced and that still count.
+    pub fn rate_limits(&self, instance: InstanceId) -> Vec<turbocord_client::RateLimit> {
+        self.0.links.lock().get(&instance).map(|l| l.rest.rate_limits()).unwrap_or_default()
+    }
+
     /// Time of the last exchange with the gateway of an instance.
     pub fn latency(&self, instance: InstanceId) -> Option<Duration> {
         self.0.links.lock().get(&instance)?.gateway.counters().latency

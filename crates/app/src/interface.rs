@@ -16,6 +16,8 @@ pub struct Interface {
     pub background_told: bool,
     /// The Material You theme takes the colour of the system at each start.
     pub follow_accent: bool,
+    /// Those of the developer mode.
+    pub tools: crate::dev::Open,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

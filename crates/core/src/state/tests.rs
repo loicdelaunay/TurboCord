@@ -886,3 +886,33 @@ fn passive_updates_move_channels_we_do_not_receive() {
     world.answer(GENERAL, Page::Latest, vec![plain(7), plain(3)]);
     assert!(!world.state.open_window(key(GENERAL)), "the last message was deleted");
 }
+
+#[test]
+fn permissions_are_explained_as_they_are_decided() {
+    use crate::devtools::{Reason, explain_permissions};
+    let send = |id: u64, allow: &str, deny: &str, kind: u8| json!({ "id": id.to_string(), "type": kind, "allow": allow, "deny": deny });
+    let bits = |p: Permissions| p.bits().to_string();
+    let (view, write) = (bits(Permissions::VIEW_CHANNEL), bits(Permissions::SEND_MESSAGES));
+    let mut world = World::new();
+    let secret = |overwrites: Value| json!({ "id": SECRET.to_string(), "guild_id": GUILD.to_string(), "type": 0, "name": "secret", "permission_overwrites": overwrites });
+    world.receive("CHANNEL_UPDATE", secret(json!([send(GUILD, "0", &view, 0), send(21, &view, "0", 0), send(ME, "0", &write, 1)])));
+    let explain = |world: &World, channel: u64| explain_permissions(&world.state, key(channel), Snowflake(ME));
+    let find = |all: &[crate::devtools::Explained], name: &str| {
+        let found = all.iter().find(|e| e.name == name).unwrap();
+        (found.held, found.reason.clone())
+    };
+    let all = explain(&world, SECRET);
+    assert_eq!(find(&all, "VIEW_CHANNEL"), (true, Reason::ChannelRoles(vec!["blue".into()])));
+    assert_eq!(find(&all, "SEND_MESSAGES"), (false, Reason::Member));
+    assert_eq!(find(&all, "ADD_REACTIONS"), (true, Reason::Roles(vec!["@everyone".into()])));
+    assert_eq!(find(&all, "BAN_MEMBERS"), (false, Reason::Nowhere));
+    // Whatever explains it, the answer is the one everything else uses.
+    let held = world.state.permissions(key(SECRET));
+    assert!(all.iter().all(|e| held.iter_names().any(|(name, _)| name == e.name) == e.held));
+
+    world.receive("CHANNEL_UPDATE", secret(json!([send(GUILD, "0", &view, 0)])));
+    assert_eq!(find(&explain(&world, SECRET), "VIEW_CHANNEL"), (false, Reason::Everyone));
+    assert_eq!(find(&explain(&world, DM), "SEND_MESSAGES"), (true, Reason::Private));
+    world.receive("GUILD_UPDATE", json!({ "id": GUILD.to_string(), "name": "Rust FR", "owner_id": ME.to_string() }));
+    assert_eq!(find(&explain(&world, SECRET), "BAN_MEMBERS"), (true, Reason::Owner));
+}

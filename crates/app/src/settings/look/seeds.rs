@@ -1,6 +1,7 @@
 //! Which of the colours of a picture to make a theme from.
 
 use crate::{
+    files,
     i18n::{Translate, themes as t},
     overlay, themes,
 };
@@ -16,11 +17,9 @@ struct Seeds(Vec<Rgb>);
 
 /// Asks for a picture, then for one of its colours.
 pub fn choose(cx: &mut App) {
-    let options = PathPromptOptions { files: true, directories: false, multiple: false, prompt: None };
-    let chosen = cx.prompt_for_paths(options);
+    let chosen = files::choose(false, cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
-        let Ok(Ok(Some(paths))) = chosen.await else { return };
-        let Some(picture) = paths.into_iter().next() else { return };
+        let Some(picture) = chosen.await else { return };
         let found = themes::seeds(picture, cx).await;
         cx.update(|cx| match found.as_slice() {
             [] => overlay::toast(cx.t(t::NO_SEED), cx),

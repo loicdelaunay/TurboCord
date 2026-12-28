@@ -14,6 +14,7 @@ pub mod accounts;
 pub mod background;
 pub mod chat;
 pub mod common;
+pub mod dev;
 pub mod dialogs;
 pub mod errors;
 pub mod extensions;
@@ -132,6 +133,7 @@ mod tests {
         ("background", background::TEXTS),
         ("chat", chat::TEXTS),
         ("common", common::TEXTS),
+        ("dev", dev::TEXTS),
         ("dialogs", dialogs::TEXTS),
         ("errors", errors::TEXTS),
         ("extensions", extensions::TEXTS),

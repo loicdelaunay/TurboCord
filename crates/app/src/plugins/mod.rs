@@ -18,11 +18,12 @@ pub use hooks::Bridge;
 
 use crate::{
     bridge::{Batch, Hub},
+    files,
     i18n::{Lang, Translate},
     shared::AppExt,
 };
 
-use gpui_kit::{App, Entity, EventEmitter, Global, prelude::*};
+use gpui_kit::{App, AsyncApp, Entity, EventEmitter, Global, prelude::*};
 use std::{collections::HashSet, path::Path, sync::Arc};
 use turbocord_core::{Change, Key};
 use turbocord_plugin_host::{Compiler, Event, HostConfig, Permission, PluginHost, Target};
@@ -121,6 +122,20 @@ fn follow_core(cx: &mut App) {
         if let Err(e) = host.set_dev_mode(developer) {
             tracing::warn!("cannot follow the folders of the extensions: {e}");
         }
+    })
+    .detach();
+}
+
+/// Asks for the folder of an extension under development, then installs it.
+pub fn choose_folder(cx: &App) {
+    let chosen = files::choose(true, cx);
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let Some(folder) = chosen.await else { return };
+        cx.update(|cx| {
+            if let Some(store) = cx.try_global::<Plugins>().map(|p| p.store.clone()) {
+                store.update(cx, |store, cx| store.look_in_folder(folder, cx));
+            }
+        });
     })
     .detach();
 }

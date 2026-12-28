@@ -104,21 +104,6 @@ impl Extensions {
         }
     }
 
-    fn choose_folder(&self, cx: &mut Context<Self>) {
-        let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
-        let chosen = cx.prompt_for_paths(options);
-        cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let Some(folder) = paths.into_iter().next() else { return };
-            cx.update(|cx| {
-                if let Some(store) = store(cx) {
-                    store.update(cx, |store, cx| store.look_in_folder(folder, cx));
-                }
-            });
-        })
-        .detach();
-    }
-
     fn installed(&mut self, info: &PluginInfo, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let lang = cx.lang();
         let m = *cx.ui().metrics();
@@ -547,7 +532,7 @@ impl Render for Extensions {
         ];
         if cx.core().read(|s| s.settings.developer_mode) {
             let choose = button("folder", cx.t(t::CHOOSE), Emphasis::Tonal, cx)
-                .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx)));
+                .on_click(|_, _, cx| plugins::choose_folder(cx));
             more.push(
                 SettingRow::new(cx.t(t::FROM_FOLDER)).detail(cx.t(t::FROM_FOLDER_DETAIL)).control(choose).into_any_element(),
             );

@@ -23,6 +23,7 @@ use crate::{
     accounts::Accounts,
     bridge::follow,
     chat::{Composer, Messages},
+    dev,
     keys, look, menus,
     overlay::{self, Overlays},
     pages::{Forum, Friends},
@@ -68,6 +69,7 @@ pub struct Shell {
     messages: Entity<Messages>,
     composer: Entity<Composer>,
     overlays: Entity<Overlays>,
+    tools: Entity<dev::Tools>,
     center: Center,
     location: Location,
     panels: Option<Panels>,
@@ -137,6 +139,7 @@ impl Shell {
             messages,
             composer,
             overlays,
+            tools: cx.new(dev::Tools::new),
             center: Center::Nothing,
             location: Location::default(),
             panels: None,
@@ -454,8 +457,11 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::typed))
             .relative()
+            .flex()
+            .flex_col()
             .size_full()
-            .child(window_content)
+            .child(div().relative().flex_1().min_h_0().w_full().child(window_content))
+            .child(self.tools.clone())
             .children(drawer.filter(|_| self.page.is_none()))
             .child(self.overlays.clone());
         turbocord_ui::root(self.shortcuts(content, cx), cx)
@@ -481,6 +487,16 @@ impl Shell {
             .on_action(|_: &OpenSearch, window, cx| popups::search::open(None, window, cx))
             .on_action(|_: &ToggleInbox, window, cx| popups::inbox::open(None, window, cx))
             .on_action(|_: &MarkGuildRead, _, cx| menus::guild::mark_shown_read(cx))
+            .on_action(|_: &ToggleTools, _, cx| {
+                if dev::is_on(cx) {
+                    dev::change(cx, |open| open.panel = !open.panel);
+                }
+            })
+            .on_action(|_: &TogglePerformance, _, cx| {
+                if dev::is_on(cx) {
+                    dev::change(cx, |open| open.overlay = !open.overlay);
+                }
+            })
     }
 }
 

@@ -1,6 +1,7 @@
 //! Adding a theme from a file, a link or a text someone sent.
 
 use crate::{
+    files,
     i18n::{Translate, themes as t},
     overlay,
     themes::{address, download, import},
@@ -81,11 +82,9 @@ impl Import {
     }
 
     fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let options = PathPromptOptions { files: true, directories: false, multiple: false, prompt: None };
-        let chosen = cx.prompt_for_paths(options);
+        let chosen = files::choose(false, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let Some(path) = paths.into_iter().next() else { return };
+            let Some(path) = chosen.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
                 let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
                 let size = std::fs::metadata(&path).map_or(0, |m| m.len());

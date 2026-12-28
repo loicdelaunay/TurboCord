@@ -47,9 +47,10 @@ tray-icon = { version = "0.29", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.101"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Media_Audio"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSGraphics"] }
 
 [dev-dependencies]

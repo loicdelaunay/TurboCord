@@ -2,15 +2,34 @@
 
 use crate::{
     http::Downloads,
-    i18n::{Translate, chat as t},
+    i18n::{Translate, chat as t, common},
     overlay::toast,
 };
-use gpui_kit::{App, AsyncApp, Global};
+use gpui_kit::{App, AsyncApp, Global, PathPromptOptions};
+use std::path::PathBuf;
 
 /// The downloader, shared with the pictures.
 pub struct Downloader(pub Downloads);
 
 impl Global for Downloader {}
+
+/// Asks for one file, or for one folder. `None` when the user gives up.
+pub fn choose(folder: bool, cx: &App) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let options = PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: None };
+    let chosen = cx.prompt_for_paths(options);
+    let app = cx.to_async();
+    async move {
+        match chosen.await.ok()? {
+            Ok(paths) => paths?.into_iter().next(),
+            Err(e) => {
+                // Some desktops have none, without which nothing would happen at all.
+                tracing::warn!("no file chooser: {e:#}");
+                app.update(|cx| toast(cx.t(common::NO_CHOOSER), cx));
+                None
+            }
+        }
+    }
+}
 
 /// Asks where to save the file at `url`, then downloads it there.
 pub fn save_as(url: String, name: &str, cx: &mut App) {
