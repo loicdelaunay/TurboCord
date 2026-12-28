@@ -8,6 +8,7 @@ use crate::{
     host::Shared,
 };
 use std::{
+    collections::VecDeque,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -20,7 +21,10 @@ use wasmtime::Store;
 
 const INIT_LIMIT: Duration = Duration::from_secs(1);
 const CALL_LIMIT: Duration = Duration::from_millis(250);
+/// Failures in a row.
 const MAX_STRIKES: u32 = 3;
+/// Failures in a minute, for those that succeed now and then.
+const MAX_FAILURES: usize = 10;
 /// Bytes copied from the plugin per call, whatever its data claims to hold.
 const MAX_COPIED: usize = 2 << 20;
 
@@ -67,6 +71,8 @@ struct Running {
     store: Store<Guest>,
     plugin: Plugin,
     strikes: u32,
+    /// When it failed lately.
+    failures: VecDeque<Instant>,
     fault: Option<Fault>,
 }
 
@@ -123,9 +129,9 @@ impl Worker {
             }
             Job::Delete { message, deleted_at, verdict } => self.decide(message, deleted_at, &verdict),
             Job::Http { plugin, request, outcome } => {
-                if let Some(i) = self.find(&plugin)
-                    && self.running[i].store.data_mut().requests.remove(&request)
-                {
+                let Some(i) = self.find(&plugin) else { return };
+                let guest = self.running[i].store.data_mut();
+                if !guest.abandoned.remove(&request) && guest.requests.remove(&request) {
                     let outcome = outcome.map(|r| wit::HttpReply { status: r.status, body: r.body });
                     self.send(i, &wit::Event::HttpResponse(wit::HttpResponse { request, outcome }));
                 }
@@ -238,31 +244,26 @@ impl Worker {
     }
 
     /// A trap leaves the memory of the plugin in an unknown state: start over,
-    /// or give up after several failures in a row.
+    /// or give up after several failures.
     fn recover(&mut self, i: usize, runtime: &Runtime, mut error: wasmtime::Error) {
         loop {
             let running = &mut self.running[i];
             let reason = error.root_cause().to_string();
             running.strikes += 1;
+            running.failures.retain(|at| at.elapsed() < Duration::from_secs(60));
+            running.failures.push_back(Instant::now());
+            let often = running.failures.len() >= MAX_FAILURES;
             let (strikes, id) = (running.strikes, running.id.clone());
             running.store.data_mut().log_line(LogLevel::Error, format!("failure {strikes}/{MAX_STRIKES}: {reason}"));
             tracing::warn!(plugin = id, strikes, "plugin failure: {reason}");
             self.deliver(i);
             self.clear_outputs(&id);
             let running = &mut self.running[i];
-            if strikes >= MAX_STRIKES {
+            if strikes >= MAX_STRIKES || often {
                 running.fault = Some(Fault::Crashed(reason));
                 return;
             }
-            let former = running.store.data_mut();
-            former.reset();
-            let guest = Guest::new(
-                id,
-                former.manifest.clone(),
-                std::mem::replace(&mut former.storage, Storage::new(&self.shared.dir)),
-                self.shared.clone(),
-                self.jobs.clone(),
-            );
+            let guest = running.store.data_mut().successor();
             match start(runtime, &running.code, guest) {
                 (store, Ok(plugin)) => {
                     (running.store, running.plugin) = (store, plugin);
@@ -336,7 +337,9 @@ impl Worker {
         let guest = Guest::new(id.into(), manifest, Storage::new(&dir), self.shared.clone(), self.jobs.clone());
         let (store, plugin) = start(&runtime, &code, guest);
         let plugin = plugin.map_err(|e| e.root_cause().to_string())?;
-        self.running.push(Running { id: id.into(), sha256, interest, code, store, plugin, strikes: 0, fault: None });
+        let failures = VecDeque::new();
+        let id = id.into();
+        self.running.push(Running { id, sha256, interest, code, store, plugin, strikes: 0, failures, fault: None });
         self.deliver(self.running.len() - 1);
         Ok(())
     }
