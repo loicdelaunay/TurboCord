@@ -139,6 +139,42 @@ fn quotas_hold() {
 }
 
 #[test]
+fn crashing_gives_back_no_quota() {
+    let bench = Bench::with(guest(ALL));
+    assert_eq!(bench.run("toasts"), [r#"("toasts", 30)"#]);
+    bench.run("panic");
+    assert_eq!(bench.run("toasts"), [r#"("toasts", 0)"#]);
+
+    let fetch = || bench.run("fetch https://api.example.com/").remove(0);
+    let sent: Vec<_> = (0..8).map(|_| fetch()).collect();
+    assert!(sent.iter().all(|l| l == "Ok(())"), "{sent:?}");
+    // Kept by the application until they are answered.
+    let mut waiting = bench.take_actions();
+    bench.run("panic");
+    assert!(fetch().contains("quota-exceeded"));
+    let (_, cursor) = bench.host.logs(0);
+    let one = waiting.iter().position(|a| matches!(a, Action::Http { .. })).unwrap();
+    if let Action::Http { reply, .. } = waiting.remove(one) {
+        reply.send(Ok(HttpReply { status: 200, body: b"late".to_vec() }));
+    }
+    bench.host.settle();
+    assert!(bench.logs(cursor).is_empty(), "a late answer does not reach the new instance");
+    assert_eq!(fetch(), "Ok(())");
+}
+
+#[test]
+fn failing_every_other_time_is_not_a_way_out() {
+    let bench = Bench::with(guest(ALL));
+    for _ in 0..10 {
+        assert!(bench.info("guest").enabled);
+        bench.run("count");
+        bench.run("panic");
+    }
+    let info = bench.info("guest");
+    assert!(!info.enabled && matches!(info.fault, Some(Fault::Crashed(_))), "{info:?}");
+}
+
+#[test]
 fn storage_survives_restarts_and_updates_but_not_removal() {
     let bench = Bench::with(guest(ALL));
     bench.run("store first");

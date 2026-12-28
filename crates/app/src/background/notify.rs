@@ -3,13 +3,17 @@
 
 use super::{Background, system};
 use crate::{
+    chat::failure as chat_failure,
     i18n::{Lang, Text, Translate, background as t, chat},
     shared::AppExt,
     shell::{self, window},
 };
-use gpui_kit::{App, SharedString};
+use gpui_kit::{App, AsyncApp, SharedString, Window};
 use std::collections::VecDeque;
-use turbocord_core::{Key, Location, Outgoing, Snowflake, state::Notification};
+use turbocord_core::{
+    Key, Location, Outgoing, Snowflake,
+    state::{Notification, SendFailure},
+};
 
 /// Conversations whose notification can still be used.
 const MAX_SHOWN: usize = 64;
@@ -75,6 +79,16 @@ fn text(n: &Notification, lang: Lang) -> String {
     only.get(lang).to_owned()
 }
 
+/// What using this notification will be about.
+fn remember(tag: String, channel: Option<Key>, message: Option<Snowflake>, cx: &mut App) {
+    let shown = &mut cx.global_mut::<Background>().notify.0;
+    shown.retain(|(t, ..)| *t != tag);
+    if shown.len() == MAX_SHOWN {
+        shown.pop_front();
+    }
+    shown.push_back((tag, channel, message));
+}
+
 /// The core already decided that the user wants it.
 pub fn message(n: Notification, cx: &mut App) {
     let place = [n.channel_name.as_ref().map(|c| format!("#{c}")), n.guild_name.clone()];
@@ -89,13 +103,7 @@ pub fn message(n: Notification, cx: &mut App) {
         message: n.message.is_some(),
         lang: cx.lang(),
     };
-    let background = cx.global_mut::<Background>();
-    let shown = &mut background.notify.0;
-    shown.retain(|(t, ..)| *t != tag);
-    if shown.len() == MAX_SHOWN {
-        shown.pop_front();
-    }
-    shown.push_back((tag, n.channel, n.message));
+    remember(tag, n.channel, n.message, cx);
     cx.global::<Background>().system.notify(bubble, cx);
     if n.message.is_some() {
         // Taskbars blink, or bounce: whatever they do for this.
@@ -118,31 +126,58 @@ pub(super) fn answered(tag: &str, answer: Answer, cx: &mut App) {
                 return;
             }
             let core = cx.core().clone();
-            // Kept with the others and marked as failed if it does not leave.
-            cx.spawn(async move |_| {
+            cx.spawn(async move |cx: &mut AsyncApp| {
                 let reply_to = message.map(|m| (m, true));
-                let _ = core.send(channel, Outgoing { reply_to, ..Outgoing::text(text) }).await;
-                core.mark_read(channel);
+                match core.send(channel, Outgoing { reply_to, ..Outgoing::text(text) }).await {
+                    Ok(_) => core.mark_read(channel),
+                    // Kept with the others there and marked as failed: the user is not looking.
+                    Err(reason) => cx.update(|cx| not_sent(channel, &reason, cx)),
+                }
             })
             .detach();
         }
         (Answer::MarkRead, Some(channel)) => cx.core().mark_read(channel),
         (answer, channel) => {
-            if let Some(channel) = channel {
-                shell::go(Location::Channel(channel), cx);
-            } else if tag.starts_with("user-") {
-                shell::go(Location::Friends, cx);
+            let place = match channel {
+                Some(channel) => Some(Location::Channel(channel)),
+                None => tag.starts_with("user-").then_some(Location::Friends),
+            };
+            let reply = channel.zip(message).filter(|_| answer == Answer::Reply);
+            if cx.shared().window.is_none()
+                && let Some(place) = &place
+            {
+                // Before the window opens, which would show the former place, hence read it.
+                shell::go(place.clone(), cx);
             }
-            let reply = (answer == Answer::Reply).then_some(message).flatten();
             window::show(cx, move |cx| {
-                let Some(message) = reply else { return };
-                crate::shared::with_window(cx, move |window, cx| {
-                    shell::with_composer(window, cx, |composer, window, cx| composer.reply(message, window, cx));
-                });
+                crate::shared::with_window(cx, move |window, cx| arrive(place, reply, window, cx));
             });
         }
     }
     system::dismiss(tag, cx);
+}
+
+/// Shows the conversation of a notification, in front of what covers it.
+fn arrive(place: Option<Location>, reply: Option<(Key, Snowflake)>, window: &mut Window, cx: &mut App) {
+    let Some(place) = place else { return };
+    let mut free = false;
+    shell::with_shell(window, cx, |shell, window, cx| free = shell.uncover(window, cx));
+    if !free {
+        // Changes that are not saved: the page asks about them.
+        return;
+    }
+    shell::go(place, cx);
+    if let Some((channel, message)) = reply {
+        shell::with_composer(window, cx, |composer, window, cx| composer.reply_in(channel, message, window, cx));
+    }
+}
+
+/// An answer typed in a notification did not leave.
+fn not_sent(channel: Key, reason: &SendFailure, cx: &mut App) {
+    let tag = format!("unsent-{}-{}", channel.instance.0, channel.id);
+    remember(tag.clone(), Some(channel), None, cx);
+    let (title, body) = (cx.t(t::NOT_SENT), chat_failure(reason, cx.lang()));
+    plain(tag, title.into(), body.into(), cx);
 }
 
 /// To check that this desktop shows them.

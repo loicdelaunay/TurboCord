@@ -4,7 +4,7 @@ use super::{Core, Inner};
 use crate::{
     Change, Error, Key, Location, RailEntry, RailSection, Result, Tabs, View,
     disk::File,
-    state::{Connection, LoadFailure, PAGE},
+    state::{Connection, History, LoadFailure, PAGE},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -49,7 +49,10 @@ impl Core {
                 if let Some(former) = before.active().location.channel() {
                     state.leave(former);
                 }
-                state.view.at_bottom = true;
+                // Where its reader is, only the interface knows once it is laid out:
+                // until then nothing new counts as read.
+                state.view.at_bottom = false;
+                state.moves += 1;
             }
             inner.changes.send(changes, []);
             result
@@ -143,9 +146,15 @@ impl Core {
         }
     }
 
-    /// Back to the present, or tries again after a failure.
+    /// Back to the present.
     pub fn load_latest(&self, channel: Key) {
         self.0.load(channel, Page::Latest);
+    }
+
+    /// Asks again for the page that could not be loaded.
+    pub fn retry_load(&self, channel: Key) {
+        let failed = self.read(|s| s.messages(channel).and_then(|w| w.failed));
+        self.0.load(channel, failed.unwrap_or(Page::Latest));
     }
 
     /// Searches the posts of a forum or the threads of a channel.
@@ -347,8 +356,12 @@ impl Inner {
             if let Some(channel) = state.shown_channel() {
                 let instance = state.instance(channel.instance);
                 let online = instance.is_some_and(|i| i.connection == Connection::Online);
-                if online && instance.is_some_and(|i| i.ready && i.channel(channel.id).is_none()) {
-                    unknown = Some(channel).filter(|c| state.sought.insert(*c, false).is_none());
+                if instance.is_some_and(|i| i.channel(channel.id).is_some()) {
+                    // Found: it may disappear, then be looked for again.
+                    state.sought.remove(&channel);
+                } else if online && instance.is_some_and(|i| i.ready) && !state.sought.contains_key(&channel) {
+                    state.sought.insert(channel, false);
+                    unknown = Some(channel);
                 }
                 if state.open_window(channel) && online {
                     load = Some(channel);
@@ -414,14 +427,17 @@ impl Inner {
         let inner = Arc::downgrade(self);
         self.rt.spawn(async move {
             let answer = if allowed {
-                rest.messages(channel.id, page, PAGE as u8).await.map_err(|e| LoadFailure::from(&e))
+                rest.messages(channel.id, page, PAGE as u8).await.map(History::Page).map_err(|e| LoadFailure::from(&e))
             } else {
-                // Nothing before what arrives from now on.
-                Ok(Vec::new())
+                Ok(History::Hidden)
             };
             let Some(inner) = inner.upgrade() else { return };
-            let authors: HashSet<_> =
-                answer.iter().flatten().filter(|m| m.webhook_id.is_none()).map(|m| m.author.id).collect();
+            let authors: HashSet<_> = match &answer {
+                Ok(History::Page(messages)) => {
+                    messages.iter().filter(|m| m.webhook_id.is_none()).map(|m| m.author.id).collect()
+                }
+                _ => HashSet::new(),
+            };
             let failed = answer.is_err();
             let missing = inner.update(|state, fx| state.history_received(channel, epoch, page, answer, fx));
             inner.deleted(channel, &missing);

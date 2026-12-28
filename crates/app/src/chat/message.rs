@@ -162,6 +162,7 @@ pub fn failure(failure: &SendFailure, lang: Lang) -> SharedString {
     let text = match failure {
         SendFailure::Network => t::FAILED_NETWORK,
         SendFailure::Forbidden => t::FAILED_FORBIDDEN,
+        SendFailure::NotVerified => crate::i18n::errors::NOT_VERIFIED,
         SendFailure::PrivateMessagesRefused => t::FAILED_PRIVATE,
         SendFailure::TooSoon { wait: 0 } => t::FAILED_SOON,
         SendFailure::TooSoon { wait } => return t::failed_soon(lang, format::duration(wait.div_ceil(1000))).into(),

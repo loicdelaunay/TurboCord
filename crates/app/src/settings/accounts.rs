@@ -131,11 +131,7 @@ impl Render for Accounts {
                 name: i.config.name.clone().into(),
                 person: i.me.display_name().to_owned().into(),
                 avatar: images::avatar(i, &i.me, side),
-                address: {
-                    let api = &i.config.endpoints.api;
-                    let port = api.port().map(|p| format!(":{p}")).unwrap_or_default();
-                    format!("{}{port}", api.host_str().unwrap_or_default())
-                },
+                address: i.config.endpoints.address(),
                 connection: i.connection,
             };
             s.instances.iter().map(one).collect()

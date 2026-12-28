@@ -6,12 +6,29 @@ use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
 use image::imageops::{FilterType, resize};
 use image::{AnimationDecoder, Delay, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 use std::io::Cursor;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Above this, every other frame of an animation is dropped.
 const MAX_ANIMATION_BYTES: usize = 24 << 20;
 const MAX_SIDE: u32 = 16_384;
 const MAX_ALLOC: u64 = 256 << 20;
+/// What decoding an animation may cost. A few kilobytes can hold thousands of tiny
+/// frames on a huge canvas, each as long to compose as a whole picture, and nothing
+/// interrupts a decoder: the end of such an animation is not shown.
+#[derive(Clone, Copy)]
+struct Budget {
+    frames: usize,
+    /// Of the canvas, for every frame, shown or not.
+    pixels: u64,
+    time: Duration,
+}
+
+const BUDGET: Budget = Budget {
+    frames: 5000,
+    pixels: 1 << 30,
+    // Decoders are many times slower without optimisation.
+    time: Duration::from_secs(if cfg!(debug_assertions) { 20 } else { 2 }),
+};
 /// Browsers slow down animations faster than this too.
 const MIN_DELAY: Duration = Duration::from_millis(33);
 
@@ -19,7 +36,7 @@ const MIN_DELAY: Duration = Duration::from_millis(33);
 /// Frames are in the BGRA order GPUI expects. Never enlarges.
 pub(super) fn decode(bytes: &[u8], target: (u32, u32), fit: Fit, animated: bool) -> Result<Vec<Frame>> {
     let format = image::guess_format(bytes).context("unknown image format")?;
-    if animated && let Some(frames) = animation(bytes, format, target, fit)? {
+    if animated && let Some(frames) = animation(bytes, format, target, fit, BUDGET)? {
         return Ok(frames);
     }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
@@ -47,13 +64,21 @@ fn limits() -> Limits {
 }
 
 /// `None` when the image does not move.
-fn animation(bytes: &[u8], format: ImageFormat, target: (u32, u32), fit: Fit) -> Result<Option<Vec<Frame>>> {
+fn animation(
+    bytes: &[u8],
+    format: ImageFormat,
+    target: (u32, u32),
+    fit: Fit,
+    budget: Budget,
+) -> Result<Option<Vec<Frame>>> {
+    let start = Instant::now();
     let source = Cursor::new(bytes);
-    let frames = match format {
+    let area = |(width, height): (u32, u32)| u64::from(width) * u64::from(height);
+    let (canvas, frames) = match format {
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(source)?;
             decoder.set_limits(limits())?;
-            decoder.into_frames()
+            (area(decoder.dimensions()), decoder.into_frames())
         }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(source)?;
@@ -61,20 +86,25 @@ fn animation(bytes: &[u8], format: ImageFormat, target: (u32, u32), fit: Fit) ->
             if !decoder.has_animation() {
                 return Ok(None);
             }
-            decoder.into_frames()
+            (area(decoder.dimensions()), decoder.into_frames())
         }
         ImageFormat::Png => {
             let decoder = PngDecoder::with_limits(source, limits())?;
             if !decoder.is_apng()? {
                 return Ok(None);
             }
-            decoder.apng()?.into_frames()
+            (area(decoder.dimensions()), decoder.apng()?.into_frames())
         }
         _ => return Ok(None),
     };
     let mut kept: Vec<Frame> = Vec::new();
     let (mut bytes, mut stride, mut skipped) = (0, 1, Duration::ZERO);
-    for (index, frame) in frames.enumerate() {
+    let affordable = |index: &usize| {
+        let spent = *index >= budget.frames || canvas * (*index as u64 + 1) > budget.pixels;
+        *index == 0 || !(spent || start.elapsed() > budget.time)
+    };
+    // Looked at before each frame: asking for one composes it.
+    for (index, frame) in (0..).take_while(affordable).zip(frames) {
         let frame = match frame {
             Ok(frame) => frame,
             // A truncated animation still shows its beginning.
@@ -190,6 +220,38 @@ mod tests {
         assert!(bytes <= MAX_ANIMATION_BYTES, "{bytes}");
         let total: Duration = frames.iter().map(|f| Duration::from(f.delay())).sum();
         assert_eq!(total, Duration::from_millis(60 * 50));
+    }
+
+    /// Frames of one pixel on a large canvas: 23 bytes each.
+    fn tiny_frames(count: usize, side: u16) -> Vec<u8> {
+        let [low, high] = side.to_le_bytes();
+        let mut out = b"GIF89a".to_vec();
+        out.extend([low, high, low, high, 0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+        for _ in 0..count {
+            out.extend([0x21, 0xf9, 4, 4, 5, 0, 0, 0]);
+            out.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0]);
+        }
+        out.push(0x3b);
+        out
+    }
+
+    #[test]
+    fn an_animation_costs_no_more_than_agreed() {
+        let bytes = tiny_frames(40, 100);
+        let play = |budget| {
+            let target = (100, 100);
+            animation(&bytes, ImageFormat::Gif, target, Fit::Cover, budget).unwrap().unwrap().len()
+        };
+        assert_eq!(play(BUDGET), 40);
+        assert_eq!(play(Budget { frames: 7, ..BUDGET }), 7);
+        assert_eq!(play(Budget { pixels: 100 * 100 * 9, ..BUDGET }), 9);
+        assert_eq!(play(Budget { time: Duration::ZERO, ..BUDGET }), 1, "always a picture");
+        // Nothing is decoded once it is spent: this would take minutes.
+        let start = Instant::now();
+        let hostile = tiny_frames(100_000, 2000);
+        let budget = Budget { time: Duration::from_millis(500), ..BUDGET };
+        assert!(animation(&hostile, ImageFormat::Gif, (100, 100), Fit::Cover, budget).unwrap().is_some());
+        assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
     }
 
     #[test]

@@ -67,6 +67,9 @@ pub(crate) struct Guest {
     pub logged: bool,
     /// HTTP requests waiting for their answer.
     pub requests: HashSet<u64>,
+    /// Those of an instance that crashed, still under way: nobody waits for their
+    /// answer, but they count.
+    pub abandoned: HashSet<u64>,
     activations: Vec<Activation>,
     notices: (Option<Instant>, u32),
     counter: u64,
@@ -86,6 +89,7 @@ impl Guest {
             changed: HashSet::new(),
             logged: false,
             requests: HashSet::new(),
+            abandoned: HashSet::new(),
             activations: Vec::new(),
             notices: (None, 0),
             counter: 0,
@@ -94,12 +98,15 @@ impl Guest {
         }
     }
 
-    /// Forgets what belonged to an instance that crashed.
-    pub fn reset(&mut self) {
-        self.memory = 0;
-        self.timer = None;
-        self.requests.clear();
-        self.activations.clear();
+    /// The one that takes over after a crash. Crashing gives back no quota.
+    pub fn successor(&mut self) -> Self {
+        let storage = std::mem::replace(&mut self.storage, Storage::new(&self.shared.dir));
+        let mut next =
+            Self::new(self.id.clone(), self.manifest.clone(), storage, self.shared.clone(), self.jobs.clone());
+        next.notices = self.notices;
+        next.abandoned = std::mem::take(&mut self.abandoned);
+        next.abandoned.extend(self.requests.drain());
+        next
     }
 
     pub fn log_line(&mut self, level: LogLevel, text: String) {
@@ -274,7 +281,7 @@ impl turbocord::plugin::host::Host for Guest {
 
     fn fetch(&mut self, request: wit::HttpRequest) -> Result<u64, Error> {
         let request = self.check_request(request)?;
-        if self.requests.len() >= MAX_REQUESTS {
+        if self.requests.len() + self.abandoned.len() >= MAX_REQUESTS {
             return Err(Error::QuotaExceeded);
         }
         // Unique across instances: a late answer must not reach a restarted plugin.

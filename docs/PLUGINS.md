@@ -232,7 +232,7 @@ channel, for 30 seconds.
 - 32 MB of memory, 250 ms per call, a file of 8 MB at most.
 - `on_delete` must answer within 100 ms: past that, the message disappears.
 - A plugin that fails starts over with an empty memory; after three failures in a
-  row it is disabled.
+  row, or ten in a minute, it is disabled. Starting over gives back no quota.
 - Nothing runs between two events. For a deadline, `set_timer` sends a single
   `Timer`, after one second at least.
 - `TypingStop` is not guaranteed: forget someone ten seconds after their last

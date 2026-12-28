@@ -25,6 +25,8 @@ use turbocord_model::{Event, Snowflake};
 pub(super) struct Link {
     pub rest: Rest,
     pub gateway: GatewayHandle,
+    /// The one the connection started with, or that the gateway gave.
+    token: Token,
     /// Tells the events of this connection from those of a former one.
     number: u64,
     pub subscribed: HashSet<Snowflake>,
@@ -144,7 +146,14 @@ impl LoginSession {
                 .find(|i| i.config.user_id == me.id && i.config.endpoints.api.origin() == endpoints.api.origin());
             match known {
                 Some(instance) => {
-                    instance.config.endpoints = endpoints;
+                    // The API recognised the account, but says nothing of the gateway, which
+                    // receives the token at every start: another one is not taken on the word
+                    // of the address typed this time.
+                    let saved = &instance.config.endpoints;
+                    let gateway = endpoints.gateway.host();
+                    if gateway == saved.gateway.host() || gateway == endpoints.api.host() {
+                        instance.config.endpoints = endpoints;
+                    }
                     instance.config.connect = true;
                     instance.config.username.clone_from(&me.username);
                     instance.config.clone()
@@ -209,10 +218,11 @@ impl Core {
     /// Goes offline until told otherwise, keeping the account.
     pub fn disconnect(&self, instance: InstanceId) {
         let inner = &self.0;
-        inner.links.lock().remove(&instance);
+        // First: a connection waiting for the keyring looks at it before it starts.
         if let Some(instance) = inner.state.write().instance_mut(instance) {
             instance.config.connect = false;
         }
+        inner.links.lock().remove(&instance);
         inner.disk.changed(File::Config);
         inner.update(|state, fx| state.set_connection(instance, Connection::Off, fx));
     }
@@ -230,6 +240,8 @@ impl Core {
                 }
             }
             inner.forget_token(&config).await;
+            // One may have started meanwhile, with the token it had just read.
+            inner.links.lock().remove(&instance);
             inner.update(|state, fx| state.set_connection(instance, Connection::LoggedOut, fx));
         })
         .await
@@ -240,6 +252,8 @@ impl Core {
         self.log_out(instance).await?;
         let inner = &self.0;
         inner.state.write().remove_instance(instance);
+        // None starts for an instance that is not there, but one may have just before.
+        inner.links.lock().remove(&instance);
         inner.unsent.lock().retain(|(channel, _), _| channel.instance != instance);
         inner.disk.changed(File::Config);
         inner.disk.changed(File::State);
@@ -309,6 +323,10 @@ impl Inner {
         let (secrets, name) = (inner.secrets.clone(), config.secret_name());
         let token = tokio::task::spawn_blocking(move || secrets.get(&name)).await.ok().flatten();
         inner.check_secrets();
+        // The keyring may have waited for the user, who may have changed their mind.
+        if !inner.state.read().instance(id).is_some_and(|i| i.config.connect) {
+            return;
+        }
         let connected = token.is_some_and(|token| match inner.link(config, token) {
             Ok(()) => true,
             Err(e) => {
@@ -321,6 +339,7 @@ impl Inner {
         }
     }
 
+    /// Does nothing when the user went offline, or removed the account, meanwhile.
     fn link(self: &Arc<Self>, config: InstanceConfig, token: Token) -> Result<()> {
         static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -331,11 +350,29 @@ impl Inner {
         let rest = Rest::new(config.endpoints.clone(), Some(token.clone()), options)?;
         let presence = self.state.read().instance(id).and_then(|i| presence(&i.account));
         let options = GatewayOptions { presence, locale: Some(self.locale()), inspector: Some(inspector) };
-        self.update(|state, fx| state.set_connection(id, Connection::Connecting, fx));
-        let (gateway, events) = GatewayHandle::spawn(&self.rt, &config.endpoints, token, options);
-        let link =
-            Link { rest, gateway, number, subscribed: HashSet::new(), asked: HashSet::new(), commands: HashMap::new() };
-        self.links.lock().insert(id, link);
+        let mut links = self.links.lock();
+        let wanted = self.update(|state, fx| {
+            let wanted = state.instance(id).is_some_and(|i| i.config.connect);
+            if wanted {
+                state.set_connection(id, Connection::Connecting, fx);
+            }
+            wanted
+        });
+        if !wanted {
+            return Ok(());
+        }
+        let (gateway, events) = GatewayHandle::spawn(&self.rt, &config.endpoints, token.clone(), options);
+        let link = Link {
+            rest,
+            gateway,
+            token,
+            number,
+            subscribed: HashSet::new(),
+            asked: HashSet::new(),
+            commands: HashMap::new(),
+        };
+        links.insert(id, link);
+        drop(links);
         self.rt.spawn(listen(Arc::downgrade(self), id, number, events));
         Ok(())
     }
@@ -344,6 +381,19 @@ impl Inner {
         let (secrets, name) = (self.secrets.clone(), config.secret_name());
         let _ = tokio::task::spawn_blocking(move || secrets.delete(&name)).await;
         self.check_secrets();
+    }
+
+    /// Forgets a dead token, unless it was replaced and the server closed the
+    /// connection of the former one first.
+    async fn token_refused(inner: Arc<Self>, id: InstanceId, name: String, refused: Token) {
+        let secrets = inner.secrets.clone();
+        let replaced = tokio::task::spawn_blocking(move || secrets.delete_only(&name, &refused)).await;
+        inner.check_secrets();
+        if replaced.unwrap_or(false) {
+            // At most once more: refused in its turn, it will be the one expected.
+            return Self::connect(inner, id).await;
+        }
+        inner.changes.send([], [Notice::LoginExpired(id)]);
     }
 
     pub(super) async fn fetch_account(self: Arc<Self>, id: InstanceId) {
@@ -402,8 +452,9 @@ impl Inner {
             GatewayEvent::Status(status) => self.status_changed(id, status),
             GatewayEvent::Event(event) => self.dispatched(id, event),
             GatewayEvent::TokenRotated(token) => {
-                if let Some(link) = self.links.lock().get(&id) {
+                if let Some(link) = self.links.lock().get_mut(&id) {
                     link.rest.set_token(Some(token.clone()));
+                    link.token = token.clone();
                 }
                 let Some(name) = self.state.read().instance(id).map(|i| i.config.secret_name()) else { return };
                 let inner = self.clone();
@@ -424,13 +475,11 @@ impl Inner {
                 Connection::Waiting { until: Instant::now() + retry_in, failures, reason }
             }
             Status::Closed(CloseReason::TokenRefused) => {
-                self.links.lock().remove(&id);
-                let config = self.state.read().instance(id).map(|i| i.config.clone());
-                if let Some(config) = config {
-                    let inner = self.clone();
-                    self.rt.spawn(async move { inner.forget_token(&config).await });
+                let refused = self.links.lock().remove(&id).map(|link| link.token);
+                let name = self.state.read().instance(id).map(|i| i.config.secret_name());
+                if let Some((refused, name)) = refused.zip(name) {
+                    self.rt.spawn(Self::token_refused(self.clone(), id, name, refused));
                 }
-                self.changes.send([], [Notice::LoginExpired(id)]);
                 Connection::LoggedOut
             }
             Status::Closed(reason) => {

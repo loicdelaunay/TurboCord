@@ -61,7 +61,8 @@ fn api(error: &client::Error, status: u16, message: &str, lang: Lang) -> SharedS
         (50007, _) => t::NO_MESSAGES.get(lang).into(),
         (50009, _) => t::NOT_VERIFIED.get(lang).into(),
         (30001..=30099, _) => t::TOO_MANY.get(lang).into(),
-        (0, 404) => t::NOT_FOUND.get(lang).into(),
+        // A channel, or a message.
+        (10003 | 10008, _) | (0, 404) => t::NOT_FOUND.get(lang).into(),
         (_, 500..) => t::SERVER_DOWN.get(lang).into(),
         _ => t::server(lang, message).into(),
     }
@@ -109,6 +110,8 @@ mod tests {
         assert_eq!(describe(&api_error(400, taken), Lang::French), t::NAME_TAKEN.fr);
         let odd = serde_json::json!({ "code": 50035, "message": "Too odd" });
         assert_eq!(describe(&api_error(400, odd), Lang::English), "The server answered: Too odd");
+        let gone = serde_json::json!({ "code": 10003, "message": "Unknown Channel" });
+        assert_eq!(describe(&api_error(404, gone), Lang::French), t::NOT_FOUND.fr);
         assert_eq!(describe(&api_error(503, serde_json::json!({})), Lang::English), t::SERVER_DOWN.en);
         assert_eq!(login(&Error::Client(client::Error::Captcha), Lang::English), t::CAPTCHA.en);
     }

@@ -52,8 +52,7 @@ impl Install {
         let install = classify(Context {
             exe: strip_verbatim(exe),
             appimage: variable("APPIMAGE"),
-            // Like `exe`, or the two would not compare under a linked /tmp.
-            appdir: variable("APPDIR").and_then(|dir| Some(Path::new(&dir).canonicalize().ok()?.into())),
+            appdir: mounted(),
             flatpak: variable("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists(),
             snap: variable("SNAP").is_some(),
         });
@@ -80,18 +79,34 @@ impl Install {
     }
 }
 
+/// The AppImage this program runs from, whether or not it can replace itself. To be
+/// started later in place of the program, whose folder is unmounted with it.
+pub fn appimage() -> Option<PathBuf> {
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok()?;
+    own_appimage(&exe, std::env::var_os("APPIMAGE"), mounted())
+}
+
+/// Where the AppImage is mounted. Without links, like the address of the program,
+/// or the two would not compare under a linked /tmp.
+fn mounted() -> Option<OsString> {
+    Some(Path::new(&std::env::var_os("APPDIR")?).canonicalize().ok()?.into())
+}
+
+/// The variables of another AppImage are inherited by what it starts: they only
+/// count if this program is inside.
+fn own_appimage(exe: &Path, appimage: Option<OsString>, appdir: Option<OsString>) -> Option<PathBuf> {
+    exe.starts_with(appdir?).then_some(appimage?.into())
+}
+
 fn classify(context: Context) -> Install {
     let Context { exe, appimage, appdir, flatpak, snap } = context;
-    // The variables of another AppImage or snap are inherited by what it starts:
-    // they only count if this program is inside.
-    if let (Some(appimage), Some(appdir)) = (appimage, appdir)
-        && exe.starts_with(&appdir)
-    {
-        return Install::AppImage(appimage.into());
+    if let Some(appimage) = own_appimage(&exe, appimage, appdir) {
+        return Install::AppImage(appimage);
     }
     if flatpak {
         return Install::Unmanaged(Unmanaged::Flatpak);
     }
+    // Inherited too by what a snap starts.
     if snap && exe.starts_with("/snap") {
         return Install::Unmanaged(Unmanaged::Snap);
     }
@@ -170,6 +185,18 @@ mod tests {
             Install::AppImage("/home/me/Some.AppImage".into())
         );
         assert_eq!(classify(context("/home/me/turbocord")), Install::Executable("/home/me/turbocord".into()));
+    }
+
+    #[test]
+    fn what_to_start_later() {
+        let own = |exe: &str, image: Option<&str>, folder: Option<&str>| {
+            own_appimage(Path::new(exe), image.map(Into::into), folder.map(Into::into))
+        };
+        let (image, folder) = (Some("/home/me/Some.AppImage"), Some("/tmp/.mount_Some"));
+        assert_eq!(own("/tmp/.mount_Some/usr/bin/turbocord", image, folder), image.map(Into::into));
+        // Started from the terminal of another AppImage.
+        assert_eq!(own("/home/me/turbocord", image, folder), None);
+        assert_eq!(own("/home/me/turbocord", image, None), None);
     }
 
     #[test]

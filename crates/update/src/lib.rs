@@ -26,7 +26,7 @@ mod tests;
 
 pub use app::{AppUpdater, Check, Manual, Update};
 pub use fetch::Fetcher;
-pub use install::{Install, Unmanaged};
+pub use install::{Install, Unmanaged, appimage};
 pub use keys::{PublicKey, app_keys};
 pub use manifest::{Asset, Kind, Manifest, SCHEMA};
 pub use plugin::{Consent, Pin, PluginCheck, PluginRelease};

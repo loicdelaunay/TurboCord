@@ -85,11 +85,13 @@ pub(crate) struct Secrets {
     session: MemoryStore,
     /// Some secret could not be stored: it lasts for the session.
     degraded: AtomicBool,
+    /// Held to write, so that nothing changes between looking and deleting.
+    writing: Mutex<()>,
 }
 
 impl Secrets {
     pub fn new(store: Arc<dyn SecretStore>) -> Self {
-        Self { store, session: MemoryStore::default(), degraded: AtomicBool::new(false) }
+        Self { store, session: MemoryStore::default(), degraded: AtomicBool::new(false), writing: Mutex::default() }
     }
 
     pub fn degraded(&self) -> bool {
@@ -112,6 +114,7 @@ impl Secrets {
     }
 
     pub fn set(&self, name: &str, secret: &Token) {
+        let _writing = self.writing.lock();
         let refused = self.store.set(name, secret);
         let _ = match refused {
             Ok(()) => self.session.delete(name),
@@ -123,6 +126,22 @@ impl Secrets {
     }
 
     pub fn delete(&self, name: &str) {
+        let _writing = self.writing.lock();
+        self.erase(name);
+    }
+
+    /// Deletes a secret unless it is not, or no longer, the one expected. Returns
+    /// whether another one is there.
+    pub fn delete_only(&self, name: &str, expected: &Token) -> bool {
+        let _writing = self.writing.lock();
+        let replaced = self.get(name).is_some_and(|stored| stored != *expected);
+        if !replaced {
+            self.erase(name);
+        }
+        replaced
+    }
+
+    fn erase(&self, name: &str) {
         let _ = self.session.delete(name);
         if let Err(e) = self.store.delete(name) {
             self.failed(&e);
@@ -145,6 +164,16 @@ mod tests {
         fn delete(&self, _: &str) -> Result<(), Error> {
             Err(Error::Secrets("locked".into()))
         }
+    }
+
+    #[test]
+    fn a_newer_secret_is_not_deleted_for_the_former_one() {
+        let secrets = Secrets::new(Arc::new(MemoryStore::default()));
+        let (old, new) = (Token::new("old").unwrap(), Token::new("new").unwrap());
+        secrets.set("a", &new);
+        assert!(secrets.delete_only("a", &old));
+        assert!(!secrets.delete_only("a", &new));
+        assert!(secrets.get("a").is_none());
     }
 
     #[test]

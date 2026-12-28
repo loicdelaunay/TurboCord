@@ -8,6 +8,7 @@ texts! {
     NEW_ACTIVITY = "Unread messages" | "Messages non lus";
 
     REPLY = "Reply" | "Répondre";
+    NOT_SENT = "Your answer was not sent" | "Votre réponse n’a pas été envoyée";
     MARK_READ = "Mark as read" | "Marquer comme lu";
 
     STILL_TITLE = "TurboCord is still connected" | "TurboCord reste connecté";

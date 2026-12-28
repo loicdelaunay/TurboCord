@@ -88,6 +88,8 @@ pub struct Cdn;                   // URL builders: avatar, icon, emoji, sticker,
 pub trait Inspector: Send + Sync { fn record(&self, entry: Record); fn enabled(&self) -> bool; }
 ```
 
+- A server describes itself: its name is shown with its address, its API and its gateway
+  must go together, and neither may be Discord's.
 - WebSockets are opened by the same HTTP client as REST: the proxy of the system
   (HTTP, HTTPS, SOCKS5) and its certificates apply to both, never to local addresses.
 - Requests wait for rate limits up to 30 s. Messages of a channel leave in order.
@@ -129,6 +131,12 @@ pub trait Hooks: Send + Sync {
 presences, read states, relationships, notification settings, typing, tabs, and
 derives unread badges, permissions, sorted channel trees and notification
 decisions. It never holds a token.
+
+A window of messages is one contiguous run. Whatever may have been missed after its end
+(a new session, a guild that only announced that a channel moved on) is loaded again, and
+messages received meanwhile never pass for the ones that follow. What is not certain to
+join is dropped, and comes back by scrolling. A channel counts as read once the interface
+said that its end is on screen, and nothing covers it (`View`).
 
 What the account knows wins over this computer. A mute ends when its date passes,
 wherever it was set, and so does a custom status. A status chosen elsewhere applies here. The order of the
@@ -178,6 +186,8 @@ metrics of each density; `ui` turns it into Material 3 components.
   as one batch, from their thread to the interface.
 - Requests of plugins use a client of their own: HTTPS only, no redirect, no proxy, no
   address that is not public once the name is resolved, 1 MB, 20 s.
+- `net::Fetcher` gets the pictures and files of messages: over HTTPS, from public
+  addresses, except for the servers the user added.
 - `background` keeps the core running when the window is closed, with the display given
   back. The icon and the notifications of Linux are its own (D-Bus); `tray-icon` and GPUI
   do it elsewhere.

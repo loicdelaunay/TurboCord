@@ -145,7 +145,7 @@ impl Accounts {
     pub fn open_with(endpoints: Endpoints, invite: String, register: bool, window: &mut Window, cx: &mut App) {
         let page = cx.new(|cx| {
             let mut page = Self::new(Step::Choose, window, cx);
-            page.fields.address.update(cx, |f, cx| f.set_value(endpoints.name.clone(), window, cx));
+            page.fields.address.update(cx, |f, cx| f.set_value(endpoints.address(), window, cx));
             page.fields.invite.update(cx, |f, cx| f.set_value(invite.clone(), window, cx));
             page.then_join = Some(invite);
             let step = if register {
@@ -394,6 +394,19 @@ impl Render for Accounts {
                 self.second_factor(&pending.methods, *method, sent_to.as_deref(), cx).into_any_element(),
             ),
         };
+        // Its name is whatever the server says: this is who receives what is typed.
+        let address = match &self.step {
+            Step::Login { endpoints, .. } | Step::Register { endpoints } => Some(endpoints),
+            Step::Mfa { session, .. } => Some(session.endpoints()),
+            _ => None,
+        };
+        let address = address.map(|endpoints| {
+            div()
+                .w_full()
+                .truncate()
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(t::hosted_at(cx.lang(), endpoints.address()))
+        });
         let back = (!first).then(|| {
             IconBtn::new("back", Glyph::ArrowBack, cx.t(common::BACK))
                 .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)))
@@ -423,6 +436,7 @@ impl Render for Accounts {
                     .children(back)
                     .child(div().min_w_0().type_scale(Type::Headline).child(title)),
             )
+            .children(address)
             .child(content)
             .children(self.error_line());
         div()

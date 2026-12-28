@@ -114,6 +114,8 @@ impl Device {
         self.core.go_to_guild(self.key(guild));
         let channel = self.core.read(|s| s.shown_channel()).expect("a channel");
         self.until("history", |s| s.messages(channel).is_some_and(|w| w.ready)).await;
+        // What the interface says once the end is on screen.
+        self.core.view(|v| v.at_bottom = true);
         channel
     }
 }

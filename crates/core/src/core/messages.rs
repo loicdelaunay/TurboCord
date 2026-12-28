@@ -155,10 +155,8 @@ impl Core {
             let replied = outgoing.reply_to.and_then(|(id, _)| state.message(channel, id));
             let preview = outgoing.preview(channel, &nonce, replied.map(|i| i.message.clone()));
             state.add_pending(channel, preview, fx);
-            state.set_draft(channel, String::new());
             state.messages(channel).is_some_and(|w| w.has_newer)
         });
-        inner.disk.changed(crate::disk::File::State);
         if behind {
             inner.load(channel, Page::Latest);
         }
@@ -173,7 +171,8 @@ impl Core {
         };
         let delivery = Delivery::Sending(Transfer::default());
         self.0.update(|state, fx| state.set_delivery(channel, nonce, delivery, fx));
-        // The same nonce: the server drops it if the first attempt had arrived after all.
+        // The same nonce: a server that enforces it answers with the message of the first
+        // attempt, if that one had arrived after all.
         self.deliver(channel, nonce.to_owned(), outgoing).await
     }
 
@@ -304,7 +303,7 @@ impl Core {
     /// Shows a message that only this user sees, until the channel is unloaded.
     pub fn show_local_message(&self, channel: Key, author: &str, content: &str) {
         self.0.update(|state, fx| {
-            let last = state.messages(channel).and_then(|w| w.newest()).unwrap_or_default();
+            let last = state.messages(channel).and_then(|w| w.end_id()).unwrap_or_default();
             let id = Snowflake::from_timestamp_ms(crate::clock::now_ms()).max(Snowflake(last.0 + 1));
             let message = Message {
                 id,
@@ -427,6 +426,7 @@ mod code {
     pub const SLOW_MODE: u32 = 20016;
     pub const TOO_LARGE: u32 = 40005;
     pub const MISSING_ACCESS: u32 = 50001;
+    pub const NOT_VERIFIED: u32 = 50009;
     pub const CANNOT_WRITE_TO_USER: u32 = 50007;
     pub const MISSING_PERMISSIONS: u32 = 50013;
 }
@@ -442,6 +442,7 @@ impl From<&ClientError> for SendFailure {
             ClientError::Api { status, error } => match error.code {
                 code::SLOW_MODE => Self::TooSoon { wait: 0 },
                 code::TOO_LARGE => Self::TooLarge,
+                code::NOT_VERIFIED => Self::NotVerified,
                 code::CANNOT_WRITE_TO_USER => Self::PrivateMessagesRefused,
                 code::MISSING_ACCESS | code::MISSING_PERMISSIONS => Self::Forbidden,
                 _ if *status == 413 => Self::TooLarge,
