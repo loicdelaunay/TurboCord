@@ -274,8 +274,22 @@ impl Window {
         if self.has_newer && !self.loading.all {
             return false;
         }
+        if self.index_of(item.message.id).is_some() {
+            return false;
+        }
+        if self.has_older && self.oldest().is_some_and(|oldest| item.message.id < oldest) {
+            // The gateway was behind the answer that filled the window.
+            return false;
+        }
         if anchored && self.items.len() >= MAX_MESSAGES {
             self.stop_short();
+            // Ours may be there already: they come before the events of what precedes them.
+            self.items.retain(|i| i.message.id < item.message.id);
+            if self.loading.all {
+                // The answer under way may not know of this one, which the next ones follow.
+                self.interrupted = true;
+                self.mark_joined();
+            }
             return false;
         }
         let added = self.insert(item);
@@ -307,8 +321,9 @@ impl Window {
             return None;
         }
         let slot = match page {
-            Page::Before(_) if !self.has_older => return None,
-            Page::After(_) if !self.has_newer => return None,
+            // From the ends as they are now: the window may have moved since they were read.
+            Page::Before(id) if !self.has_older || self.oldest() != Some(id) => return None,
+            Page::After(id) if !self.has_newer || self.newest() != Some(id) => return None,
             Page::Before(_) => &mut self.loading.older,
             Page::After(_) => &mut self.loading.newer,
             Page::Latest | Page::Around(_) => &mut self.loading.all,
@@ -340,6 +355,15 @@ impl Window {
         self.failed = Some(page);
         if self.has_newer {
             self.stop_short();
+        }
+    }
+
+    /// What to ask for again after a failure.
+    pub(crate) fn to_retry(&self) -> Page {
+        match self.failed {
+            Some(Page::Before(_)) => self.oldest().map_or(Page::Latest, Page::Before),
+            Some(Page::After(_)) => self.newest().map_or(Page::Latest, Page::After),
+            page => page.unwrap_or(Page::Latest),
         }
     }
 

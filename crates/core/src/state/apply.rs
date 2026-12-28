@@ -829,9 +829,14 @@ impl State {
         // A guild without subscription only announces that its channels moved on.
         // Once this one is received the window would look up to date.
         let last = info.last_message_id;
+        // Nor does the answer to a message of ours say what came before it, when it was
+        // forwarded there or left while events do not come.
+        let deaf = instance.connection != Connection::Online;
+        let alone = ours && (deaf || !shown && instance.homes.contains_key(&channel.id));
         if !ephemeral
             && !known
-            && let Some(window) = instance.windows.get_mut(&channel.id).filter(|w| w.ready && w.is_behind(last))
+            && let Some(window) =
+                instance.windows.get_mut(&channel.id).filter(|w| w.ready && (alone || w.is_behind(last)))
         {
             window.lose_track();
             window.checked = last;
