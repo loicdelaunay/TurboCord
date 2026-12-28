@@ -82,6 +82,7 @@ async fn a_timeout_silences_in_every_way() {
 
     alice.patch(&member, json!({"communication_disabled_until": soon()})).await.ok();
     bob.patch(&rename, json!({"name": "you are all idiots"})).await.denied(403, 50013);
+    bob.patch(&rename, json!({"archived": true})).await.denied(403, 50013);
     bob.put(&react, json!({})).await.denied(403, 50013);
     bob.put(&vote, json!({"answer_ids": [1]})).await.denied(403, 50013);
 
@@ -89,6 +90,21 @@ async fn a_timeout_silences_in_every_way() {
     bob.patch(&rename, json!({"name": "sorry"})).await.ok();
     bob.put(&react, json!({})).await.ok();
     bob.put(&vote, json!({"answer_ids": [1]})).await.ok();
+}
+
+#[tokio::test]
+async fn one_closes_a_post_of_ones_own_where_nobody_may_answer() {
+    let server = TestServer::start();
+    let Scene { bob, alice, guild, .. } = scene(&server).await;
+    // SEND_MESSAGES_IN_THREADS
+    let quiet = json!([{"id": guild, "type": 0, "allow": "0", "deny": (1u64 << 38).to_string()}]);
+    let forum = json!({"name": "ideas", "type": 15, "permission_overwrites": quiet});
+    let forum = id(&alice.post(&format!("/guilds/{guild}/channels"), forum).await.ok());
+    let post = json!({"name": "An idea", "message": {"content": "What about this?"}});
+    let post = format!("/channels/{}", id(&bob.post(&format!("/channels/{forum}/threads"), post).await.ok()));
+    bob.patch(&post, json!({"name": "an answer after all"})).await.denied(403, 50013);
+    let closed = bob.patch(&post, json!({"archived": true})).await.ok();
+    assert_eq!(closed["thread_metadata"]["archived"], true);
 }
 
 #[tokio::test]
