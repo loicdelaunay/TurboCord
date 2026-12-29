@@ -25,7 +25,7 @@ corrigez l'un des deux dans la même modification.
 | Traductions | Sur cet ordinateur, désactivées par défaut : les modèles de Mozilla pour Firefox, téléchargés une langue à la fois, exécutés par un module WebAssembly. Voir le crate `translate`. |
 | Langues | Français et anglais, d'après la langue du système. |
 | Mode développeur | Performances en surimpression, inspecteur réseau, données brutes, console des extensions. |
-| Hors périmètre pour l'instant | Android. La voix, puis la vidéo et le partage d'écran, dans le client et dans `turbocord-server`, viennent ensuite : voir [ROADMAP.md](ROADMAP.md) et le plan, [VOICE.md](VOICE.md). Jamais : l'achat de Nitro, les Quêtes ; pour ceux-ci comme pour les Activités, un lien mène à discord.com. |
+| Hors périmètre pour l'instant | Android. Les appels privés, puis la vidéo et le partage d'écran, dans le client et dans `turbocord-server`, viennent ensuite : voir [ROADMAP.md](ROADMAP.md) et le plan, [VOICE.md](VOICE.md). Jamais : l'achat de Nitro, les Quêtes ; pour ceux-ci comme pour les Activités, un lien mène à discord.com. |
 | Licence | GPL-3.0-only ; le SDK des extensions, ses fichiers WIT et les extensions d'exemple sont sous licence MIT. |
 
 ## Règles
@@ -410,7 +410,9 @@ mesures de chaque densité ; `ui` en fait des composants Material 3.
 - `calls` montre l'appel et n'y change rien : il continue sans fenêtre. Quelqu'un dans un appel
   est une `PersonView`, et chaque salon de la barre latérale est aussi une vue : `Change::Call`
   arrive plusieurs fois par seconde quand on parle, et seule la personne concernée est redessinée.
-  Les autres comparent ce qu'elles montreraient à ce qu'elles montrent, et ne bougent pas.
+  Les autres comparent ce qu'elles montreraient à ce qu'elles montrent, et ne bougent pas. Avant
+  de rejoindre un appel du Discord officiel sur un ordinateur qui a un proxy, `calls::join` dit que
+  le son le contourne.
 - `plugins::Bridge` est l'implémentation de `Hooks` donnée à core : il convertit les
   évènements en ceux de `plugin-host`, seulement quand une extension en marche les veut. Ce
   que demandent les extensions revient en un seul lot, de leur thread vers l'interface.
@@ -432,7 +434,9 @@ mesures de chaque densité ; `ui` en fait des composants Material 3.
   remplacé dans le champ : il ne part qu'avec Entrée.
 - `background` garde core en marche quand la fenêtre est fermée, l'affichage étant rendu au
   système. L'icône et les notifications de Linux lui sont propres (D-Bus) ; ailleurs,
-  `tray-icon` et GPUI s'en chargent.
+  `tray-icon` et GPUI s'en chargent. Un appel y continue : une notification le dit à chaque
+  fermeture de la fenêtre, l'icône coupe le micro et raccroche, et un appel qui se termine sans nous
+  est notifié aussi.
 - `player` montre ce qui est en lecture sur cet ordinateur, quand son réglage est activé : par
   MPRIS sous Linux, par les sessions multimédias de Windows, pas du tout sous macOS, qui n'offre
   aucun moyen public de le savoir. Il n'écoute que des signaux, calcule lui-même où en est le

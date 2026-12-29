@@ -120,7 +120,7 @@ A WebSocket at `{endpoint}/tunnel`, on the HTTPS port, carries the same datagram
 - **Late sound is dropped, not queued.** What waits more than 0.2 s leaves the queue, the oldest first (`rtp::tunnel`). That is not enough: the system, and a proxy on the way, would take seconds of sound that cannot be taken back. So each side sends a ping of the WebSocket every 0.1 s of sound; when one takes 0.25 s more than usual to come back, nothing more leaves until all have, then what is still fresh does.
 - **Limits.** Sound and video are counted by the relay as over UDP. A tunnel takes 1000 messages a second and closes beyond, 2048 bytes each; it closes after 30 s of silence, and with the call. Opening one counts with the connections of its address.
 - **Discord has none**: there, `NoRoute` says that the network blocks voice.
-- **With a proxy in the system**, which UDP would go round, only the tunnel is used, from the start. On Discord, `Endpoints::is_behind_proxy` tells that the sound will not go through it: to be said before joining.
+- **With a proxy in the system**, which UDP would go round, only the tunnel is used, from the start. On Discord, `Endpoints::is_behind_proxy` tells that the sound will not go through it: said before joining, until the user agrees once.
 
 ## Security
 
@@ -132,7 +132,7 @@ A WebSocket at `{endpoint}/tunnel`, on the HTTPS port, carries the same datagram
 6. It only sends to an address with the same IP as the WebSocket, or that repeated the proof. This also holds when an address changes. Strangers get silence, repeated counters are dropped.
 7. The client sends sound only to an address that answered its discovery, and bounds every number a server gives (heartbeat, list sizes, picture size).
 8. No token, `secret_key` or MLS content in logs or the inspector.
-9. UDP does not follow the system proxy. With a proxy set, only the tunnel is used on our server; on Discord, warn before connecting.
+9. UDP does not follow the system proxy. With a proxy set, only the tunnel is used on our server; on Discord, the application asks before connecting.
 10. Packet and MLS readers contain no `unsafe`, never panic (`panic = "abort"` would stop everything) and are fuzzed.
 11. On Discord: real name, only on a click, only the quality the account is entitled to.
 
@@ -154,6 +154,9 @@ During a call the computer does not go to sleep by itself; its screen may, and t
 the session manager of GNOME, else `org.freedesktop.PowerManagement.Inhibit`, else the Inhibit portal,
 else systemd. Windows: `SetThreadExecutionState`. macOS: an activity of `NSProcessInfo`. An update that is
 ready waits for the end of the call to offer a restart.
+
+Closing the window during a call leaves the microphone as it is. A notification says so each time, and
+the icon next to the clock can mute and hang up.
 
 ## Budget
 

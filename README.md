@@ -31,7 +31,7 @@ Your Discord guilds and your own server, in the same window.**
 - Full formatting: highlighted code, spoilers, quotes, lists, mentions
 - Slash commands, bot buttons and menus, quick switcher with <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIFs from several sources: Discord, KLIPY and GIPHY (with your own free key), your favourites and a folder on your computer
-- Voice channels, encrypted from end to end, with a volume for each person up to 400 %. Never tried on Discord itself yet
+- Voice channels, encrypted from end to end: push to talk, noise and echo removed, a volume for each person up to 400 %, and the call goes on without the window. Tried between accounts of our own server, never on Discord itself yet
 - 🔭 Private calls, then video and screen sharing, on Discord and on your own server ([what is planned](docs/ROADMAP.md))
 
 ### 🎁 Built in, each with its own switch
@@ -122,6 +122,8 @@ Discord's own two clients, and the five community clients written in Rust that p
 | Open source | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | Official client | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
+⚠️ for our voice: the channels work, tried on `turbocord-server` only. Private calls and video do not exist yet.
+
 ### Performance
 
 | Client | Memory at rest | Processor at rest | Start, until… | Download |
@@ -168,6 +170,7 @@ TurboCord says who it is, automates nothing and gets around no captcha. Your ses
 - a single program and a SQLite database, with no other service to install
 - automatic HTTPS
 - registration **by invitation**
+- voice channels, whose encrypted sound it only passes on, also where a network blocks UDP
 - roles, permissions, threads, forums, files, search, webhooks, audit log and two-factor authentication
 
 Everything is explained in the [hosting guide](docs/SELF_HOSTING.md).
@@ -192,7 +195,7 @@ Every option is in the [theme guide](docs/THEMES.md).
 
 ## 🛠️ Contribute
 
-The [architecture](docs/ARCHITECTURE.md) and the [development guide](docs/DEVELOPMENT.md) explain how the project is built and how to run it with a demonstration server. The next large piece of work has [its plan](docs/VOICE.md): voice, calls and video.
+The [architecture](docs/ARCHITECTURE.md) and the [development guide](docs/DEVELOPMENT.md) explain how the project is built and how to run it with a demonstration server. What comes next has [its plan](docs/VOICE.md): private calls, then video.
 
 The documentation is in English in `docs`, with one folder for each other language, such as [`docs/fr`](docs/fr/README.md).
 

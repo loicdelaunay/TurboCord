@@ -120,7 +120,7 @@ Un WebSocket sur `{endpoint}/tunnel`, sur le port HTTPS, transporte les mêmes d
 - **Le son en retard est abandonné, pas mis en attente.** Ce qui attend plus de 0,2 s quitte la file, le plus ancien d'abord (`rtp::tunnel`). Cela ne suffit pas : le système, et un proxy en chemin, prendraient des secondes de son impossibles à reprendre. Chaque côté envoie donc un ping du WebSocket toutes les 0,1 s de son ; quand l'un d'eux met 0,25 s de plus que d'habitude à revenir, plus rien ne part tant qu'ils ne sont pas tous revenus, puis ce qui est encore frais part.
 - **Limites.** Le son et la vidéo sont comptés par le relais comme en UDP. Un tunnel accepte 1000 messages par seconde et se ferme au-delà, de 2048 octets chacun ; il se ferme après 30 s de silence, et avec l'appel. En ouvrir un compte parmi les connexions de son adresse.
 - **Discord n'en a pas** : `NoRoute` y dit que le réseau bloque la voix.
-- **Avec un proxy dans le système**, que l'UDP contournerait, seul le tunnel sert, dès le début. Sur Discord, `Endpoints::is_behind_proxy` dit que le son n'y passera pas : à annoncer avant de rejoindre.
+- **Avec un proxy dans le système**, que l'UDP contournerait, seul le tunnel sert, dès le début. Sur Discord, `Endpoints::is_behind_proxy` dit que le son n'y passera pas : annoncé avant de rejoindre, jusqu'à ce que l'utilisateur l'accepte une fois.
 
 ## Sécurité
 
@@ -132,7 +132,7 @@ Un WebSocket sur `{endpoint}/tunnel`, sur le port HTTPS, transporte les mêmes d
 6. Il n'envoie qu'à une adresse de même IP que le WebSocket, ou qui a répété la preuve. Cela vaut aussi quand une adresse change. Les inconnus ne reçoivent que du silence, les compteurs répétés sont rejetés.
 7. Le client n'envoie du son qu'à une adresse qui a répondu à sa découverte, et borne chaque nombre donné par un serveur (heartbeat, taille des listes, taille des images).
 8. Aucun token, aucune `secret_key`, aucun contenu MLS dans les journaux ni l'inspecteur.
-9. L'UDP ne suit pas le proxy du système. Si un proxy est réglé, seul le tunnel sert sur notre serveur ; sur Discord, avertissez avant de vous connecter.
+9. L'UDP ne suit pas le proxy du système. Si un proxy est réglé, seul le tunnel sert sur notre serveur ; sur Discord, l'application demande avant de se connecter.
 10. Les lecteurs de paquets et de MLS ne contiennent pas d'`unsafe`, ne paniquent jamais (`panic = "abort"` arrêterait tout) et sont éprouvés avec des données aléatoires.
 11. Sur Discord : vrai nom, seulement sur un clic, seulement la qualité à laquelle le compte a droit.
 
@@ -154,6 +154,9 @@ Pendant un appel, l'ordinateur ne se met pas en veille tout seul ; son écran le
 Linux : le gestionnaire de session de GNOME, sinon `org.freedesktop.PowerManagement.Inhibit`, sinon le portail
 Inhibit, sinon systemd. Windows : `SetThreadExecutionState`. macOS : une activité de `NSProcessInfo`. Une mise
 à jour prête attend la fin de l'appel pour proposer de redémarrer.
+
+Fermer la fenêtre pendant un appel laisse le micro comme il est. Une notification le dit à chaque fois, et
+l'icône près de l'horloge permet de couper le micro et de raccrocher.
 
 ## Budget
 

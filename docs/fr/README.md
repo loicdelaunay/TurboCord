@@ -31,7 +31,7 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - Mise en forme complète : code coloré, spoilers, citations, listes, mentions
 - Commandes slash, boutons et menus des bots, accès rapide avec <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIF de plusieurs sources : Discord, KLIPY et GIPHY (avec votre propre clé gratuite), vos favoris et un dossier de votre ordinateur
-- Salons vocaux, chiffrés de bout en bout, avec un volume pour chaque personne jusqu'à 400 %. Jamais essayés encore sur Discord même
+- Salons vocaux, chiffrés de bout en bout : touche pour parler, bruit et écho supprimés, un volume pour chaque personne jusqu'à 400 %, et l'appel continue sans la fenêtre. Essayés entre comptes de notre propre serveur, jamais encore sur Discord même
 - 🔭 Appels privés, puis vidéo et partage d'écran, sur Discord et sur votre propre serveur ([ce qui est prévu](ROADMAP.md))
 
 ### 🎁 Intégré, chaque fonction avec son interrupteur
@@ -122,6 +122,8 @@ Les deux clients de Discord, et les cinq clients de la communauté écrits en Ru
 | Code libre | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | Client officiel | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
+⚠️ pour notre vocal : les salons marchent, essayés sur `turbocord-server` seulement. Les appels privés et la vidéo n'existent pas encore.
+
 ### Performances
 
 | Client | Mémoire au repos | Processeur au repos | Démarrage, jusqu'à… | Téléchargement |
@@ -168,6 +170,7 @@ TurboCord se présente sous son vrai nom, n'automatise rien et ne contourne aucu
 - un seul programme et une base SQLite, sans autre service à installer
 - HTTPS automatique
 - inscription **sur invitation**
+- salons vocaux, dont il ne fait que transmettre le son chiffré, y compris là où un réseau bloque l'UDP
 - rôles, permissions, fils, forums, fichiers, recherche, webhooks, journal d'audit et double authentification
 
 Tout est expliqué dans le [guide d'hébergement](SELF_HOSTING.md).
@@ -192,7 +195,7 @@ Toutes les options sont dans le [guide des thèmes](THEMES.md).
 
 ## 🛠️ Contribuer
 
-L'[architecture](ARCHITECTURE.md) et le [guide de développement](DEVELOPMENT.md) expliquent comment le projet est construit et comment le lancer avec un serveur de démonstration. Le prochain grand chantier a [son plan](VOICE.md) : la voix, les appels et la vidéo.
+L'[architecture](ARCHITECTURE.md) et le [guide de développement](DEVELOPMENT.md) expliquent comment le projet est construit et comment le lancer avec un serveur de démonstration. La suite a [son plan](VOICE.md) : les appels privés, puis la vidéo.
 
 La documentation est en anglais dans `docs`, avec un dossier pour chaque autre langue, comme celui-ci.
 

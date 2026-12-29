@@ -24,7 +24,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | Translations | On this computer, off by default: Mozilla's models for Firefox, downloaded one language at a time, run by a WebAssembly module. See the `translate` crate. |
 | Languages | French and English, detected from the system. |
 | Developer mode | Performance overlay, network inspector, raw data, plugin console. |
-| Out of scope for now | Android. Voice, then video and screen sharing, in the client and in `turbocord-server`, come next: see [ROADMAP.md](ROADMAP.md) and the plan, [VOICE.md](VOICE.md). Never: buying Nitro, Quests; these and Activities link to discord.com. |
+| Out of scope for now | Android. Private calls, then video and screen sharing, in the client and in `turbocord-server`, come next: see [ROADMAP.md](ROADMAP.md) and the plan, [VOICE.md](VOICE.md). Never: buying Nitro, Quests; these and Activities link to discord.com. |
 | Licence | GPL-3.0-only; the plugin SDK, its WIT files and the example plugins are MIT. |
 
 ## Rules
@@ -376,7 +376,8 @@ metrics of each density; `ui` turns it into Material 3 components.
 - `calls` shows the call and changes nothing of it: it goes on without a window. Someone in a call
   is a `PersonView`, and so is each channel of the sidebar a view: `Change::Call` comes several
   times a second while people talk, and only the person concerned is drawn again. The others
-  compare what they would show with what they do, and stay still.
+  compare what they would show with what they do, and stay still. Before joining a call of official
+  Discord on a computer that has a proxy, `calls::join` says that the sound goes round it.
 - `plugins::Bridge` is the `Hooks` of the core: it turns events into those of
   `plugin-host`, only when a running plugin wants them. What plugins ask for comes back
   as one batch, from their thread to the interface.
@@ -396,7 +397,8 @@ metrics of each density; `ui` turns it into Material 3 components.
   it only leaves with Enter.
 - `background` keeps the core running when the window is closed, with the display given
   back. The icon and the notifications of Linux are its own (D-Bus); `tray-icon` and GPUI
-  do it elsewhere.
+  do it elsewhere. A call goes on there: a notification says so each time the window closes, the
+  icon mutes and hangs up, and a call that ends without us is notified too.
 - `player` shows what plays on this computer, when its setting is on: over MPRIS on Linux, from
   the media sessions of Windows, not at all on macOS, which has no public way to know. It only
   listens to signals, works out by itself where a track is, and lets go with the window. Players

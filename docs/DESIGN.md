@@ -46,8 +46,11 @@ shapes, state layers, type scale and motion come from Material 3.
   grey mark for what they turned off and a red one for what a moderator did. `3/10` tells how
   many are there when there is a limit. The card "Voice connected" is right above the user
   panel, below the media controls: status, channel, guild and server, time spent there (a switch
-  of the features), lock and hanging up. The page has a tile per person, or lines where tiles do
-  not fit, and mute, deafen and leave at the bottom. The lock opens the 30 digits to compare.
+  of the features), lock and hanging up. Hovering the status gives the round trip, and what is
+  wrong on our side is written there: a device that fails, push to talk without a key. The page has
+  a tile per person, or lines where tiles do not fit, and mute, deafen and leave at the bottom, with
+  the key to hold if there is one. The lock opens the 30 digits to compare. A voice channel that not
+  everybody can join has a lock on its icon. A right click on the microphone leads to its settings.
   Volume from 0 to 400 %, muting for oneself and what moderators do are in the menu of the person,
   who can also be dragged to another voice channel. No button for what does not exist yet.
 - **Channel header**: kind icon, name, topic; on the right, in Discord's order:

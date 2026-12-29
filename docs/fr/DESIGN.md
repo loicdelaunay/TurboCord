@@ -47,10 +47,13 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   qui parle, une marque grise pour ce qu'elles ont coupé et une rouge pour ce qu'un modérateur a
   coupé. `3/10` indique combien sont là quand il y a une limite. La carte « Voix connectée » est
   juste au-dessus du panneau de l'utilisateur, sous le contrôle du lecteur : état, salon, guilde
-  et serveur, temps passé là (un interrupteur des fonctionnalités), cadenas et raccrocher. La page
-  a une tuile par personne, ou des lignes là où les tuiles ne tiennent pas, et en bas de quoi
-  couper son micro, ne plus entendre et partir. Le cadenas ouvre les 30 chiffres à comparer. Le
-  volume de 0 à 400 %, rendre muet pour soi et ce que font les modérateurs sont dans le menu de la
+  et serveur, temps passé là (un interrupteur des fonctionnalités), cadenas et raccrocher. Passer
+  sur l'état donne l'aller-retour, et ce qui ne va pas de notre côté y est écrit : un appareil en
+  panne, « Appuyer pour parler » sans touche. La page a une tuile par personne, ou des lignes là où
+  les tuiles ne tiennent pas, et en bas de quoi couper son micro, ne plus entendre et partir, avec
+  la touche à maintenir s'il y en a une. Le cadenas ouvre les 30 chiffres à comparer. Un salon vocal
+  que tout le monde ne peut pas rejoindre a un cadenas sur son icône. Un clic droit sur le micro mène
+  à ses paramètres. Le volume de 0 à 400 %, rendre muet pour soi et ce que font les modérateurs sont dans le menu de la
   personne, que l'on peut aussi glisser vers un autre salon vocal. Aucun bouton pour ce qui
   n'existe pas encore.
 - **En-tête du salon** : icône du genre, nom, sujet ; à droite, dans l'ordre de Discord :
