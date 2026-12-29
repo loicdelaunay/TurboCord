@@ -9,10 +9,9 @@ rent (1 vCPU, 512 MB of memory). Nobody gets in without an invitation.
 **What it does**: guilds, channels, forums and threads, direct and group
 messages, roles and permissions, files, reactions, emojis, stickers, polls,
 search, presence, scheduled events, webhooks, directory, audit log, two-factor
-authentication.
-**What it does not do**: bots, link previews. Voice channels are there, and the
-server carries screens and cameras; the application does not show them yet: see
-the [plan](VOICE.md).
+authentication, voice channels, private and group calls, shared screens and
+cameras ([how they work](VOICE.md)).
+**What it does not do**: bots, link previews, stage channels.
 
 ## 1. What you need
 

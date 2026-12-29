@@ -10,10 +10,9 @@ invitation.
 **Ce qu'il fait** : serveurs de discussion, salons, forums et fils, messages privés et de
 groupe, rôles et permissions, fichiers, réactions, emojis, autocollants,
 sondages, recherche, présence, évènements programmés, webhooks, annuaire, journal
-d'audit, double authentification.
-**Ce qu'il ne fait pas** : bots, aperçu des liens. Les salons vocaux sont là, et le serveur
-transporte les écrans et les caméras ; l'application ne les montre pas encore : voir le
-[plan](VOICE.md).
+d'audit, double authentification, salons vocaux, appels privés et de groupe, écrans partagés
+et caméras ([leur fonctionnement](VOICE.md)).
+**Ce qu'il ne fait pas** : bots, aperçu des liens, conférences.
 
 ## 1. Ce qu'il faut
 
