@@ -28,6 +28,7 @@ pub mod find;
 pub mod host;
 pub mod invites;
 pub mod labels;
+pub mod languages;
 pub mod manage;
 pub mod media;
 pub mod menus;
@@ -41,6 +42,7 @@ pub mod shell;
 pub mod social;
 pub mod system;
 pub mod themes;
+pub mod translate;
 pub mod updates;
 
 use gpui_kit::{App, SharedString};
@@ -173,7 +175,9 @@ mod tests {
         ("settings", settings::TEXTS),
         ("shell", shell::TEXTS),
         ("system", system::TEXTS),
+        ("languages", languages::TEXTS),
         ("themes", themes::TEXTS),
+        ("translate", translate::TEXTS),
         ("updates", updates::TEXTS),
     ];
 

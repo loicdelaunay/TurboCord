@@ -5,3 +5,4 @@
 *.db-wal
 /dist
 *.key
+/crates/translate/engine/target

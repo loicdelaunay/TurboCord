@@ -3,7 +3,7 @@
 use super::{copy_id, link};
 use crate::{
     dialogs,
-    i18n::{Translate, dialogs as d, menus as t},
+    i18n::{Translate, dialogs as d, menus as t, translate},
     overlay::{self, Confirm},
     popups,
     shared::{AppExt, act, copy},
@@ -164,6 +164,8 @@ struct Known {
     private: bool,
     can_thread: bool,
     permissions: Permissions,
+    /// Whether its translation shows, if there can be one.
+    translated: Option<bool>,
 }
 
 impl Known {
@@ -193,6 +195,7 @@ fn known(channel: Key, id: Snowflake, cx: &App) -> Option<Known> {
             private: kind.is_dm(),
             can_thread: matches!(kind, ChannelKind::Text | ChannelKind::Announcement),
             permissions: s.permissions(channel),
+            translated: crate::translate::offered(channel, m, cx),
         })
     })
 }
@@ -252,6 +255,12 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
     super::add_group(&mut entries, group);
 
     let mut group: Vec<_> = copy_text.into_iter().collect();
+    if let Some(shown) = k.translated {
+        let label = if shown { translate::HIDE } else { translate::TRANSLATE };
+        group.push(
+            MenuEntry::new(cx.t(label), move |_, cx| crate::translate::toggle(channel, id, cx)).icon(Glyph::Translate),
+        );
+    }
     if k.can_pin() {
         let label = if k.pinned { t::UNPIN } else { t::PIN };
         group.push(

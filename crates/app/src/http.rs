@@ -26,7 +26,7 @@ pub struct Downloads {
 }
 
 /// Stops the download when nobody waits for it any more.
-struct Aborting<T>(JoinHandle<T>);
+pub struct Aborting<T>(pub JoinHandle<T>);
 
 impl<T> Drop for Aborting<T> {
     fn drop(&mut self) {

@@ -12,6 +12,7 @@ use crate::{
     plugins::shown,
     popups,
     shared::{AppExt, act},
+    translate,
 };
 use gpui_kit::{prelude::*, *};
 use std::{
@@ -232,6 +233,10 @@ impl Row {
         if let Some(forwarded) = around.forwarded {
             parts.push(forward(forwarded.elements(channel, around.names, None, width - 16.0, cx), cx));
         }
+        if let Some(translation) = translate::note(channel, message, around.names, cx) {
+            let place = if around.content.has_text() { 1 } else { parts.len() };
+            parts.insert(place, translation);
+        }
         if let Some(poll) = &message.poll {
             parts.push(self.poll(poll, around, cx));
         }
@@ -287,7 +292,8 @@ impl Row {
         }
         if live {
             let (mine, can_send) = (known.mine, known.permissions.contains(Permissions::SEND_MESSAGES));
-            row = row.toolbar(move |cx| toolbar(channel, id, mine, can_react, can_send, cx));
+            let translated = translate::offered(channel, message, cx);
+            row = row.toolbar(move |cx| toolbar(channel, id, mine, can_react, can_send, translated, cx));
         }
         row.into_any_element()
     }
@@ -362,9 +368,21 @@ impl Row {
     }
 }
 
-/// The buttons over a message, in the order of Discord.
-fn toolbar(channel: Key, id: Snowflake, mine: bool, react: bool, send: bool, cx: &mut App) -> Vec<IconBtn> {
-    use crate::{i18n::menus as m, shell::with_composer_of};
+/// The buttons over a message, in the order of Discord. `translated` is whether its
+/// translation shows, `None` when there is no question of any.
+fn toolbar(
+    channel: Key,
+    id: Snowflake,
+    mine: bool,
+    react: bool,
+    send: bool,
+    translated: Option<bool>,
+    cx: &mut App,
+) -> Vec<IconBtn> {
+    use crate::{
+        i18n::{menus as m, translate as tr},
+        shell::with_composer_of,
+    };
     let mut buttons = Vec::new();
     if react {
         buttons.push(
@@ -380,6 +398,14 @@ fn toolbar(channel: Key, id: Snowflake, mine: bool, react: bool, send: bool, cx:
         buttons.push(IconBtn::new("reply", Glyph::Reply, cx.t(m::REPLY)).on_click(move |_, window, cx| {
             with_composer_of(channel, window, cx, |c, w, cx| c.reply(channel, id, w, cx))
         }));
+    }
+    if let Some(shown) = translated {
+        let label = if shown { tr::HIDE } else { tr::TRANSLATE };
+        buttons.push(
+            IconBtn::new("translate", Glyph::Translate, cx.t(label))
+                .selected(shown)
+                .on_click(move |_, _, cx| translate::toggle(channel, id, cx)),
+        );
     }
     buttons.push(
         IconBtn::new("forward", Glyph::Forward, cx.t(m::FORWARD))

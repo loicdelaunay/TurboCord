@@ -55,6 +55,7 @@ pub enum Label {
     Attach,
     /// A button that stays pressed while nobody is told that we type.
     HideTyping,
+    Translate,
     Gif,
     Sticker,
     Emoji,

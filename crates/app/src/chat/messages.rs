@@ -13,6 +13,7 @@ use crate::{
     interactions, menus, plugins,
     shared::AppExt,
     shell::{Rows, with_composer_of},
+    translate,
 };
 use gpui_kit::{prelude::*, *};
 use std::{
@@ -89,6 +90,9 @@ pub struct Messages {
     /// First and last rows of the last drawing. The list itself does not tell
     /// which rows it shows when it is held at its end.
     drawn: Option<(usize, usize)>,
+    /// Messages of the last drawing that are in view, only where they are translated as they
+    /// come: rows are also made a little further, and the list does not tell them apart.
+    in_view: Vec<Snowflake>,
     /// What the core was told about the end of the list.
     at_end: Option<bool>,
     /// Whether the core knows, and since which move: it forgets at the next one.
@@ -106,6 +110,7 @@ pub struct Messages {
     /// What the heights were measured with.
     measured: Option<(Metrics, crate::i18n::Lang, f32)>,
     _subscriptions: [Subscription; 4],
+    _translated: Option<Subscription>,
 }
 
 impl Messages {
@@ -141,6 +146,7 @@ impl Messages {
             marked: None,
             width: 0.0,
             drawn: None,
+            in_view: Vec::new(),
             at_end: None,
             told: false,
             moves: 0,
@@ -152,6 +158,7 @@ impl Messages {
             wanted_chat: cx.core().read(|s| s.settings.chat.clone()),
             measured: None,
             _subscriptions: subscriptions,
+            _translated: translate::shared(cx).map(|t| cx.subscribe(&t, Self::translated)),
         };
         this.refresh(cx);
         this
@@ -210,6 +217,15 @@ impl Messages {
                 cx.notify();
             }
         }
+    }
+
+    /// The translation of a message came, or went away.
+    fn translated(&mut self, _: Entity<translate::Translations>, changed: &translate::Changed, cx: &mut Context<Self>) {
+        if let translate::Changed::Message(channel, message) = changed {
+            let Some(index) = self.position(*message).filter(|_| self.channel == Some(*channel)) else { return };
+            self.rows.list.remeasure_items(index..index + 1);
+        }
+        cx.notify();
     }
 
     /// Goes to a message, loading it when needed.
@@ -541,6 +557,14 @@ impl Messages {
         let shows = |p: &&turbocord_core::Pane| p.active().location.channel() == Some(channel);
         let there: Vec<_> = core.read(|s| s.laid_out().filter(shows).map(|p| p.id).collect());
         let mine = self.desk.leads(pane, &there);
+        if let Some(translations) = translate::shared(cx)
+            && translations.read(cx).follows(pane, channel)
+        {
+            let messages = std::mem::take(&mut self.in_view);
+            window.defer(cx, move |_, cx| {
+                translations.update(cx, |t, cx| t.on_screen(pane, channel, messages, cx));
+            });
+        }
         let failed = self.progress.failure.is_some();
         let idle = mine && !self.progress.loading && !failed && self.progress.ready && !self.opening;
         if idle && self.progress.has_older && first <= MARGIN {
@@ -605,8 +629,15 @@ impl Messages {
             )
         };
         let last = index + 1 == self.rows.len();
+        // Only what is in view gets a place.
+        let watched = translate::shared(cx).is_some_and(|t| t.read(cx).is_automatic(channel)).then(|| {
+            let this = cx.entity();
+            let seen = move |_, _: &mut Window, cx: &mut App| this.update(cx, |this, _| this.in_view.push(id));
+            canvas(seen, |_, (), _, _| ()).absolute().size_0()
+        });
         div()
             .w_full()
+            .children(watched)
             .when(last, |d| d.pb(px(cx.ui().metrics().gap)))
             .children(day)
             .children(unread)
@@ -835,6 +866,7 @@ impl Render for Messages {
             return area.child(EmptyState::new(glyph, cx.t(text)).action(retry));
         }
         self.drawn = None;
+        self.in_view.clear();
         let this = cx.entity();
         let watch =
             canvas(move |_, window, cx| this.update(cx, |this, cx| this.laid_out(window, cx)), |_, (), _, _| ());

@@ -170,6 +170,11 @@ impl Content {
         all
     }
 
+    /// Whether the first of its [`Self::elements`] is what was written.
+    pub fn has_text(&self) -> bool {
+        self.text.is_some()
+    }
+
     /// The parts of the message, from top to bottom. `suffix` follows the text,
     /// `width` is the room there is.
     pub fn elements(

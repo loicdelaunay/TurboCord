@@ -130,6 +130,7 @@ player, and says which orders it receives. Their tests start a `dbus-daemon` of 
 | Something extensions are told | `plugins/hooks.rs` |
 | Something extensions show | `plugins/shown.rs`, drawn with `turbocord_ui::ornament` |
 | A developer tool | a file in `dev`, a variant of its `Tab` |
+| A language of the translator | `LANGUAGES` in `crates/translate/scripts/packs.py`, then run it; `detect.rs` and `i18n/languages.rs` |
 | A colour or a size of themes | `turbocord-theme`, then `look.rs` and `settings/look/editor.rs` |
 
 What needs a window can be tested without a screen: `testing::window` opens one, with an
@@ -225,6 +226,15 @@ cargo run -p turbocord-ui --example export_icons --features export-icons
 which rewrites the whole directory. The feature embeds the 15 MB font in the example
 only. An icon that the Material kit uses by itself and that is missing from the list
 draws nothing; a test checks the ones it names.
+
+**Translator.** `crates/translate/engine.wasm` is built from `crates/translate/engine` with
+`crates/translate/engine/build.sh` (it needs the target `wasm32-unknown-unknown`); a test fails
+when it was forgotten. `packs.tsv` is written by `scripts/packs.py`, which downloads every
+model once to take its hash. To see what the translator says and costs:
+
+```sh
+echo "Salut, ça va ?" | cargo run --release -p turbocord-translate --example measure -- /tmp/packs fr en
+```
 
 **Emoji.** `crates/ui/assets/emoji.tsv` holds names, keywords and shortcodes in
 English and French, from the npm package `emojibase-data` (MIT):

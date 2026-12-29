@@ -10,13 +10,15 @@ use super::{
 use crate::{
     bridge::{Batch, follow},
     dialogs, errors, format,
-    i18n::{Lang, Translate, chat as t, compose},
+    i18n::{Lang, Translate, chat as t, compose, languages, translate as tr},
     images,
     keys::{self, CancelMode, Complete, EditLast, FocusMessages, MoveDown, PasteFiles},
     menus, overlay,
     popups::expressions,
+    settings,
     shared::{AppExt, act_and_say, with_window},
     shell::{with_composer_of, with_composers},
+    translate,
 };
 use gpui_kit::{
     base::input::{InputEvent, TextareaState},
@@ -33,8 +35,9 @@ use turbocord_core::{
     state::Connection,
 };
 use turbocord_model::{ChannelKind, Permissions};
+use turbocord_translate::{Failure, Language};
 use turbocord_ui::{
-    UiExt,
+    Label, UiExt,
     channels::Typist,
     composer::{Composer as Field, ComposerButton, ComposerMode},
     controls::{Emphasis, button},
@@ -91,6 +94,22 @@ fn as_sent(text: &str, faces: bool) -> (String, bool) {
     (if faces { emoticons(text) } else { text.to_owned() }, quiet.is_some())
 }
 
+/// What becomes of the text once its translation is asked for. Nothing leaves by itself:
+/// it only changes what is in the field.
+enum Translating {
+    Working {
+        to: Language,
+        _task: Task<()>,
+    },
+    /// Until the text changes: what was there before, and what replaced it, as they leave.
+    Done {
+        to: Language,
+        before: String,
+        after: String,
+    },
+    Failed(Failure),
+}
+
 pub struct Composer {
     pane: PaneId,
     desk: Desk,
@@ -108,6 +127,7 @@ pub struct Composer {
     asking: Option<Key>,
     /// Names written in the text, with what stands for them in the message.
     names: Vec<(String, String)>,
+    translating: Option<Translating>,
     placeholder: SharedString,
     height: Pixels,
     /// Where it was drawn, for what opens next to it.
@@ -231,6 +251,8 @@ impl Composer {
                 _ => {}
             }),
         ];
+        let translations = translate::shared(cx).map(|t| cx.observe(&t, |_, _, cx| cx.notify()));
+        let subscriptions: Vec<_> = subscriptions.into_iter().chain(translations).collect();
         let m = cx.ui().metrics();
         let height = px(m.composer_height + 20.0 * m.text_scale);
         Self {
@@ -246,6 +268,7 @@ impl Composer {
             command: None,
             asking: None,
             names: Vec::new(),
+            translating: None,
             placeholder: SharedString::default(),
             height,
             bounds: Bounds::default(),
@@ -314,7 +337,7 @@ impl Composer {
             self.desk.leave(self.pane);
         }
         (self.mode, self.names, self.countdown) = (Mode::Write, Vec::new(), None);
-        (self.suggestions, self.command) = (None, None);
+        (self.suggestions, self.command, self.translating) = (None, None, None);
     }
 
     /// Its pane may show something else: gives up the former channel, for another
@@ -401,6 +424,11 @@ impl Composer {
     fn written(&mut self, cx: &mut Context<Self>) {
         let Some(channel) = self.channel else { return };
         let text = self.input.read(cx).value();
+        // Typing goes on: a translation would come over it, and the one there is history.
+        match &self.translating {
+            Some(Translating::Done { after, .. }) if *after == self.wire(cx) => {}
+            _ => self.translating = None,
+        }
         if !matches!(self.mode, Mode::Edit(_)) {
             self.store(cx);
             if !text.trim().is_empty() && !text.starts_with('/') {
@@ -567,6 +595,7 @@ impl Composer {
     }
 
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.translating = None;
         if matches!(std::mem::take(&mut self.mode), Mode::Edit(_)) {
             self.restore_draft(window, cx);
         }
@@ -644,6 +673,153 @@ impl Composer {
         found
     }
 
+    // ---- Translating ----
+
+    /// Replaces the text by its translation, for the user to read before sending it.
+    fn translate(&mut self, to: Language, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(channel), Some(translations)) = (self.channel, translate::shared(cx)) else { return };
+        // From the original again when only the language changes.
+        let before = match &self.translating {
+            Some(Translating::Done { before, .. }) => before.clone(),
+            _ => self.wire(cx),
+        };
+        if before.is_empty() {
+            return;
+        }
+        let now = self.wire(cx);
+        let Some(answer) = translations.read(cx).draft(before.clone(), to) else { return };
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Changing the text or the channel gives it up: this only makes sure.
+                if this.channel != Some(channel) || this.wire(cx) != now {
+                    return;
+                }
+                this.translating = Some(match answer {
+                    Ok(text) => {
+                        let after = this.replace(channel, text.trim(), window, cx);
+                        Translating::Done { to, before, after }
+                    }
+                    Err(failure) => Translating::Failed(failure),
+                });
+                cx.notify();
+            });
+        });
+        self.suggestions = None;
+        self.translating = Some(Translating::Working { to, _task: task });
+        cx.notify();
+    }
+
+    /// Puts a text as it leaves in the field, and returns it as read from there.
+    fn replace(&mut self, channel: Key, wire: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
+        let (text, names) = cx.core().read(|s| markup::editable(s, channel, wire));
+        self.names = names;
+        self.set_text(text, window, cx);
+        if !matches!(self.mode, Mode::Edit(_)) {
+            self.store(cx);
+        }
+        self.wire(cx)
+    }
+
+    fn undo_translation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let (Some(channel), Some(Translating::Done { before, .. })) = (self.channel, self.translating.take()) {
+            self.replace(channel, &before, window, cx);
+            self.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Into the language of the conversation, or asks which one when there is none yet.
+    fn press_translate(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(channel), Some(translations)) = (self.channel, translate::shared(cx)) else { return };
+        // Pressed again after an answer, it is to choose another language.
+        let answered = matches!(self.translating, Some(Translating::Done { .. } | Translating::Failed(_)));
+        match translations.read(cx).writes_in(channel).filter(|_| !answered && !self.wire(cx).is_empty()) {
+            Some(to) => self.translate(to, window, cx),
+            None => self.choose_language(at, window, cx),
+        }
+    }
+
+    fn choose_language(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(channel), Some(translations)) = (self.channel, translate::shared(cx)) else { return };
+        let this = cx.weak_entity();
+        let at = at - point(px(0.0), px(16.0));
+        overlay::menu_above(at, window, cx, move |_, cx| {
+            let lang = cx.lang();
+            let own = translate::own_language(cx);
+            let state = translations.read(cx);
+            let (current, automatic) = (state.writes_in(channel), state.is_automatic(channel));
+            let ready = languages::all(lang).filter(|l| *l != own && state.has(own) && state.has(*l));
+            let mut entries: Vec<_> = ready
+                .map(|language| {
+                    let (this, translations) = (this.clone(), translations.clone());
+                    let label = tr::write_in(lang, languages::name(lang, language));
+                    MenuEntry::new(label, move |window, cx| {
+                        let code = language.code().to_owned();
+                        translations.update(cx, |t, cx| t.choose(channel, |c| c.to = Some(code), cx));
+                        let _ = this.update(cx, |this, cx| this.translate(language, window, cx));
+                    })
+                    .checked(current == Some(language))
+                })
+                .collect();
+            let translations = translations.clone();
+            let arrives = MenuEntry::new(cx.t(tr::AUTOMATIC), move |_, cx| {
+                translations.update(cx, |t, cx| t.choose(channel, |c| c.automatic = !automatic, cx));
+            });
+            entries.push(arrives.checked(automatic).separated());
+            let packs = MenuEntry::new(cx.t(tr::PACKS), |window, cx| {
+                settings::open(settings::Page::Features, window, cx);
+            });
+            entries.push(packs.icon(Glyph::Download));
+            entries
+        });
+    }
+
+    /// What is happening to the text, above it.
+    fn translation_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let lang = cx.lang();
+        let (text, actions) = match self.translating.as_ref()? {
+            Translating::Working { to, .. } => {
+                let cancel = button("stop-translating", cx.t(tr::CANCEL), Emphasis::Text, cx).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.translating = None;
+                        cx.notify();
+                    },
+                ));
+                (tr::translating_into(lang, languages::name(lang, *to)).into(), vec![cancel])
+            }
+            Translating::Done { to, .. } => {
+                let undo = button("undo-translation", cx.t(tr::UNDO), Emphasis::Text, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.undo_translation(window, cx)));
+                (tr::ready(lang, languages::name(lang, *to)).into(), vec![undo])
+            }
+            Translating::Failed(failure) => {
+                let packs = matches!(failure, Failure::Missing(..) | Failure::Damaged).then(|| {
+                    button("packs", cx.t(tr::PACKS), Emphasis::Text, cx)
+                        .on_click(|_, window, cx| settings::open(settings::Page::Features, window, cx))
+                });
+                (translate::reason(failure, cx), packs.into_iter().collect())
+            }
+        };
+        let m = cx.ui().metrics();
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(m.gap))
+            .px(px(m.padding))
+            .py(px(4.0))
+            // At the top of the field, whose corners it follows.
+            .when(self.mode == Mode::Write && self.files.is_empty(), |d| {
+                d.rounded_t(cx.ui().radius((m.composer_height / 2.0).min(24.0)))
+            })
+            .bg(tint(ColorRole::PRIMARY, 0.1))
+            .type_scale(Type::Small)
+            .child(icon(Glyph::Translate, px(16.0)).text_color(color(ColorRole::PRIMARY)))
+            .child(div().flex_1().min_w_0().child(text))
+            .children(actions);
+        Some(bar.into_any_element())
+    }
+
     // ---- Sending ----
 
     /// The text as it leaves.
@@ -654,6 +830,10 @@ impl Composer {
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(command) = self.command.as_ref().map(|(c, _)| c.clone()) {
             return command.update(cx, |command, cx| command.run(window, cx));
+        }
+        // Not the text that the user no longer wants to send.
+        if matches!(self.translating, Some(Translating::Working { .. })) {
+            return;
         }
         let Some(channel) = self.channel else { return };
         let text = self.wire(cx);
@@ -713,7 +893,7 @@ impl Composer {
     /// do not touch.
     fn empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.names.clear();
-        self.suggestions = None;
+        (self.suggestions, self.translating) = (None, None);
         self.set_text(String::new(), window, cx);
         self.store(cx);
     }
@@ -927,6 +1107,14 @@ impl Composer {
                 let hide = MenuEntry::new(cx.t(compose::HIDE_TYPING), |_, cx| toggle_typing(cx));
                 entries.push(hide.icon(Glyph::KeyboardOff).checked(!shown).separated());
             }
+            // Its button is not there any more.
+            if tight && translate::is_on(cx) {
+                let this = this.clone();
+                let translate = MenuEntry::new(cx.tr(Label::Translate), move |window, cx| {
+                    let _ = this.update(cx, |this, cx| this.press_translate(at, window, cx));
+                });
+                entries.push(translate.icon(Glyph::Translate));
+            }
             entries
         });
     }
@@ -1006,7 +1194,11 @@ impl Composer {
                 buttons.splice(1..1, [ComposerButton::Gif, ComposerButton::Sticker]);
             }
         }
-        let mut can_send = if editing { left >= 0 } else { self.can_send(&now, &text) };
+        if !self.tight && translate::is_on(cx) {
+            buttons.insert(buttons.len() - 1, ComposerButton::Translate);
+        }
+        let working = matches!(self.translating, Some(Translating::Working { .. }));
+        let mut can_send = !working && if editing { left >= 0 } else { self.can_send(&now, &text) };
         let mut completion = self.suggestions.as_ref().map(Suggestions::view).map(|c| {
             let this = cx.weak_entity();
             c.on_pick(move |i, window, cx| {
@@ -1057,6 +1249,7 @@ impl Composer {
             .can_send(can_send)
             .notice(notice)
             .above(above)
+            .above(self.translation_bar(cx))
             .body(command)
             .completion(completion)
             .typing(now.typists, now.sentence)
@@ -1123,6 +1316,7 @@ impl Composer {
                             this.browse(window, cx);
                         }
                         ComposerButton::Attach => this.open_menu(at, window, cx),
+                        ComposerButton::Translate => this.press_translate(at, window, cx),
                         ComposerButton::Emoji => this.express(expressions::Page::Emoji, Some(at), window, cx),
                         ComposerButton::Gif => this.express(expressions::Page::Gifs, Some(at), window, cx),
                         ComposerButton::Sticker => this.express(expressions::Page::Stickers, Some(at), window, cx),
@@ -1208,7 +1402,8 @@ impl Render for Composer {
         let this = cx.weak_entity();
         let (known, tight) = (self.height, self.tight);
         // A message has to fit between the buttons.
-        let buttons = if cx.core().read(|s| s.settings.features.typing_button) { 10.0 } else { 9.0 };
+        let hides = cx.core().read(|s| s.settings.features.typing_button);
+        let buttons = 9.0 + f32::from(u8::from(hides)) + f32::from(u8::from(translate::is_on(cx)));
         let narrow = px(cx.ui().metrics().composer_height * buttons);
         let measure = canvas(
             move |bounds, window, cx| {

@@ -156,6 +156,7 @@ glyphs! {
     Keyboard = "keyboard" 0 "keyboard",
     KeyboardOff = "keyboard_off" 0 "keyboard_off",
     Language = "language" 0 "language",
+    Translate = "translate" 0 "translate",
     Speed = "speed" 0 "speed",
     Network = "lan" 0 "lan",
     Terminal = "terminal" 0 "terminal",

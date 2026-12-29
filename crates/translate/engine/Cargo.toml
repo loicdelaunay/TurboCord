@@ -1,0 +1,21 @@
+[package]
+name = "translate-engine"
+description = "The engine of Firefox Translations, as a WebAssembly module"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# MPL-2.0. Without its SIMD kernel in C++: the one it has for WebAssembly is in Rust.
+fxtranslate = { version = "=0.5.1", default-features = false, features = ["lean-embed"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
