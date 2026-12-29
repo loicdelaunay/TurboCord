@@ -289,8 +289,9 @@ pub struct Call { pub channel: Key, pub guild: Key, pub status: CallStatus /* Jo
 - Someone silenced by the server, or without the permission to speak, is not captured either: the
   microphone closes.
 - When a connection is lost: `client::voice` repairs what it can; a lost session is asked for again,
-  once; a new session of the main gateway asks for the place again. After five minutes without a
-  connection, the call is over. Another device of the account that joins ends it here.
+  three times in a row at most; a new session of the main gateway asks for the place again. After
+  five minutes without a connection, the call is over. Another device of the account that joins ends
+  it here.
 - `CoreConfig::backends` gives the sound devices: those of the computer, or `Synthetic`. Tests of
   whole calls are in `crates/core/tests/calls`, through a network that is cut and loses packets.
 

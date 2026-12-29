@@ -56,8 +56,10 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 - **`core::call`** : rejoindre, se déplacer, sonner (étape 5), couper le micro, se reconnecter. L'état montre qui est là, qui parle, depuis quand, et si l'appel est chiffré. Un appel continue fenêtre fermée, et aucune mise à jour ne doit redémarrer l'application pendant ce temps. Ce que la fenêtre lit et appelle est dans [ARCHITECTURE.md](ARCHITECTURE.md). Les règles suivies :
 
   - Seuls comptent les évènements qui nomment notre propre session de la gateway principale. Tant que le serveur n'a pas confirmé la place demandée, ce qu'il dit d'un autre salon concerne la précédente.
+  - Une seule question à la fois pour chaque gateway principale : les réponses ne disent pas à quoi elles répondent. Changer d'avis avant la réponse attend celle-ci, 2 s au plus ; quitter n'attend jamais.
+  - Couper le micro n'est pas annoncé pendant que la gateway principale est coupée, mais le micro se ferme aussitôt. Notre serveur prend une opération 4 qui ne change rien pour la demande d'une nouvelle connexion.
   - Une réponse est attendue 10 s (un salon plein n'en donne aucune), un déplacement 5 s après un 4014, un autre serveur 60 s après un endpoint nul. Cinq minutes sans connexion mettent fin à l'appel.
-  - Une nouvelle session de la gateway principale redemande la place, et le son continue pendant ce temps s'il le peut. Après une session vocale perdue, la place est redemandée une fois, pas deux de suite.
+  - Une nouvelle session de la gateway principale redemande la place, et le son continue pendant ce temps s'il le peut. Une session vocale perdue est redemandée, trois fois de suite au plus.
   - Aller sur une autre instance démarre un autre moteur de son : les numéros des personnes se mélangeraient.
 - **`app`** dessine et demande. Les extensions ne reçoivent ni son, ni image, ni clé.
 - **`server::voice`** : `states` (qui est où, dans le hub), `socket` (WebSocket vocal), `dave` et `mls` (service de chiffrement), `relay`. Il ne décode ni ne mélange jamais. Tout le monde a la vidéo et la détection de la voix dans les nouvelles guildes (`DEFAULT_EVERYONE`), et dans celles qui existaient (`005.sql`).

@@ -40,12 +40,17 @@ use turbocord_model::{
 
 /// For the main gateway to answer. A full channel gets no answer at all.
 const ANSWER: Duration = Duration::from_secs(10);
+/// For its answer to what we no longer want, before asking for something else. Answers do not say
+/// what they answer: two questions at once would be mixed up.
+const ECHO: Duration = Duration::from_secs(2);
 /// For it to say where we were moved, once the voice server let go of us.
 const MOVE: Duration = Duration::from_secs(5);
 /// For another voice server, once told that the former one went away.
 const REPLACEMENT: Duration = Duration::from_secs(60);
 /// Without a connection for that long, we have left.
 const LOST: Duration = Duration::from_secs(300);
+/// How many times in a row a lost session is asked for again.
+const MOST_AGAIN: u32 = 3;
 /// A connection that lasted this long was a good one: the next failure is a new one.
 const STABLE: Duration = Duration::from_secs(30);
 /// Of the last sound, before the devices close.
@@ -133,17 +138,15 @@ impl Core {
             if instance.connection != Connection::Online {
                 return Err(Error::LoggedOut);
             }
-            if state.call.as_ref().is_some_and(|call| call.channel == channel) {
-                return Ok(None);
-            }
+            // Already there: the task sees to it. What is shown may be behind what was just asked,
+            // such as leaving.
+            let there = state.call.as_ref().is_some_and(|call| call.channel == channel);
             match state.call_refused(channel) {
-                Some(why) => Err(why.into()),
-                None => Ok(state.guild_of(channel)),
+                Some(why) if !there => Err(why.into()),
+                _ => state.guild_of(channel).ok_or(Error::NotFound),
             }
         })?;
-        if let Some(guild) = guild {
-            self.0.order(Order::Join { channel, guild });
-        }
+        self.0.order(Order::Join { channel, guild });
         Ok(())
     }
 
@@ -236,6 +239,7 @@ pub(super) async fn run(inner: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<
         inner,
         sessions: HashMap::new(),
         here: None,
+        asked: HashMap::new(),
         sound: None,
         numbers: 0,
         devices: Sound::default(),
@@ -293,6 +297,9 @@ struct Calls {
     /// How each main gateway names our connection: it tells our places from those of other devices.
     sessions: HashMap<InstanceId, Secret>,
     here: Option<Here>,
+    /// What each main gateway was last asked and has not answered yet, by when it should have. No
+    /// channel is to leave.
+    asked: HashMap<InstanceId, (Option<Snowflake>, Instant)>,
     sound: Option<Running>,
     /// Numbers the engines.
     numbers: u64,
@@ -314,10 +321,10 @@ struct Here {
     offer: Option<Offer>,
     /// By when the main gateway must have said something, and what it means otherwise.
     expected: Option<(Instant, CallEnd)>,
-    /// To be asked once the main gateway is back.
+    /// To be asked once the main gateway is back, or has answered something else.
     unasked: bool,
-    /// Asked once more after a failure: not twice in a row.
-    again: bool,
+    /// How many times it was asked for again, without a good connection since.
+    again: u32,
     /// Without a connection since.
     lost: Option<Instant>,
     /// Muted and deafened, as last told to the server.
@@ -419,7 +426,7 @@ impl Here {
             offer: None,
             expected: None,
             unasked: false,
-            again: false,
+            again: 0,
             lost: Some(Instant::now()),
             told: (false, false),
         }
@@ -439,7 +446,8 @@ impl Calls {
         let expected = here.and_then(|here| here.expected.as_ref()).map(|(at, _)| *at);
         let lost = here.and_then(|here| here.lost).map(|since| since + LOST);
         let farewell = self.sound.as_ref().and_then(|sound| sound.until);
-        [expected, lost, farewell].into_iter().flatten().min()
+        let echo = here.filter(|here| here.unasked).and_then(|here| self.asked.get(&here.call.channel.instance));
+        [expected, lost, farewell, echo.map(|(_, until)| *until)].into_iter().flatten().min()
     }
 
     fn time(&mut self, inner: &Arc<Inner>) {
@@ -448,6 +456,11 @@ impl Calls {
             self.silence(inner);
         }
         let Some(here) = &mut self.here else { return };
+        let instance = here.call.channel.instance;
+        if here.unasked && self.asked.get(&instance).is_some_and(|(_, until)| *until <= now) {
+            self.asked.remove(&instance);
+            return self.ask(inner);
+        }
         if let Some((_, why)) = here.expected.take_if(|(at, _)| *at <= now) {
             let why = match why {
                 CallEnd::NoAnswer => inner.state.read().call_refused(here.call.channel).unwrap_or(CallEnd::NoAnswer),
@@ -508,23 +521,53 @@ impl Calls {
             }
             self.forget_people(&former.call);
             if former.call.channel.instance != channel.instance {
-                Self::tell(inner, former.call.channel.instance, UpdateVoiceState::default());
+                self.leave(inner, &former);
             }
         }
         self.here = Some(Here::new(channel, guild));
         self.ask(inner);
     }
 
-    /// Asks for the place we want, now or once the main gateway is back.
+    /// Asks for the place we want, now or as soon as it can be.
     fn ask(&mut self, inner: &Arc<Inner>) {
         let Some(here) = &mut self.here else { return };
-        let instance = here.call.channel.instance;
+        let (instance, now) = (here.call.channel.instance, Instant::now());
         let online = inner.state.read().instance(instance).is_some_and(|i| i.connection == Connection::Online);
-        here.unasked = !online;
-        here.expected = online.then(|| (Instant::now() + ANSWER, CallEnd::NoAnswer));
-        if online {
+        here.unasked = !online || self.asked.get(&instance).is_some_and(|(_, until)| *until > now);
+        here.expected = None;
+        if !here.unasked {
+            here.expected = Some((now + ANSWER, CallEnd::NoAnswer));
+            self.asked.insert(instance, (Some(here.call.channel.id), now + ECHO));
             self.announce(inner);
         }
+    }
+
+    /// Tells the server that we are not there any more.
+    fn leave(&mut self, inner: &Arc<Inner>, former: &Here) {
+        let (instance, now) = (former.call.channel.instance, Instant::now());
+        // Otherwise it has nothing to answer.
+        if former.place.is_some() || self.asked.get(&instance).is_some_and(|(_, until)| *until > now) {
+            self.asked.insert(instance, (None, now + ECHO));
+        }
+        Self::tell(inner, instance, UpdateVoiceState::default());
+    }
+
+    /// Whether the main gateway just answered what it was last asked.
+    fn answered(&mut self, instance: InstanceId, signal: &Signal) -> bool {
+        let Some((channel, _)) = self.asked.get(&instance) else { return false };
+        let answered = match signal {
+            Signal::Session(_) | Signal::Closed => true,
+            Signal::Server(_) => channel.is_some(),
+            Signal::Place(state) => {
+                let ours = self.sessions.get(&instance).is_some_and(|s| s.expose() == state.session_id);
+                ours && channel.is_none() && state.channel_id.is_none()
+            }
+            Signal::Resumed | Signal::Channels => false,
+        };
+        if answered {
+            self.asked.remove(&instance);
+        }
+        answered
     }
 
     /// Tells the server where we are, and whether we are muted.
@@ -551,7 +594,15 @@ impl Calls {
         if let Signal::Session(session) = &signal {
             self.sessions.insert(instance, session.clone());
         }
+        let answered = self.answered(instance, &signal);
         let Some(here) = self.here.as_mut().filter(|here| here.call.channel.instance == instance) else { return };
+        if here.unasked && matches!(signal, Signal::Place(_) | Signal::Server(_)) {
+            // About what we wanted before.
+            if answered {
+                self.ask(inner);
+            }
+            return;
+        }
         match signal {
             Signal::Session(_) => {
                 // The server forgot our place. The sound goes on until it says where to connect.
@@ -633,7 +684,7 @@ impl Calls {
         let channel = here.call.channel;
         self.forget_people(&here.call);
         if leaving {
-            Self::tell(inner, channel.instance, UpdateVoiceState::default());
+            self.leave(inner, &here);
         }
         if let Some(why) = why {
             tracing::info!(%why, "call over");
@@ -660,6 +711,11 @@ impl Calls {
         if here.line.is_some() {
             here.cut();
         }
+        // The new connection only tells who is there: not that nobody is.
+        for user in std::mem::take(&mut here.call.people).keys() {
+            sound.forget(*user);
+        }
+        here.call.code = None;
         let ears = Arc::new(Ears { playback: sound.engine.playback(), closed: AtomicBool::new(false) });
         let target = Target::guild(here.call.guild.id, here.call.channel.id, Access { user, session, token, endpoint });
         let options = Options {
@@ -727,7 +783,9 @@ impl Calls {
     fn closed(&mut self, inner: &Arc<Inner>, reason: Reason) {
         let Some(here) = &mut self.here else { return };
         let stable = here.line.as_ref().and_then(|line| line.connected).is_some_and(|at| at.elapsed() > STABLE);
-        here.again &= !stable;
+        if stable {
+            here.again = 0;
+        }
         here.cut();
         // Another server is about to be given.
         if here.expected.is_some() || here.unasked {
@@ -735,8 +793,8 @@ impl Calls {
         }
         let why = match reason {
             // A token serves once: refused means that a former attempt used it.
-            Reason::SessionLost | Reason::Refused(close::AUTHENTICATION_FAILED) if !here.again => {
-                here.again = true;
+            Reason::SessionLost | Reason::Refused(close::AUTHENTICATION_FAILED) if here.again < MOST_AGAIN => {
+                here.again += 1;
                 return self.ask(inner);
             }
             Reason::Disconnected => {
@@ -780,7 +838,13 @@ impl Calls {
                 theirs().filter(|p| p.muted).map(|p| p.person.id).collect::<Vec<_>>(),
             )
         };
-        if self.here.as_ref().is_some_and(|here| here.place.is_some() && here.told != muted) {
+        // Not while the main gateway is away: only the last word would leave, and the server takes one
+        // that changes nothing for someone who wants to connect again.
+        let online = |here: &Here| {
+            let instance = here.call.channel.instance;
+            inner.state.read().instance(instance).is_some_and(|i| i.connection == Connection::Online)
+        };
+        if self.here.as_ref().is_some_and(|here| here.place.is_some() && here.told != muted && online(here)) {
             self.announce(inner);
             let cue = if muted.0 { Cue::Muted } else { Cue::Unmuted };
             self.play(inner, cue);

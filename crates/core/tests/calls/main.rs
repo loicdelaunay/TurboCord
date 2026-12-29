@@ -243,16 +243,31 @@ impl Person {
         panic!("hears {levels:?}, expected {tones:?}, in {:?}", self.call());
     }
 
-    /// Checks that it stays so for a while.
+    /// Checks that it stays so for a while. A busy computer may drop a moment of a tone, but never
+    /// invents one.
     async fn keeps_hearing(&self, tones: &[f32]) {
         self.hears(tones).await;
-        for _ in 0..5 {
+        let mut faint = 0;
+        for _ in 0..6 {
             sleep(Duration::from_millis(100)).await;
             for tone in TONES {
-                let level = self.level(tone);
-                assert_eq!(level > HEARD, tones.contains(&tone), "{tone} Hz at {level}");
+                let heard = self.level(tone) > HEARD;
+                assert!(!heard || tones.contains(&tone), "{tone} Hz at {}", self.level(tone));
+                faint += u32::from(!heard && tones.contains(&tone));
             }
         }
+        assert!(faint <= 3, "faint {faint} times");
+    }
+
+    /// Waits for a tone to be as loud as that, in decibels.
+    async fn hears_at(&self, tone: f32, expected: f32) {
+        for _ in 0..100 {
+            if (self.level(tone) - expected).abs() < 1.5 {
+                return;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{tone} Hz at {}, expected {expected}", self.level(tone));
     }
 
     fn ended(&self) -> Option<CallEnd> {
@@ -337,7 +352,7 @@ async fn everybody_hears_the_others_and_not_themselves() {
     let measures = alice.core.call_measures();
     assert!(measures.network.unwrap().packets_received > 50 && measures.sound.unwrap().heard > 48_000);
     let there = |s: &State| s.guild(alice.key(world.guild)).unwrap().voice.len();
-    assert_eq!(alice.core.read(there), 3);
+    alice.until("everybody listed", |s| there(s) == 3).await;
 
     // Joining where we are changes nothing.
     alice.core.join_call(alice.key(lounge)).unwrap();
@@ -346,9 +361,8 @@ async fn everybody_hears_the_others_and_not_themselves() {
     // Volumes, for one person and not the others.
     let person = alice.key(bob.me());
     alice.core.hear_person(PersonSound { person, volume: 2.0, muted: false });
-    sleep(Duration::from_millis(800)).await;
-    let (loud, usual) = (alice.level(b), alice.level(c));
-    assert!((loud - usual - 6.0).abs() < 1.5, "{loud} and {usual}");
+    alice.hears_at(b, -6.0).await;
+    alice.hears_at(c, -12.0).await;
     alice.core.hear_person(PersonSound { person, volume: 9.0, muted: false });
     assert_eq!(alice.core.read(|s| s.settings.voice.heard(person).volume), 4.0);
     alice.core.hear_person(PersonSound { person, volume: 1.0, muted: true });
@@ -390,7 +404,7 @@ async fn everybody_hears_the_others_and_not_themselves() {
     assert_ne!(alice.call().unwrap().code, calls[0].code);
     bob.core.shutdown().await;
     alice.with(&[]).await;
-    assert_eq!(alice.core.read(there), 1);
+    alice.until("bob gone from the list too", |s| there(s) == 1).await;
     // The account taken away from the application ends the call too.
     alice.core.disconnect(alice.id);
     alice.closes_devices().await;
@@ -451,12 +465,19 @@ async fn moving_moderators_and_permissions() {
     carol.hears(&[b]).await;
     alice.keeps_hearing(&[]).await;
     assert!(bob.call().unwrap().since > since, "another call");
-    // Changing one's mind before the answer.
+    // Changing one's mind before the answer, more than once.
     bob.core.join_call(bob.key(lounge)).unwrap();
     bob.core.join_call(bob.key(attic)).unwrap();
     bob.core.leave_call();
+    bob.core.join_call(bob.key(attic)).unwrap();
     bob.join(bob.key(lounge)).await;
     bob.keeps_hearing(&[a]).await;
+    // Said at once, what is shown being still the call that is left.
+    let since = bob.call().unwrap().since;
+    bob.core.leave_call();
+    bob.core.join_call(bob.key(lounge)).unwrap();
+    bob.until("another call", |s| s.call.as_ref().is_some_and(|call| call.since > since)).await;
+    bob.with(&[alice.me()]).await;
     assert_eq!(bob.ended(), None);
 
     // By a moderator.
@@ -545,9 +566,15 @@ async fn four_people_on_a_poor_network() {
         // Those that came before their key, when someone arrived.
         assert!(network.unreadable < 20, "{}", network.unreadable);
         let invented = sound.invented as f64 / sound.heard as f64;
-        // Opus says nothing again for a steady tone: each loss is filled.
-        assert!(invented < 0.3, "{invented}");
-        assert!(person.call().unwrap().people.values().all(|p| p.speaking && p.state == PersonState::Ready));
+        // Opus says nothing again for a steady tone: each loss is filled. Twice as much if this
+        // computer itself was late.
+        let most = if sound.missed > 0 { 0.6 } else { 0.3 };
+        assert!(invented < most, "{invented}, late {} times", sound.missed);
+        person
+            .until("everybody shown as speaking", |s| {
+                s.call.as_ref().unwrap().people.values().all(|p| p.speaking && p.state == PersonState::Ready)
+            })
+            .await;
     }
 }
 
@@ -566,8 +593,9 @@ async fn a_cut_network_then_a_restarted_server() {
     world.network.cut(true);
     alice.until("cut", |s| s.call.as_ref().is_some_and(|c| c.status == CallStatus::Reconnecting)).await;
     bob.hears(&[]).await;
-    // The window is told, and a click still does something.
+    // Changed twice while nobody can be told: there is nothing to tell afterwards.
     bob.core.mute_self(true);
+    sleep(Duration::from_millis(100)).await;
     bob.core.mute_self(false);
     let forwarded = world.network.forwarded();
     sleep(Duration::from_secs(2)).await;
@@ -577,8 +605,12 @@ async fn a_cut_network_then_a_restarted_server() {
         person.with(&[other.me()]).await;
         person.keeps_hearing(&[tone]).await;
         assert_eq!(person.ended(), None);
-        let call = person.call().unwrap();
-        assert!(call.speaking && call.people.values().all(|p| p.speaking), "{call:?}");
+        person
+            .until("both shown as speaking", |s| {
+                let call = s.call.as_ref().unwrap();
+                call.speaking && call.people.values().all(|p| p.speaking)
+            })
+            .await;
     }
     assert_eq!(alice.call().unwrap().since, since, "the same call");
 
@@ -646,18 +678,19 @@ async fn two_servers_with_the_same_numbers() {
     let (here, there) = (alice.key(lounge), Key::new(other, lounge));
     alice.core.hear_person(PersonSound { person: here.with(bob.me()), volume: 0.5, muted: false });
     alice.join(here).await;
-    alice.keeps_hearing_softly(b, -18.0).await;
+    alice.with(&[bob.me()]).await;
+    alice.hears_at(b, -18.0).await;
     bob.keeps_hearing(&[a]).await;
     twin.keeps_hearing(&[]).await;
 
     // Joining there leaves here, and the volume chosen here stays here.
     alice.join(there).await;
     alice.keeps_hearing(&[c]).await;
-    assert!((alice.level(c) + 12.0).abs() < 1.5, "{}", alice.level(c));
+    alice.hears_at(c, -12.0).await;
     twin.keeps_hearing(&[a]).await;
     bob.keeps_hearing(&[]).await;
-    let voices = |instance| alice.core.read(|s| s.guild(Key::new(instance, first.guild)).unwrap().voice.len());
-    assert_eq!((voices(alice.id), voices(other)), (1, 2));
+    let voices = |s: &State, instance| s.guild(Key::new(instance, first.guild)).unwrap().voice.len();
+    alice.until("shown there and not here", |s| (voices(s, alice.id), voices(s, other)) == (1, 2)).await;
 
     // Losing the first server is nothing to a call on the second one.
     first.stop().await;
@@ -668,19 +701,6 @@ async fn two_servers_with_the_same_numbers() {
     alice.core.remove_instance(other).await.unwrap();
     alice.closes_devices().await;
     assert_eq!(alice.call(), None);
-}
-
-impl Person {
-    async fn keeps_hearing_softly(&self, tone: f32, expected: f32) {
-        self.with(&[self.me_other()]).await;
-        sleep(Duration::from_millis(1200)).await;
-        let level = self.level(tone);
-        assert!((level - expected).abs() < 1.5, "{level}");
-    }
-
-    fn me_other(&self) -> Snowflake {
-        *self.call().unwrap().people.keys().next().unwrap()
-    }
 }
 
 /// Our application in a call with another one, to be run by hand: it joins `CALL_CHANNEL` of

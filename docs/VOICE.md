@@ -56,8 +56,10 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 - **`core::call`**: joining, moving, ringing (step 5), muting, reconnecting. The state shows who is there, who speaks, since when, whether it is encrypted. A call goes on with the window closed, and no update is to restart the application during one. What the window reads and calls is in [ARCHITECTURE.md](ARCHITECTURE.md). The rules it follows:
 
   - Only events that name our own session of the main gateway count. Until the server has confirmed the place asked for, what it says of another channel is about the former one.
+  - One question at a time to each main gateway: answers do not say what they answer. Changing one's mind before the answer waits for it, 2 s at most; leaving never waits.
+  - Muting is not told while the main gateway is away, but the microphone closes at once. Our server takes an operation 4 that changes nothing for someone who wants another connection.
   - An answer is awaited 10 s (a full channel gives none), a move 5 s after a 4014, another server 60 s after a null endpoint. Five minutes without a connection end the call.
-  - A new session of the main gateway asks for the place again, and the sound goes on meanwhile if it can. After a lost voice session it asks once more, not twice in a row.
+  - A new session of the main gateway asks for the place again, and the sound goes on meanwhile if it can. A lost voice session is asked for again, three times in a row at most.
   - Going to another instance starts another sound engine: the numbers of people would be mixed up.
 - **`app`** draws and asks. Plugins receive no sound, picture or key.
 - **`server::voice`**: `states` (who is where, in the hub), `socket` (voice WebSocket), `dave` and `mls` (encryption service), `relay`. It never decodes or mixes. Everyone has Video and voice activity in new guilds (`DEFAULT_EVERYONE`), and in those that existed (`005.sql`).

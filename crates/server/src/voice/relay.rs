@@ -140,7 +140,7 @@ pub struct Relay {
 impl Relay {
     /// `total` is in bits per second.
     pub fn bind(address: SocketAddr, total: u64) -> Result<Arc<Self>> {
-        let bound = UdpSocket::bind(address).or_else(|e| {
+        let bound = listen(address).or_else(|e| {
             // No IPv6 on this machine.
             if address.ip() == IpAddr::from(Ipv6Addr::UNSPECIFIED) {
                 UdpSocket::bind((Ipv4Addr::UNSPECIFIED, address.port()))
@@ -404,6 +404,16 @@ impl Relay {
             let _ = self.socket.send_to(out.bytes.get(range.clone()).unwrap_or_default(), to);
         }
     }
+}
+
+/// On every address means both families: Windows only gives IPv6 unless asked.
+fn listen(address: SocketAddr) -> io::Result<UdpSocket> {
+    let socket = socket2::Socket::new(socket2::Domain::for_address(address), socket2::Type::DGRAM, None)?;
+    if address.ip() == IpAddr::from(Ipv6Addr::UNSPECIFIED) {
+        socket.set_only_v6(false)?;
+    }
+    socket.bind(&address.into())?;
+    Ok(socket.into())
 }
 
 /// Half as much again as the channel allows, since an encoder only keeps to it on average.

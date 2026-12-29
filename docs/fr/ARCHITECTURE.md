@@ -314,9 +314,9 @@ pub struct Call { pub channel: Key, pub guild: Key, pub status: CallStatus /* Jo
 - Une personne rendue muette par le serveur, ou qui n'a pas la permission de parler, n'est pas
   enregistrée non plus : son micro se ferme.
 - Quand une connexion est perdue : `client::voice` répare ce qu'il peut ; une session perdue est
-  redemandée, une fois ; une nouvelle session de la gateway principale redemande la place. Après cinq
-  minutes sans connexion, l'appel est terminé. Un autre appareil du compte qui rejoint un appel met
-  fin à celui-ci.
+  redemandée, trois fois de suite au plus ; une nouvelle session de la gateway principale redemande
+  la place. Après cinq minutes sans connexion, l'appel est terminé. Un autre appareil du compte qui
+  rejoint un appel met fin à celui-ci.
 - `CoreConfig::backends` donne les appareils de son : ceux de l'ordinateur, ou `Synthetic`. Les tests
   d'appels entiers sont dans `crates/core/tests/calls`, à travers un réseau que l'on coupe et qui
   perd des paquets.

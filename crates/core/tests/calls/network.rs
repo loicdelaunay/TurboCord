@@ -96,16 +96,18 @@ impl Network {
     }
 
     async fn packets(self, socket: Arc<UdpSocket>) {
-        let mut paths: HashMap<SocketAddr, Arc<UdpSocket>> = HashMap::new();
+        // With the server too: the system may give a port of a former client to a new one.
+        let mut paths: HashMap<(SocketAddr, u16), Arc<UdpSocket>> = HashMap::new();
         let mut buffer = [0; 2048];
         loop {
             // Windows reports here that a former client is gone.
             let Ok((length, client)) = socket.recv_from(&mut buffer).await else { continue };
-            let path = match paths.entry(client) {
+            let server = self.shared.server.load(Relaxed);
+            let path = match paths.entry((client, server)) {
                 Entry::Occupied(path) => path.get().clone(),
                 Entry::Vacant(place) => {
                     let path = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-                    path.connect(("127.0.0.1", self.shared.server.load(Relaxed))).await.unwrap();
+                    path.connect(("127.0.0.1", server)).await.unwrap();
                     tokio::spawn(self.clone().answers(path.clone(), socket.clone(), client));
                     place.insert(path).clone()
                 }
