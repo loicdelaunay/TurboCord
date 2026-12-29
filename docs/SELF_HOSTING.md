@@ -290,6 +290,7 @@ port = 443
 # address = "203.0.113.7"
 people = 100
 people_per_channel = 25
+ring_seconds = 30
 total_mbps = 80
 ```
 
@@ -304,7 +305,9 @@ total_mbps = 80
 - `people_per_channel` limits every channel, 99 at most. Each arrival or departure changes the keys
   of everyone in the channel, which weighs more and more as it grows.
 - Someone who arrives in a full channel gets no answer, as on Discord.
-- `enabled = false` closes the port, and voice channels can no longer be created.
+- `ring_seconds` is how long a private call rings at someone who does not answer, 120 at most. Whoever
+  calls may then wait, or ring again.
+- `enabled = false` closes the port, and voice channels can no longer be created, nor anybody called.
 - **Buffers of the system.** The server asks for 1 MB, and most systems give 200 kB: enough for
   voice. [`turbocord-sysctl.conf`](../deploy/turbocord-sysctl.conf) raises the limit, for the videos to come.
 

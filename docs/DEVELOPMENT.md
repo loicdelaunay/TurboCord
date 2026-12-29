@@ -46,6 +46,8 @@ target/debug/examples/demo serve 3190 "Chez Kenji" /tmp/demo-b
 target/debug/examples/demo say 3180 omar general "Hello"      # someone else writes
 target/debug/examples/demo type 3180 omar general             # or is typing
 target/debug/examples/demo talk 3180 lounge amelie omar kenji # people talking in turn, until Ctrl+C
+target/debug/examples/demo call 3180 amelie                   # calls loic, until Ctrl+C; `call 3180 kenji group` for a group
+target/debug/examples/demo answer 3180 amelie                 # answers whoever calls her, after four seconds
 target/debug/examples/demo bots 3200                          # applications, see below
 ```
 
@@ -62,6 +64,9 @@ device. To talk oneself without a microphone, start the application with
 
 Build both at once, as above: the example turns on features of GPUI meant for tests,
 and building the application alone afterwards compiles everything a second time.
+
+An application that was killed instead of closed stays in its call for a minute and a half: whoever
+calls meanwhile joins that call, and nothing rings.
 
 `scripts/try-app.sh` runs the application there, in a virtual screen and already
 logged in:

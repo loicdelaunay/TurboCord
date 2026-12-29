@@ -24,7 +24,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | Translations | On this computer, off by default: Mozilla's models for Firefox, downloaded one language at a time, run by a WebAssembly module. See the `translate` crate. |
 | Languages | French and English, detected from the system. |
 | Developer mode | Performance overlay, network inspector, raw data, plugin console. |
-| Out of scope for now | Android. Private calls, then video and screen sharing, in the client and in `turbocord-server`, come next: see [ROADMAP.md](ROADMAP.md) and the plan, [VOICE.md](VOICE.md). Never: buying Nitro, Quests; these and Activities link to discord.com. |
+| Out of scope for now | Android. Video and screen sharing, in the client and in `turbocord-server`, come next: see [ROADMAP.md](ROADMAP.md) and the plan, [VOICE.md](VOICE.md). Never: buying Nitro, Quests; these and Activities link to discord.com. |
 | Licence | GPL-3.0-only; the plugin SDK, its WIT files and the example plugins are MIT. |
 
 ## Rules
@@ -305,13 +305,16 @@ sleeps without a call, and knows nothing of the window: closing it changes nothi
 impl Core {
     pub fn join_call(&self, channel: Key) -> Result<()>;      // leaves the former one, on any instance; also moves
     pub fn leave_call(&self);
+    pub async fn start_call(&self, channel: Key) -> Result<()>;   // private: joins, and calls the others if there was no call
+    pub async fn refuse_call(&self, channel: Key) -> Result<()>;  // on every device; silent here at once
+    pub async fn ring(&self, channel: Key, person: Option<Snowflake>) -> Result<()>; pub async fn stop_ringing(&self, channel: Key, person: Snowflake) -> Result<()>;
     pub fn mute_self(&self, muted: bool); pub fn deafen_self(&self, deafened: bool);   // kept from one call to the next
     pub fn hear_person(&self, sound: PersonSound);            // { person: Key, volume: 0 to 4, muted }, for us only
     pub fn push_to_talk(&self, held: bool); pub fn test_microphone(&self, on: bool);   // the test works without a call too
     pub async fn sound_devices(&self) -> Result<Devices>;
     pub fn sound_levels(&self) -> Option<Levels>; pub fn call_measures(&self) -> CallMeasures;   // asked while displayed
 }
-pub struct Call { pub channel: Key, pub guild: Key, pub status: CallStatus /* Joining | Connected | Reconnecting */,
+pub struct Call { pub channel: Key, pub guild: Option<Key> /* None in a conversation */, pub status: CallStatus /* Joining | Connected | Reconnecting */,
                   pub since: Option<u64> /* Unix ms: the timer */, pub encrypted: Option<bool>, pub code: Option<String>,
                   pub people: BTreeMap<Snowflake, InCall /* { state, speaking } */>, pub speaking: bool }
 ```
@@ -319,7 +322,12 @@ pub struct Call { pub channel: Key, pub guild: Key, pub status: CallStatus /* Jo
 - To read: `State::call`, `State::sound` (our devices, and whether one failed), `Saved::muted` and
   `deafened`, `Settings::voice` (devices, cleaning, threshold or key to talk, volumes, all in
   `config.toml`; change it with `update_settings`, a call follows at once). All of it is announced by
-  `Change::Call`, except settings. `GuildState::voice` says who is in each channel, and who is muted.
+  `Change::Call`, except settings. `State::voice_states` says who is in a channel or in a private
+  call, and who is muted.
+- `State::private_call` is the call going on in a conversation, whether we are in it or not, with those
+  being called. `State::incoming` lists what rings here, from every instance: it is answered with
+  `join_call`. `core` plays the ring itself, with or without a window, and tells of it by a
+  `Notice::Notify` when the window is not in front (`NotificationKind::Call`, then `MissedCall`).
 - `since` starts when we are connected to a channel. A cut or another voice server does not change
   it, another channel does. It says nothing of how long the others have been there: no event we read tells it.
 - `State::call_refused` says beforehand why a channel cannot be joined. Afterwards, it is a
@@ -435,7 +443,10 @@ metrics of each density; `ui` turns it into Material 3 components.
   tells: what is typed next is for the pane just reached. What one leaves (a reply, files, a scroll position) waits in
   `chat::Desk` for the next pane that shows the conversation. What is about a message goes
   through `with_composer_of(channel)`, never through the active pane.
-- `calls` shows the call and changes nothing of it: it goes on without a window. Someone in a call
+- `calls` shows the call and changes nothing of it: it goes on without a window. The call of a
+  conversation is the page of a voice channel (`VoicePage`), above the messages, for as long as it
+  lasts. `calls::IncomingCalls` is over everything else, dialogs included, and never takes the keyboard.
+  Someone in a call
   is a `PersonView`, and so is each channel of the sidebar a view: `Change::Call` comes several
   times a second while people talk, and only the person concerned is drawn again. The others
   compare what they would show with what they do, and stay still. Before joining a call of official
@@ -460,7 +471,8 @@ metrics of each density; `ui` turns it into Material 3 components.
 - `background` keeps the core running when the window is closed, with the display given
   back. The icon and the notifications of Linux are its own (D-Bus); `tray-icon` and GPUI
   do it elsewhere. A call goes on there: a notification says so each time the window closes, the
-  icon mutes and hangs up, and a call that ends without us is notified too.
+  icon mutes and hangs up, and a call that ends without us is notified too. Someone who calls is a
+  notification with two buttons, withdrawn when it does not ring any more; the icon answers and refuses.
 - `player` shows what plays on this computer, when its setting is on: over MPRIS on Linux, from
   the media sessions of Windows, not at all on macOS, which has no public way to know. It only
   listens to signals, works out by itself where a track is, and lets go with the window. Players
@@ -488,7 +500,8 @@ axum and SQLite (WAL, one writer, three readers) in one binary; schema in
   change. A hidden channel answers like one that does not exist.
 - No timer: ends of mutes, archives and events are worked out when read. Calls are the exception:
   a few single waits (an answer, a resume), none that repeats, and nothing at all without a call.
-- `voice` is in memory only: a restart ends the calls. Places in channels (`voice::states`) change
+- `voice` is in memory only: a restart ends the calls. Of private ones (`voice::calls`), only what their
+  message says is saved, with who took part written as they come. Places in channels (`voice::states`) change
   while the writer is held, like the rest, and are judged again each time their guild changes. A
   thread waits for the packets (`voice::relay`) and never for a database: the other side writes
   permissions in its table. `voice::dave` decides on the encryption without network or clock.

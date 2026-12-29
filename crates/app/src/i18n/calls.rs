@@ -71,7 +71,7 @@ texts! {
     ONE_MORE = "One more call" | "Encore un appel";
     MANY_MORE = "{} more calls" | "Encore {} appels";
     MISSED = "Missed call" | "Appel manqué";
-    IN_CALL = "In a call with you" | "En appel avec vous";
+    IN_CALL = "In the call" | "En appel";
     CALL_GOING_ON = "Call in progress" | "Appel en cours";
     CALLS_YOU = "Calling you" | "Vous appelle";
     CALL_BACK = "Call back" | "Rappeler";
@@ -114,7 +114,6 @@ texts! {
     OVER = "The call is over." | "L’appel est terminé.";
     CANNOT_CALL = "You cannot call here: one of you may have blocked the other, or this server has calls turned off." | "Impossible d’appeler ici : l’un de vous a peut-être bloqué l’autre, ou ce serveur n’accepte pas les appels.";
     NOBODY_CALLED = "You are in the call, but the others could not be called. Try to ring them again in a moment." | "Vous êtes dans l’appel, mais les autres n’ont pas pu être appelés. Refaites sonner dans un moment.";
-    CONVERSATION_GONE = "You are no longer in this conversation." | "Vous n’êtes plus dans cette conversation.";
     LOST = "The connection was lost for too long." | "La connexion a été perdue trop longtemps.";
     microphone(why) = "Microphone: {why}" | "Micro : {why}";
     speakers(why) = "Speakers: {why}" | "Haut-parleurs : {why}";

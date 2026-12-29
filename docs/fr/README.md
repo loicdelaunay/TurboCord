@@ -31,7 +31,7 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - Mise en forme complète : code coloré, spoilers, citations, listes, mentions
 - Commandes slash, boutons et menus des bots, accès rapide avec <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIF de plusieurs sources : Discord, KLIPY et GIPHY (avec votre propre clé gratuite), vos favoris et un dossier de votre ordinateur
-- 🔭 Appels privés, puis vidéo et partage d'écran, sur Discord et sur votre propre serveur ([ce qui est prévu](ROADMAP.md))
+- 🔭 Vidéo et partage d'écran, sur Discord et sur votre propre serveur ([ce qui est prévu](ROADMAP.md))
 
 ### 🎁 Intégré, chaque fonction avec son interrupteur
 <img src="images/translator.webp" alt="Des messages en allemand, en anglais et en espagnol avec leur traduction française dessous, et le contrôle des médias au-dessus du nom">
@@ -130,7 +130,7 @@ Les deux clients de Discord, et les cinq clients de la communauté écrits en Ru
 | Code libre | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | Client officiel | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-⚠️ pour notre vocal : les salons marchent, essayés sur `turbocord-server` seulement. Les appels privés et la vidéo n'existent pas encore.
+⚠️ pour notre vocal : les salons et les appels privés marchent, essayés sur `turbocord-server` seulement. La vidéo n'existe pas encore.
 
 ### Performances
 
@@ -203,7 +203,7 @@ Toutes les options sont dans le [guide des thèmes](THEMES.md).
 
 ## 🛠️ Contribuer
 
-L'[architecture](ARCHITECTURE.md) et le [guide de développement](DEVELOPMENT.md) expliquent comment le projet est construit et comment le lancer avec un serveur de démonstration. La suite a [son plan](VOICE.md) : les appels privés, puis la vidéo.
+L'[architecture](ARCHITECTURE.md) et le [guide de développement](DEVELOPMENT.md) expliquent comment le projet est construit et comment le lancer avec un serveur de démonstration. La suite a [son plan](VOICE.md) : la vidéo.
 
 La documentation est en anglais dans `docs`, avec un dossier pour chaque autre langue, comme celui-ci.
 

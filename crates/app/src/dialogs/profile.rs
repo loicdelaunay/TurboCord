@@ -192,6 +192,18 @@ impl Full {
                     })
                     .into_any_element(),
             );
+            if !shown.bot {
+                actions.push(
+                    button("call", cx.t(crate::i18n::calls::CALL_PERSON), Emphasis::Tonal, cx)
+                        .on_click(move |_, window, cx| {
+                            window.defer(cx, move |window, cx| {
+                                overlay::close(window, cx);
+                                crate::calls::call(person, cx);
+                            });
+                        })
+                        .into_any_element(),
+                );
+            }
         }
         let friend = match relationship {
             RelationshipKind::Incoming => Some(m::ACCEPT_FRIEND),

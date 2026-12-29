@@ -14,7 +14,7 @@ How it will be done, in which order and with what limits: [the plan](VOICE.md).
 - [x] A voice connection compatible with the protocol of Discord: the same application must
       work on both sides
 - [x] Sound relayed without decoding nor mixing it, so that a small VPS is enough
-- [ ] Calls in private messages and groups
+- [x] Calls in private messages and groups
 - [x] Permissions: connecting, speaking, muting and deafening others, priority
 - [x] Limits to set: bitrate, number of people in a channel and on the whole server
 - [x] A UDP port to open: Docker, systemd, firewall, and the hosting guide
@@ -29,7 +29,7 @@ How it will be done, in which order and with what limits: [the plan](VOICE.md).
 - [x] Volume of each person, from 0 to 400 %
 
 - [ ] Trying real microphones and headsets, Windows, macOS and Wayland
-- [ ] Private calls: ringing, answering, refusing
+- [x] Private and group calls on your own server: ringing, answering, refusing
 - [ ] Stage channels, and the text conversation of a voice channel
 
 ## 2. Video and screen sharing

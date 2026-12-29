@@ -296,6 +296,7 @@ port = 443
 # address = "203.0.113.7"
 people = 100
 people_per_channel = 25
+ring_seconds = 30
 total_mbps = 80
 ```
 
@@ -310,7 +311,9 @@ total_mbps = 80
 - `people_per_channel` limite chaque salon, 99 au plus. Chaque arrivée et chaque départ change les
   clés de tout le salon, ce qui pèse de plus en plus quand il grandit.
 - Une personne qui arrive dans un salon plein ne reçoit pas de réponse, comme sur Discord.
-- `enabled = false` ferme le port, et on ne peut plus créer de salon vocal.
+- `ring_seconds` est la durée pendant laquelle un appel privé sonne chez quelqu'un qui ne répond pas,
+  120 au plus. Celui qui appelle peut ensuite attendre, ou refaire sonner.
+- `enabled = false` ferme le port : on ne peut plus créer de salon vocal, ni appeler personne.
 - **Les tampons du système.** Le serveur demande 1 Mo, et la plupart des systèmes en donnent
   200 ko : assez pour la voix. [`turbocord-sysctl.conf`](../../deploy/turbocord-sysctl.conf) relève
   la limite, pour les vidéos à venir.

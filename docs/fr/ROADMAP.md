@@ -14,7 +14,7 @@ Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.
 - [x] Connexion vocale compatible avec le protocole de Discord : la même application doit
       marcher des deux côtés
 - [x] Relais du son sans le décoder ni le mélanger, pour qu'un petit VPS suffise
-- [ ] Appels en message privé et en groupe
+- [x] Appels en message privé et en groupe
 - [x] Permissions : se connecter, parler, couper le micro ou le son des autres, priorité
 - [x] Limites réglables : débit, nombre de personnes par salon et pour tout le serveur
 - [x] Port UDP à ouvrir : Docker, systemd, pare-feu, et le guide d'hébergement
@@ -29,7 +29,7 @@ Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.
 - [x] Volume de chaque personne réglable de 0 à 400 %
 
 - [ ] Essayer de vrais micros et casques, Windows, macOS et Wayland
-- [ ] Appels privés : sonner, répondre, refuser
+- [x] Appels privés et de groupe sur votre propre serveur : sonner, répondre, refuser
 - [ ] Conférences, et la conversation écrite d'un salon vocal
 
 ## 2. La vidéo et le partage d'écran

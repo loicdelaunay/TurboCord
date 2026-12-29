@@ -25,7 +25,7 @@ corrigez l'un des deux dans la même modification.
 | Traductions | Sur cet ordinateur, désactivées par défaut : les modèles de Mozilla pour Firefox, téléchargés une langue à la fois, exécutés par un module WebAssembly. Voir le crate `translate`. |
 | Langues | Français et anglais, d'après la langue du système. |
 | Mode développeur | Performances en surimpression, inspecteur réseau, données brutes, console des extensions. |
-| Hors périmètre pour l'instant | Android. Les appels privés, puis la vidéo et le partage d'écran, dans le client et dans `turbocord-server`, viennent ensuite : voir [ROADMAP.md](ROADMAP.md) et le plan, [VOICE.md](VOICE.md). Jamais : l'achat de Nitro, les Quêtes ; pour ceux-ci comme pour les Activités, un lien mène à discord.com. |
+| Hors périmètre pour l'instant | Android. La vidéo et le partage d'écran, dans le client et dans `turbocord-server`, viennent ensuite : voir [ROADMAP.md](ROADMAP.md) et le plan, [VOICE.md](VOICE.md). Jamais : l'achat de Nitro, les Quêtes ; pour ceux-ci comme pour les Activités, un lien mène à discord.com. |
 | Licence | GPL-3.0-only ; le SDK des extensions, ses fichiers WIT et les extensions d'exemple sont sous licence MIT. |
 
 ## Règles
@@ -331,13 +331,16 @@ fenêtre : la fermer n'y change rien.
 impl Core {
     pub fn join_call(&self, channel: Key) -> Result<()>;      // quitte l'appel précédent, sur n'importe quelle instance ; sert aussi à se déplacer
     pub fn leave_call(&self);
+    pub async fn start_call(&self, channel: Key) -> Result<()>;   // privé : rejoint, et appelle les autres s'il n'y avait pas d'appel
+    pub async fn refuse_call(&self, channel: Key) -> Result<()>;  // sur tous les appareils ; muet ici aussitôt
+    pub async fn ring(&self, channel: Key, person: Option<Snowflake>) -> Result<()>; pub async fn stop_ringing(&self, channel: Key, person: Snowflake) -> Result<()>;
     pub fn mute_self(&self, muted: bool); pub fn deafen_self(&self, deafened: bool);   // gardés d'un appel à l'autre
     pub fn hear_person(&self, sound: PersonSound);            // { person: Key, volume: 0 à 4, muted }, pour vous seul
     pub fn push_to_talk(&self, held: bool); pub fn test_microphone(&self, on: bool);   // le test marche aussi sans appel
     pub async fn sound_devices(&self) -> Result<Devices>;
     pub fn sound_levels(&self) -> Option<Levels>; pub fn call_measures(&self) -> CallMeasures;   // demandés tant qu'ils sont affichés
 }
-pub struct Call { pub channel: Key, pub guild: Key, pub status: CallStatus /* Joining | Connected | Reconnecting */,
+pub struct Call { pub channel: Key, pub guild: Option<Key> /* None dans une conversation */, pub status: CallStatus /* Joining | Connected | Reconnecting */,
                   pub since: Option<u64> /* ms Unix : le chronomètre */, pub encrypted: Option<bool>, pub code: Option<String>,
                   pub people: BTreeMap<Snowflake, InCall /* { state, speaking } */>, pub speaking: bool }
 ```
@@ -345,8 +348,12 @@ pub struct Call { pub channel: Key, pub guild: Key, pub status: CallStatus /* Jo
 - À lire : `State::call`, `State::sound` (vos appareils, et si l'un est en panne), `Saved::muted` et
   `deafened`, `Settings::voice` (appareils, nettoyage, seuil ou touche pour parler, volumes, le tout
   dans `config.toml` ; à changer par `update_settings`, l'appel suit aussitôt). `Change::Call`
-  annonce tout cela, sauf les réglages. `GuildState::voice` dit qui est dans chaque salon, et qui a
-  son micro coupé.
+  annonce tout cela, sauf les réglages. `State::voice_states` dit qui est dans un salon ou dans un
+  appel privé, et qui a son micro coupé.
+- `State::private_call` est l'appel en cours dans une conversation, que l'on y soit ou non, avec ceux
+  que l'on appelle. `State::incoming` donne ce qui sonne ici, sur toutes les instances : on y répond
+  par `join_call`. `core` fait sonner lui-même, avec ou sans fenêtre, et le signale par un
+  `Notice::Notify` quand la fenêtre n'est pas devant (`NotificationKind::Call`, puis `MissedCall`).
 - `since` part du moment où vous êtes connecté à un salon. Une coupure ou un autre serveur vocal n'y
   change rien, un autre salon si. Il ne dit pas depuis quand les autres sont là : aucun des
   évènements lus ne l'indique.
@@ -471,7 +478,10 @@ mesures de chaque densité ; `ui` en fait des composants Material 3.
   fichiers, une position de défilement) attend dans `chat::Desk` le prochain volet qui
   montrera la conversation. Ce qui concerne un message passe par
   `with_composer_of(channel)`, jamais par le volet actif.
-- `calls` montre l'appel et n'y change rien : il continue sans fenêtre. Quelqu'un dans un appel
+- `calls` montre l'appel et n'y change rien : il continue sans fenêtre. L'appel d'une conversation est
+  la page d'un salon vocal (`VoicePage`), au-dessus des messages, tant qu'il dure.
+  `calls::IncomingCalls` passe devant tout le reste, boîtes de dialogue comprises, et ne prend jamais
+  le clavier. Quelqu'un dans un appel
   est une `PersonView`, et chaque salon de la barre latérale est aussi une vue : `Change::Call`
   arrive plusieurs fois par seconde quand on parle, et seule la personne concernée est redessinée.
   Les autres comparent ce qu'elles montreraient à ce qu'elles montrent, et ne bougent pas. Avant
@@ -500,7 +510,8 @@ mesures de chaque densité ; `ui` en fait des composants Material 3.
   système. L'icône et les notifications de Linux lui sont propres (D-Bus) ; ailleurs,
   `tray-icon` et GPUI s'en chargent. Un appel y continue : une notification le dit à chaque
   fermeture de la fenêtre, l'icône coupe le micro et raccroche, et un appel qui se termine sans nous
-  est notifié aussi.
+  est notifié aussi. Une personne qui appelle est une notification avec deux boutons, retirée quand
+  cela ne sonne plus ; l'icône répond et refuse.
 - `player` montre ce qui est en lecture sur cet ordinateur, quand son réglage est activé : par
   MPRIS sous Linux, par les sessions multimédias de Windows, pas du tout sous macOS, qui n'offre
   aucun moyen public de le savoir. Il n'écoute que des signaux, calcule lui-même où en est le
@@ -532,7 +543,9 @@ axum et SQLite (WAL, un écrivain, trois lecteurs) dans un seul binaire ; le sch
 - Aucun minuteur : la fin des mises en sourdine, des archives et des évènements se calcule à
   la lecture. Les appels font exception : quelques attentes uniques (une réponse, une reprise),
   aucune qui se répète, et rien du tout sans appel.
-- `voice` n'existe qu'en mémoire : un redémarrage met fin aux appels. Les places dans les salons
+- `voice` n'existe qu'en mémoire : un redémarrage met fin aux appels. Des appels privés
+  (`voice::calls`), seul ce que dit leur message est enregistré, avec les participants à mesure
+  qu'ils arrivent. Les places dans les salons
   (`voice::states`) changent pendant que l'écrivain est retenu, comme le reste, et sont jugées de
   nouveau chaque fois que leur guilde change. Un thread attend les paquets (`voice::relay`) et
   jamais une base de données : l'autre côté écrit les permissions dans sa table. `voice::dave`

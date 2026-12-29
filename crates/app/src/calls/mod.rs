@@ -191,10 +191,10 @@ pub fn count(state: &State, channel: Key) -> Option<SharedString> {
 /// The call ended without us asking for it.
 pub fn ended(channel: Key, why: &CallEnd, cx: &mut App) {
     let gone = matches!(why, CallEnd::Gone);
-    let private = cx.core().read(|s| s.instance(channel.instance).is_some_and(|i| i.guild_of(channel.id).is_none()));
+    let private = cx.core().read(|s| s.channel(channel).is_some_and(|c| c.kind.is_dm()));
     // One that is gone may still be known for a moment, or not any more: said in the same way.
     let name = cx.core().read(|s| s.channel(channel).filter(|_| !gone).map(|_| s.channel_name(channel)));
-    let why = if gone && private { cx.t(t::CONVERSATION_GONE).to_string() } else { end(why, cx.lang()) };
+    let why = end(why, cx.lang());
     let text = match name {
         Some(name) => t::ended(cx.lang(), name, why),
         None => why,

@@ -150,7 +150,7 @@ async fn two_accounts_call_each_other_and_one_starts_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn refused_missed_and_not_disturbed() {
-    let world = World::start_with(|config| config.voice.ring_seconds = 3).await;
+    let world = World::start_with(|config| config.voice.ring_seconds = 8).await;
     let [a, b, c, _] = TONES;
     let (alice, bob) = (world.owner(a).await, world.guest("bob", b).await);
     let tablet = world.log_in(world.person("tablet", c).await, "bob").await;
@@ -274,7 +274,7 @@ async fn a_group_and_a_call_from_elsewhere() {
 
     // Out of the group, out of its call.
     alice.core.remove_recipient(alice.key(group), carol.me()).await.unwrap();
-    carol.ends(CallEnd::Gone).await;
+    carol.ends(CallEnd::Over).await;
     alice.with(&[bob.me()]).await;
     alice.keeps_hearing(&[b]).await;
 

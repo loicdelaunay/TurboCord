@@ -333,8 +333,8 @@ impl Row {
         if let Some(label) = call {
             let button = button(("call", id.0), cx.t(label), Emphasis::Tonal, cx)
                 .on_click(move |_, _, cx| crate::calls::start(channel, cx));
-            let place = div().debug_selector(move || format!("call-{id}"));
-            row = row.child(place.flex().pt(px(cx.ui().metrics().gap * 0.75)).child(button));
+            let button = div().flex_none().debug_selector(move || format!("call-{id}")).child(button);
+            row = row.child(div().flex().pt(px(cx.ui().metrics().gap * 0.75)).child(button));
         }
         if !self.item.message.reactions.is_empty() {
             row = row.child(reactions(channel, &self.item.message, true, cx));

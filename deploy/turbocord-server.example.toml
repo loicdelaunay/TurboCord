@@ -74,5 +74,7 @@ enabled = true
 # People in a voice channel at the same time: on the whole server, and in each channel (99 at most).
 people = 100
 people_per_channel = 25
+# How long a private call rings at someone who does not answer, in seconds (120 at most).
+ring_seconds = 30
 # Everything that calls may send, in megabits per second. Video stops before sound suffers.
 total_mbps = 80

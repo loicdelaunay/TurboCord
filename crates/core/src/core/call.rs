@@ -706,13 +706,14 @@ impl Calls {
         }
     }
 
-    /// Whether the channel of the call is still there.
+    /// Whether the channel or the conversation of the call is still there.
     fn look(&mut self, inner: &Arc<Inner>) {
         let Some(here) = &self.here else { return };
         let channel = here.call.channel;
         let there = inner.state.read().instance(channel.instance).is_some_and(|i| i.has_channel(channel.id));
         if !there {
-            self.end(inner, Some(CallEnd::Gone), false);
+            let why = if here.call.guild.is_some() { CallEnd::Gone } else { CallEnd::Over };
+            self.end(inner, Some(why), false);
         }
     }
 

@@ -6,9 +6,9 @@ use anyhow::{Context, Result};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::time::sleep;
 use turbocord_core::{
-    Core, CoreConfig, InstanceId, Key, MemoryStore, NoHooks,
+    Core, CoreConfig, InstanceId, Key, MemoryStore, NoHooks, State,
     audio::synthetic::{Ear, Synthetic},
-    state::CallStatus,
+    state::{CallStatus, Connection},
 };
 
 struct Talker {
@@ -119,6 +119,8 @@ async fn open(folder: &Path, port: &str, person: &str, pitch: f32) -> Result<(Ta
     // They have nobody to hear: it would only take time.
     core.update_settings(|s| s.voice.sound = Synthetic::settings());
     let id = log_in(&core, port, person).await?;
+    let online = |s: &State| s.instance(id).is_some_and(|i| i.connection == Connection::Online);
+    until(|| core.read(online)).await.context("the server does not answer")?;
     Ok((Talker { name: person.to_owned(), core, ear: heard }, id))
 }
 

@@ -31,7 +31,7 @@ Your Discord guilds and your own server, in the same window.**
 - Full formatting: highlighted code, spoilers, quotes, lists, mentions
 - Slash commands, bot buttons and menus, quick switcher with <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIFs from several sources: Discord, KLIPY and GIPHY (with your own free key), your favourites and a folder on your computer
-- 🔭 Private calls, then video and screen sharing, on Discord and on your own server ([what is planned](docs/ROADMAP.md))
+- 🔭 Video and screen sharing, on Discord and on your own server ([what is planned](docs/ROADMAP.md))
 
 ### 🎁 Built in, each with its own switch
 <img src="docs/images/translator.webp" alt="Messages in German, French and Spanish with their English translation below, and the media controls above the name">
@@ -130,7 +130,7 @@ Discord's own two clients, and the five community clients written in Rust that p
 | Open source | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | Official client | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-⚠️ for our voice: the channels work, tried on `turbocord-server` only. Private calls and video do not exist yet.
+⚠️ for our voice: channels and private calls work, tried on `turbocord-server` only. Video does not exist yet.
 
 ### Performance
 
@@ -203,7 +203,7 @@ Every option is in the [theme guide](docs/THEMES.md).
 
 ## 🛠️ Contribute
 
-The [architecture](docs/ARCHITECTURE.md) and the [development guide](docs/DEVELOPMENT.md) explain how the project is built and how to run it with a demonstration server. What comes next has [its plan](docs/VOICE.md): private calls, then video.
+The [architecture](docs/ARCHITECTURE.md) and the [development guide](docs/DEVELOPMENT.md) explain how the project is built and how to run it with a demonstration server. What comes next has [its plan](docs/VOICE.md): video.
 
 The documentation is in English in `docs`, with one folder for each other language, such as [`docs/fr`](docs/fr/README.md).
 

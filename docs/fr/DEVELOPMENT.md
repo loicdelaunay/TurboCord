@@ -47,6 +47,8 @@ target/debug/examples/demo serve 3190 "Chez Kenji" /tmp/demo-b
 target/debug/examples/demo say 3180 omar general "Hello"      # quelqu'un d'autre écrit un message
 target/debug/examples/demo type 3180 omar general             # ou est en train d'écrire
 target/debug/examples/demo talk 3180 lounge amelie omar kenji # des gens parlent à tour de rôle, jusqu'à Ctrl+C
+target/debug/examples/demo call 3180 amelie                   # appelle loic, jusqu'à Ctrl+C ; `call 3180 kenji group` pour un groupe
+target/debug/examples/demo answer 3180 amelie                 # répond à qui l'appelle, après quatre secondes
 target/debug/examples/demo bots 3200                          # des applications, voir plus bas
 ```
 
@@ -65,6 +67,9 @@ aucun appareil audio. Pour parler soi-même sans micro, lancez l'application ave
 Compilez les deux en même temps, comme ci-dessus : l'exemple active des fonctionnalités de
 GPUI destinées aux tests, et compiler ensuite l'application seule recompile tout une seconde
 fois.
+
+Une application tuée au lieu d'être fermée reste une minute et demie dans son appel : qui appelle
+pendant ce temps rejoint cet appel, et rien ne sonne.
 
 `scripts/try-app.sh` y lance l'application, dans un écran virtuel et déjà connectée :
 

@@ -53,6 +53,14 @@ shapes, state layers, type scale and motion come from Material 3.
   everybody can join has a lock on its icon. A right click on the microphone leads to its settings.
   Volume from 0 to 400 %, muting for oneself and what moderators do are in the menu of the person,
   who can also be dragged to another voice channel. No button for what does not exist yet.
+- **Private calls**: the telephone in the header of a conversation calls, or joins. The call is above
+  the messages, like the page of a voice channel, in two fifths of the height; those being called are
+  dimmed tiles, and someone left alone may ring again. A card per incoming call is at the top of
+  the window, whatever it shows: picture, name, server when there are several, refuse in red, answer in
+  green. The first one takes Ctrl+Enter and Escape, once nothing else wants that key. Conversations with
+  a call are marked in the list, in green for ours and for those that ring. In the conversation, the
+  message of a call says how long it lasted or that it had no answer, with a button to join it or to
+  call back.
 - **Channel header**: kind icon, name, topic; on the right, in Discord's order:
   threads, notifications, pins, member list, search field, inbox.
 - **Messages**: cozy layout with 40 px avatar, coloured name, time next to it;
@@ -76,7 +84,7 @@ shapes, state layers, type scale and motion come from Material 3.
 - **Settings**: full window, categories on the left, content in the middle, close
   (Esc) on the right.
 - **Shortcuts**: Discord's own (Ctrl+K, Alt+Up/Down, Ctrl+Alt+Up/Down, Esc, Ctrl+I,
-  Ctrl+U, Ctrl+E, Ctrl+G, Shift+Enter, Ctrl+Shift+M, Ctrl+Shift+D...). Tabs use Ctrl+T, Ctrl+W, Ctrl+Tab.
+  Ctrl+U, Ctrl+E, Ctrl+G, Shift+Enter, Ctrl+Shift+M, Ctrl+Shift+D, Ctrl+', Ctrl+Enter...). Tabs use Ctrl+T, Ctrl+W, Ctrl+Tab.
   Panes use Ctrl+\, Ctrl+Shift+\, Ctrl+Shift+W, and Alt+Shift with the left and right arrows,
   Page Up and Page Down.
 

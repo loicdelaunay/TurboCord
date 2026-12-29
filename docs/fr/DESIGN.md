@@ -56,6 +56,14 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   à ses paramètres. Le volume de 0 à 400 %, rendre muet pour soi et ce que font les modérateurs sont dans le menu de la
   personne, que l'on peut aussi glisser vers un autre salon vocal. Aucun bouton pour ce qui
   n'existe pas encore.
+- **Appels privés** : le téléphone, dans l'en-tête d'une conversation, appelle ou rejoint. L'appel est
+  au-dessus des messages, comme la page d'un salon vocal, sur deux cinquièmes de la hauteur ; ceux que
+  l'on appelle sont des tuiles estompées, et quelqu'un resté seul peut refaire sonner. Chaque appel
+  entrant a une carte en haut de la fenêtre, quoi qu'elle montre : image, nom, serveur quand il y en a
+  plusieurs, refuser en rouge, répondre en vert. La première obéit à Ctrl+Entrée et à Échap, quand rien
+  d'autre ne veut de cette touche. Les conversations où il y a un appel sont marquées dans la liste, en
+  vert pour le nôtre et pour ceux qui sonnent. Dans la conversation, le message d'un appel dit combien
+  il a duré ou qu'il est resté sans réponse, avec un bouton pour le rejoindre ou pour rappeler.
 - **En-tête du salon** : icône du genre, nom, sujet ; à droite, dans l'ordre de Discord :
   fils, notifications, messages épinglés, liste des membres, champ de recherche, boîte de
   réception.
@@ -82,7 +90,7 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
 - **Réglages** : toute la fenêtre, catégories à gauche, contenu au milieu, fermeture (Échap) à
   droite.
 - **Raccourcis** : ceux de Discord (Ctrl+K, Alt+Haut/Bas, Ctrl+Alt+Haut/Bas, Échap, Ctrl+I,
-  Ctrl+U, Ctrl+E, Ctrl+G, Maj+Entrée, Ctrl+Maj+M, Ctrl+Maj+D...). Les onglets utilisent Ctrl+T, Ctrl+W, Ctrl+Tab.
+  Ctrl+U, Ctrl+E, Ctrl+G, Maj+Entrée, Ctrl+Maj+M, Ctrl+Maj+D, Ctrl+', Ctrl+Entrée...). Les onglets utilisent Ctrl+T, Ctrl+W, Ctrl+Tab.
   Les volets utilisent Ctrl+\, Ctrl+Maj+\, Ctrl+Maj+W, et Alt+Maj avec les flèches gauche et
   droite, Page précédente et Page suivante.
 

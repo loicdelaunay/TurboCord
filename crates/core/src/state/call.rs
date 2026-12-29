@@ -77,7 +77,7 @@ pub enum CallEnd {
     NoAnswer,
     #[error("disconnected by a moderator")]
     Disconnected,
-    /// A private call, which the server ended for us.
+    /// A private call, which the server ended for us, or a conversation that we lost.
     #[error("the call is over")]
     Over,
     /// The server lets nobody call them, or not us.

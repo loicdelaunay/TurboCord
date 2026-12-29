@@ -64,6 +64,7 @@ impl App<'_> {
         Guest { core, id, ear, user }
     }
 
+    #[track_caller]
     fn connected(&mut self, channel: Key) {
         self.until(|s| s.call.as_ref().is_some_and(|c| c.channel == channel && c.status == CallStatus::Connected));
         self.settle();
@@ -571,7 +572,7 @@ fn a_missed_call_can_be_returned(cx: &mut TestAppContext) {
     app.click(&button, Modifiers::none());
     app.connected(dm);
     until(|| bob.core.read(|s| s.incoming().iter().any(|call| call.channel == theirs)));
-    assert_eq!(label(&mut app).as_deref(), Some("In a call with you"));
+    assert_eq!(label(&mut app).as_deref(), Some("In the call"));
     app.core.leave_call();
     app.until(|s| s.call.is_none() && s.private_call(dm).is_none());
     until(|| bob.core.read(|s| s.incoming().is_empty()));
