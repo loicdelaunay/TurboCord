@@ -14,8 +14,8 @@ struct Paced {
     thread: Option<JoinHandle<()>>,
 }
 
-/// Catches up when late. Stops when `step` says `false`, or when what is returned is dropped.
-pub fn start(name: String, mut step: impl FnMut() -> bool + Send + 'static) -> Result<Box<dyn OpenDevice>> {
+/// Catches up when late, `step` being told by how much. Stops when it says `false`, or when what is returned is dropped.
+pub fn start(name: String, mut step: impl FnMut(Duration) -> bool + Send + 'static) -> Result<Box<dyn OpenDevice>> {
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
     let thread = thread::Builder::new()
@@ -24,7 +24,7 @@ pub fn start(name: String, mut step: impl FnMut() -> bool + Send + 'static) -> R
             // As those of real devices.
             crate::priority::raise();
             let mut next = Instant::now();
-            while !stopped.load(Relaxed) && step() {
+            while !stopped.load(Relaxed) && step(next.elapsed()) {
                 next += PERIOD;
                 thread::sleep(next.saturating_duration_since(Instant::now()));
             }

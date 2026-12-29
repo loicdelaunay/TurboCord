@@ -61,6 +61,7 @@ jobs:
         run: |
           sleep 20
           for report in ~/Library/Logs/DiagnosticReports/turbocord*.ips; do
+            [ -e "$report" ] || continue
             python3 -I .github/scripts/crash.py "$report"
           done
 
