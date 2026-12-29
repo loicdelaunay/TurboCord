@@ -2,7 +2,7 @@
 
 [English](../VOICE.md)
 
-État : plan du 29 décembre 2026, corrigé après relecture. Déjà faits : les paquets (`crates/rtp`), les messages (`turbocord_model::voice`), le serveur pour les salons vocaux (étape 1), la connexion (`client::voice`, étape 2), le son (`crates/audio`) et l'appel qui les réunit (`core::call`) : deux comptes se parlent dans un salon vocal, y compris là où l'UDP est bloqué (étape 4), et la fenêtre le montre (`crates/app/src/calls`). La vidéo voyage, pour les écrans partagés comme pour les caméras (`client::voice`, `server::voice`), avec des images inventées dans les tests ; rien n'en capture, n'en décode ni n'en montre encore. **(U)** marque ce qui n'est connu que par une documentation non officielle et par d'autres clients.
+État : plan du 29 décembre 2026, corrigé après relecture et au fil de la construction. Les étapes 1 à 8 sont faites : salons vocaux, appels privés et de groupe, écrans partagés avec leur son, caméras, dans l'application et dans `turbocord-server`. Tout cela a été vu en marche entre des applications sous Linux, dans des écrans virtuels, avec des voix et des images inventées. **Personne ne l'a essayé sur Discord, sous Windows, sous macOS, ni avec une vraie caméra ou un vrai micro.** **(U)** marque ce qui n'est connu que par une documentation non officielle et par d'autres clients.
 
 ## Décisions
 
@@ -131,9 +131,9 @@ Un WebSocket sur `{endpoint}/tunnel`, sur le port HTTPS, transporte les mêmes d
 
 ## Vidéo
 
-Décidé, et écrit sous forme de types : `turbocord_video`, `client::voice`, `core::video`. **Ce qui n'est pas indiqué comme vu en marche n'a pas été construit.**
+Fait dans `turbocord_video`, `client::voice`, `server::voice` et `core::shows`, et dessiné par `crates/app/src/calls`. **Les tableaux ci-dessous disent ce qui a été essayé, et ce qui n'a été que compilé.**
 
-**Un seul chemin pour toutes les images.** `Recording` (capture et encode) → `Sender::video` → le serveur → `Receive::video` → `Watching` (décode) → `VideoFeed`, que dessine une vue. Les types passent de l'un à l'autre champ par champ ; `crates/core/tests/video.rs` les tient ensemble avec un écran et un codec inventés.
+**Un seul chemin pour toutes les images.** `Recording` (capture et encode) → `Sender::video` → le serveur → `Receive::video` → `Watching` (décode) → `VideoFeed`, que dessine une vue. Les types passent de l'un à l'autre champ par champ ; `crates/core/tests/video.rs` les tient ensemble avec un écran et un codec inventés, et `crates/core/tests/calls/shows.rs` avec des appels entiers.
 
 - **Les images** sont en H.264, aucune ne renvoyant à une suivante, au profil « constrained baseline » avec le codec de Cisco, jusqu'à « High » avec ceux des systèmes, en unités séparées par des codes de départ, avec les paramètres dans chaque image entière, 1 Mio au plus. Le temps se compte en 1/90000 de seconde.
 - **Les pertes regardent la connexion.** Elle redemande ce qui manque, puis une image entière, et ne donne rien après un trou tant qu'elle n'est pas venue. Un décodeur ne voit donc que des images dans l'ordre. Il demande lui-même une image entière quand il commence, ou quand ce qu'on lui a donné est abîmé (`ask_keyframe`) ; la connexion répète la demande jusqu'à ce qu'il en vienne une.
@@ -192,13 +192,13 @@ Cisco paie les droits de brevet de H.264 pour le fichier qu'il compile lui-même
 - **Être sur le disque, c'est être activé.** L'interrupteur des paramètres télécharge ou supprime le fichier, dans `codecs/` du dossier de données. Il ne fait jamais partie de nos paquets.
 - **D'où il vient** : `https://ciscobinary.openh264.org`, aucun autre hôte. Cela en fait un de plus dans la règle 6 d'[ARCHITECTURE.md](ARCHITECTURE.md).
 - **Quel fichier** : la version 2.7.0, un fichier pour chaque sorte d'ordinateur pour laquelle nous publions. Les SHA-256 de l'archive et de son contenu sont dans le code source (`crates/video/src/openh264.rs`) ; le contenu est vérifié de nouveau avant chaque utilisation. Une nouvelle version de Cisco attend une des nôtres : si une faille y est trouvée, il faut en publier une aussitôt.
-- Essayé ici : les quatre archives ont été téléchargées et ont bien ces empreintes, celles du contenu étant les mêmes que dans le crate `openh264-sys2`. Celle de Linux a été décompressée et vérifiée par notre code. Ni question, ni interrupteur, ni téléchargement n'existent encore dans la fenêtre.
+- Essayé ici : les quatre archives ont été téléchargées et ont bien ces empreintes, celles du contenu étant les mêmes que dans le crate `openh264-sys2`. Celle de Linux a été téléchargée par l'application elle-même, après sa question, et le partage qui l'attendait a démarré aussitôt ; puis supprimée depuis les paramètres, et la question est revenue.
 
 Ce qui reste des brevets de H.264 permet-il d'utiliser les codecs des systèmes depuis un programme libre ? Aucun juriste ne l'a regardé. C'est ce que font les navigateurs.
 
 ### Le processus qui décode
 
-**Notre propre programme avec un argument** (`--turbocord-decode-video`), comme pour compiler les extensions, et non un second. Une mise à jour renomme un seul fichier, une AppImage et un bundle macOS n'en contiennent qu'un, et deux programmes de versions différentes ne peuvent jamais se rencontrer : la version accompagne l'argument. Sous Linux, c'est `/proc/self/exe` qui est lancé, le fichier même qui tourne, y compris si un paquet l'a remplacé. En échange, chaque processus charge un gros programme, dont les pages sont partagées. À partir d'un exemple de 6 Mo, un décodeur prend 19 Mo pour lui seul en 720p et 37 Mo en 1080p ; à partir de l'application elle-même, cela reste à mesurer.
+**Notre propre programme avec un argument** (`--turbocord-decode-video`), comme pour compiler les extensions, et non un second. Une mise à jour renomme un seul fichier, une AppImage et un bundle macOS n'en contiennent qu'un, et deux programmes de versions différentes ne peuvent jamais se rencontrer : la version accompagne l'argument. Sous Linux, c'est `/proc/self/exe` qui est lancé, le fichier même qui tourne, y compris si un paquet l'a remplacé. En échange, chaque processus charge un gros programme, dont les pages sont partagées. À partir d'un exemple de 6 Mo, un décodeur prend 19 Mo pour lui seul en 720p et 37 Mo en 1080p ; à partir de l'application elle-même, 20 Mo en 720p.
 
 Un processus par vidéo, pour qu'une vidéo hostile ne puisse ni arrêter ni lire les autres. Il reçoit deux tubes, ouvre son codec, **renonce à ses droits, et seulement ensuite lit le premier octet d'un inconnu**. S'il ne peut pas renoncer à un droit, il s'arrête : pas de vidéo plutôt qu'un décodeur sans protection. Il est relancé s'il meurt, trois fois par minute au plus, puis le volet dit que la vidéo ne peut pas être décodée. Il est arrêté quand une image prend plus de 5 s. L'application vérifie la taille de chaque image qui revient, et rien d'autre. Il s'arrête avec son volet, ou dès que celui-ci est caché.
 
@@ -287,7 +287,7 @@ l'icône près de l'horloge permet de couper le micro et de raccrocher.
 
 ## Budget
 
-Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à travers PulseAudio 16 et PipeWire 1.0 jouant dans le vide, ses crates en `opt-level = 2`. Serveur : tel que publié, en boucle locale, 29 décembre 2026 (`measure_fifty_people` et `measure_ten_viewers` dans ses tests).
+Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à travers PulseAudio 16 et PipeWire 1.0 jouant dans le vide, ses crates en `opt-level = 2`. Serveur : tel que publié, en boucle locale, 29 décembre 2026 (`measure_fifty_people` et `measure_ten_viewers` dans ses tests). Les lignes sur l'application entière : telle que publiée, le même jour, dans un écran virtuel avec un rendu logiciel, PulseAudio jouant dans le vide et le codec de Cisco ; les pourcentages sont ceux d'un cœur, sur une machine qui ne faisait presque rien d'autre.
 
 | | Limite | Mesuré |
 |---|---|---|
@@ -300,6 +300,12 @@ Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à 
 | Pareil en 1080p30 | | 35–77 % : 1,6 et 11–28 ms |
 | Regarder en 720p30, en 1080p30, sans carte graphique, sans dessiner | | 14–18 %, 24–32 % : 3,2–4,4 puis 6,6–7,4 ms pour décoder une image, 1,3–1,6 puis 2,6–3,2 pour la rapporter ; prête 5 à 13 ms après avoir été donnée |
 | Un écran partagé où rien ne bouge | | 1,3 % pour l'envoyer, 0,4 % pour le regarder |
+| L'application entière au repos, sans appel | | 0,4 %, 63 Mo en propre ; 0,5 % et 77 Mo après un quart d'heure d'appels et de vidéos |
+| Dans un appel avec deux personnes qui parlent, sans vidéo | | 12 à 17 % : 8 à 9 pour le son et son nettoyage, 0,5 pour le réseau, le reste pour dessiner qui parle et la durée ; 9 % micro coupé ; 68 Mo |
+| Partager en 720p30 un écran de 1920×1080 dont un tiers bouge, un spectateur | | 52 %, appel compris : 32 pour capturer, réduire et encoder ; 78 % avec notre propre image sur la page, sans carte graphique ; 96 Mo |
+| Pareil quand personne ne regarde | | 19 % |
+| Regarder en 720p30, appel compris | | 55 %, dont 35 pour dessiner la fenêtre sans carte graphique (12 images par seconde au plus), plus 11 % et 20 Mo pour le processus qui décode |
+| Pareil dans un volet qui n'est pas à l'écran | | 18 %, comme dans un appel sans vidéo, et aucun processus |
 | Après l'appel | 0 % | plus aucun thread |
 | Son inventé, pour une voix | 1 % sur un réseau propre, 5 % avec 5 % de pertes | 0 % ; 0,7–1,0 % |
 | Mémoire du client | +20 Mo pour le son, +50 Mo pour la vidéo | 7–17 ; 32–40 |
@@ -325,7 +331,7 @@ Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 �
 | `s`, `thin`, ces crates en 3 | 216 | 748 | 3,90 Mo |
 | `s`, `off`, ces crates en 3 | 304 | 765 | 3,91 Mo |
 
-Adopté : `[profile.release.package]` met en 2 `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`. Pour les images, `fast_image_resize`, `yuv`, `moq-video` et `turbocord-video` aussi : les 27 ms de chaque image partagée en 720p sont devenues 14. Pour l'application entière sous Linux, construite des deux façons le 29 décembre 2026, cela donne 52,02 Mo au lieu de 51,61, et 15,7 Mo au lieu de 15,5 une fois compressée avec `xz`.
+Adopté : `[profile.release.package]` met en 2 `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`. Pour les images, `fast_image_resize`, `yuv`, `moq-video` et `turbocord-video` aussi : les 27 ms de chaque image partagée en 720p sont devenues 14. Pour l'application entière sous Linux, construite des deux façons le 29 décembre 2026, cela donnait 52,02 Mo au lieu de 51,61, et 15,7 Mo au lieu de 15,5 une fois compressée avec `xz`. Avec les appels, la vidéo et leurs fenêtres : 55,9 Mo, et 16,9.
 
 ## Étapes
 
@@ -336,10 +342,10 @@ Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, 
 3. **Son et salons.** Appareils, test du micro, seuil de la voix, touche pour parler dans la fenêtre, se couper ou couper une personne, volumes, sons d'arrivée et de départ, ordinateur gardé éveillé, nombre de places, mentions des licences, texte de macOS pour le micro. *Terminé quand* chaque note ressort chez les autres, avec moins de 1 % de son inventé sur un réseau propre et moins de 5 % avec 5 % de pertes. **Fait** ; les autorisations que demande macOS n'ont jamais été vues : `crates/core/tests/calls` fait s'entendre jusqu'à quatre applications, à travers les déplacements, les modérateurs, les coupures, un serveur redémarré et 5 % de pertes dans chaque sens.
 4. **Vie réelle.** Déplacer et déconnecter quelqu'un, limites, repli sur le WebSocket, touche globale pour parler là où le système le permet, Docker (`443:443/udp`), pare-feu, guide (l'UDP 443 est peut-être déjà pris par un proxy en HTTP/3). *Terminé quand* un appel marche avec l'UDP bloqué. **Première version publiée : les salons vocaux.** **Fait** : déplacer et déconnecter, le tunnel, la touche pour parler partout, l'hébergement (`turbocord-server check`, fichiers et guide). Des appels avec l'UDP bloqué dès le début et en cours de route sont dans `crates/core/tests/calls` ; `scripts/try-network.py` les essaie entre des espaces de noms réseau, derrière un NAT et sur une ligne qui retarde, perd et bloque.
 5. **Appels.** Sonner, répondre, refuser, groupes, personnes bloquées, réponse sur un autre appareil. *Terminé quand* deux comptes s'appellent, l'un des deux redémarrant en cours de route. **Fait** : `crates/core/tests/calls/private.rs` le fait, et davantage : un groupe, un appel venu d'une autre instance pendant le premier, un serveur qui s'arrête pendant que ça sonne. Essayé à la main sous Linux, dans un écran virtuel, avec des voix inventées. Personne ne l'a essayé sur Discord, ni n'a entendu la sonnerie sur de vrais haut-parleurs.
-6. **Regarder.** H.264 dans un volet, image complète après une perte, rien de reçu quand c'est caché. *Terminé quand* les images d'un fichier enregistré correspondent à 0 et 2 % de pertes, et qu'une vidéo abîmée n'arrête que son propre volet. **Le chemin est fait**, pour les étapes 6 à 8 à la fois : dans `crates/server/tests/server/video.rs`, notre client et notre serveur transportent un clip, des caméras et des écrans inventés, avec des pertes, des lignes étroites, des tunnels et des spectateurs en retard.
-7. **Envoyer l'écran**, puis son audio. *Terminé quand* un écran virtuel arrive et que le débit suit la liaison simulée.
-8. **Caméra.** Deux qualités, une grille. *Terminé quand* chaque spectateur ne reçoit que la qualité demandée.
-9. **Plus tard.** Salons de scène, AV1, texture YUV dans GPUI.
+6. **Regarder.** H.264 dans un volet, image complète après une perte, rien de reçu quand c'est caché. *Terminé quand* les images d'un fichier enregistré correspondent à 0 et 2 % de pertes, et qu'une vidéo abîmée n'arrête que son propre volet. **Fait** : dans `crates/server/tests/server/video.rs`, notre client et notre serveur transportent un clip, des caméras et des écrans, avec des pertes, des lignes étroites, des tunnels et des spectateurs en retard ; `crates/video/tests/video` abîme ce que lit un vrai décodeur ; `crates/core/tests/calls/shows.rs` cache un partage, le montre de nouveau, et redémarre le serveur pendant ce temps.
+7. **Envoyer l'écran**, puis son audio. *Terminé quand* un écran virtuel arrive et que le débit suit la liaison simulée. **Fait**, et essayé à la main entre deux fenêtres : un écran, puis une fenêtre de X11 ; son audio, joué par un PulseAudio et entendu depuis un autre ; le serveur redémarré pendant ce temps ; la fenêtre fermée, et le partage arrêté depuis l'icône près de l'horloge ; une ligne à 0,5 Mb/s, puis à 0,2. À 0,2, voix comprises, l'image du spectateur est restée figée tant que cela durait, et celui qui partageait était averti que la connexion était lente ; le spectateur, lui, n'en a rien su.
+8. **Caméra.** Deux qualités, une grille. *Terminé quand* chaque spectateur ne reçoit que la qualité demandée. **Fait** : une petite tuile prend la petite qualité, et la meilleure n'est alors même pas encodée. Essayé avec des caméras inventées et avec une fenêtre prise pour une caméra, jamais avec une vraie.
+9. **Plus tard.** Salons de scène, AV1, texture YUV dans GPUI, dire à un spectateur que le réseau est trop lent, répondre à un appel caméra allumée.
 
 ## À essayer par le propriétaire du projet
 

@@ -2,7 +2,7 @@
 
 [Français](fr/VOICE.md)
 
-Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`), the server for voice channels (step 1), the connection (`client::voice`, step 2), the sound (`crates/audio`) and the call that joins them (`core::call`): two accounts talk in a voice channel, also where UDP is blocked (step 4), and the window shows it (`crates/app/src/calls`). Video travels, for shared screens and cameras (`client::voice`, `server::voice`), with invented pictures in the tests; nothing captures, decodes nor shows any yet. **(U)** marks what is known only from unofficial documentation and other clients.
+Status: plan of 29 December 2026, corrected after review and as it was built. Steps 1 to 8 are built: voice channels, private and group calls, shared screens with their sound, cameras, in the application and in `turbocord-server`. All of it was seen working between applications on Linux, in virtual screens, with invented voices and pictures. **Nobody has tried any of it on Discord, on Windows, on macOS, with a real camera nor with a real microphone.** **(U)** marks what is known only from unofficial documentation and other clients.
 
 ## Decisions
 
@@ -131,9 +131,9 @@ A WebSocket at `{endpoint}/tunnel`, on the HTTPS port, carries the same datagram
 
 ## Video
 
-Decided, and written down as types: `turbocord_video`, `client::voice`, `core::video`. **What is not marked as seen working was not built.**
+Built in `turbocord_video`, `client::voice`, `server::voice` and `core::shows`, and drawn by `crates/app/src/calls`. **The tables below say what was tried, and what was only compiled.**
 
-**One way for all pictures.** `Recording` (captures and encodes) → `Sender::video` → the server → `Receive::video` → `Watching` (decodes) → `VideoFeed`, which a view draws. Types go from one to the next field for field; `crates/core/tests/video.rs` holds them together with an invented screen and codec.
+**One way for all pictures.** `Recording` (captures and encodes) → `Sender::video` → the server → `Receive::video` → `Watching` (decodes) → `VideoFeed`, which a view draws. Types go from one to the next field for field; `crates/core/tests/video.rs` holds them together with an invented screen and codec, and `crates/core/tests/calls/shows.rs` with whole calls.
 
 - **Pictures** are H.264 without any that refers to a later one, constrained baseline profile from Cisco's codec, up to High from those of the systems, units separated by start codes, parameter sets with each whole picture, 1 MiB at most. Time counts in 1/90000 of a second.
 - **Losses are the business of the connection.** It asks for what is missing, then for a whole picture, and gives nothing after a hole until it comes. So a decoder only sees pictures in order. It asks for a whole one itself when it starts, or when what it was given is damaged (`ask_keyframe`); the connection repeats that until one comes.
@@ -192,13 +192,13 @@ Cisco pays the patent fees of H.264 for the file it builds itself, on four condi
 - **Being on the disk is being turned on.** The switch in the settings downloads or deletes the file, in `codecs/` of the data directory. It is never part of our packages.
 - **Where from**: `https://ciscobinary.openh264.org`, no other host. That is one more in rule 6 of [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Which file**: version 2.7.0, one file for each kind of computer that we publish for. The SHA-256 of the archive and of its content are in the source (`crates/video/src/openh264.rs`); the content is checked again before each use. A new version of Cisco waits for one of ours: when a hole is found in it, that is a release to make at once.
-- Tried here: the four archives were downloaded and have these hashes, those of the content being the same as in the crate `openh264-sys2`. The one for Linux was unpacked and checked by our code. No question, switch or download exists in the window yet.
+- Tried here: the four archives were downloaded and have these hashes, those of the content being the same as in the crate `openh264-sys2`. The one for Linux was downloaded by the application itself, after its question, and the stream that waited for it started at once; then it was deleted from the settings, and the question came back.
 
 Whether what remains of the H.264 patents allows using the codecs of the systems from a free program was not looked at by a lawyer. It is what browsers do.
 
 ### The process that decodes
 
-**Our own program with an argument** (`--turbocord-decode-video`), as for compiling plugins, not a second one. An update renames one file, an AppImage and a macOS bundle hold a single one, and two programs of different versions can never meet: the version goes with the argument. On Linux `/proc/self/exe` is started, the very file that runs, even if a package replaced it. In exchange each process maps a large program, whose pages are shared. Out of an example of 6 MB, a decoder has 19 MB of its own at 720p and 37 MB at 1080p; out of the application itself, it is to be measured.
+**Our own program with an argument** (`--turbocord-decode-video`), as for compiling plugins, not a second one. An update renames one file, an AppImage and a macOS bundle hold a single one, and two programs of different versions can never meet: the version goes with the argument. On Linux `/proc/self/exe` is started, the very file that runs, even if a package replaced it. In exchange each process maps a large program, whose pages are shared. Out of an example of 6 MB, a decoder has 19 MB of its own at 720p and 37 MB at 1080p; out of the application itself, 20 MB at 720p.
 
 One process for each video, so that a hostile one can neither stop nor read the others. It gets two pipes, opens its codec, **gives up its rights, and only then reads the first byte of a stranger**. If a right cannot be given up, it stops: no video rather than an unprotected decoder. It is started again when it dies, three times a minute at most, then the pane says that the video cannot be decoded. It is ended when a picture takes more than 5 s. The application checks the size of each picture that comes back and nothing else. It is stopped with its pane, or as soon as that is hidden.
 
@@ -286,7 +286,7 @@ the icon next to the clock can mute and hang up.
 
 ## Budget
 
-Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` through PulseAudio 16 and PipeWire 1.0 playing into nothing, its crates at `opt-level = 2`. Server: as released, on loopback, 29 December 2026 (`measure_fifty_people` and `measure_ten_viewers` in its tests).
+Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` through PulseAudio 16 and PipeWire 1.0 playing into nothing, its crates at `opt-level = 2`. Server: as released, on loopback, 29 December 2026 (`measure_fifty_people` and `measure_ten_viewers` in its tests). The lines about the whole application: as released, the same day, in a virtual screen with software rendering, PulseAudio playing into nothing and Cisco's codec; the percentages are of one core, on a machine that did little else.
 
 | | Limit | Measured |
 |---|---|---|
@@ -299,6 +299,12 @@ Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` thro
 | The same at 1080p30 | | 35–77 %: 1.6 and 11–28 ms |
 | Watching 720p30, 1080p30, software, not drawn | | 14–18 %, 24–32 %: 3.2–4.4 then 6.6–7.4 ms to decode a picture, 1.3–1.6 then 2.6–3.2 to bring it back; ready 5 to 13 ms after it is given |
 | A shared screen where nothing moves | | 1.3 % to send, 0.4 % to watch |
+| The whole application at rest, without a call | | 0.4 %, 63 MB of its own; 0.5 % and 77 MB after a quarter of an hour of calls and videos |
+| In a call with two people who talk, without video | | 12–17 %: 8–9 for the sound with its cleaning, 0.5 for the network, the rest to draw who talks and the timer; 9 % muted; 68 MB |
+| Sharing 720p30 from a screen of 1920×1080 where a third moves, one viewer | | 52 %, call included: 32 to capture, make smaller and encode; 78 % with our own picture on the page, without a graphics card; 96 MB |
+| The same while nobody watches | | 19 % |
+| Watching 720p30, call included | | 55 %, of which 35 to draw the window without a graphics card (12 pictures a second at most), plus 11 % and 20 MB for the process that decodes |
+| The same in a pane that is not on screen | | 18 %, as in a call without video, and no process |
 | After the call | 0 % | no thread left |
 | Sound invented, for a voice | 1 % on a clean network, 5 % with 5 % loss | 0 %; 0.7–1.0 % |
 | Client memory | +20 MB sound, +50 MB video | 7–17; 32–40 |
@@ -324,7 +330,7 @@ Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/
 | `s`, `thin`, these crates at 3 | 216 | 748 | 3.90 MB |
 | `s`, `off`, these crates at 3 | 304 | 765 | 3.91 MB |
 
-Adopted: `[profile.release.package]` puts `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` and `turbocord-audio` at 2; everything else stays at `s`. For pictures, `fast_image_resize`, `yuv`, `moq-video` and `turbocord-video` too: 27 ms for each picture shared at 720p became 14. On the whole application for Linux, built both ways on 29 December 2026, that is 52.02 MB instead of 51.61, and 15.7 MB instead of 15.5 once compressed with `xz`.
+Adopted: `[profile.release.package]` puts `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` and `turbocord-audio` at 2; everything else stays at `s`. For pictures, `fast_image_resize`, `yuv`, `moq-video` and `turbocord-video` too: 27 ms for each picture shared at 720p became 14. On the whole application for Linux, built both ways on 29 December 2026, that was 52.02 MB instead of 51.61, and 15.7 MB instead of 15.5 once compressed with `xz`. With calls, video and their windows: 55.9 MB, and 16.9.
 
 ## Steps
 
@@ -335,10 +341,10 @@ Tests run on loopback, with the real server, two or more `Core`, a synthetic mic
 3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss. **Built**; the permissions asked by macOS were never seen: `crates/core/tests/calls` has up to four applications hear one another, through moves, moderators, cuts, a restarted server and 5 % of loss each way.
 4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.** **Built**: moving and disconnecting, the tunnel, the key to talk everywhere, hosting (`turbocord-server check`, files and guide). Calls with UDP blocked from the start and midway are in `crates/core/tests/calls`; `scripts/try-network.py` tries them between network namespaces, behind a NAT and on a line that delays, loses and blocks.
 5. **Calls.** Ringing, answering, refusing, groups, blocked people, answered on another device. *Done when* two accounts call each other, one restarting midway. **Built**: `crates/core/tests/calls/private.rs` does that, and more: a group, a call from another instance during the first one, a server that stops while it rings. Tried by hand on Linux, in a virtual screen, with invented voices. Nobody has tried it on Discord, nor heard the ring on real speakers.
-6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane. **The way is built**, for steps 6 to 8 at once: `crates/server/tests/server/video.rs` has our client and server carry a clip, invented cameras and screens, with losses, narrow lines, tunnels and late viewers.
-7. **Sending the screen**, then its sound. *Done when* a virtual screen arrives and the rate follows the simulated link.
-8. **Camera.** Two qualities, a grid. *Done when* each viewer receives only the quality asked for.
-9. **Later.** Stage channels, AV1, YUV texture in GPUI.
+6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane. **Built**: `crates/server/tests/server/video.rs` has our client and server carry a clip, cameras and screens, with losses, narrow lines, tunnels and late viewers; `crates/video/tests/video` damages what a real decoder reads; `crates/core/tests/calls/shows.rs` hides a stream, shows it again, and restarts the server under it.
+7. **Sending the screen**, then its sound. *Done when* a virtual screen arrives and the rate follows the simulated link. **Built**, and tried by hand between two windows: a screen, then a window of X11; its sound, played by one PulseAudio and heard from another one; the server restarted meanwhile; the window closed, and sharing stopped from the icon next to the clock; a line of 0.5 Mb/s, then of 0.2. At 0.2, voices included, the picture of the viewer stood still for as long as that lasted, and the one who shared was told that the connection was slow; the viewer was told nothing.
+8. **Camera.** Two qualities, a grid. *Done when* each viewer receives only the quality asked for. **Built**: a small tile takes the small quality, and the best one is then not even encoded. Tried with invented cameras and with a window taken for one, never with a real camera.
+9. **Later.** Stage channels, AV1, YUV texture in GPUI, telling a viewer that the network is too slow, answering a call with the camera on.
 
 ## To be tried by the owner
 

@@ -35,11 +35,15 @@ How it will be done, in which order and with what limits: [the plan](VOICE.md).
 ## 2. Video and screen sharing
 
 **Server (`turbocord-server`)**
-- [x] Camera and shared screen relayed, without encoding them again (tried with invented pictures: the application makes none yet)
+- [x] Camera and shared screen relayed, without encoding them again
 - [x] Sending each person only what they look at, in the quality their connection can take
 - [x] The "Video" permission, and limits of quality and bitrate to set
 
 **Application**
-- [ ] Camera, sharing a window or the screen, with its sound
-- [ ] Decoding on the graphics card when it can
-- [ ] A video in a pane of the split view
+- [x] Camera, sharing a window or the screen, with its sound
+- [x] Watching one or several screens in a pane of the split view, in the whole window, full screen
+- [x] The codec of Cisco, downloaded after a question, where the system has none
+- [ ] The same on Discord: written, but nobody has tried it yet
+- [ ] Trying real cameras, Windows, macOS and Wayland, and the codecs of the systems
+- [ ] Decoding on the graphics card: written, never run
+- [ ] Drawing without the detour through the memory of the computer

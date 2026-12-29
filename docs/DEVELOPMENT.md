@@ -48,6 +48,7 @@ target/debug/examples/demo type 3180 omar general             # or is typing
 target/debug/examples/demo talk 3180 lounge amelie omar kenji # people talking in turn, until Ctrl+C
 target/debug/examples/demo call 3180 amelie                   # calls loic, until Ctrl+C; `call 3180 kenji group` for a group
 target/debug/examples/demo answer 3180 amelie                 # answers whoever calls her, after four seconds
+target/debug/examples/demo talk 3180 lounge amelie:screen zoe:camera # someone shares a screen, another one has a camera
 target/debug/examples/demo bots 3200                          # applications, see below
 ```
 
@@ -61,6 +62,13 @@ editing a message there fails, for instance. It also stands for KLIPY and GIPHY 
 each with an invented voice: the rings, the page and the encryption can be seen without any sound
 device. To talk oneself without a microphone, start the application with
 `TURBOCORD_DEV_MICROPHONE=140`, the pitch of the voice in hertz; `0` is a computer without one.
+
+In `talk`, `call` and `answer`, a name followed by `:screen`, `:camera` or both shows something that moves:
+charts, and somebody drawn with a few shapes, encoded for real by OpenH264 made from its source. To have a
+camera without one, `TURBOCORD_DEV_CAMERA="Notes"` films the window of that title (debug builds only). The
+application itself needs a codec, as everywhere: it offers to download that of Cisco, or takes it from
+`codecs/` in its data directory. Two windows need two X displays (`SCREEN`), and one shares what is on its own.
+Tell `demo serve` a folder to be able to restart it during a call.
 
 Build both at once, as above: the example turns on features of GPUI meant for tests,
 and building the application alone afterwards compiles everything a second time.
@@ -242,7 +250,8 @@ cargo run --release -p turbocord-audio --example talk -- 10 in=voice.wav out=res
 ```
 
 `cargo test -p turbocord-core --test calls` runs whole calls between several applications and the real
-server, in the time they take. One of its tests, ignored, joins a call with something else: a bot, or
+server, in the time they take; those of `calls::shows` share screens and cameras, whose pictures tell their
+number. One of its tests, ignored, joins a call with something else: a bot, or
 another client.
 
 `scripts/try-network.py`, as root, runs that same test between network namespaces: one computer behind

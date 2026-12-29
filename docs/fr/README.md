@@ -21,7 +21,7 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 
 > [!IMPORTANT]
 > **TurboCord est en plein développement : aucune version n'est encore à télécharger.**
-> Les fonctions marquées 🚧 attendent la première version publiée, celles marquées 🔭 viendront plus tard.
+> Les fonctions marquées 🚧 attendent la première version publiée.
 
 ## ✨ Fonctionnalités
 
@@ -31,7 +31,6 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - Mise en forme complète : code coloré, spoilers, citations, listes, mentions
 - Commandes slash, boutons et menus des bots, accès rapide avec <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIF de plusieurs sources : Discord, KLIPY et GIPHY (avec votre propre clé gratuite), vos favoris et un dossier de votre ordinateur
-- 🔭 Vidéo et partage d'écran, sur Discord et sur votre propre serveur ([ce qui est prévu](ROADMAP.md))
 
 ### 🎁 Intégré, chaque fonction avec son interrupteur
 <img src="images/translator.webp" alt="Des messages en allemand, en anglais et en espagnol avec leur traduction française dessous, et le contrôle des médias au-dessus du nom">
@@ -53,14 +52,25 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - Un badge montre d'où vient chaque guilde, et chaque action part toujours vers le bon serveur
 - Plusieurs comptes à la fois
 
-### 🎙️ Les salons vocaux
+### 🎙️ Les salons vocaux et les appels
 <img src="images/voice.webp" alt="Un salon vocal avec cinq personnes, un cercle vert autour de celles qui parlent, et la durée de l’appel au-dessus du nom">
 
 - Un clic pour rejoindre. Un cercle vert montre qui parle, et un compteur depuis combien de temps vous y êtes
 - Chiffrés de bout en bout : même votre propre serveur ne peut pas écouter
 - Appuyer pour parler, bruit et écho supprimés, un volume pour chaque personne jusqu'à 400 %
 - L'appel continue quand vous fermez la fenêtre. Sur votre propre serveur, il trouve aussi son chemin là où un réseau bloque le vocal
-- Essayés entre des comptes de notre propre serveur, jamais encore sur Discord lui-même
+- Des appels privés et de groupe qui sonnent, avec une notification pour y répondre quand la fenêtre est fermée
+
+### 📺 Écrans et caméras
+<img src="images/stream.webp" alt="Un appel où quelqu'un partage son écran, avec les caméras des autres au-dessous, à côté d'un salon textuel">
+
+- Partagez un écran ou une seule fenêtre, avec son audio si vous voulez : jamais les voix de l'appel
+- Regardez un ou plusieurs écrans dans un volet, à côté de vos conversations, dans toute la fenêtre ou en plein écran
+- Des caméras dans un salon vocal comme dans un appel privé
+- Ce que vous ne regardez pas n'est ni reçu ni décodé, et chaque vidéo est décodée dans un processus à part, sans droits
+- Vous voyez toujours que vous partagez, et vous arrêtez d'un clic, même fenêtre fermée
+
+⚠️ Le vocal, les appels et la vidéo ont été essayés entre des comptes de notre propre serveur, sous Linux, avec des images et des sons inventés. **Personne ne les a encore essayés sur Discord**, ni sous Windows ou macOS, ni avec une vraie caméra.
 
 ### 🗂️ De vrais onglets
 - Ouvrez un salon dans un nouvel onglet avec un clic du milieu
@@ -108,7 +118,7 @@ Les deux clients de Discord, et les cinq clients de la communauté écrits en Ru
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | Texte et fichiers | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Vocal et appels | ⚠️ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Vidéo, partage d'écran | ❌ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| Vidéo, partage d'écran | ⚠️ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | Fils, forums | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | Recherche | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Commandes et boutons de bots | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
@@ -130,13 +140,13 @@ Les deux clients de Discord, et les cinq clients de la communauté écrits en Ru
 | Code libre | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | Client officiel | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-⚠️ pour notre vocal : les salons et les appels privés marchent, essayés sur `turbocord-server` seulement. La vidéo n'existe pas encore.
+⚠️ pour notre vocal et notre vidéo : les salons, les appels privés, les caméras et le partage d'écran marchent, essayés sur `turbocord-server` seulement, jamais sur Discord.
 
 ### Performances
 
 | Client | Mémoire au repos | Processeur au repos | Démarrage, jusqu'à… | Téléchargement |
 |---|---|---|---|---|
-| **TurboCord** | 200 Mo, dont 61 en propre | 0,4 à 0,6 % d'un cœur | 0,2 s, fenêtre | aucun (programme : 52 Mo) |
+| **TurboCord** | 200 Mo, dont 61 en propre | 0,4 à 0,6 % d'un cœur | 0,2 s, fenêtre | aucun (programme : 56 Mo) |
 | Discord | 400 Mo à 2 Go | 1,1 à 1,9 % | environ 5 s, interface | 165 Mo |
 | Discord Phoenix | 58 à 290 Mo | 0,1 à 0,3 % | moins de 1 s, fenêtre | 231 Mo |
 | Dorion | environ 370 Mo | ? | ? | 5 à 12 Mo, 98 à 137 sous Linux |
@@ -178,7 +188,7 @@ TurboCord se présente sous son vrai nom, n'automatise rien et ne contourne aucu
 - un seul programme et une base SQLite, sans autre service à installer
 - HTTPS automatique
 - inscription **sur invitation**
-- salons vocaux, dont il ne fait que transmettre le son chiffré, y compris là où un réseau bloque l'UDP
+- salons vocaux, appels privés, caméras et partages d'écran, qu'il ne fait que transmettre, chiffrés, y compris là où un réseau bloque l'UDP
 - rôles, permissions, fils, forums, fichiers, recherche, webhooks, journal d'audit et double authentification
 
 Tout est expliqué dans le [guide d'hébergement](SELF_HOSTING.md).
@@ -203,7 +213,7 @@ Toutes les options sont dans le [guide des thèmes](THEMES.md).
 
 ## 🛠️ Contribuer
 
-L'[architecture](ARCHITECTURE.md) et le [guide de développement](DEVELOPMENT.md) expliquent comment le projet est construit et comment le lancer avec un serveur de démonstration. La suite a [son plan](VOICE.md) : la vidéo.
+L'[architecture](ARCHITECTURE.md) et le [guide de développement](DEVELOPMENT.md) expliquent comment le projet est construit et comment le lancer avec un serveur de démonstration. Le fonctionnement des appels et de la vidéo a [son propre document](VOICE.md).
 
 La documentation est en anglais dans `docs`, avec un dossier pour chaque autre langue, comme celui-ci.
 

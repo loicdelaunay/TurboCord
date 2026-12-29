@@ -190,7 +190,9 @@ impl State {
         let Some(call) = self.call.as_ref().filter(|call| call.channel.instance == person.instance) else {
             return Some(VideoEnd::NoCall);
         };
-        let shares = self.voice_state(call.channel, person.id).is_some_and(|v| v.self_stream);
+        // Ours is seen without a stream: see `Videos::screen`.
+        let ours = self.instance(person.instance).is_some_and(|i| i.me.id == person.id);
+        let shares = !ours && self.voice_state(call.channel, person.id).is_some_and(|v| v.self_stream);
         (!shares).then_some(VideoEnd::NothingShared)
     }
 }

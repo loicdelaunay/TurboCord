@@ -53,6 +53,20 @@ shapes, state layers, type scale and motion come from Material 3.
   everybody can join has a lock on its icon. A right click on the microphone leads to its settings.
   Volume from 0 to 400 %, muting for oneself and what moderators do are in the menu of the person,
   who can also be dragged to another voice channel. No button for what does not exist yet.
+- **Screens and cameras**: two buttons, camera and sharing, at the bottom of the page of a call and in the
+  card "Voice connected", green while the others see something. They are not there without the permission.
+  Sharing opens a dialog: screens or windows with what they show now, quality, pictures a second, what
+  matters on a slow connection, and a switch for the sound. While we share, a red line in the card says
+  what, with a button to stop, whatever the window shows; the icon next to the clock has a green dot,
+  says it, and stops it too. A red "LIVE" is beside whoever shares their screen, in the sidebar and in
+  their tile, and a click on it watches. What they share has a tile of its own, with a button to watch:
+  the screens being watched then come in front, as large as possible, and everybody else goes below, in
+  one line or in a grid where the page is narrow and high. Above a conversation, a call where a screen is
+  watched takes three fifths of the height. The volume of a screen, filling the window (also a double click)
+  and leaving are over its pictures, while the pointer or the keyboard is there; full screen (`F`) and
+  Escape are in the whole window. A camera fills the tile of its owner, ours as in a mirror. What
+  cannot be shown says why in its tile, with a button when something can be done. The header of a private
+  conversation has a second button that calls with the camera on.
 - **Private calls**: the telephone in the header of a conversation calls, or joins. The call is above
   the messages, like the page of a voice channel, in two fifths of the height; those being called are
   dimmed tiles, and someone left alone may ring again. A card per incoming call is at the top of

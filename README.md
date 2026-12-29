@@ -21,7 +21,7 @@ Your Discord guilds and your own server, in the same window.**
 
 > [!IMPORTANT]
 > **TurboCord is under heavy development: there is nothing to download yet.**
-> Features marked 🚧 are waiting for the first published release, those marked 🔭 come later.
+> Features marked 🚧 are waiting for the first published release.
 
 ## ✨ Features
 
@@ -31,7 +31,6 @@ Your Discord guilds and your own server, in the same window.**
 - Full formatting: highlighted code, spoilers, quotes, lists, mentions
 - Slash commands, bot buttons and menus, quick switcher with <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIFs from several sources: Discord, KLIPY and GIPHY (with your own free key), your favourites and a folder on your computer
-- 🔭 Video and screen sharing, on Discord and on your own server ([what is planned](docs/ROADMAP.md))
 
 ### 🎁 Built in, each with its own switch
 <img src="docs/images/translator.webp" alt="Messages in German, French and Spanish with their English translation below, and the media controls above the name">
@@ -53,14 +52,25 @@ Your Discord guilds and your own server, in the same window.**
 - A badge shows where each guild comes from, and each action always goes to the right server
 - Several accounts at once
 
-### 🎙️ Voice channels
+### 🎙️ Voice channels and calls
 <img src="docs/images/voice.webp" alt="A voice channel with five people, a green ring around those who talk, and the timer of the call above the name">
 
 - One click to join. A green ring shows who talks, and a timer how long you have been there
 - Encrypted from end to end: not even your own server can listen
 - Push to talk, noise and echo removed, a volume for each person up to 400 %
 - The call goes on when you close the window. On your own server, it also finds its way where a network blocks voice
-- Tried between accounts of our own server, never on Discord itself yet
+- Private and group calls that ring, with a notification to answer them when the window is closed
+
+### 📺 Screens and cameras
+<img src="docs/images/stream.webp" alt="A call where somebody shares their screen, with the cameras of the others below, beside a text channel">
+
+- Share a screen or a single window, with its sound if you want: never the voices of the call
+- Watch one or several screens in a pane, beside your conversations, in the whole window or full screen
+- Cameras in a voice channel as in a private call
+- What you do not look at is neither received nor decoded, and each video is decoded in a process of its own, without rights
+- You always see that you are sharing, and stop in one click, even with the window closed
+
+⚠️ Voice, calls and video were tried between accounts of our own server, on Linux, with invented pictures and sounds. **Nobody has tried them on Discord yet**, nor on Windows, macOS or with a real camera.
 
 ### 🗂️ Real tabs
 - Open a channel in a new tab with a middle click
@@ -108,7 +118,7 @@ Discord's own two clients, and the five community clients written in Rust that p
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | Text chat, files | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Voice and calls | ⚠️ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Video, screen sharing | ❌ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| Video, screen sharing | ⚠️ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | Threads, forums | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | Search | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Bot commands, buttons | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
@@ -130,13 +140,13 @@ Discord's own two clients, and the five community clients written in Rust that p
 | Open source | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | Official client | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-⚠️ for our voice: channels and private calls work, tried on `turbocord-server` only. Video does not exist yet.
+⚠️ for our voice and our video: channels, private calls, cameras and shared screens work, tried on `turbocord-server` only, never on Discord.
 
 ### Performance
 
 | Client | Memory at rest | Processor at rest | Start, until… | Download |
 |---|---|---|---|---|
-| **TurboCord** | 200 MB, of which 61 of its own | 0.4–0.6 % of a core | 0.2 s, window | none yet (program: 52 MB) |
+| **TurboCord** | 200 MB, of which 61 of its own | 0.4–0.6 % of a core | 0.2 s, window | none yet (program: 56 MB) |
 | Discord | 400 MB to 2 GB | 1.1–1.9 % | about 5 s, interface | 165 MB |
 | Discord Phoenix | 58–290 MB | 0.1–0.3 % | under 1 s, window | 231 MB |
 | Dorion | about 370 MB | ? | ? | 5–12 MB, 98–137 on Linux |
@@ -178,7 +188,7 @@ TurboCord says who it is, automates nothing and gets around no captcha. Your ses
 - a single program and a SQLite database, with no other service to install
 - automatic HTTPS
 - registration **by invitation**
-- voice channels, whose encrypted sound it only passes on, also where a network blocks UDP
+- voice channels, private calls, cameras and shared screens, which it only passes on, encrypted, also where a network blocks UDP
 - roles, permissions, threads, forums, files, search, webhooks, audit log and two-factor authentication
 
 Everything is explained in the [hosting guide](docs/SELF_HOSTING.md).
@@ -203,7 +213,7 @@ Every option is in the [theme guide](docs/THEMES.md).
 
 ## 🛠️ Contribute
 
-The [architecture](docs/ARCHITECTURE.md) and the [development guide](docs/DEVELOPMENT.md) explain how the project is built and how to run it with a demonstration server. What comes next has [its plan](docs/VOICE.md): video.
+The [architecture](docs/ARCHITECTURE.md) and the [development guide](docs/DEVELOPMENT.md) explain how the project is built and how to run it with a demonstration server. How calls and video work is in [a document of its own](docs/VOICE.md).
 
 The documentation is in English in `docs`, with one folder for each other language, such as [`docs/fr`](docs/fr/README.md).
 

@@ -24,7 +24,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | Translations | On this computer, off by default: Mozilla's models for Firefox, downloaded one language at a time, run by a WebAssembly module. See the `translate` crate. |
 | Languages | French and English, detected from the system. |
 | Developer mode | Performance overlay, network inspector, raw data, plugin console. |
-| Out of scope for now | Android. Video and screen sharing, in the client and in `turbocord-server`, come next: see [ROADMAP.md](ROADMAP.md) and the plan, [VOICE.md](VOICE.md). Never: buying Nitro, Quests; these and Activities link to discord.com. |
+| Out of scope for now | Android, stage channels. Never: buying Nitro, Quests; these and Activities link to discord.com. |
 | Licence | GPL-3.0-only; the plugin SDK, its WIT files and the example plugins are MIT. |
 
 ## Rules
@@ -367,20 +367,24 @@ pub struct Call { pub channel: Key, pub guild: Option<Key> /* None in a conversa
 - `CoreConfig::backends` gives the sound devices: those of the computer, or `Synthetic`. Tests of
   whole calls are in `crates/core/tests/calls`, through a network that is cut and loses packets.
 
-**Its videos.** The names are there, and the checks before each action; the actions themselves are
-for steps 6 to 8 of [VOICE.md](VOICE.md). No button leads to them.
+**Its videos.** `core::shows` holds them inside the task of the call: what we capture, a connection for
+each stream, ours or watched, and a decoder for each video on screen. Nothing of it outlives the call,
+nor follows us to another channel.
 
 ```rust
 impl Core {
     pub async fn video_offers(&self) -> Result<Offers>; pub async fn video_preview(&self, source: Source, size: (u32, u32)) -> Result<Image>;
     pub async fn video_codecs(&self) -> Result<Codecs>;
-    pub fn start_sharing(&self, source: Source, settings: Settings) -> Result<()>; pub fn stop_sharing(&self);
+    pub fn start_sharing(&self, share: Share) -> Result<()>; pub fn stop_sharing(&self);   // Share { source, name, settings, sound: Option<Heard> }
     pub fn turn_camera(&self, camera: Option<(Source, Settings)>) -> Result<()>;
     pub fn watch(&self, person: Key) -> Result<()>; pub fn stop_watching(&self, person: Key);
     pub fn video(&self, video: VideoId, size: (u32, u32)) -> Result<VideoFeed>;   // VideoId { person: Key, screen: bool }
+    pub fn try_camera(&self, camera: Option<SourceId>, size: (u32, u32)) -> Result<CameraTest>;   // for us alone, without a call
+    pub fn codec(&self) -> &OpenH264; pub async fn install_codec(&self, packed: Vec<u8>) -> Result<(), InstallError>; pub async fn remove_codec(&self) -> io::Result<()>;
 }
 impl VideoFeed { pub async fn next(&mut self) -> Option<Image>; pub fn resize(&self, size: Option<(u32, u32)>); }   // dropped: nothing is received
-pub struct Videos { pub screen: Option<Sent>, pub camera: Option<Sent>, pub watched: BTreeMap<Key, Watched>, pub cameras: BTreeMap<Key, Option<(u32, u32)>> }
+pub struct Videos { pub screen: Option<Sent>, pub camera: Option<Sent>, pub watched: BTreeMap<Key, Watched>, pub cameras: BTreeMap<Key, Option<(u32, u32)>>,
+                    pub failed: BTreeMap<VideoId, video::Error> }
 ```
 
 - To read: `State::videos`, announced by `Change::Call`. Pictures are not: they only wake the view
@@ -390,7 +394,20 @@ pub struct Videos { pub screen: Option<Sent>, pub camera: Option<Sent>, pub watc
   `VideoEnd::wants_codec` calls for offering Cisco's codec.
 - `Instance::video_limits` is the best that may be sent there, and `allowed_video` what the choices
   of the user become.
-- `CoreConfig::video` gives the devices.
+- A screen is captured first, and the server only asked for a stream once there is a picture: nobody is
+  told of a screen that the user did not choose in the end. The camera is said in our voice state, for the
+  same reason, once it gives something. Another source goes into the same stream.
+- A stream has its own delays and its own attempts. After a new session of the main gateway it is asked for
+  again once our place is confirmed, and those we watched once their author shares again: a restarted
+  server brings all of it back. Without a connection for 90 s, it is over.
+- Answers do not say what they answer: only the last one awaited counts (`owed`).
+- A decoder is there for as long as a `VideoFeed` has a size, 25 at most. One that fails is in
+  `Videos::failed`, its sound goes on, and another feed or another codec tries again.
+- The sound of a watched screen is heard whether it is on screen or not, with a volume of its own
+  (`PersonSound::stream`). It shows nobody as speaking.
+- Kept in `config.toml` (`Settings::video`): size, pictures a second, pointer, sound, and which camera.
+  Never that something was shared, nor that the camera was on.
+- `CoreConfig::video` gives the devices, `shared_sounds` what the computer plays.
 
 Data directory: `config.toml` (settings, instances, no secrets), `state.json`
 (tabs and panes, last channels, drafts, GIF favourites, whether we are muted), `plugins/`, `themes/`, `translator/`
@@ -475,6 +492,14 @@ metrics of each density; `ui` turns it into Material 3 components.
   times a second while people talk, and only the person concerned is drawn again. The others
   compare what they would show with what they do, and stay still. Before joining a call of official
   Discord on a computer that has a proxy, `calls::join` says that the sound goes round it.
+- `calls::show` has one `Show` for each video on screen, whatever the number of places that show it: it asks
+  for the size of the largest one. A place where a picture has waited 1.5 s to be painted is not seen
+  (another page, a hidden window, scrolled away): without any other, the video is not received any more, and
+  comes back with the next painting. Each picture is a new `RenderImage`, and the former one is given back
+  at once. Only the `Screen` that shows it is drawn again; without a graphics card the whole window is
+  painted each time, hence 12 pictures a second at most.
+- `calls::stream` is the tile of a shared screen, `calls::cinema` a video in the whole window,
+  `calls::picker` the choice of what to share, `calls::codec` the question before downloading from Cisco.
 - `plugins::Bridge` is the `Hooks` of the core: it turns events into those of
   `plugin-host`, only when a running plugin wants them. What plugins ask for comes back
   as one batch, from their thread to the interface.

@@ -56,6 +56,21 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   à ses paramètres. Le volume de 0 à 400 %, rendre muet pour soi et ce que font les modérateurs sont dans le menu de la
   personne, que l'on peut aussi glisser vers un autre salon vocal. Aucun bouton pour ce qui
   n'existe pas encore.
+- **Écrans et caméras** : deux boutons, caméra et partage, en bas de la page d'un appel et dans la carte
+  « Voix connectée », verts tant que les autres voient quelque chose. Sans la permission, ils n'y sont
+  pas. Partager ouvre une boîte de dialogue : écrans ou fenêtres avec ce qu'ils montrent, qualité, images
+  par seconde, ce qui compte quand la connexion est lente, et un interrupteur pour le son. Pendant un
+  partage, une ligne rouge de la carte dit quoi, avec un bouton pour arrêter, quoi que montre la fenêtre ;
+  l'icône près de l'horloge a un point vert, le dit, et l'arrête aussi. « EN DIRECT », en rouge, est à
+  côté de qui partage son écran, dans la barre latérale et sur sa tuile, et un clic dessus le regarde. Ce
+  qui est partagé a sa propre tuile, avec un bouton pour regarder : les écrans regardés passent alors
+  devant, aussi grands que possible, et tous les autres au-dessous, sur une ligne, ou en grille là où la
+  page est étroite et haute. Au-dessus d'une conversation, un appel où l'on regarde un écran prend trois
+  cinquièmes de la hauteur. Le volume d'un écran, remplir la fenêtre (aussi par un double clic) et ne plus
+  regarder sont sur ses images, tant que le pointeur ou le clavier y est ; le plein écran (`F`) et Échap
+  sont dans la fenêtre entière. Une caméra remplit la tuile de son propriétaire, la nôtre comme dans un
+  miroir. Ce qui ne peut pas être montré dit pourquoi dans sa tuile, avec un bouton quand on peut y faire
+  quelque chose. L'en-tête d'une conversation privée a un second bouton, qui appelle caméra allumée.
 - **Appels privés** : le téléphone, dans l'en-tête d'une conversation, appelle ou rejoint. L'appel est
   au-dessus des messages, comme la page d'un salon vocal, sur deux cinquièmes de la hauteur ; ceux que
   l'on appelle sont des tuiles estompées, et quelqu'un resté seul peut refaire sonner. Chaque appel

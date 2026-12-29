@@ -35,11 +35,15 @@ Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.
 ## 2. La vidéo et le partage d'écran
 
 **Serveur (`turbocord-server`)**
-- [x] Relais de la caméra et du partage d'écran, sans les réencoder (essayé avec des images inventées : l'application n'en fait pas encore)
+- [x] Relais de la caméra et du partage d'écran, sans les réencoder
 - [x] N'envoyer à chacun que ce qu'il regarde, dans la qualité que sa connexion supporte
 - [x] Permission « Vidéo », et limites de qualité et de débit réglables
 
 **Application**
-- [ ] Caméra, partage d'une fenêtre ou de l'écran, avec le son
-- [ ] Décodage par la carte graphique quand elle le permet
-- [ ] Une vidéo dans un volet de la vue partagée
+- [x] Caméra, partage d'une fenêtre ou de l'écran, avec le son
+- [x] Regarder un ou plusieurs écrans dans un volet de la vue partagée, dans toute la fenêtre, en plein écran
+- [x] Le codec de Cisco, téléchargé après une question, là où le système n'en a pas
+- [ ] Pareil sur Discord : écrit, mais personne ne l'a encore essayé
+- [ ] Essayer de vraies caméras, Windows, macOS et Wayland, et les codecs des systèmes
+- [ ] Décodage par la carte graphique : écrit, jamais exécuté
+- [ ] Dessiner sans le détour par la mémoire de l'ordinateur

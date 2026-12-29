@@ -49,6 +49,7 @@ target/debug/examples/demo type 3180 omar general             # ou est en train 
 target/debug/examples/demo talk 3180 lounge amelie omar kenji # des gens parlent à tour de rôle, jusqu'à Ctrl+C
 target/debug/examples/demo call 3180 amelie                   # appelle loic, jusqu'à Ctrl+C ; `call 3180 kenji group` pour un groupe
 target/debug/examples/demo answer 3180 amelie                 # répond à qui l'appelle, après quatre secondes
+target/debug/examples/demo talk 3180 lounge amelie:screen zoe:camera # quelqu'un partage un écran, une autre a une caméra
 target/debug/examples/demo bots 3200                          # des applications, voir plus bas
 ```
 
@@ -63,6 +64,14 @@ n'importe quel texte comme clé.
 `closed`), chacune avec une voix inventée : les anneaux, la page et le chiffrement se voient sans
 aucun appareil audio. Pour parler soi-même sans micro, lancez l'application avec
 `TURBOCORD_DEV_MICROPHONE=140`, la hauteur de la voix en hertz ; `0` est un ordinateur sans micro.
+
+Dans `talk`, `call` et `answer`, un nom suivi de `:screen`, de `:camera` ou des deux montre quelque chose
+qui bouge : des graphiques, et quelqu'un dessiné en quelques formes, vraiment encodés par OpenH264 compilé
+depuis ses sources. Pour avoir une caméra sans en avoir, `TURBOCORD_DEV_CAMERA="Notes"` filme la fenêtre de
+ce titre (versions de développement seulement). L'application elle-même a besoin d'un codec, comme partout :
+elle propose de télécharger celui de Cisco, ou le prend dans `codecs/`, dans son dossier de données. Deux
+fenêtres demandent deux écrans X (`SCREEN`), et chacune partage ce qui est sur le sien. Donnez un dossier à
+`demo serve` pour pouvoir le redémarrer pendant un appel.
 
 Compilez les deux en même temps, comme ci-dessus : l'exemple active des fonctionnalités de
 GPUI destinées aux tests, et compiler ensuite l'application seule recompile tout une seconde
@@ -252,7 +261,8 @@ cargo run --release -p turbocord-audio --example talk -- 10 in=voice.wav out=res
 ```
 
 `cargo test -p turbocord-core --test calls` fait passer des appels entiers entre plusieurs
-applications et le vrai serveur, dans le temps qu'ils prennent. Un de ces tests, ignoré, rejoint un
+applications et le vrai serveur, dans le temps qu'ils prennent ; ceux de `calls::shows` partagent des
+écrans et des caméras, dont les images disent leur numéro. Un de ces tests, ignoré, rejoint un
 appel avec autre chose : un bot, ou un autre client.
 
 `scripts/try-network.py`, en root, lance ce même test entre des espaces de noms réseau : un
