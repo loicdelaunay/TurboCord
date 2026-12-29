@@ -145,11 +145,26 @@ fn read(bus: Connection, owner: String, identity: Option<String>) -> BoxFuture<'
 struct Desk<'a> {
     bus: Connection,
     players: BTreeMap<String, Known>,
+    /// The names heard of, with their owners, while asking who is there.
+    since: Option<HashMap<String, Option<String>>>,
     work: Work,
     tell: &'a Tell,
 }
 
-impl Desk<'_> {
+impl<'a> Desk<'a> {
+    fn new(bus: Connection, tell: &'a Tell) -> Self {
+        let mut desk = Self { bus, players: BTreeMap::new(), since: None, work: Work::new(), tell };
+        desk.ask();
+        desk
+    }
+
+    fn ask(&mut self) {
+        if self.since.is_none() {
+            self.since = Some(HashMap::new());
+            self.work.push(there(self.bus.clone()));
+        }
+    }
+
     fn tell(&self) {
         let there = self.players.values().filter(|p| !p.names.is_empty());
         let all = there.filter_map(|p| Some(p.playing.as_ref()?.0.clone()));
@@ -160,6 +175,9 @@ impl Desk<'_> {
     fn owned(&mut self, name: String, owner: Option<String>) {
         if name == ECHO {
             return;
+        }
+        if let Some(since) = &mut self.since {
+            since.insert(name.clone(), owner.clone());
         }
         let mut left = None;
         for (id, player) in &mut self.players {
@@ -200,10 +218,12 @@ impl Desk<'_> {
     fn done(&mut self, done: Done) {
         match done {
             Done::There(there) => {
-                for (name, owner) in there {
-                    // What was said since is more recent.
+                let mut all: HashMap<_, _> = there.into_iter().map(|(name, owner)| (name, Some(owner))).collect();
+                // More recent.
+                all.extend(self.since.take().unwrap_or_default());
+                for (name, owner) in all.into_iter().filter(|(_, owner)| owner.is_some()) {
                     if !self.players.values().any(|p| p.names.contains(&name)) {
-                        self.owned(name, Some(owner));
+                        self.owned(name, owner);
                     }
                 }
             }
@@ -213,7 +233,7 @@ impl Desk<'_> {
                 self.players.remove(&owner);
                 if full {
                     // There is room again for one that had none.
-                    self.work.push(there(self.bus.clone()));
+                    self.ask();
                 }
             }
             Done::Settled(owner) => {
@@ -290,9 +310,7 @@ async fn serve(bus: Connection, mut orders: mpsc::UnboundedReceiver<(String, Ord
     let mut names = MessageStream::for_match_rule(names, &bus, None).await?.fuse();
     let mut changes = MessageStream::for_match_rule(changes, &bus, None).await?.fuse();
 
-    let work = Work::new();
-    let mut desk = Desk { bus: bus.clone(), players: BTreeMap::new(), work, tell };
-    desk.work.push(there(bus.clone()));
+    let mut desk = Desk::new(bus.clone(), tell);
     loop {
         select! {
             order = orders.next() => match order {

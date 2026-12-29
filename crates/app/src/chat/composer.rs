@@ -957,7 +957,9 @@ impl Composer {
         let quitting = App::on_app_quit(cx, {
             let (desk, cut) = (desk.clone(), cut.clone());
             move |cx| {
-                let left = desk.leaving(channel).and_then(|l| cut.onwards(l.place));
+                // From the one on its way, which may still be waiting for its turn: better
+                // twice than a hole.
+                let left = desk.leaving(channel).and_then(|l| cut.onwards(l.place - 1));
                 left.into_iter().for_each(|left| put_in_draft(channel, left, cx));
                 std::future::ready(())
             }

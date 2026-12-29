@@ -228,6 +228,21 @@ async fn one_that_had_no_room_comes_as_another_leaves() {
     heard.until("the last one", |all| there(all, &late)).await;
 }
 
+/// Who was there is asked while names come and go: what is heard meanwhile is more recent.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_left_as_we_arrived_does_not_come_back() {
+    let Some(bus) = Bus::start() else { return };
+    let (tell, _told) = mpsc::unbounded();
+    let bus = bus.connect().build().await.unwrap();
+    let mut desk = Desk::new(bus, &tell);
+    let [gone, moved, there] = ["Gone", "Moved", "There"].map(|n| format!("{NAMES}.{n}"));
+    desk.owned(gone.clone(), None);
+    desk.owned(moved.clone(), Some(":1.7".into()));
+    desk.done(Done::There([&gone, &moved, &there].map(|n| (n.clone(), ":1.6".to_owned())).into()));
+    let names: Vec<_> = desk.players.iter().map(|(id, p)| (id.as_str(), p.names.clone())).collect();
+    assert_eq!(names, [(":1.6", vec![there]), (":1.7", vec![moved])]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_player_that_says_far_too_much_is_not_read() {
     let Some(bus) = Bus::start() else { return };

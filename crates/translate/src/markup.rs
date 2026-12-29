@@ -59,7 +59,7 @@ pub(crate) fn translate<E>(
     capitals: bool,
     sentence: &mut impl FnMut(&str) -> Result<String, E>,
 ) -> Result<String, E> {
-    let mut work = Work { capitals, sentence };
+    let mut work = Work { capitals, hidden: false, sentence };
     let mut out = String::with_capacity(message.len() + message.len() / 4);
     for pieces in sentences(message) {
         // Japanese and Chinese have no space between sentences, others do.
@@ -67,13 +67,16 @@ pub(crate) fn translate<E>(
             out.push(' ');
         }
         let translated = work.pieces(&pieces, false)?;
+        work.hidden ^= switches(&pieces);
         if acting(&inline(&translated)) == acting(&pieces) {
             out.push_str(&translated);
         } else {
             out.extend(pieces.iter().map(|p| p.text()));
         }
     }
-    Ok(out)
+    // What two sentences only make together, such as a block of code.
+    let same = acting(&sentences(&out).concat()) == acting(&sentences(message).concat());
+    Ok(if same { out } else { message.to_owned() })
 }
 
 fn acting<'a>(pieces: &[Piece<'a>]) -> Vec<&'a str> {
@@ -82,8 +85,15 @@ fn acting<'a>(pieces: &[Piece<'a>]) -> Vec<&'a str> {
     acting
 }
 
+/// Whether what follows is no longer hidden, or no longer shown.
+fn switches(pieces: &[Piece]) -> bool {
+    pieces.iter().filter(|p| **p == Piece::Mark("||")).count() % 2 == 1
+}
+
 struct Work<'f, F> {
     capitals: bool,
+    /// The sentence starts inside of a spoiler.
+    hidden: bool,
     sentence: &'f mut F,
 }
 
@@ -102,7 +112,9 @@ impl<E, F: FnMut(&str) -> Result<String, E>> Work<'_, F> {
         let sign = |p: &&Piece| matches!(p, Piece::Mark(_)) || p.is_link();
         let start = first - pieces[..first].iter().rev().take_while(sign).count();
         let end = last + 1 + pieces[last + 1..].iter().take_while(sign).count();
-        if let Some(translated) = self.styles_apart(&pieces[start..end], within)? {
+        // From the middle of a spoiler, its end would pass for the start of another.
+        let hidden = !within && self.hidden != switches(&pieces[..start]);
+        if !hidden && let Some(translated) = self.styles_apart(&pieces[start..end], within)? {
             return Ok(text(&pieces[..start]) + &translated + &text(&pieces[end..]));
         }
         let mut all = Joined::default();
@@ -179,6 +191,9 @@ impl<E, F: FnMut(&str) -> Result<String, E>> Work<'_, F> {
                 open => {
                     let closes = |p: &Piece| p == open || *open == Piece::Kept("[") && p.text().starts_with("](");
                     let Some(end) = after.iter().position(closes) else { return Ok(None) };
+                    if *open != Piece::Mark("||") && switches(&after[..end]) {
+                        return Ok(None);
+                    }
                     styled = true;
                     rest = &after[end + 1..];
                     open.text().to_owned() + &self.pieces(&after[..end], true)? + after[end].text()
@@ -587,6 +602,8 @@ mod tests {
             "lis ［ce lien］(https://a.b/c) vite",
             "lis ［ce lien］(<https://a.b/c>) vite",
             "un ｜｜mot｜｜ ici",
+            // A sentence alone does nothing: together they would show what is hidden.
+            "du ｀｀｀\n||mot||\nou ｀｀｀",
         ] {
             let mut engine = |s: &str| {
                 let narrow = |c: char| {
@@ -607,6 +624,9 @@ mod tests {
             ("a la fin ||il meurt||", "||meurt il|| fin la a"),
             ("||il **meurt** vite||", "||vite **meurt** il||"),
             ("un ||deux trois", "un ||trois deux"),
+            // It ends before what looks like the start of another.
+            ("||😀 il meurt|| puis dort ||😀", "||😀 meurt il|| dort puis ||😀"),
+            ("||Fini. Il meurt|| puis dort ||😀", "||Fini. meurt Il|| dort puis ||😀"),
             (
                 "prends [le jeu](https://a.b/1) de [la page](https://c.d/2)",
                 "[page la](https://c.d/2) de [jeu le](https://a.b/1) prends",

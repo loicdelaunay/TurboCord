@@ -414,14 +414,19 @@ fn a_long_text_that_did_not_leave_is_a_draft_after_quitting(cx: &mut TestAppCont
     app.press("enter");
     app.until(|_| desk.leaving(channel).is_some_and(|l| l.place > 1));
     app.press("m o r e");
-    let place = desk.leaving(channel).unwrap().place;
     app.cx.quit();
     let draft = app.core.read(|s| s.draft(channel).map(str::to_owned)).unwrap_or_default();
-    let first = format!("word{:04}", place * 222);
-    assert!(draft.starts_with(&first) && draft.ends_with("word1999\nmore"), "{first} {draft}");
+    assert!(draft.ends_with("word1999\nmore"), "{draft}");
+    // The one on its way too: it may well have been waiting for its turn.
+    let sent = app.core.read(|s| {
+        let sent = s.messages(channel).unwrap().iter().filter(|i| !i.is_pending());
+        sent.map(|i| i.message.content.clone()).collect::<String>()
+    });
+    assert!(sent.contains("word0000"));
+    let lost: Vec<_> = words.split_whitespace().filter(|w| !sent.contains(w) && !draft.contains(w)).collect();
+    assert!(lost.is_empty(), "{lost:?}");
 }
 
-/// A picture of one colour, as a file.
 #[gpui_kit::test]
 fn a_translation_is_only_about_the_text_it_replaced(cx: &mut TestAppContext) {
     let (mut app, [_, right]) = App::side_by_side(cx);
@@ -483,6 +488,7 @@ fn a_damaged_pack_is_offered_again(cx: &mut TestAppContext) {
     assert!(matches!(state(&mut app), Pack::Begun(_)));
 }
 
+/// A picture of one colour, as a file.
 fn picture(name: &str) -> Upload {
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::new(300, 200).write_to(&mut png, image::ImageFormat::Png).unwrap();
