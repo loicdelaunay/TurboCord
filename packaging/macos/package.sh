@@ -19,6 +19,12 @@ if nm -u "$binary" | grep '_AudioHardware[A-Za-z]*ProcessTap'; then
   exit 1
 fi
 
+# Nor without these, which it only uses to share pictures: see crates/app/build.rs.
+if otool -L "$binary" | grep -E '(ScreenCaptureKit|VideoToolbox|AVFoundation)\.framework' | grep -v 'weak)'; then
+  echo "error: the program would not start where these are missing or older" >&2
+  exit 1
+fi
+
 contents="$work/TurboCord.app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 install -m755 "$binary" "$contents/MacOS/turbocord"

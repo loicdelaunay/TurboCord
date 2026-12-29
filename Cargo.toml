@@ -94,3 +94,8 @@ rustfft.opt-level = 2
 realfft.opt-level = 2
 easyfft.opt-level = 2
 turbocord-audio.opt-level = 2
+# And its pictures: making them smaller takes three times less.
+fast_image_resize.opt-level = 2
+moq-video.opt-level = 2
+turbocord-video.opt-level = 2
+yuv.opt-level = 2

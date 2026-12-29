@@ -217,6 +217,13 @@ fn a_screen_arrives_and_rests() {
     window.draw(78);
     recording.control(Controls::default());
     arrives(&seen, 78);
+    // Its size is known before anybody looks: that is how they learn that there is something.
+    let nobody = Controls { wanted: [false; 2], ..Controls::default() };
+    let unseen = Log::<Sent>::default();
+    let other = system.record(window.source(), settings, nobody, Box::new(unseen.clone())).unwrap();
+    unseen.wait("its size", formats);
+    assert!(unseen.get().pictures.is_empty());
+    drop(other);
 }
 
 fn a_window_is_seen_behind_others_until_it_closes() {

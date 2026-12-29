@@ -1,1 +1,3 @@
+"NSCameraUsageDescription" = "Pour les appels où vous allumez votre caméra. Elle n’est ouverte que pendant qu’elle est allumée, ou pendant que vous la choisissez.";
 "NSMicrophoneUsageDescription" = "Pour les appels que vous rejoignez. Le microphone est ouvert pendant un appel où il n’est pas coupé, ou pendant que vous l’essayez.";
+"NSScreenCaptureUsageDescription" = "Pour montrer un écran ou une fenêtre aux personnes d’un appel, avec le son. Rien n’est capturé avant que vous ne l’ayez choisi.";

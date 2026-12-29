@@ -118,3 +118,31 @@ pub fn process_of(window: &str) -> Option<u32> {
     unsafe { GetWindowThreadProcessId(HWND(window as *mut _), Some(&mut process)) };
     (process != 0).then_some(process)
 }
+
+/// Whether the system has something by that name. What it lacks is a null address in this program.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn has(name: &std::ffi::CStr) -> bool {
+    // SAFETY: looks a name up among the libraries that are already there.
+    !unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) }.is_null()
+}
+
+/// The same on macOS, which tells it without the right to see the screen.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn process_of(window: &str) -> Option<u32> {
+    use objc2::runtime::AnyObject;
+    use objc2_core_foundation::CFRetained;
+    use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowOwnerPID};
+    use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
+    let window = window.strip_prefix("window:").unwrap_or(window).parse().ok()?;
+    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, window)?;
+    // SAFETY: a list of dictionaries, says its documentation, in the types that both frameworks
+    // share. It lives until the end of this function.
+    let (list, key) = unsafe {
+        let list: &NSArray<NSDictionary<NSString, AnyObject>> = &*CFRetained::as_ptr(&list).as_ptr().cast();
+        (list, &*std::ptr::from_ref(kCGWindowOwnerPID).cast::<NSString>())
+    };
+    let process = list.firstObject()?.objectForKey(key)?.downcast::<NSNumber>().ok()?;
+    u32::try_from(process.intValue()).ok()
+}

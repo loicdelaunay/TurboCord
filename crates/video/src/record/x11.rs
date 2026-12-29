@@ -60,6 +60,7 @@ pub fn offers() -> Result<(Vec<Offer>, Vec<Offer>, bool)> {
         source: Source::Screen(SourceId(monitor.name.clone())),
         name: monitor.name,
         application: None,
+        process: None,
         size: Some((monitor.area.2.into(), monitor.area.3.into())),
         is_default: monitor.primary,
     });
@@ -202,7 +203,8 @@ impl Display {
             let seen = self.connection.get_window_attributes(id)?.reply();
             let area = self.connection.get_geometry(id)?.reply();
             let (Ok(seen), Ok(area)) = (seen, area) else { continue };
-            if seen.map_state != MapState::VIEWABLE || self.number(id, atoms._NET_WM_PID) == Some(std::process::id()) {
+            let process = self.number(id, atoms._NET_WM_PID);
+            if seen.map_state != MapState::VIEWABLE || process == Some(std::process::id()) {
                 continue;
             }
             let name = self
@@ -216,6 +218,7 @@ impl Display {
                 source: Source::Window(SourceId(id.to_string())),
                 name,
                 application: application.filter(|name| !name.is_empty()),
+                process,
                 size: Some((area.width.into(), area.height.into())),
                 is_default: false,
             });
@@ -247,6 +250,9 @@ struct Capture {
     pulled: Option<Instant>,
     /// Something was drawn since the last picture.
     drawn: bool,
+    /// No picture was given in this size yet: one is, even when nobody looks, for the size to be
+    /// known and announced to those who may.
+    first: bool,
 }
 
 struct Cursor {
@@ -317,6 +323,7 @@ impl Capture {
             moved: true,
             pulled: None,
             drawn: true,
+            first: true,
         })
     }
 
@@ -325,7 +332,7 @@ impl Capture {
         loop {
             self.events()?;
             let now = Instant::now();
-            let needed = need.get();
+            let needed = need.get() || self.first;
             if now >= due && needed {
                 due = if now.duration_since(due) < every { due + every } else { now + every };
                 if self.moved && self.pulled.is_none_or(|at| now.duration_since(at) > SETTLED) {
@@ -334,6 +341,7 @@ impl Capture {
                 if self.point()? || self.drawn {
                     let micros = now.duration_since(self.start).as_micros() as u64;
                     if let Some(frame) = self.fetch(micros)? {
+                        self.first = false;
                         writer.put(frame);
                     }
                 }
@@ -357,7 +365,7 @@ impl Capture {
                 Event::ConfigureNotify(event) => {
                     if (event.width & !1, event.height & !1) != (self.area.2, self.area.3) {
                         self.pulled = (self.area.2 > 0).then(Instant::now);
-                        self.moved = true;
+                        (self.moved, self.first) = (true, true);
                     }
                 }
                 Event::MapNotify(_) | Event::UnmapNotify(_) => (self.moved, self.pulled) = (true, None),

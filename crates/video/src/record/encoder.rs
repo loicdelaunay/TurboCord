@@ -136,6 +136,10 @@ pub struct System {
 
 impl System {
     fn open(shape: Shape, bitrate: u32) -> Option<Self> {
+        #[cfg(target_os = "macos")]
+        if !crate::system::has(c"kVTCompressionPropertyKey_MinAllowedFrameQP") {
+            return None;
+        }
         let framerate = shape.framerate.max(1);
         let rate = FrameRate::new(framerate, 1).ok()?;
         let mut config = encode::Config::new(shape.size.0, shape.size.1, rate);

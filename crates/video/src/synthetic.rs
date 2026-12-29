@@ -97,7 +97,7 @@ impl Backend for Synthetic {
     fn offers(&self) -> Result<Offers> {
         let offer = |source: Source, name: &str| {
             let size = Some(Self::size(&source));
-            vec![Offer { source, name: name.into(), application: None, size, is_default: true }]
+            vec![Offer { source, name: name.into(), application: None, process: None, size, is_default: true }]
         };
         let id = |name: &str| SourceId(name.into());
         Ok(Offers {

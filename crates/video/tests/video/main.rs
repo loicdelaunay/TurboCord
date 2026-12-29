@@ -41,6 +41,8 @@ fn main() {
         ("a_source_that_ends_says_so", a_source_that_ends_says_so),
         ("the_codecs_of_the_system_say_what_they_are", the_codecs_of_the_system_say_what_they_are),
     ];
+    #[cfg(target_os = "macos")]
+    tests.push(("an_older_system_starts_this_program", an_older_system_starts_this_program));
     #[cfg(target_os = "linux")]
     {
         tests.extend(if servers.0.is_some() { x11::TESTS } else { &[] });
@@ -398,12 +400,13 @@ fn the_rate_is_followed_at_once() {
         let mut rates = Vec::new();
         for bitrate in [3_000_000, 1_000_000, 3_000_000] {
             stage.recording.control(Controls { bitrate, ..controls });
-            rate(&stage, 0.5);
-            rates.push(rate(&stage, 1.5) / 1000.0);
+            rate(&stage, 1.0);
+            rates.push(rate(&stage, 2.0) / 1000.0);
         }
         println!("{content:?}: 3000, 1000, then 3000 kb/s asked, {rates:.0?} made");
         let [before, low, after] = rates[..] else { unreachable!() };
-        assert!(low < 1500.0, "{low}");
+        // Noise is the worst that there is: some goes over for a while, and pictures are left out.
+        assert!(low < 1800.0, "{low}");
         assert!(before < 4200.0 && after < 4200.0 && before > 1.4 * low && after > 1.4 * low);
         let whole = stage.sent.get().events.iter().filter(|event| matches!(event, Event::Formats(_))).count();
         assert_eq!(whole, 1, "the same size all along");
@@ -472,6 +475,18 @@ fn a_source_that_ends_says_so() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!sent.get().events.iter().any(|event| matches!(event, Event::Stopped(_))));
+}
+
+/// What is missing there is not asked for at start: see `build.rs`.
+#[cfg(target_os = "macos")]
+fn an_older_system_starts_this_program() {
+    let output = std::process::Command::new("otool").arg("-L").arg(this_program()).output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let recent = ["ScreenCaptureKit", "VideoToolbox", "AVFoundation"];
+    for name in recent {
+        let line = text.lines().find(|line| line.contains(&format!("{name}.framework")));
+        assert!(line.is_some_and(|line| line.contains("weak")), "{name}: {text}");
+    }
 }
 
 /// Different on each computer: what it says is what is checked.

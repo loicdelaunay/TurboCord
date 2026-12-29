@@ -36,6 +36,9 @@ pub struct Offer {
     pub name: String,
     /// Whose window it is.
     pub application: Option<String>,
+    /// The same, by the number of its process: for `turbocord_audio::share` to take the sound of
+    /// that program alone. `None` when the system does not say.
+    pub process: Option<u32>,
     pub size: Option<(u32, u32)>,
     /// The main screen, or the default camera.
     pub is_default: bool,

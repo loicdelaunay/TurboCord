@@ -22,7 +22,7 @@ pub struct Native {
 
 impl Native {
     pub async fn open(source: &Source, settings: &Settings) -> Result<Self> {
-        if !super::offers::possible() {
+        if !super::offers::possible(source.is_camera()) {
             return Err(Error::Unsupported);
         }
         let config = config(source, settings)?;
