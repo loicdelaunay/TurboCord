@@ -203,6 +203,9 @@ impl Estimator {
         let last = self.arrived.iter().map(|(at, _)| *at).max().unwrap_or_default();
         // Another clock, after 12 days: counted from there.
         self.arrived.retain(|(at, _)| (0..SECOND_HALF).contains(&(last - at)));
+        // A clock that stands still would keep them all.
+        let extra = self.arrived.len().saturating_sub(MOST / 2);
+        self.arrived.drain(..extra);
         let known = (last - self.first_arrival.unwrap_or(last)).clamp(100_000, SECOND_HALF);
         let bytes: u64 = self.arrived.iter().map(|(_, bytes)| u64::from(*bytes)).sum();
         bytes as f64 * 8e6 / known as f64

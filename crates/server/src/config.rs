@@ -373,6 +373,30 @@ mod tests {
     }
 
     #[test]
+    fn videos_have_limits_that_make_sense() {
+        assert_eq!(parse("", &[]).unwrap().voice.video_limits(), VideoLimits::default());
+        let small = "[voice]\nvideo_width = 1280\nvideo_height = 720\nvideo_framerate = 15\nvideo_kbps = 1500";
+        let limits = VideoLimits { width: 1280, height: 720, framerate: 15, bitrate: 1_500_000 };
+        assert_eq!(parse(small, &[]).unwrap().voice.video_limits(), limits);
+        assert_eq!(parse("[voice]\nstreams = 0", &[]).unwrap().voice.streams, 0);
+        for bad in
+            ["video_width = 0", "video_height = 5000", "video_framerate = 0", "video_kbps = 0", "video_kbps = 90000"]
+        {
+            assert!(parse(&format!("[voice]\n{bad}"), &[]).is_err(), "{bad}");
+        }
+    }
+
+    /// Every setting of the example is known, and says what is used without it.
+    #[test]
+    fn the_example_is_right() {
+        let example = parse(include_str!("../../../deploy/turbocord-server.example.toml"), &[]).unwrap();
+        assert_eq!(
+            format!("{:?}", example.voice),
+            format!("{:?}", Voice { port: example.voice.port, ..Voice::default() })
+        );
+    }
+
+    #[test]
     fn environment_overrides_the_file() {
         let env = [
             ("TURBOCORD_LIMITS__FILE_MB", "7"),

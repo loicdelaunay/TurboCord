@@ -11,8 +11,9 @@ invitation.
 groupe, rôles et permissions, fichiers, réactions, emojis, autocollants,
 sondages, recherche, présence, évènements programmés, webhooks, annuaire, journal
 d'audit, double authentification.
-**Ce qu'il ne fait pas** : bots, aperçu des liens. Les salons vocaux sont là ; la vidéo viendra
-ensuite : voir le [plan](VOICE.md).
+**Ce qu'il ne fait pas** : bots, aperçu des liens. Les salons vocaux sont là, et le serveur
+transporte les écrans et les caméras ; l'application ne les montre pas encore : voir le
+[plan](VOICE.md).
 
 ## 1. Ce qu'il faut
 
@@ -297,6 +298,13 @@ port = 443
 people = 100
 people_per_channel = 25
 total_mbps = 80
+# Écrans et caméras
+streams = 10
+streams_per_channel = 3
+video_width = 1920
+video_height = 1080
+video_framerate = 30
+video_kbps = 4000
 ```
 
 - **Un autre port** : avec Docker, une ligne `TURBOCORD_VOICE__PORT=50000` dans `.env` ; sinon
@@ -307,13 +315,27 @@ total_mbps = 80
 - **Le débit** est ce qui manque en premier. Trois personnes qui parlent en même temps prennent
   environ 3 Mb/s dans un salon de 10, 7 dans un salon de 25, 14 à 50 (calculé). Le processeur et
   la mémoire comptent à peine : voir les [mesures](VOICE.md#budget).
+- **La vidéo** prend bien plus : 4,3 Mb/s par personne qui regarde un écran à 4 Mb/s, donc 43 à 10
+  (calculé). `total_mbps` est ce que tous les appels réunis peuvent envoyer : mettez-y environ neuf
+  dixièmes de ce que votre ligne envoie. Quand il en faudrait plus aux vidéos, tout le monde les voit
+  à un débit plus bas, puis les nouveaux spectateurs sont refusés ; le son passe d'abord et n'est
+  jamais réduit.
+- `streams` est le nombre d'écrans partagés en même temps sur tout le serveur, `streams_per_channel`
+  dans un salon ; 0 pour aucun. Les caméras n'y comptent pas : la permission *Vidéo* d'un rôle ou
+  d'un salon les autorise ou les interdit, comme les écrans.
+- `video_width`, `video_height`, `video_framerate` et `video_kbps` sont le mieux que chacun peut
+  envoyer, jusqu'à 3840 × 2160, 60 images par seconde et 20000 kb/s. Les applications en sont
+  informées. Le serveur compte ce qui passe, et refuse une vidéo qui annonce une taille plus grande ;
+  il ne peut pas voir la taille dans une image chiffrée, seulement son poids. Les caméras restent à
+  1280 × 720 au plus.
 - `people_per_channel` limite chaque salon, 99 au plus. Chaque arrivée et chaque départ change les
   clés de tout le salon, ce qui pèse de plus en plus quand il grandit.
 - Une personne qui arrive dans un salon plein ne reçoit pas de réponse, comme sur Discord.
 - `enabled = false` ferme le port, et on ne peut plus créer de salon vocal.
 - **Les tampons du système.** Le serveur demande 1 Mo, et la plupart des systèmes en donnent
-  200 ko : assez pour la voix. [`turbocord-sysctl.conf`](../../deploy/turbocord-sysctl.conf) relève
-  la limite, pour les vidéos à venir.
+  200 ko : assez pour la voix, et peu pour les vidéos, dont les grandes images arrivent en centaines
+  de paquets à la fois. [`turbocord-sysctl.conf`](../../deploy/turbocord-sysctl.conf) relève la
+  limite.
 
 Un redémarrage met fin aux appels : les clients reviennent d'eux-mêmes.
 

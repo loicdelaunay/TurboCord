@@ -20,7 +20,7 @@ use turbocord_model::{
     voice::{ServerMessage, Wants},
 };
 use turbocord_rtp::{
-    Arrivals, Estimator, Extensions, H264, H264_REPAIR, Header, Holes, MAX_LAYERS, OVERHEAD, Pacer, Packet,
+    Arrivals, Came, Estimator, Extensions, H264, H264_REPAIR, Header, Holes, MAX_LAYERS, OVERHEAD, Pacer, Packet,
     REPORT_EVERY, Recent, Role, Rtcp, Ssrcs, h264, read_repair, write_repair,
 };
 
@@ -482,32 +482,22 @@ impl Videos {
             self.allocate_room(cx, room);
             return Some(());
         }
-        self.pass(cx, id, room, index, came.number, timestamp, came.restarted)
+        self.pass(cx, id, room, index, came, timestamp)
     }
 
     /// Gives a packet to those who watch this quality.
-    #[allow(clippy::too_many_arguments)]
-    fn pass(
-        &mut self,
-        cx: &mut Cx,
-        id: u32,
-        room: Snowflake,
-        index: u8,
-        number: u64,
-        timestamp: u32,
-        restarted: bool,
-    ) -> Option<()> {
+    fn pass(&mut self, cx: &mut Cx, id: u32, room: Snowflake, index: u8, came: Came, timestamp: u32) -> Option<()> {
         let layer = self.sources.get(&id)?.layers[usize::from(index)].as_ref()?;
         // Not from its middle: what is before may still come.
         let arriving = layer.whole.filter(|w| w.timestamp == timestamp && !layer.holes.awaits(w.first - 1));
         for viewer_id in cx.rooms.get(&room)?.iter().filter(|other| **other != id) {
             let Some(viewer) = self.viewers.get_mut(viewer_id) else { continue };
             let Some(feed) = viewer.feeds.get_mut(&id) else { continue };
-            if restarted {
+            if came.restarted {
                 feed.live = feed.live.filter(|live| *live != index);
             }
             if feed.live == Some(index) {
-                viewer.offer(id, index, number, cx.now);
+                viewer.offer(id, index, came.number, cx.now);
             } else if let Some(whole) = arriving
                 && feed.target == Some(index)
                 && feed.begun[usize::from(index)] != Some(whole.first)

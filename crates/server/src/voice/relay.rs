@@ -819,7 +819,7 @@ mod tests {
         }
 
         fn packet(&mut self, ssrc: u32, payload_type: u8, payload: &[u8]) -> Vec<u8> {
-            self.sequence += 1;
+            self.sequence = self.sequence.wrapping_add(1);
             let header = Header { marker: false, payload_type, sequence: self.sequence, timestamp: 0, ssrc };
             let mut out = Vec::new();
             let packet = Packet { header, payload, ..Default::default() };
@@ -1100,6 +1100,7 @@ mod tests {
         let (start, mut sent) = (Instant::now(), 0);
         while start.elapsed() < Duration::from_secs(2) {
             sent += film(&mut a, 40_000);
+            std::thread::sleep(Duration::from_millis(5));
         }
         let mut passed = 0;
         while b.hear().is_some() {

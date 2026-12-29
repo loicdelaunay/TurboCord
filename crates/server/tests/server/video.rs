@@ -127,9 +127,14 @@ struct Screen {
 }
 
 impl Screen {
-    fn new(mut target: Target, video: VideoUse, through: &Network) -> Self {
-        target.access.endpoint = format!("127.0.0.1:{}/voice", through.port);
-        let origin = format!("http://127.0.0.1:{}", through.port);
+    fn new(target: Target, video: VideoUse, through: &Network) -> Self {
+        Self::at(target, video, through.port)
+    }
+
+    /// `web` is where the server answers.
+    fn at(mut target: Target, video: VideoUse, web: u16) -> Self {
+        target.access.endpoint = format!("127.0.0.1:{web}/voice");
+        let origin = format!("http://127.0.0.1:{web}");
         let endpoints = Endpoints {
             name: "test".into(),
             api: format!("{origin}/api/v9").parse().unwrap(),
@@ -255,7 +260,8 @@ fn shape(layer: usize, number: u32, whole: bool, size: usize) -> Vec<u8> {
 }
 
 impl Camera {
-    fn film(screen: &Screen, making: Making, layers: usize) -> Self {
+    fn film(screen: &Screen, making: Making, formats: &[VideoFormat]) -> Self {
+        let formats = formats.to_vec();
         let camera = Self { made: Arc::default(), stop: Arc::default() };
         let (made, stop) = (camera.made.clone(), camera.stop.clone());
         let (sender, state) = (screen.handle.sender(), screen.state.clone());
@@ -273,7 +279,7 @@ impl Camera {
                     let rate = state.rates.last().map_or(1_000_000, |(_, rate)| *rate);
                     (wanted, std::mem::take(&mut state.due), rate)
                 };
-                for layer in (0..layers).filter(|layer| wanted[*layer]) {
+                for layer in (0..formats.len()).filter(|layer| wanted[*layer]) {
                     let whole = std::mem::take(&mut first[layer]) || std::mem::take(&mut due[layer]);
                     let data = match making {
                         Making::Clip => {
@@ -281,7 +287,7 @@ impl Camera {
                             pictures[place].clone()
                         }
                         Making::Shape => {
-                            let part = [rate.min(SIZE.bitrate), rate.min(SMALL.bitrate)][layer];
+                            let part = rate.min(formats[layer].bitrate);
                             // What a whole one takes is taken from the others.
                             let size = part as usize / 8 / RATE as usize * if whole { 8 } else { 1 } * 9 / 10;
                             shape(layer, number, whole, size)
@@ -329,7 +335,7 @@ async fn every_picture_of_a_screen_arrives_as_it_was() {
     let owner = Screen::new(create(&mut p, 0).await, VideoUse::Screen, &network);
     owner.handle.publish(&[SIZE]);
     owner.handle.sender().speaking(SpeakingFlags::SCREEN);
-    let film = Camera::film(&owner, Making::Clip, 1);
+    let film = Camera::film(&owner, Making::Clip, &[SIZE]);
     owner.until("told that nobody watches", |s| s.wanted == Some([false; 2])).await;
     let a = Screen::new(watch(&mut p, 1, 0).await, VideoUse::Watch, &network);
     let b = Screen::new(watch(&mut p, 2, 0).await, VideoUse::Watch, &network);
@@ -406,7 +412,7 @@ async fn losses_are_made_up_for() {
     let [owner, viewers @ ..] = &screens[..] else { panic!() };
     // 2 % each way, thus 4 % between two people, and up to 20 ms of disorder.
     lines.iter().for_each(|line| line.disturb(2, 20));
-    let film = Camera::film(owner, Making::Shape, 1);
+    let film = Camera::film(owner, Making::Shape, &[SIZE]);
     for viewer in viewers {
         viewer.sees(owner.user, 300).await;
         let seen = viewer.seen(owner.user);
@@ -423,7 +429,7 @@ async fn the_rate_follows_the_line_of_the_one_who_sends() {
     let (mut p, port) = party(2, |_| {}).await;
     let (lines, screens) = show(&mut p, port, SIZE).await;
     let owner = &screens[0];
-    let film = Camera::film(owner, Making::Shape, 1);
+    let film = Camera::film(owner, Making::Shape, &[SIZE]);
     owner.until("the best rate", |s| s.rates.last().is_some_and(|(_, rate)| *rate > 2_500_000)).await;
     lines[0].narrow(1_200_000, 0);
     owner.until("a lower one", |s| s.rates.last().is_some_and(|(_, rate)| *rate < 1_200_000)).await;
@@ -444,7 +450,7 @@ async fn a_slow_viewer_lowers_the_rate_and_does_not_ruin_it() {
     let (mut p, port) = party(3, |_| {}).await;
     let (lines, screens) = show(&mut p, port, SIZE).await;
     let owner = &screens[0];
-    let film = Camera::film(owner, Making::Shape, 1);
+    let film = Camera::film(owner, Making::Shape, &[SIZE]);
     owner.until("the best rate", |s| s.rates.last().is_some_and(|(_, rate)| *rate > 2_500_000)).await;
     // Far below half of what the other one can see.
     lines[2].narrow(0, 500_000);
@@ -500,7 +506,7 @@ async fn each_viewer_of_a_camera_receives_only_the_quality_asked_for() {
     let (_lines, screens) = meet(&mut p, port).await;
     let [owner, large, small, blind] = &screens[..] else { panic!() };
     owner.handle.publish(&[SIZE, SMALL]);
-    let film = Camera::film(owner, Making::Shape, 2);
+    let film = Camera::film(owner, Making::Shape, &[SIZE, SMALL]);
     large.want(owner.user, 100, 1280 * 720);
     small.want(owner.user, 100, 320 * 180);
     large.sees(owner.user, 60).await;
@@ -524,7 +530,7 @@ async fn each_viewer_of_a_camera_receives_only_the_quality_asked_for() {
     // Both ways, and with a camera of one's own.
     large.want(owner.user, 100, 1280 * 720);
     small.handle.publish(&[SIZE, SMALL]);
-    let _other = Camera::film(small, Making::Shape, 2);
+    let _other = Camera::film(small, Making::Shape, &[SIZE, SMALL]);
     large.want(small.user, 50, 0);
     let before = large.seen(owner.user).len();
     large.sees(owner.user, before + 90).await;
@@ -544,7 +550,7 @@ async fn a_narrow_line_gets_the_small_quality_and_leaves_the_others_alone() {
     let (lines, screens) = meet(&mut p, port).await;
     let [owner, wide, narrow] = &screens[..] else { panic!() };
     owner.handle.publish(&[SIZE, SMALL]);
-    let _film = Camera::film(owner, Making::Shape, 2);
+    let _film = Camera::film(owner, Making::Shape, &[SIZE, SMALL]);
     lines[2].narrow(0, 1_300_000);
     for viewer in [wide, narrow] {
         viewer.want(owner.user, 100, 1280 * 720);
@@ -566,7 +572,7 @@ async fn a_tunnel_carries_a_lighter_video() {
     let (lines, screens) = show(&mut p, port, SIZE).await;
     lines.iter().take(2).for_each(|line| line.block_packets(true));
     let owner = &screens[0];
-    let film = Camera::film(owner, Making::Shape, 1);
+    let film = Camera::film(owner, Making::Shape, &[SIZE]);
     let tunneled = |s: &State| matches!(s.status, Some(Status::Connected { route: Route::Tunnel, .. }));
     owner.until("through a tunnel", tunneled).await;
     screens[1].until("through a tunnel", tunneled).await;
@@ -659,7 +665,7 @@ async fn a_stream_follows_the_place_and_the_rights_of_its_people() {
 async fn a_stream_that_ends_closes_its_connections() {
     let (mut p, port) = party(3, |_| {}).await;
     let (_lines, screens) = show(&mut p, port, SIZE).await;
-    let _film = Camera::film(&screens[0], Making::Shape, 1);
+    let _film = Camera::film(&screens[0], Making::Shape, &[SIZE]);
     for viewer in &screens[1..] {
         viewer.sees(screens[0].user, 5).await;
     }
@@ -670,5 +676,136 @@ async fn a_stream_that_ends_closes_its_connections() {
     p.update(0, None, false, false).await;
     screens[2].until("the end", |s| s.closed == Some(Reason::Ended)).await;
     screens[0].until("the end", |s| s.closed == Some(Reason::Ended)).await;
+    p.server.stop().await;
+}
+
+/// What one screen at 4 Mb/s and 10 people who watch it cost the server.
+/// `cargo test -p turbocord-server --test server measure_ten_viewers -- --ignored --nocapture`, with
+/// `SERVER_PROGRAM` naming a program built for release.
+#[cfg(target_os = "linux")]
+#[ignore = "a measure, for a quiet machine"]
+#[tokio::test(flavor = "multi_thread")]
+async fn measure_ten_viewers() {
+    const SECONDS: u64 = 20;
+    const VIEWERS: usize = 10;
+    let mut p = {
+        let server = TestServer::with(|c| c.voice.enabled = false);
+        for i in 0..=VIEWERS {
+            server.admin.add_user(&format!("user{i}"), PASSWORD, false).unwrap();
+        }
+        server
+    };
+    let program = crate::program::Program::start(&p, &[]);
+    p.url = program.url.clone();
+    sleep(Duration::from_secs(1)).await;
+    let mut people = Vec::new();
+    for i in 0..=VIEWERS {
+        people.push(p.login_from(&format!("user{i}"), &format!("10.0.0.{i}")).await);
+    }
+    let (guild, text) = people[0].guild("Home").await;
+    for guest in &people[1..] {
+        people[0].invite(&text, guest).await;
+    }
+    let voice = voice_channel(&people[0], &guild, "Voice").await;
+    let mut gateways = Vec::new();
+    for one in &people {
+        gateways.push(one.connect().await);
+    }
+    let port: u16 = program.url.rsplit(':').next().unwrap().parse().unwrap();
+    let mut p = Party { server: p, people, gateways, guild, voice };
+    gather(&mut p).await;
+    let format = VideoFormat { width: 1920, height: 1080, framerate: 30, bitrate: 4_000_000 };
+    let owner = Screen::at(create(&mut p, 0).await, VideoUse::Screen, port);
+    owner.handle.publish(&[format]);
+    let mut viewers = Vec::new();
+    for i in 1..=VIEWERS {
+        viewers.push(Screen::at(watch(&mut p, i, 0).await, VideoUse::Watch, port));
+    }
+    let film = Camera::film(&owner, Making::Shape, &[format]);
+    for viewer in &viewers {
+        viewer.until("ready", |s| s.people.iter().any(|x| x.video.is_some())).await;
+    }
+    println!("{VIEWERS} viewers, nobody looks: {:.1} MB", program.memory("VmRSS"));
+    let rate = |a: (u64, u64), b: (u64, u64)| [b.0 - a.0, b.1 - a.1].map(|n| n as f64 / SECONDS as f64);
+    let quiet = program.spent("voice");
+    sleep(Duration::from_secs(SECONDS)).await;
+    let [whole, threads] = rate(quiet, program.spent("voice"));
+    println!("nobody looks: {whole:.2} % of a core, of which packets {threads:.2} %");
+    viewers.iter().for_each(|viewer| viewer.want(owner.user, 100, 0));
+    owner.until("the best rate", |s| s.rates.last().is_some_and(|(_, rate)| *rate > 3_600_000)).await;
+    sleep(Duration::from_secs(2)).await;
+    let bytes = || viewers.iter().map(|viewer| viewer.handle.measures().bytes_received).sum::<u64>();
+    let (before, received, start) = (program.spent("voice"), bytes(), Instant::now());
+    sleep(Duration::from_secs(SECONDS)).await;
+    let elapsed = start.elapsed().as_secs_f64();
+    let [whole, threads] = rate(before, program.spent("voice"));
+    println!(
+        "all look: {whole:.2} % of a core, of which packets {threads:.2} %; {:.1} MB, {:.1} at most; {:.1} Mb/s received",
+        program.memory("VmRSS"),
+        program.memory("VmHWM"),
+        (bytes() - received) as f64 * 8. / elapsed / 1e6
+    );
+    for viewer in &viewers {
+        let seen = viewer.seen(owner.user);
+        let (skipped, longest) = check(&seen, &film, 0);
+        println!("{} pictures, {skipped} skipped, at most {longest:?} without one", seen.len());
+    }
+}
+
+/// Next to another implementation of the encryption, which watches then shares. `OTHER_CLIENT` is a
+/// program that takes how to connect as its only argument, in JSON, and prints what it saw.
+#[ignore = "needs another implementation"]
+#[tokio::test(flavor = "multi_thread")]
+async fn another_implementation_shares_and_watches() {
+    let program = std::env::var("OTHER_CLIENT").expect("OTHER_CLIENT");
+    let (mut p, port) = party(3, |_| {}).await;
+    let network = line(&p, port).await;
+    gather(&mut p).await;
+    let run = |target: &Target, share: bool, seconds: u32| {
+        let clip = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/clip.h264");
+        let access = &target.access;
+        let how = json!({
+            "user": access.user.0, "session": access.session.expose(), "token": access.token.expose(),
+            "endpoint": access.endpoint, "server": target.server.0, "group": target.group,
+            "share": share, "seconds": seconds, "clip": clip,
+        });
+        let mut words = program.split(' ');
+        let mut command = tokio::process::Command::new(words.next().unwrap());
+        command.args(words).arg(how.to_string()).stdout(std::process::Stdio::piped()).spawn().unwrap()
+    };
+    let owner = Screen::new(create(&mut p, 0).await, VideoUse::Screen, &network);
+    owner.handle.publish(&[SIZE]);
+    owner.handle.sender().speaking(SpeakingFlags::SCREEN);
+    let film = Camera::film(&owner, Making::Clip, &[SIZE]);
+    let other = run(&watch(&mut p, 1, 0).await, false, 8);
+    let ours = Screen::new(watch(&mut p, 2, 0).await, VideoUse::Watch, &network);
+    ours.want(owner.user, 100, 0);
+    for i in 0..300 {
+        owner.handle.sender().sound(i * 960, &[0xFC, 1, 2, 3]);
+        sleep(Duration::from_millis(20)).await;
+    }
+    let seen: Value = serde_json::from_slice(&other.wait_with_output().await.unwrap().stdout).unwrap();
+    println!("the other one watched: {seen}");
+    assert!(seen["same"].as_u64() > Some(100) && seen["other"] == json!(0) && seen["unreadable"] == json!(0));
+    assert!(seen["sound"].as_u64() > Some(100) && seen["badsound"] == json!(0));
+    let kinds = seen["kinds"].as_array().unwrap();
+    assert!(
+        kinds.iter().all(|kind| [101, 102, 120].contains(&kind.as_u64().unwrap())),
+        "not the types it chose: {kinds:?}"
+    );
+    assert_eq!(check(&ours.seen(owner.user), &film, 0).0, 0);
+
+    let shared = create(&mut p, 1).await;
+    let other = run(&shared, true, 8);
+    let viewer = Screen::new(watch(&mut p, 0, 1).await, VideoUse::Watch, &network);
+    viewer.want(shared.access.user.0, 100, 0);
+    viewer.sees(shared.access.user.0, 100).await;
+    let pictures = clip();
+    let seen = viewer.seen(shared.access.user.0);
+    assert!(seen[0].whole && seen.iter().all(|picture| pictures.contains(&picture.data)));
+    println!("we watched {} of its pictures; {}", seen.len(), {
+        let out = other.wait_with_output().await.unwrap().stdout;
+        String::from_utf8(out).unwrap()
+    });
     p.server.stop().await;
 }

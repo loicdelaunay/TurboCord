@@ -76,3 +76,11 @@ people = 100
 people_per_channel = 25
 # Everything that calls may send, in megabits per second. Video stops before sound suffers.
 total_mbps = 80
+# Screens shared at once, on the whole server and in one channel. 0 for none.
+streams = 10
+streams_per_channel = 3
+# The best screen or camera that anyone may send, up to 3840 x 2160, 60 pictures a second, 20000.
+video_width = 1920
+video_height = 1080
+video_framerate = 30
+video_kbps = 4000

@@ -46,6 +46,11 @@ const MAX_SOURCES: usize = 3;
 const BATCH: usize = 32;
 /// Reports read in one packet: the largest one is about thousands of packets.
 const MAX_REPORTS: usize = 8;
+/// Between two messages about what we want to see, or about the size of what we show: a window
+/// being resized changes both sixty times a second, and servers close on that.
+const SAY_EVERY: Duration = Duration::from_millis(400);
+/// A few at once are the usual beginning.
+const SAY_AT_ONCE: u32 = 3;
 /// Before the first measure.
 const ROUND_TRIP: Duration = Duration::from_millis(80);
 
@@ -115,6 +120,12 @@ pub(super) struct Driver {
     formats: Vec<VideoFormat>,
     /// The server knows what we show, or that we show nothing.
     shown_sent: bool,
+    /// The last thing said was that we show something: pictures may leave.
+    shown: bool,
+    /// See [`SAY_EVERY`]: for each of the two, when all that was said will have been paid for.
+    said: [Instant; 2],
+    /// Something waits for its turn.
+    say_later: Option<Instant>,
     show: Option<Show>,
     watch: Watch,
 
@@ -288,6 +299,7 @@ const fn operation(op: u8) -> &'static str {
         11 => "Voice: clients connect",
         12 => "Voice: video",
         13 => "Voice: client disconnect",
+        14 => "Voice: codecs",
         15 => "Voice: wants",
         21 => "Voice: prepare transition",
         22 => "Voice: execute transition",
@@ -371,6 +383,9 @@ impl Driver {
             wants_sent: silent.then(|| everything(None)),
             formats: Vec::new(),
             shown_sent: false,
+            shown: false,
+            said: [now; 2],
+            say_later: None,
             show: None,
             watch: Watch::new(now.into_std()),
             next_repair: now,
@@ -479,6 +494,7 @@ impl Driver {
             Phase::Talking(call) => {
                 at(Some(call.path.deadline()));
                 at(self.people.values().filter_map(|p| p.keyless).min().map(|since| since + KEY_TIMEOUT));
+                at(self.say_later);
                 at(self.watch.deadline().map(Instant::from_std));
                 at(self.show.as_ref().and_then(Show::deadline).map(Instant::from_std));
             }
@@ -531,6 +547,9 @@ impl Driver {
                 }
             }
             _ => {}
+        }
+        if self.say_later.is_some_and(|at| at <= now) {
+            self.announce();
         }
         let talking = matches!(self.phase, Phase::Talking(_));
         let mut late = false;
@@ -623,9 +642,23 @@ impl Driver {
             self.speaking_sent = true;
             self.spoken = true;
         }
+        self.say_later = None;
+        let now = Instant::now();
+        let mut may_say = |which: usize| {
+            let turn = self.said[which].max(now) - now;
+            let wait = turn.saturating_sub(SAY_EVERY * (SAY_AT_ONCE - 1));
+            if wait.is_zero() {
+                self.said[which] = now + turn + SAY_EVERY;
+                return true;
+            }
+            let at = now + wait;
+            self.say_later = Some(self.say_later.map_or(at, |other| other.min(at)));
+            false
+        };
         // Even with nothing to show, and before anything is received (U).
-        if !self.shown_sent && self.options.video != VideoUse::None {
+        if !self.shown_sent && self.options.video != VideoUse::None && may_say(0) {
             let video = self.show.as_ref().map_or_else(Default::default, |show| show.announcement(call.path.ssrc));
+            self.shown = video.video_ssrc != 0;
             self.line.send(&ClientMessage::Video(video));
             self.shown_sent = true;
         }
@@ -640,7 +673,7 @@ impl Driver {
                 wants.pixels.insert(ssrc, want.pixels);
             }
         }
-        if self.wants_sent.as_ref() != Some(&wants) {
+        if self.wants_sent.as_ref() != Some(&wants) && (self.options.video == VideoUse::None || may_say(1)) {
             self.line.send(&ClientMessage::Wants(wants.clone()));
             self.wants_sent = Some(wants);
         }
@@ -1396,7 +1429,9 @@ impl Driver {
         };
         self.shared.sending.store(ready, Ordering::Relaxed);
         let showing = match (&self.phase, &self.show) {
-            (Phase::Talking(call), Some(show)) if call.group.as_ref().is_none_or(Group::is_ready) => show.taken(),
+            (Phase::Talking(call), Some(show)) if self.shown && call.group.as_ref().is_none_or(Group::is_ready) => {
+                show.taken()
+            }
             _ => 0,
         };
         self.shared.showing.store(showing, Ordering::Relaxed);

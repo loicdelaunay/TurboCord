@@ -157,9 +157,14 @@ pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn vide
 - Nothing leaves while nobody could read it: `Sender::sound` then does nothing.
 - `VOICE_SERVER_UPDATE` with a null endpoint is not its business: `core` drops the handle, and
   connects again when the next one comes.
-- Video has its types and does not travel yet: `VoiceHandle::publish`, `ask_keyframe` and
-  `Sender::video` do nothing. Pictures will come in order, and none after a hole until a whole one,
-  which the connection asks for by itself.
+- Video: `Options::video` says what the connection is for, since it cannot change. `VoiceHandle::publish`
+  announces ours, `Sender::video` sends its pictures, dropped with those that need them when the
+  network is late or when nobody watches that quality. `want` asks for those of someone. They come
+  in order, and none after a hole until a whole one, which the connection asks for by itself.
+  `VoiceEvent::KeyframeWanted`, `Bitrate` and `Wanted` are for the encoder. See
+  [How pictures travel](VOICE.md#how-pictures-travel).
+- `GatewayHandle::stream` asks the main gateway to share, watch, stop or pause a screen.
+  `Event::StreamCreate` then `StreamServerUpdate` give what `Target::stream` needs.
 - Which way the packets go is its own business, and may change during a call: `Status::Connected`
   and `Measures::route` tell. `Reason::NoRoute`: the network blocks UDP, and there is no tunnel.
 
@@ -491,7 +496,9 @@ axum and SQLite (WAL, one writer, three readers) in one binary; schema in
 - `voice` is in memory only: a restart ends the calls. Places in channels (`voice::states`) change
   while the writer is held, like the rest, and are judged again each time their guild changes. A
   thread waits for the packets (`voice::relay`) and never for a database: the other side writes
-  permissions in its table. `voice::dave` decides on the encryption without network or clock.
+  permissions in its table. A second one, asleep while nobody sends video, spreads the pictures over
+  time (`voice::video`). `voice::dave` decides on the encryption without network or clock.
+  `voice::streams` makes a shared screen a call next to that of its channel.
   `voice::tunnel` is another way to the relay, never another set of rules.
   Locks go from the writer to the hub, the calls, then the relay, never backwards.
 - Every action on a guild goes through `Tx::audit` or `Tx::audit_change`, kept 90 days.

@@ -916,6 +916,13 @@ mod tests {
         assert_eq!(video.streams[0].rtx_ssrc, Some(13961));
         server(json!({ "op": 11, "d": { "user_ids": ["852892297661906993"] }, "seq": 3 }));
         server(json!({ "op": 13, "d": { "user_id": "852892297661906993" }, "seq": 4 }));
+        // Ours: videos apart from sounds.
+        let ours = Wants { any: Some(100), any_video: Some(0), streams: [(7, 60)].into(), ..Default::default() };
+        let written = ClientMessage::Wants(ours.clone()).to_json().unwrap();
+        assert_eq!(written, r#"{"op":15,"d":{"any":100,"any_video":0,"7":60}}"#);
+        assert_eq!(ClientMessage::parse(&written).unwrap(), ClientMessage::Wants(ours.clone()));
+        assert_eq!((ours.quality(8), ours.video_quality(8), ours.video_quality(7)), (100, 0, 60));
+        assert_eq!(Wants { any: Some(40), ..Default::default() }.video_quality(8), 40);
         let wants = r#"{"op":15,"d":{"8964":100,"any":50,"pixelCounts":{"8964":1189844.5769597634}}}"#;
         let ClientMessage::Wants(wants) = ClientMessage::parse(wants).unwrap() else { panic!() };
         assert_eq!((wants.quality(8964), wants.quality(1), wants.pixels[&8964]), (100, 50, 1189844));

@@ -10,7 +10,8 @@ rent (1 vCPU, 512 MB of memory). Nobody gets in without an invitation.
 messages, roles and permissions, files, reactions, emojis, stickers, polls,
 search, presence, scheduled events, webhooks, directory, audit log, two-factor
 authentication.
-**What it does not do**: bots, link previews. Voice channels are there; video comes later: see
+**What it does not do**: bots, link previews. Voice channels are there, and the
+server carries screens and cameras; the application does not show them yet: see
 the [plan](VOICE.md).
 
 ## 1. What you need
@@ -291,6 +292,13 @@ port = 443
 people = 100
 people_per_channel = 25
 total_mbps = 80
+# Screens and cameras
+streams = 10
+streams_per_channel = 3
+video_width = 1920
+video_height = 1080
+video_framerate = 30
+video_kbps = 4000
 ```
 
 - **Another port**: with Docker, a line `TURBOCORD_VOICE__PORT=50000` in `.env`; otherwise `port`.
@@ -301,12 +309,24 @@ total_mbps = 80
 - **Bandwidth** is what runs out first. Three people talking at once take about 3 Mb/s in a channel
   of 10, 7 in a channel of 25, 14 with 50 (calculated). Processor and memory hardly count: see
   the [measures](VOICE.md#budget).
+- **Video** takes far more: 4.3 Mb/s for each person who watches a screen at 4 Mb/s, thus 43 with 10
+  of them (calculated). `total_mbps` is what all calls may send together: set it to about nine tenths
+  of what your line sends. When videos would need more, everybody sees them at a lower rate, then
+  new viewers are refused; sound comes first and is never lowered.
+- `streams` is how many screens may be shared at once on the whole server, `streams_per_channel` in
+  one channel; 0 for none. They do not count cameras, which the permission *Video* of a role or of a
+  channel allows or forbids, like screens.
+- `video_width`, `video_height`, `video_framerate` and `video_kbps` are the best that anyone may send,
+  up to 3840 × 2160, 60 pictures a second and 20000 kb/s. Applications are told of it. The server
+  counts what passes, and refuses a video that announces a larger size; it cannot see the size inside
+  an encrypted picture, only its weight. Cameras stay at 1280 × 720 at most.
 - `people_per_channel` limits every channel, 99 at most. Each arrival or departure changes the keys
   of everyone in the channel, which weighs more and more as it grows.
 - Someone who arrives in a full channel gets no answer, as on Discord.
 - `enabled = false` closes the port, and voice channels can no longer be created.
 - **Buffers of the system.** The server asks for 1 MB, and most systems give 200 kB: enough for
-  voice. [`turbocord-sysctl.conf`](../deploy/turbocord-sysctl.conf) raises the limit, for the videos to come.
+  voice, and little for videos, whose large pictures come as hundreds of packets at once.
+  [`turbocord-sysctl.conf`](../deploy/turbocord-sysctl.conf) raises the limit.
 
 A restart ends the calls: clients come back by themselves.
 

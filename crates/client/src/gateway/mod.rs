@@ -18,12 +18,16 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Notify, mpsc};
-use turbocord_model::{self as model, Event, Snowflake, gateway::UpdateVoiceState};
+use turbocord_model::{
+    self as model, Event, Snowflake,
+    gateway::{CreateStream, OnStream, Opcode, SetStreamPaused, StreamKey, StreamKind, UpdateVoiceState},
+};
 
 /// Events waiting for the application. When it is full nothing more is read
 /// from the network, while heartbeats go on.
 const QUEUE: usize = 256;
 const MAX_MEMBER_REQUESTS: usize = 64;
+const MAX_STREAM_REQUESTS: usize = 32;
 
 #[derive(Clone, Debug)]
 pub enum GatewayEvent {
@@ -210,10 +214,41 @@ struct Outbox {
     subscriptions_changed: BTreeSet<Snowflake>,
     members: VecDeque<MemberRequest>,
     voice: Option<UpdateVoiceState>,
+    /// About shared screens, in order. Only of the current session.
+    streams: VecDeque<(Opcode, Value)>,
     /// Replaces the current one from the next connection on.
     token: Option<Token>,
     poked: bool,
     closed: bool,
+}
+
+/// What to ask about shared screens (U). Only for the call we are in, from this connection.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StreamRequest {
+    /// Shares ours. Asked again, it gives another way to connect to the same one.
+    Create {
+        guild: Option<Snowflake>,
+        channel: Snowflake,
+    },
+    Watch(StreamKey),
+    /// Ends ours, or stops watching.
+    Stop(StreamKey),
+    Pause(StreamKey, bool),
+}
+
+impl StreamRequest {
+    fn message(self) -> (Opcode, Value) {
+        match self {
+            Self::Create { guild, channel } => {
+                let kind = if guild.is_some() { StreamKind::Guild } else { StreamKind::Call };
+                let create = CreateStream { kind, guild_id: guild, channel_id: channel, preferred_region: None };
+                (Opcode::StreamCreate, json!(create))
+            }
+            Self::Watch(stream_key) => (Opcode::StreamWatch, json!(OnStream { stream_key })),
+            Self::Stop(stream_key) => (Opcode::StreamDelete, json!(OnStream { stream_key })),
+            Self::Pause(stream_key, paused) => (Opcode::StreamSetPaused, json!(SetStreamPaused { stream_key, paused })),
+        }
+    }
 }
 
 /// Controls the connection of one instance. Dropping it goes offline.
@@ -283,6 +318,19 @@ impl GatewayHandle {
     /// ask again.
     pub fn set_voice_state(&self, state: UpdateVoiceState) {
         self.change(|out| out.voice = Some(state));
+    }
+
+    /// Asks something about a shared screen. The answer is [`Event::StreamCreate`] then
+    /// [`Event::StreamServerUpdate`], to connect with [`crate::voice::Target::stream`], or
+    /// [`Event::StreamDelete`] with a reason. Forgotten with the session: after a new one the call
+    /// has to be joined again first.
+    pub fn stream(&self, request: StreamRequest) {
+        self.change(|out| {
+            if out.streams.len() == MAX_STREAM_REQUESTS {
+                out.streams.pop_front();
+            }
+            out.streams.push_back(request.message());
+        });
     }
 
     pub fn set_presence(&self, presence: PresenceUpdate) {

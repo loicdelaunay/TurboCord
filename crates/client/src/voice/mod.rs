@@ -433,7 +433,7 @@ pub struct Picture<'a> {
     pub timestamp: u32,
     /// Whole, and then with its parameter sets.
     pub keyframe: bool,
-    /// As in [`VideoFrame`].
+    /// As in [`VideoFrame`], in 15 slices at most: the encryption has no room for more.
     pub data: &'a [u8],
 }
 

@@ -121,6 +121,7 @@ impl Client {
             }
             VoiceEvent::Code(code) => self.code = code,
             VoiceEvent::Closed(reason) => self.closed = Some(reason),
+            VoiceEvent::Wanted(_) | VoiceEvent::Bitrate(_) => {}
             event => panic!("{event:?}"),
         }
     }
@@ -999,5 +1000,59 @@ mod cost {
         child.wait().unwrap();
         // Very generous: a machine full of other work still passes.
         assert!(measures.packets_sent > 900 && measures.packets_received > 900);
+    }
+}
+
+/// A window being resized changes what is wanted sixty times a second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn videos_are_announced_and_wanted_in_few_words() {
+    let server = Server::new().await;
+    let watching = |o: &mut Options| o.video = VideoUse::Camera;
+    let size = VideoFormat { width: 1280, height: 720, framerate: 30, bitrate: 2_500_000 };
+    for ours in [true, false] {
+        let (me, other) = if ours { (101, 102) } else { (103, 104) };
+        let numbers = json!([{ "type": "video", "rid": "100", "ssrc": 5000, "rtx_ssrc": 5001, "quality": 100 }]);
+        server.set(|k| k.ready = json!({ "streams": numbers }));
+        if !ours {
+            server.set(|k| k.ready["turbocord"] = json!(null));
+        }
+        let mut a = Client::new(&server.endpoints(), target(&server, me), watching);
+        let mut b = Client::join(&server, other);
+        a.until("connected", |c| c.people.get(&other) == Some(&PersonState::Ready)).await;
+        b.until("connected", |c| c.people.get(&me) == Some(&PersonState::Ready)).await;
+        // Said even with nothing to show, before anything else about video.
+        let said = |op: u8| {
+            let room = server.room.lock();
+            let theirs = room.received.iter().filter(|(user, o, _)| (*user, *o) == (me, op));
+            theirs.map(|(_, _, d)| d.clone()).collect::<Vec<_>>()
+        };
+        wait_for("an empty announcement", || !said(12).is_empty()).await;
+        assert_eq!((&said(12)[0]["video_ssrc"], &said(12)[0]["streams"]), (&json!(0), &json!([])));
+        assert_eq!(said(0)[0]["video"], json!(true));
+        assert_eq!(said(0)[0]["streams"].as_array().unwrap().len(), MAX_LAYERS);
+        assert_eq!(said(1)[0]["codecs"][1]["name"], "H264");
+        let theirs = json!({ "user_id": other.to_string(), "audio_ssrc": 0, "video_ssrc": 6000, "streams": [
+            { "type": "video", "rid": "100", "ssrc": 6000, "rtx_ssrc": 6001, "active": true, "quality": 100 },
+        ] });
+        server.say(me, 12, theirs);
+        for i in 1..=200 {
+            a.handle.want(Snowflake(other), Want { sound: true, video: 100, pixels: i });
+            a.handle.publish(&[VideoFormat { width: 1000 + i, ..size }]);
+            sleep(Duration::from_millis(5)).await;
+        }
+        let wanted = |d: &serde_json::Value| (d["6000"].clone(), d["pixelCounts"]["6000"].clone());
+        wait_for("the last wish", || said(15).last().map(wanted) == Some((json!(100), json!(200)))).await;
+        let last_size = || said(12).last().map(|d| d["streams"][0]["max_resolution"]["width"].clone());
+        wait_for("the last size", || last_size() == Some(json!(1200))).await;
+        // Three at once, then one every 0.4 s, on a machine that may be much slower than that.
+        let (wants, videos) = (said(15), said(12));
+        assert!(wants.len() < 30 && videos.len() < 30, "{} and {}", wants.len(), videos.len());
+        // Only our own server is told what others would not understand.
+        let expected = if ours { json!(0) } else { json!(null) };
+        assert!(wants.iter().all(|d| d.get("any_video").cloned().unwrap_or_default() == expected), "{wants:?}");
+        a.handle.publish(&[]);
+        wait_for("the end", || last_size() == Some(json!(null))).await;
+        drop((a, b));
+        wait_for("alone", || server.room.lock().addresses().is_empty()).await;
     }
 }

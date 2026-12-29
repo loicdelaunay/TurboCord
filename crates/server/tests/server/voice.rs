@@ -1,5 +1,7 @@
 //! Calls, with real WebSockets and UDP on this machine.
 
+#[cfg(target_os = "linux")]
+use crate::program::Program;
 use crate::{caller::*, harness::*};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -686,21 +688,7 @@ async fn measure_ten_people_in_tunnels() {
 /// What that many people cost, 3 of them talking. Processor time is that of the server alone.
 #[cfg(target_os = "linux")]
 async fn measure<const PEOPLE: usize>(tunneled: bool) {
-    use std::{
-        fs,
-        process::{Child, Command},
-    };
-    /// Does not outlive the test, however it ends.
-    struct Program(Child);
-    impl Drop for Program {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
     const SECONDS: u64 = 20;
-    let program = std::env::var("SERVER_PROGRAM").unwrap_or(env!("CARGO_BIN_EXE_turbocord-server").into());
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     // The accounts are made here, and used by the program: each login from an address of its own.
     let mut p = {
         let server = TestServer::with(|c| c.voice.enabled = false);
@@ -709,36 +697,10 @@ async fn measure<const PEOPLE: usize>(tunneled: bool) {
         }
         server
     };
-    let child = Command::new(program)
-        .arg("run")
-        .env("RUST_LOG", "warn")
-        .env("TURBOCORD_DATA_DIR", p.dir.path().join("data"))
-        .env("TURBOCORD_BIND", format!("127.0.0.1:{free}"))
-        .env("TURBOCORD_TRUSTED_PROXIES", "[\"127.0.0.0/8\"]")
-        .env("TURBOCORD_VOICE__PEOPLE_PER_CHANNEL", PEOPLE.to_string())
-        .spawn()
-        .unwrap();
-    let child = Program(child);
-    p.url = format!("http://127.0.0.1:{free}");
-    let id = child.0.id();
-    let status = |name: &str| {
-        let all = fs::read_to_string(format!("/proc/{id}/status")).unwrap();
-        let line = all.lines().find(|l| l.starts_with(name)).unwrap();
-        line.split_whitespace().nth(1).unwrap().parse::<f64>().unwrap() / 1024.
-    };
-    // In hundredths of a second: the whole program, then the thread of the packets.
-    let spent = || {
-        let of = |path: String| {
-            let stat = fs::read_to_string(path).unwrap();
-            let fields: Vec<_> = stat.rsplit(") ").next().unwrap().split(' ').map(str::to_owned).collect();
-            fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap()
-        };
-        let threads = fs::read_dir(format!("/proc/{id}/task")).unwrap().flatten();
-        let voice = threads
-            .map(|t| t.path().display().to_string())
-            .find(|t| fs::read_to_string(format!("{t}/comm")).is_ok_and(|name| name.trim() == "voice"));
-        (of(format!("/proc/{id}/stat")), voice.map_or(0, |t| of(format!("{t}/stat"))))
-    };
+    let program = Program::start(&p, &[("PEOPLE_PER_CHANNEL", PEOPLE)]);
+    p.url = program.url.clone();
+    let status = |name: &str| program.memory(name);
+    let spent = || program.spent("voice");
     tokio::time::sleep(Duration::from_secs(1)).await;
     let mut people = Vec::new();
     for i in 0..PEOPLE {

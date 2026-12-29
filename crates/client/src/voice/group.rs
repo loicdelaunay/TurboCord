@@ -171,7 +171,7 @@ impl Group {
 
     /// A picture. What a relay and a receiver need to cut it and to put it back together stays in
     /// clear: the parameter sets, the first bytes of each slice. `false` also when the library cannot
-    /// make one without a start code in what it encrypted, or when there are too many slices.
+    /// make one without a start code in what it encrypted, or when there are more than about 15 slices.
     pub fn encrypt_picture(&mut self, h264: &[u8], out: &mut Vec<u8>) -> bool {
         self.is_ready() && quietly(|| self.session.encrypt_into(MediaType::VIDEO, Codec::H264, h264, out)).is_ok()
     }
@@ -257,6 +257,45 @@ mod tests {
         assert_eq!(a.prepare(0), Change::Done);
         assert!(!a.encrypt(&[1; 50], &mut out) && !a.encrypt(&turbocord_rtp::SILENCE, &mut out));
         assert!(!a.has(2) && a.code().is_none());
+    }
+
+    /// What is read in clear on the way stays so, and the rest does not.
+    #[test]
+    fn pictures_are_encrypted_around_what_the_relay_reads() {
+        use turbocord_rtp::h264;
+        let mut service = mls::Group::new(ID);
+        let ((mut a, pa), (mut b, pb)) = (person(&service, 1), person(&service, 2));
+        service.add(1, &pa);
+        service.add(2, &pb);
+        let made = commit(a.proposals(false, &service.proposals(1), &[1, 2]));
+        let won = service.commit(1, &made).unwrap();
+        assert_eq!(
+            (a.commit(1, &won.commit), b.welcome(1, &won.welcome, &[1, 2])),
+            (Change::Prepared(1), Change::Prepared(1))
+        );
+        assert!(a.execute(1) && b.execute(1));
+        let picture = |slices: usize| {
+            let mut out = vec![0, 0, 0, 1, 0x67, 1, 2, 3, 0, 0, 0, 1, 0x68, 4];
+            for slice in 0..slices {
+                out.extend([0, 0, 0, 1, 0x65, 0xB8]);
+                out.extend((0..3000).map(|i| (i * 7 + slice) as u8 | 1));
+            }
+            out
+        };
+        let (mut sealed, mut opened) = (Vec::new(), Vec::new());
+        for slices in [1, 4, 12] {
+            let picture = picture(slices);
+            assert!(a.encrypt_picture(&picture, &mut sealed), "{slices} slices");
+            assert!(h264::is_whole(&sealed) && !sealed.windows(9).any(|w| *w == picture[60..69]));
+            let packets = h264::split(&sealed, h264::MAX_PAYLOAD);
+            assert!(h264::begins_whole(&packets[0]));
+            let back = h264::join(packets.iter().map(Vec::as_slice), 1 << 20).unwrap();
+            assert!(back == sealed);
+            assert!(b.decrypt_picture(1, &back, &mut opened) == Some(&picture[..]), "{slices} slices");
+        }
+        // The list of what is in clear has no room for more.
+        assert!(!a.encrypt_picture(&picture(30), &mut sealed));
+        assert!(a.encrypt_picture(&picture(1), &mut sealed));
     }
 
     #[test]

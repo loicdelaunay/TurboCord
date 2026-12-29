@@ -515,6 +515,7 @@ impl Driver {
         let presence = {
             let mut outbox = self.shared.outbox.lock();
             outbox.presence_changed = false;
+            outbox.streams.clear();
             outbox.presence.as_ref().map(|p| p.to_value())
         };
         // "unknown" keeps the status of the account. Only Discord knows it.
@@ -554,6 +555,9 @@ impl Driver {
         // Before the rest: people wait for it.
         if let Some(voice) = outbox.voice.take() {
             return Some((Opcode::VoiceStateUpdate, json!(voice)));
+        }
+        if let Some(stream) = outbox.streams.pop_front() {
+            return Some(stream);
         }
         if std::mem::take(&mut outbox.presence_changed)
             && let Some(presence) = &outbox.presence
