@@ -272,6 +272,50 @@ async fn permissions_and_moderators_decide_on_each_packet() {
     assert!(actions.contains(&&json!(24)) && actions.contains(&&json!(27)), "{actions:?}");
 }
 
+/// A channel of a guild is not a private call because someone in it says so, nor the other way round:
+/// they would escape the moderators, and be heard and hear without being shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_renames_the_place_where_they_are() {
+    let mut p = Party::of(start(), 2).await;
+    let (a, b) = (p.join(0).await, p.join(1).await);
+    together(&[&a, &b]).await;
+    p.moderate(0, 1, json!({"mute": true})).await.ok();
+    while p.state(0, 1).await["mute"] != json!(true) {}
+    let (guild, voice) = (p.guild.clone(), p.voice.clone());
+    let wanted = |guild: Value, channel: &str| json!({"guild_id": guild, "channel_id": channel});
+    p.gateways[1].send(4, wanted(Value::Null, &voice)).await;
+    p.gateways[1].drain().await;
+    b.order(Order::Talk(10));
+    b.until("what they said", |s| s.sent == 10).await;
+    a.order(Order::Talk(10));
+    b.until("the other one", |s| s.heard.get(&a.user).is_some_and(|heard| heard.len() == 10)).await;
+    assert_eq!(a.heard(b.user), 0, "heard while muted");
+    assert!(p.gateways[0].drain().await.iter().all(|e| e["t"] != "VOICE_STATE_UPDATE"), "shown elsewhere");
+    // Still ruled by the guild.
+    p.moderate(0, 1, json!({"channel_id": null})).await.ok();
+    assert_eq!(b.closed().await, close::DISCONNECTED);
+
+    let (one, two) = (p.people[0].id.clone(), p.people[1].id.clone());
+    p.people[0].put(&format!("/users/@me/relationships/{two}"), json!({})).await.ok();
+    p.people[1].put(&format!("/users/@me/relationships/{one}"), json!({})).await.ok();
+    let dm = p.people[0].post("/users/@me/channels", json!({"recipients": [two]})).await.ok();
+    let dm = dm["id"].as_str().unwrap().to_owned();
+    let mut ends = Vec::new();
+    for (client, gateway) in p.people.iter().zip(&mut p.gateways) {
+        ends.push(ask_private(client, gateway, &dm).await);
+    }
+    let mut calls = Vec::new();
+    for way in ends {
+        calls.push(Caller::connect(way, Mode::Aes256Gcm, Manner::Honest).await);
+    }
+    together(&[&calls[0], &calls[1]]).await;
+    p.gateways[0].drain().await;
+    p.gateways[1].send(4, wanted(json!(guild), &dm)).await;
+    p.gateways[1].drain().await;
+    let events = p.gateways[0].drain().await;
+    assert!(events.iter().all(|e| e["t"] != "VOICE_STATE_UPDATE" && e["t"] != "CALL_DELETE"), "{events:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn moving_from_a_channel_to_another() {
     let mut p = Party::of(start(), 3).await;

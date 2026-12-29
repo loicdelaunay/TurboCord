@@ -171,7 +171,9 @@ pub async fn update(app: &Arc<App>, session: &Arc<Session>, wanted: UpdateVoiceS
         };
         settle(guild.as_deref(), &mut state);
         state.self_stream = streams::is_sharing(tx.app, &state);
-        if let Some(ours) = ours.filter(|p| p.state.channel_id == Some(channel)) {
+        // The same place under another name is another one, which does not exist.
+        let same = |p: &Presence| (p.state.guild_id, p.state.channel_id) == (wanted.guild_id, Some(channel));
+        if let Some(ours) = ours.filter(same) {
             let presence = Presence { state, brought: ours.brought };
             // The same thing twice, or nobody at the other end, asks for another connection. A token
             // not used yet is no one: they may have gone elsewhere and back since, without a word.
