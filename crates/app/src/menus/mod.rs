@@ -8,6 +8,7 @@ pub mod conversation;
 pub mod guild;
 pub mod message;
 pub mod notifications;
+pub mod picture;
 pub mod role;
 pub mod status;
 pub mod tab;

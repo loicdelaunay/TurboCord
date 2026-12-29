@@ -15,8 +15,8 @@ use crate::{
     keys::{self, CancelMode, Complete, EditLast, FocusMessages, MoveDown, PasteFiles},
     menus, overlay,
     popups::expressions,
-    shared::{AppExt, act_and_say},
-    shell::with_composer_of,
+    shared::{AppExt, act_and_say, with_window},
+    shell::{with_composer_of, with_composers},
 };
 use gpui_kit::{
     base::input::{InputEvent, TextareaState},
@@ -25,10 +25,11 @@ use gpui_kit::{
 };
 use std::{path::PathBuf, time::Duration};
 use turbocord_core::{
-    Change, Key, Outgoing, PaneId, Snowflake, State, clock,
-    composer::{emoticons, silent, to_wire},
+    Change, Key, Outgoing, PaneId, Snowflake, State, Unfinished, clock,
+    composer::{emoticons, expand_command, silent, to_wire},
     gif::GifItem,
     markup,
+    split::{Part, split},
     state::Connection,
 };
 use turbocord_model::{ChannelKind, Permissions};
@@ -48,6 +49,46 @@ enum Mode {
     Write,
     Reply(Snowflake),
     Edit(Snowflake),
+}
+
+/// Past this many messages, a long text is only offered as a file.
+const MAX_PARTS: usize = 10;
+
+/// A text over the limit, as the messages it would make.
+struct Cut {
+    /// As it was written.
+    text: String,
+    limit: usize,
+    /// As it leaves.
+    whole: String,
+    silent: bool,
+    parts: Vec<Part>,
+}
+
+impl Cut {
+    fn new(text: &str, limit: usize, faces: bool) -> Self {
+        let (whole, silent) = as_sent(text, faces);
+        let whole = expand_command(&whole).unwrap_or(whole);
+        let parts = split(&whole, limit);
+        Self { text: text.to_owned(), limit, whole, silent, parts }
+    }
+
+    fn is_offered(&self) -> bool {
+        (2..=MAX_PARTS).contains(&self.parts.len())
+    }
+
+    /// What to write again from one of the messages on.
+    fn onwards(&self, next: usize) -> Option<String> {
+        let left = self.parts.get(next)?.onwards(&self.whole);
+        Some(if self.silent { format!("@silent {left}") } else { left })
+    }
+}
+
+/// A text without `@silent`, which is told apart, and with its emoticons as emoji.
+fn as_sent(text: &str, faces: bool) -> (String, bool) {
+    let quiet = silent(text);
+    let text = quiet.unwrap_or(text);
+    (if faces { emoticons(text) } else { text.to_owned() }, quiet.is_some())
 }
 
 pub struct Composer {
@@ -73,6 +114,8 @@ pub struct Composer {
     bounds: Bounds<Pixels>,
     /// Too narrow for every button.
     tight: bool,
+    /// Of the text as it was last drawn, when it is too long.
+    cut: Option<Cut>,
     /// Counts the seconds of the slow mode, only while there are some.
     countdown: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -89,6 +132,10 @@ struct Situation {
     can_attach: bool,
     message_limit: usize,
     upload_limit: Option<u64>,
+    /// A long text may leave as several messages.
+    splits: bool,
+    /// Whether the others see that we are typing, where a button tells it.
+    typing_button: Option<bool>,
 }
 
 fn blocked(state: &State, channel: Key, lang: Lang) -> Option<SharedString> {
@@ -141,6 +188,9 @@ fn situation(state: &State, channel: Key, lang: Lang) -> Situation {
     let typists: Vec<_> = people.collect();
     let names: Vec<_> = typists.iter().map(|p| p.name.as_ref()).collect();
     let slow = state.slow_mode(channel);
+    let features = &state.settings.features;
+    // Each would wait for the one before.
+    let splits = features.split_long && slow.is_none();
     let wait = slow.map_or(0, |s| s.until.saturating_sub(clock::now_ms()));
     let slow = slow.map(|s| match wait {
         0 => t::slow_mode(lang, format::duration(u64::from(s.interval))).into(),
@@ -155,6 +205,8 @@ fn situation(state: &State, channel: Key, lang: Lang) -> Situation {
         can_attach: state.permissions(channel).contains(Permissions::ATTACH_FILES),
         message_limit: state.message_limit(channel.instance),
         upload_limit: state.upload_limit(channel),
+        splits,
+        typing_button: features.typing_button.then_some(state.settings.send_typing),
     }
 }
 
@@ -198,6 +250,7 @@ impl Composer {
             height,
             bounds: Bounds::default(),
             tight: false,
+            cut: None,
             countdown: None,
             _subscriptions: subscriptions,
         }
@@ -214,6 +267,11 @@ impl Composer {
         (self.input.read(cx).value().to_string(), self.files.len())
     }
 
+    #[cfg(test)]
+    pub fn desk(&self) -> &Desk {
+        &self.desk
+    }
+
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((command, _)) = &self.command {
             return command.clone().update(cx, |command, cx| command.focus(window, cx));
@@ -228,7 +286,7 @@ impl Composer {
                 || batch.connection(c.instance)
                 || batch.any(|x| matches!(x, Change::Channels(g) | Change::Guild(g) if g.instance == c.instance))
         });
-        if mine || batch.has(Change::Tabs) || batch.has(Change::Relationships) {
+        if mine || batch.has(Change::Tabs) || batch.has(Change::Relationships) || batch.has(Change::Settings) {
             cx.notify();
         }
         // People asked for while completing a name.
@@ -630,17 +688,21 @@ impl Composer {
         if !self.can_send(&now, &text) {
             return;
         }
+        if text.chars().count() > now.message_limit {
+            if let Some(cut) = self.cut.take().filter(Cut::is_offered) {
+                self.send_cut(channel, cut, window, cx);
+            }
+            return;
+        }
         if self.files.is_empty() && crate::plugins::run_command(&text, channel, cx) {
             self.cancel(window, cx);
             return self.empty(window, cx);
         }
-        let quiet = silent(&text).map(str::to_owned);
-        let (is_silent, text) = (quiet.is_some(), quiet.unwrap_or(text));
-        let text = if cx.core().read(|s| s.settings.chat.emoticons) { emoticons(&text) } else { text };
+        let (content, silent) = as_sent(&text, cx.core().read(|s| s.settings.chat.emoticons));
         let outgoing = Outgoing {
-            content: text,
+            content,
             files: std::mem::take(&mut self.files).into_iter().map(|f| f.upload).collect(),
-            silent: is_silent,
+            silent,
             ..Default::default()
         };
         self.empty(window, cx);
@@ -656,14 +718,81 @@ impl Composer {
         self.store(cx);
     }
 
+    /// The message being answered, which then no longer is.
+    fn take_reply(&mut self) -> Option<(Snowflake, bool)> {
+        // A message being edited, on the other hand, goes on after a GIF.
+        let Mode::Reply(id) = self.mode else { return None };
+        self.mode = Mode::Write;
+        Some((id, self.ping))
+    }
+
+    /// Works out the messages that a text over the limit would make.
+    fn cut(&mut self, text: &str, now: &Situation, cx: &App) {
+        let length = text.chars().count();
+        if !now.splits || length <= now.message_limit || length > now.message_limit * MAX_PARTS {
+            self.cut = None;
+        } else if self.cut.as_ref().is_none_or(|c| c.text != text || c.limit != now.message_limit) {
+            let faces = cx.core().read(|s| s.settings.chat.emoticons);
+            self.cut = Some(Cut::new(text, now.message_limit, faces));
+        }
+    }
+
+    /// Sends a long text as several messages, one after the other. The files and the
+    /// answer go with the first.
+    fn send_cut(&mut self, channel: Key, cut: Cut, window: &mut Window, cx: &mut Context<Self>) {
+        let message = |part: &Part| Outgoing {
+            content: part.text.clone(),
+            silent: cut.silent,
+            literal: true,
+            ..Default::default()
+        };
+        let mut messages: Vec<_> = cut.parts.iter().map(message).collect();
+        messages[0].files = std::mem::take(&mut self.files).into_iter().map(|f| f.upload).collect();
+        messages[0].reply_to = self.take_reply();
+        self.empty(window, cx);
+        self.messages.update(cx, |m, cx| m.show_present(cx));
+        let count = messages.len();
+        self.desk.starts_leaving(channel, count);
+        let (core, desk) = (cx.core().clone(), self.desk.clone());
+        // Goes on when this pane is closed, and the window too.
+        cx.spawn(async move |_, cx| {
+            let draw = |cx: &mut App| with_composers(cx, |_, cx| cx.notify());
+            let next = |i: usize| {
+                let goes_on = desk.leaves(channel, i + 1);
+                cx.update(draw);
+                goes_on
+            };
+            let sent = core.send_in_turn(channel, messages, next).await;
+            desk.has_left(channel);
+            cx.update(|cx| {
+                draw(cx);
+                let Err(Unfinished { next, failure }) = sent else { return };
+                if let Some(left) = cut.onwards(next) {
+                    let sent = next - usize::from(failure.is_some());
+                    overlay::toast(compose::came_back(cx.lang(), sent, count), cx);
+                    come_back(channel, left, cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Writes again what did not leave, ahead of what was written since.
+    fn take_back(&mut self, channel: Key, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(Some(channel), window, cx);
+        let since = self.desk.written(self.pane, channel).filter(|s| !s.trim().is_empty());
+        cx.core().set_draft(channel, self.desk.write(self.pane, channel, before(text, since)));
+        // A message being edited stays there; this comes after it.
+        if !matches!(self.mode, Mode::Edit(_)) {
+            self.restore_draft(window, cx);
+        }
+        cx.notify();
+    }
+
     /// Sends something, as an answer if one was being written.
     fn post(&mut self, channel: Key, outgoing: Outgoing, cx: &mut Context<Self>) {
-        let reply_to = if let Mode::Reply(id) = self.mode { Some((id, self.ping)) } else { None };
-        if reply_to.is_some() {
-            // A message being edited, on the other hand, goes on after a GIF.
-            self.mode = Mode::Write;
-        }
-        let outgoing = Outgoing { reply_to, ..outgoing };
+        let outgoing = Outgoing { reply_to: self.take_reply(), ..outgoing };
         let core = cx.core().clone();
         // What becomes of it shows on the message itself.
         cx.spawn(async move |_, _| _ = core.send(channel, outgoing).await).detach();
@@ -687,7 +816,7 @@ impl Composer {
     fn may_post(&self, cx: &App) -> Option<Key> {
         let (channel, lang) = (self.channel?, cx.lang());
         let now = cx.core().read(|s| situation(s, channel, lang));
-        (now.blocked.is_none() && now.wait == 0).then_some(channel)
+        (now.blocked.is_none() && now.wait == 0 && self.desk.leaving(channel).is_none()).then_some(channel)
     }
 
     pub fn send_gif(&mut self, gif: &GifItem, cx: &mut Context<Self>) {
@@ -715,7 +844,9 @@ impl Composer {
         now.blocked.is_none()
             && now.wait == 0
             && (!text.trim().is_empty() || !self.files.is_empty())
-            && text.chars().count() <= now.message_limit
+            && (text.chars().count() <= now.message_limit
+                || self.cut.as_ref().is_some_and(|c| c.is_offered() && c.text == text))
+            && self.channel.is_none_or(|c| self.desk.leaving(c).is_none())
             && !self.files.iter().any(|f| f.is_too_big(now.upload_limit))
     }
 
@@ -755,6 +886,8 @@ impl Composer {
             let kind = s.channel(channel).map(|c| c.kind);
             (s.permissions(channel), matches!(kind, Some(ChannelKind::Text | ChannelKind::Announcement)))
         });
+        // Its button has no room.
+        let tight = self.tight;
         let this = cx.weak_entity();
         let at = at - point(px(0.0), px(16.0));
         overlay::menu_above(at, window, cx, move |_, cx| {
@@ -788,6 +921,11 @@ impl Composer {
                     });
                 });
                 entries.push(command.icon(Glyph::Terminal));
+            }
+            let (button, shown) = cx.core().read(|s| (s.settings.features.typing_button, s.settings.send_typing));
+            if tight && button {
+                let hide = MenuEntry::new(cx.t(compose::HIDE_TYPING), |_, cx| toggle_typing(cx));
+                entries.push(hide.icon(Glyph::KeyboardOff).checked(!shown).separated());
             }
             entries
         });
@@ -841,6 +979,11 @@ impl Composer {
         self.count_down(now.wait, cx);
         let text = self.wire(cx);
         let editing = matches!(self.mode, Mode::Edit(_));
+        if editing || self.command.is_some() || now.blocked.is_some() {
+            self.cut = None;
+        } else {
+            self.cut(&text, &now, cx);
+        }
         let mode = match self.mode {
             Mode::Write => None,
             Mode::Edit(_) => Some(ComposerMode::Edit),
@@ -876,27 +1019,35 @@ impl Composer {
             (completion, notice, can_send) = (list, problem, ready);
             buttons.clear();
         }
-        let too_long = (left < 0 && !editing && now.can_attach && command.is_none()).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(cx.ui().metrics().gap))
-                .px(px(cx.ui().metrics().padding))
-                .py(px(4.0))
-                .bg(tint(ColorRole::PRIMARY, 0.1))
-                .type_scale(Type::Small)
-                .child(icon(Glyph::File, px(16.0)).text_color(color(ColorRole::PRIMARY)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(compose::too_long(lang, crate::i18n::grouped(lang, left.unsigned_abs()))),
-                )
-                .child(
+        let above = match self.desk.leaving(channel) {
+            Some(leaving) => {
+                let text = compose::leaving(lang, leaving.place, leaving.count);
+                let stop = button("stop", cx.t(compose::STOP), Emphasis::Text, cx)
+                    .disabled(leaving.stopped || leaving.place == leaving.count);
+                let desk = self.desk.clone();
+                Some(notice_bar(Glyph::Send, text, cx).child(stop.on_click(cx.listener(move |_, _, _, cx| {
+                    desk.stop_leaving(channel);
+                    cx.notify();
+                }))))
+            }
+            None if left < 0 && !editing && command.is_none() => {
+                let parts = self.cut.as_ref().filter(|c| c.is_offered()).map(|c| c.parts.len()).map(|count| {
+                    // What Enter does too.
+                    button("as-messages", compose::as_messages(lang, count), Emphasis::Filled, cx)
+                        .disabled(!can_send)
+                        .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+                });
+                let file = now.can_attach.then(|| {
                     button("as-file", cx.t(compose::AS_FILE), Emphasis::Text, cx)
-                        .on_click(cx.listener(|this, _, window, cx| this.text_to_file(window, cx))),
-                )
-        });
+                        .on_click(cx.listener(|this, _, window, cx| this.text_to_file(window, cx)))
+                });
+                let text = compose::too_long(lang, crate::i18n::grouped(lang, left.unsigned_abs()));
+                (parts.is_some() || file.is_some())
+                    .then(|| notice_bar(Glyph::File, text, cx).children(parts).children(file))
+            }
+            None => None,
+        };
+        let typing_button = now.typing_button.filter(|_| !editing && !self.tight && command.is_none());
         let replying = matches!(self.mode, Mode::Reply(_));
         Field::new("composer", &self.input)
             .buttons(buttons)
@@ -905,7 +1056,7 @@ impl Composer {
             .blocked(now.blocked)
             .can_send(can_send)
             .notice(notice)
-            .above(too_long)
+            .above(above)
             .body(command)
             .completion(completion)
             .typing(now.typists, now.sentence)
@@ -915,6 +1066,18 @@ impl Composer {
                     cx.listener(|this, _, _, cx| {
                         this.ping = !this.ping;
                         cx.notify();
+                    }),
+                )
+            })
+            .when_some(typing_button, |field, shown| {
+                field.shows_typing(
+                    shown,
+                    cx.listener(|this, e: &ClickEvent, window, cx| {
+                        toggle_typing(cx);
+                        // With the mouse, one goes on writing.
+                        if !e.is_keyboard() {
+                            this.focus(window, cx);
+                        }
                     }),
                 )
             })
@@ -986,6 +1149,55 @@ impl Composer {
     }
 }
 
+fn toggle_typing(cx: &mut App) {
+    cx.core().update_settings(|s| s.send_typing = !s.send_typing);
+}
+
+fn before(text: String, since: Option<String>) -> String {
+    match since {
+        Some(since) => format!("{text}\n{since}"),
+        None => text,
+    }
+}
+
+/// Gives back a text to whichever pane shows the channel, else it is its draft.
+fn come_back(channel: Key, text: String, cx: &mut App) {
+    let draft = move |text: String, cx: &App| {
+        let since = cx.core().read(|s| s.draft(channel).map(str::to_owned));
+        cx.core().set_draft(channel, before(text, since));
+    };
+    if cx.shared().window.is_none() {
+        return draft(text, cx);
+    }
+    with_window(cx, move |window, cx| {
+        let mut text = Some(text);
+        with_composer_of(channel, window, cx, |composer, window, cx| {
+            if let Some(text) = text.take() {
+                composer.take_back(channel, text, window, cx);
+            }
+        });
+        if let Some(text) = text {
+            draft(text, cx);
+        }
+    });
+}
+
+/// A line above the field, for its buttons to be added.
+fn notice_bar(glyph: Glyph, text: String, cx: &App) -> Div {
+    let m = cx.ui().metrics();
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(m.gap))
+        .px(px(m.padding))
+        .py(px(4.0))
+        .bg(tint(ColorRole::PRIMARY, 0.1))
+        .type_scale(Type::Small)
+        .child(icon(glyph, px(16.0)).text_color(color(ColorRole::PRIMARY)))
+        .child(div().flex_1().min_w(px(140.0)).child(text))
+}
+
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let channel = self.place(cx);
@@ -996,7 +1208,8 @@ impl Render for Composer {
         let this = cx.weak_entity();
         let (known, tight) = (self.height, self.tight);
         // A message has to fit between the buttons.
-        let narrow = px(cx.ui().metrics().composer_height * 9.0);
+        let buttons = if cx.core().read(|s| s.settings.features.typing_button) { 10.0 } else { 9.0 };
+        let narrow = px(cx.ui().metrics().composer_height * buttons);
         let measure = canvas(
             move |bounds, window, cx| {
                 let height = bounds.size.height.ceil();

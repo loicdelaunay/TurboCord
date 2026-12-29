@@ -1,6 +1,8 @@
 use super::{Lang, Text, plural, texts};
 
 texts! {
+    SEE_AVATAR = "See the avatar" | "Voir l’avatar";
+    SEE_BANNER = "See the banner" | "Voir la bannière";
     FULL_PROFILE = "View full profile" | "Voir le profil complet";
     ABOUT = "About" | "À propos";
     MUTUAL_GUILDS = "Mutual servers" | "Serveurs communs";

@@ -65,7 +65,8 @@ impl Suggestions {
     }
 
     pub fn move_by(&mut self, step: isize) {
-        let count = self.items.len() as isize;
+        // Those that cannot be chosen come last.
+        let count = self.items.iter().take_while(|i| !i.locked).count() as isize;
         if count > 0 {
             self.selected = (self.selected as isize + step).rem_euclid(count) as usize;
             Completion::reveal(&self.items, self.selected, &self.scroll);
@@ -82,7 +83,8 @@ impl Suggestions {
     }
 
     pub fn chosen(&self, index: Option<usize>) -> Option<Insert> {
-        self.inserts.get(index.unwrap_or(self.selected)).cloned()
+        let index = index.unwrap_or(self.selected);
+        self.inserts.get(index).filter(|_| self.items.get(index).is_some_and(|i| !i.locked)).cloned()
     }
 
     pub fn view(&self) -> Completion {
@@ -136,6 +138,7 @@ pub fn suggest(channel: Key, text: &str, cursor: usize, cx: &App) -> Option<Sugg
         }
         QueryKind::Emoji => {
             found.title = t::emoji(lang, format!(":{}", query.text)).into();
+            let mut locked = Vec::new();
             cx.core().read(|s| {
                 for c in s.complete(channel, &query, SHOWN / 2) {
                     let Some(emoji) = &c.emoji else { continue };
@@ -145,12 +148,17 @@ pub fn suggest(channel: Key, text: &str, cursor: usize, cx: &App) -> Option<Sugg
                     }
                     let icon = emoji.id.map(|id| images::emoji(s, channel.instance, id, emoji.animated, 24.0));
                     let Some(icon) = icon else { continue };
-                    let item =
-                        CompletionItem::new(CompletionIcon::Image(icon), c.label.clone(), c.detail.map(Into::into));
-                    found.push(item, Insert::Word(c.label, Some(c.wire)));
+                    let detail = match c.locked {
+                        Some(why) => Some(crate::popups::emoji::reason(why, lang)),
+                        None => c.detail.map(Into::into),
+                    };
+                    let mut item = CompletionItem::new(CompletionIcon::Image(icon), c.label.clone(), detail);
+                    item.locked = c.locked.is_some();
+                    let insert = Insert::Word(c.label, Some(c.wire));
+                    if item.locked { locked.push((item, insert)) } else { found.push(item, insert) }
                 }
             });
-            let left = SHOWN - found.items.len();
+            let left = SHOWN - found.items.len() - locked.len();
             let tone = crate::interface::read(cx.core()).skin_tone;
             for emoji in emoji::search(&query.text, lang, left) {
                 let glyph = emoji.with_tone(tone);
@@ -161,6 +169,7 @@ pub fn suggest(channel: Key, text: &str, cursor: usize, cx: &App) -> Option<Sugg
                 );
                 found.push(item, Insert::Word(glyph, None));
             }
+            locked.into_iter().for_each(|(item, insert)| found.push(item, insert));
         }
         QueryKind::Command => return None,
     }
@@ -211,4 +220,33 @@ fn commands(channel: Key, typed: &str, end: usize, cx: &App) -> Option<Suggestio
         found.push(item, Insert::Word(text, None));
     }
     (!found.items.is_empty() || found.commands).then_some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_locked_cannot_be_chosen() {
+        let list = |locked: &[bool]| {
+            let mut found = Suggestions::new(0..4, "Emoji".into());
+            for (i, locked) in locked.iter().enumerate() {
+                let name = format!(":{i}:");
+                let mut item = CompletionItem::new(CompletionIcon::Glyph(Glyph::Emoji), name.clone(), None);
+                item.locked = *locked;
+                found.push(item, Insert::Word(name, None));
+            }
+            found
+        };
+        let word = |chosen: Option<Insert>| chosen.map(|i| if let Insert::Word(word, _) = i { word } else { panic!() });
+        let mut found = list(&[false, false, true]);
+        found.move_by(-1);
+        assert_eq!(word(found.chosen(None)).as_deref(), Some(":1:"), "arrows go round the others");
+        found.move_by(1);
+        assert_eq!(word(found.chosen(None)).as_deref(), Some(":0:"));
+        assert!(found.chosen(Some(2)).is_none());
+        let mut nothing = list(&[true]);
+        nothing.move_by(1);
+        assert!(nothing.chosen(None).is_none(), "Enter then sends the message");
+    }
 }

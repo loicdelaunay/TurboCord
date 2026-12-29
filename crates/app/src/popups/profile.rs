@@ -1,7 +1,7 @@
 //! The card of someone, on a click on their name or picture.
 
 use crate::{
-    chat::names,
+    chat::{Medium, names},
     dialogs, errors, format,
     i18n::{Translate, popups as t, shell, social},
     images, menus, overlay,
@@ -107,6 +107,24 @@ pub fn shown(place: Key, person: Key, profile: Option<&Profile>, side: f32, cx: 
             bot: user.bot,
         })
     })
+}
+
+/// Shows the avatar of someone alone, or their banner, over the window.
+pub fn look(place: Key, person: Key, profile: Option<&Profile>, banner: bool, window: &mut Window, cx: &mut App) {
+    let found = cx.core().read(|s| {
+        let instance = s.instance(person.instance)?;
+        let user = profile.map(|p| &p.user).or_else(|| s.user(person))?;
+        let url = if banner {
+            let hash = profile.and_then(|p| p.user_profile.banner.as_ref()).or(user.banner.as_ref())?;
+            instance.config.endpoints.cdn().user_banner(user.id, hash, 2048, true)
+        } else {
+            images::whole_avatar(instance, s.guild_of(place).map(|g| g.id), user)?
+        };
+        Some(Medium::alone(url, &user.username, s.display_name(place, user)))
+    });
+    if let Some(picture) = found {
+        super::viewer::open(vec![picture], 0, None, window, cx);
+    }
 }
 
 /// The text someone wrote about themselves, the one for this guild first.

@@ -155,6 +155,11 @@ damaged layout, shows them all in one pane.
 A channel open in two panes has one window of messages, which follows the last pane used or
 scrolled when it has to be loaded further, and one draft, the text of one pane.
 
+Marking everything as read shows at once, and servers are only told once it can no longer be
+undone: `read_everything` and `undo_read_everything`. What a server could not be told is
+unread again. A long text leaves through `send_in_turn`, cut by `split`: each message waits for
+the one before, and what did not leave comes back in the field.
+
 What the account knows wins over this computer. A mute ends when its date passes,
 wherever it was set, and so does a custom status. A status chosen elsewhere applies here. The order of the
 guilds goes to the account, except on official Discord, where it stays local: its
@@ -208,6 +213,12 @@ metrics of each density; `ui` turns it into Material 3 components.
   as one batch, from their thread to the interface.
 - Requests of plugins use a client of their own: HTTPS only, no redirect, no proxy, no
   address that is not public once the name is resolved, 1 MB, 20 s.
+- `popups::viewer` shows pictures, `popups::album` which ones: those of the conversation in memory,
+  then what a search of the server gives, a page at a time and only as one moves. The copy
+  that fits is decoded, with its two neighbours; the original only once zoomed in, never more
+  than the budget of pictures. What is left behind is freed at once (`Media::forget`).
+- `popups::reverse` never sends a picture: it opens the page of a service in the browser, with an
+  address that must be public (`net::is_reachable`). A private conversation asks first.
 - `net::Fetcher` gets the pictures and files of messages: over HTTPS, from public
   addresses, except for the servers the user added.
 - `background` keeps the core running when the window is closed, with the display given

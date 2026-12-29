@@ -1426,6 +1426,91 @@ fn quick_switcher_and_completions() {
 }
 
 #[test]
+fn emoji_that_cannot_be_used_are_hidden_or_explained() {
+    let mut ready = ready();
+    ready["guilds"][0]["emojis"] = json!([
+        { "id": "50", "name": "cat_still" },
+        { "id": "51", "name": "cat_moves", "animated": true },
+        { "id": "52", "name": "cat_blue", "roles": ["21"] },
+        { "id": "53", "name": "cat_mod", "roles": [MOD.to_string()] },
+        { "id": "54", "name": "cat_gone", "available": false },
+    ]);
+    ready["guilds"][1] = json!({ "id": "60", "joined_at": to_iso(START), "properties": { "name": "Away" },
+        "emojis": [{ "id": "61", "name": "cat_away" }], "stickers": [{ "id": "62", "name": "s", "format_type": 1 }] });
+    // By name, and why they are locked.
+    let found = |world: &World| {
+        let found = world.state.complete(key(GENERAL), &query_at(":cat", 4).unwrap(), 9);
+        found.into_iter().map(|c| (c.label.trim_matches(':').to_owned(), c.locked)).collect::<Vec<_>>()
+    };
+    let usable = |world: &World| {
+        let mut names: Vec<_> = found(world).into_iter().filter(|(_, l)| l.is_none()).map(|(n, _)| n).collect();
+        names.sort();
+        names
+    };
+    let sticker = |world: &World| {
+        let away = &world.state.instance(ONE).unwrap().guilds[&Snowflake(60)];
+        world.state.expression_rules(key(GENERAL)).unwrap().sticker(away, &away.info.stickers[0])
+    };
+
+    // Nothing is sold on our own servers.
+    let mut world = World::with(server(), ready.clone());
+    assert_eq!(usable(&world), ["cat_away", "cat_blue", "cat_moves", "cat_still"]);
+    assert_eq!(found(&world).len(), 4, "the others are hidden");
+    assert_eq!(sticker(&world), Some(Locked::Permission), "that everyone lacks there");
+    world.state.settings.features.hide_locked_emojis = false;
+    let mut locked = found(&world).split_off(4);
+    locked.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(locked, [("cat_gone".into(), Some(Locked::Unavailable)), ("cat_mod".into(), Some(Locked::Role))]);
+
+    let mut official = World::with(Endpoints::discord(), ready.clone());
+    assert_eq!(usable(&official), ["cat_blue", "cat_still"]);
+    assert_eq!(sticker(&official), Some(Locked::Nitro));
+    official.state.settings.features.hide_locked_emojis = false;
+    let why = |name: &str| found(&official).into_iter().find(|(n, _)| n == name).unwrap().1;
+    assert_eq!(
+        [why("cat_moves"), why("cat_away"), why("cat_mod")],
+        [Some(Locked::Nitro), Some(Locked::Nitro), Some(Locked::Role)]
+    );
+
+    ready["user"]["premium_type"] = json!(1);
+    assert_eq!(
+        usable(&World::with(Endpoints::discord(), ready.clone())),
+        ["cat_away", "cat_blue", "cat_moves", "cat_still"]
+    );
+    ready["guilds"][0]["channels"][2]["permission_overwrites"] = json!([{ "id": GUILD.to_string(), "type": 0, "allow": "0",
+        "deny": Permissions::USE_EXTERNAL_EMOJIS.bits().to_string() }]);
+    assert_eq!(usable(&World::with(server(), ready)), ["cat_blue", "cat_moves", "cat_still"]);
+}
+
+#[test]
+fn everything_new_is_known_even_when_muted_but_not_when_hidden() {
+    let mut world = World::new();
+    let read = |world: &mut World| {
+        let channels = world.state.unread_channels();
+        world.fx = Fx::default();
+        world.state.read_many(channels, &mut world.fx)
+    };
+    assert!(world.state.has_unread());
+    let former = read(&mut world);
+    assert_eq!(former.keys().map(|k| k.id.0).collect::<Vec<_>>(), [GENERAL], "not the secret channel");
+    assert!(!world.state.has_unread());
+    assert_eq!(world.state.unread_again(former, &mut world.fx), []);
+    let instance = world.state.instance(ONE).unwrap();
+    assert_eq!((instance.read_state(Snowflake(GENERAL)), instance.mentions(Snowflake(GENERAL))), (nth(2), 1));
+    assert_eq!(instance.guilds[&Snowflake(GUILD)].badge, Badge { unread: true, mentions: 1 });
+
+    // What we wrote there since is read.
+    let former = read(&mut world);
+    world.receive("MESSAGE_CREATE", message(8, GENERAL, ME, json!({})));
+    world.state.unread_again(former, &mut world.fx);
+    assert!(!world.state.has_unread());
+
+    world.state.instance_mut(ONE).unwrap().connection = Connection::Off;
+    world.receive("MESSAGE_CREATE", plain(9));
+    assert!(!world.state.has_unread(), "nobody could be told");
+}
+
+#[test]
 fn the_rail_follows_the_account_until_changed_here() {
     let mut world = World::new();
     let guilds = |world: &World| {

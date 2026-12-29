@@ -5,7 +5,7 @@ use crate::{
     format,
     i18n::{Translate, popups as t, social},
     images, menus, overlay,
-    popups::profile::{Note, Shown, badges, banner, bio, dates, roles, section, shown, watch},
+    popups::profile::{Note, Shown, badges, banner, bio, dates, look, roles, section, shown, watch},
     shared::{AppExt, act, copy},
 };
 use gpui_kit::{component::input::Input, prelude::*, *};
@@ -14,7 +14,7 @@ use turbocord_model::RelationshipKind;
 use turbocord_ui::{
     UiExt,
     avatar::Avatar,
-    base::{IconBtn, Tone},
+    base::{IconBtn, Tone, focus_ring},
     channels::ChannelRow,
     controls::{Emphasis, button, chip},
     icons::{Glyph, icon},
@@ -282,6 +282,26 @@ impl Render for Full {
         let pronouns = self.profile.as_ref().and_then(|p| p.user_profile.pronouns.clone()).filter(|p| !p.is_empty());
         let line = pronouns.map_or_else(|| username.clone(), |p| format!("{username} · {p}"));
         let actions = self.actions(&shown, cx);
+        // Each opens alone in the viewer.
+        let looks = |id: &'static str, label, is_banner| {
+            let area = div().id(id).role(Role::Button).aria_label(cx.t(label)).tab_index(0).cursor_pointer();
+            area.focus_visible(|s| s.shadow(focus_ring())).on_click(cx.listener(move |this, _, window, cx| {
+                look(this.place, this.person, this.profile.as_ref(), is_banner, window, cx);
+            }))
+        };
+        let header = banner(&shown, width, BANNER, radius);
+        let header = match &shown.banner {
+            Some(_) => looks("see-banner", social::SEE_BANNER, true).w_full().child(header).into_any_element(),
+            None => header.into_any_element(),
+        };
+        let avatar = Avatar::new("avatar", shown.name.clone(), AVATAR)
+            .image(shown.avatar.clone())
+            .presence(shown.presence)
+            .on(surface);
+        let avatar = match &shown.avatar {
+            Some(_) => looks("see-avatar", social::SEE_AVATAR, false).rounded_full().child(avatar).into_any_element(),
+            None => avatar.into_any_element(),
+        };
         scrim.child(
             card.child(
                 div()
@@ -289,7 +309,7 @@ impl Render for Full {
                     .flex_none()
                     .w_full()
                     .h(px(BANNER + AVATAR * 0.5 + 6.0))
-                    .child(banner(&shown, width, BANNER, radius))
+                    .child(header)
                     .child(
                         div()
                             .absolute()
@@ -298,12 +318,7 @@ impl Render for Full {
                             .p(px(6.0))
                             .rounded_full()
                             .bg(color(surface))
-                            .child(
-                                Avatar::new("avatar", shown.name.clone(), AVATAR)
-                                    .image(shown.avatar.clone())
-                                    .presence(shown.presence)
-                                    .on(surface),
-                            ),
+                            .child(avatar),
                     )
                     .child(
                         div()

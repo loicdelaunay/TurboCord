@@ -247,6 +247,9 @@ pub struct Sticker {
     /// The emoji it is suggested for, or its name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<String>,
+    /// `false` when its guild lost what allowed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available: Option<bool>,
 }
 
 /// A guild. The gateway may nest the descriptive fields under `properties`;

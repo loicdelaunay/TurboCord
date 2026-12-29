@@ -147,22 +147,6 @@ pub fn to_wire(text: &str, chosen: &[(String, String)]) -> String {
     out
 }
 
-/// Cuts a text too long for one message, between lines or words when possible.
-pub fn split_message(text: &str, limit: usize) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut rest = text;
-    while let Some((end, _)) = rest.char_indices().nth(limit).filter(|_| limit > 0) {
-        let head = &rest[..end];
-        let cut = head.rfind('\n').or_else(|| head.rfind(' ')).filter(|i| *i > end / 2).unwrap_or(end);
-        parts.push(rest[..cut].trim_end());
-        rest = rest[cut..].trim_start_matches(['\n', ' ']);
-    }
-    if !rest.is_empty() || parts.is_empty() {
-        parts.push(rest);
-    }
-    parts
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,13 +195,5 @@ mod tests {
         assert_eq!(silent("@silent"), Some(""));
         assert_eq!(silent("@silently"), None);
         assert_eq!(silent("hey @silent"), None);
-    }
-
-    #[test]
-    fn long_messages_are_cut_between_words() {
-        assert_eq!(split_message("hello", 10), ["hello"]);
-        assert_eq!(split_message("aaaa bbbb cccc", 10), ["aaaa bbbb", "cccc"]);
-        assert_eq!(split_message(&"é".repeat(25), 10).len(), 3);
-        assert_eq!(split_message("", 10), [""]);
     }
 }

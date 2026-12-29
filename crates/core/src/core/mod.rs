@@ -4,9 +4,10 @@ mod actions;
 mod instances;
 mod messages;
 mod places;
+mod read_all;
 
 pub use instances::{LoginSession, LoginStep, QrStep};
-pub use messages::Outgoing;
+pub use messages::{Outgoing, Unfinished};
 pub use places::Forum;
 
 use crate::{
@@ -169,6 +170,7 @@ impl Core {
         let inner = self.0.clone();
         let _ = self
             .run(async move {
+                inner.release();
                 let _ = tokio::time::timeout(Duration::from_secs(3), inner.flush_acks()).await;
                 inner.links.lock().clear();
                 let _ = tokio::task::spawn_blocking(move || inner.save()).await;

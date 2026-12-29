@@ -2,14 +2,16 @@
 //! token ever goes with them.
 
 use crate::{cache::Cache, net::Fetcher};
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use futures::future::BoxFuture;
 use gpui_kit::http_client::{AsyncBody, HttpClient, Request, Response, Url, http::HeaderValue};
 use std::{
-    path::Path,
+    io::ErrorKind,
+    path::{Path, PathBuf},
     pin::Pin,
     task::{Context, Poll},
 };
+use tempfile::NamedTempFile;
 use tokio::{io::AsyncWriteExt, runtime::Handle, task::JoinHandle};
 use turbocord_core::Core;
 
@@ -58,14 +60,16 @@ impl Downloads {
         Ok(Self { http, runtime: core.runtime().clone(), cache })
     }
 
-    /// Saves a file, removing what was written if it does not arrive whole.
-    /// `progress` is told the bytes received and expected.
+    /// Saves a file, removing what was written if it does not arrive whole. Without
+    /// `replace`, it takes another name when there is already a file: the answer is where
+    /// it went. `progress` is told the bytes received and expected.
     pub async fn save(
         &self,
         url: String,
         to: &Path,
+        replace: bool,
         mut progress: impl FnMut(u64, Option<u64>) + Send + 'static,
-    ) -> Result<()> {
+    ) -> Result<PathBuf> {
         let (http, to) = (self.http.clone(), to.to_owned());
         Aborting(self.runtime.spawn(async move {
             let mut response = http.get(&url).await?;
@@ -86,11 +90,29 @@ impl Downloads {
                 progress(received, total);
             }
             file.flush().await?;
-            partial.persist(&to)?;
-            anyhow::Ok(())
+            if replace {
+                partial.persist(&to)?;
+                return Ok(to);
+            }
+            put(partial, &to)
         }))
         .await
     }
+}
+
+/// Gives a file its name, or the next one that is free.
+fn put(mut file: NamedTempFile, to: &Path) -> Result<PathBuf> {
+    let stem = to.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let extension = to.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let others = (1..1000).map(|i| to.with_file_name(format!("{stem} ({i}){extension}")));
+    for path in std::iter::once(to.to_owned()).chain(others) {
+        match file.persist_noclobber(&path) {
+            Ok(_) => return Ok(path),
+            Err(e) if e.error.kind() == ErrorKind::AlreadyExists => file = e.file,
+            Err(e) => return Err(e.error.into()),
+        }
+    }
+    bail!("too many files of this name")
 }
 
 impl HttpClient for Downloads {
@@ -119,5 +141,25 @@ impl HttpClient for Downloads {
             tokio::task::spawn_blocking(move || cache.write(&url, &copy));
             Ok(Response::builder().status(200).body(AsyncBody::from(body))?)
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_overwritten_without_asking() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cat.png");
+        let put = |text: &str| {
+            let file = NamedTempFile::new_in(dir.path()).unwrap();
+            std::fs::write(file.path(), text).unwrap();
+            put(file, &path).unwrap()
+        };
+        assert_eq!(put("a"), path);
+        assert_eq!(put("b"), dir.path().join("cat (1).png"));
+        assert_eq!(put("c"), dir.path().join("cat (2).png"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a");
     }
 }

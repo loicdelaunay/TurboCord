@@ -512,6 +512,7 @@ impl Inner {
                 // The long part, done while the interface can still read.
                 let ready = Prepared::new(*ready, official);
                 self.update(|state, fx| state.apply_ready(id, ready, fx));
+                self.read_again(id);
                 self.show_status(id);
                 self.disk.changed(File::Config);
             }
@@ -533,11 +534,12 @@ impl Inner {
                 let remember = self.hooks.wants_recent_messages();
                 self.update(|state, fx| state.message_received(id, *message, remember, fx));
             }
-            Event::MessageAck(ack) if self.is_echo(Key::new(id, ack.channel_id), ack.message_id) => {}
+            Event::MessageAck(ack) if self.is_echo(Key::new(id, ack.channel_id), ack.message_id, ack.mention_count) => {
+            }
             Event::MessageAck(ack) if ack.manual => {
                 let channel = Key::new(id, ack.channel_id);
                 // What was read here in the meantime no longer counts.
-                self.acks.lock().waiting.remove(&channel);
+                self.acks.lock().forget(channel);
                 self.update(|state, fx| state.unread_from(channel, ack.message_id, ack.mention_count, fx));
             }
             Event::CommandsChanged(changed) => {

@@ -201,7 +201,7 @@ impl GuildState {
 }
 
 impl Fx {
-    fn change(&mut self, change: Change) {
+    pub(super) fn change(&mut self, change: Change) {
         self.changes.insert(change);
     }
 }
@@ -1022,6 +1022,13 @@ impl State {
     /// Marks a channel read, up to its last message. Returns that message when
     /// the server has to be told.
     pub(crate) fn read(&mut self, channel: Key, fx: &mut Fx) -> Option<Snowflake> {
+        let last = self.read_one(channel, fx)?;
+        self.settle(channel.instance, fx);
+        Some(last)
+    }
+
+    /// The same, leaving the badges of the guilds to [`Self::settle`].
+    pub(super) fn read_one(&mut self, channel: Key, fx: &mut Fx) -> Option<Snowflake> {
         let visible = self.view.visible;
         let instance = self.instance_mut(channel.instance)?;
         let last = instance.channel(channel.id)?.last_message_id?;
@@ -1032,7 +1039,6 @@ impl State {
         let read = ReadState { id: channel.id, last_message_id: last, ..Default::default() };
         instance.read_states.insert(channel.id, read);
         instance.unread_changed(channel.id, before, visible, fx);
-        self.settle(channel.instance, fx);
         Some(last)
     }
 
@@ -1290,7 +1296,7 @@ impl Instance {
     /// After the read state or the last message of a channel moved, `before` being
     /// its badge until then. Most messages change nothing: the channel was unread
     /// already, or is being read.
-    fn unread_changed(&self, channel: Snowflake, before: Badge, visible: bool, fx: &mut Fx) {
+    pub(super) fn unread_changed(&self, channel: Snowflake, before: Badge, visible: bool, fx: &mut Fx) {
         if self.channel_badge(channel) == before {
             return;
         }

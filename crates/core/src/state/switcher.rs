@@ -1,6 +1,6 @@
 //! Finding things by name: the quick switcher, and what the composer suggests.
 
-use super::{Badge, Instance, State};
+use super::{Badge, Instance, Locked, State};
 use crate::{
     composer::{Query, QueryKind},
     fuzzy::Matcher,
@@ -50,6 +50,8 @@ pub struct Completion {
     /// What to send instead of the label.
     pub wire: String,
     pub emoji: Option<Emoji>,
+    /// An emoji that cannot be used here. They come last, unless the settings hide them.
+    pub locked: Option<Locked>,
 }
 
 impl State {
@@ -120,7 +122,7 @@ impl State {
         let mut found = match query.kind {
             QueryKind::Mention => mentions(instance, channel.id, &mut matcher),
             QueryKind::Channel => channels(instance, channel.id, &mut matcher),
-            QueryKind::Emoji => emojis(instance, channel.id, &mut matcher),
+            QueryKind::Emoji => self.emojis(channel, &mut matcher),
             QueryKind::Command => Vec::new(),
         };
         found.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.label.cmp(&y.label)));
@@ -221,6 +223,7 @@ fn mentions(instance: &Instance, channel: Snowflake, m: &mut Matcher) -> Scored 
                     detail: (name != user.username).then(|| user.username.clone()),
                     wire: format!("<@{}>", user.id),
                     emoji: None,
+                    locked: None,
                 },
             ));
         }
@@ -240,8 +243,10 @@ fn mentions(instance: &Instance, channel: Snowflake, m: &mut Matcher) -> Scored 
     for word in special {
         if let Some(score) = m.score(word) {
             let text = format!("@{word}");
-            found
-                .push((score - 1, Completion { id: None, label: text.clone(), detail: None, wire: text, emoji: None }));
+            found.push((
+                score - 1,
+                Completion { id: None, label: text.clone(), detail: None, wire: text, emoji: None, locked: None },
+            ));
         }
     }
     let roles = guild.into_iter().flat_map(|g| g.info.roles.iter().filter(move |r| r.id != g.info.id));
@@ -253,6 +258,7 @@ fn mentions(instance: &Instance, channel: Snowflake, m: &mut Matcher) -> Scored 
                 detail: None,
                 wire: format!("<@&{}>", role.id),
                 emoji: None,
+                locked: None,
             };
             found.push((score - 1, completion));
         }
@@ -277,6 +283,7 @@ fn channels(instance: &Instance, channel: Snowflake, m: &mut Matcher) -> Scored 
                     detail: category(c),
                     wire: format!("<#{}>", c.id),
                     emoji: None,
+                    locked: None,
                 };
                 (score, completion)
             })
@@ -284,17 +291,22 @@ fn channels(instance: &Instance, channel: Snowflake, m: &mut Matcher) -> Scored 
         .collect()
 }
 
-/// Custom emojis usable in this channel. Those of other guilds, and animated
-/// ones, need a subscription on official Discord.
-fn emojis(instance: &Instance, channel: Snowflake, m: &mut Matcher) -> Scored {
-    let here = instance.homes.get(&channel);
-    let nitro = !instance.config.endpoints.quirks.official || instance.me.premium_type.unwrap_or(0) > 0;
-    let external = nitro && instance.permissions(channel).contains(Permissions::USE_EXTERNAL_EMOJIS);
-    let mut found = Vec::new();
-    for guild in instance.guilds.values().filter(|g| here == Some(&g.info.id) || external) {
-        for emoji in guild.info.emojis.iter().filter(|e| e.available != Some(false) && (nitro || !e.animated)) {
-            let (Some(name), Some(id)) = (&emoji.name, emoji.id) else { continue };
-            if let Some(score) = m.score(name) {
+impl State {
+    fn emojis(&self, channel: Key, m: &mut Matcher) -> Scored {
+        let Some((instance, rules)) = self.instance(channel.instance).zip(self.expression_rules(channel)) else {
+            return Vec::new();
+        };
+        let here = instance.homes.get(&channel.id);
+        let hide = self.settings.features.hide_locked_emojis;
+        let mut found = Vec::new();
+        for guild in instance.guilds.values() {
+            for emoji in &guild.info.emojis {
+                let (Some(name), Some(id)) = (&emoji.name, emoji.id) else { continue };
+                let Some(score) = m.score(name) else { continue };
+                let locked = rules.emoji(guild, emoji);
+                if hide && locked.is_some() {
+                    continue;
+                }
                 let own = here == Some(&guild.info.id);
                 let completion = Completion {
                     id: Some(id),
@@ -302,12 +314,14 @@ fn emojis(instance: &Instance, channel: Snowflake, m: &mut Matcher) -> Scored {
                     detail: Some(guild.info.name.clone()),
                     wire: format!("<{}:{name}:{id}>", if emoji.animated { "a" } else { "" }),
                     emoji: Some(emoji.clone()),
+                    locked,
                 };
-                found.push((score + i32::from(own), completion));
+                const LAST: i32 = 1_000_000;
+                found.push((score + i32::from(own) - if locked.is_some() { LAST } else { 0 }, completion));
             }
         }
+        found
     }
-    found
 }
 
 impl Found {

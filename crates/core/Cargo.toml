@@ -24,6 +24,7 @@ reqwest = { workspace = true, features = ["query"] }
 tempfile.workspace = true
 toml.workspace = true
 time = { version = "0.3", features = ["formatting", "parsing"] }
+unicode-segmentation = "1"
 url = "2.5"
 # Secret Service over zbus on Linux, Keychain on macOS, Credential Manager on
 # Windows: no C library to install.

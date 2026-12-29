@@ -29,6 +29,16 @@ struct Kept {
     written: HashMap<PaneId, (Key, String)>,
     /// The panes in the order they were last used, scrolled ones included.
     used: Vec<PaneId>,
+    leaving: HashMap<Key, Leaving>,
+}
+
+/// A long text on its way, as several messages.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Leaving {
+    /// The one being sent, from 1.
+    pub place: usize,
+    pub count: usize,
+    pub stopped: bool,
 }
 
 /// Shared by the panes of the window.
@@ -94,6 +104,34 @@ impl Desk {
         let kept = self.0.borrow();
         let mut others = kept.written.iter().filter(|(id, (c, _))| **id != pane && *c == channel);
         others.find(|(_, (_, text))| !text.trim().is_empty()).map(|(_, (_, text))| text.clone())
+    }
+
+    /// Nothing else is written there until all have left: they would be mixed.
+    pub fn leaving(&self, channel: Key) -> Option<Leaving> {
+        self.0.borrow().leaving.get(&channel).copied()
+    }
+
+    pub fn starts_leaving(&self, channel: Key, count: usize) {
+        self.0.borrow_mut().leaving.insert(channel, Leaving { place: 1, count, stopped: false });
+    }
+
+    /// The next one is about to leave. Returns whether it may.
+    pub fn leaves(&self, channel: Key, place: usize) -> bool {
+        let kept = &mut *self.0.borrow_mut();
+        kept.leaving.get_mut(&channel).is_none_or(|l| {
+            l.place = place;
+            !l.stopped
+        })
+    }
+
+    pub fn stop_leaving(&self, channel: Key) {
+        if let Some(leaving) = self.0.borrow_mut().leaving.get_mut(&channel) {
+            leaving.stopped = true;
+        }
+    }
+
+    pub fn has_left(&self, channel: Key) {
+        self.0.borrow_mut().leaving.remove(&channel);
     }
 
     /// Someone goes to a pane, or scrolls in it.

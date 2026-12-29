@@ -128,6 +128,20 @@ fn evicts_the_oldest_unused_images(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn large_pictures_leave_at_once(cx: &mut TestAppContext) {
+    let (_, view, cx) = setup(cx, 1, 100 * IMAGE);
+    show(&view, &["a", "b", "c"], cx);
+    let source = |path: &str| Source::from(format!("https://images.test/{path}"));
+    cx.update(|_, cx| assert_eq!(Media::dimensions(&source("a"), cx), Some((64, 64))));
+    show(&view, &["a"], cx);
+    cx.update(|_, cx| {
+        Media::forget(cx, |s, size| *s != source("c") && size.0 >= 64);
+        assert_eq!(Media::stats(cx).bytes, 2 * IMAGE, "a is shown, c was not asked to go");
+        assert_eq!(Media::dimensions(&source("b"), cx), None);
+    });
+}
+
+#[gpui_kit::test]
 fn cancels_what_scrolled_away(cx: &mut TestAppContext) {
     let (server, view, cx) = setup(cx, 0, 100 * IMAGE);
     show(&view, &["a"], cx);

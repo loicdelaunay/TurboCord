@@ -14,6 +14,10 @@ pub struct Interface {
     pub skin_tone: u8,
     /// Where GIFs were last searched.
     pub gif_source: Option<turbocord_core::gif::GifSource>,
+    /// Where a picture was last looked for on the web.
+    pub picture_search: Option<crate::popups::reverse::Service>,
+    /// The user knows that such a search shows a private picture to the service.
+    pub private_search_told: bool,
     /// The user knows that closing the window does not quit.
     pub background_told: bool,
     /// The Material You theme takes the colour of the system at each start.

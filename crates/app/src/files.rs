@@ -75,32 +75,52 @@ pub fn choose(folder: bool, cx: &App) -> impl Future<Output = Option<PathBuf>> +
 
 /// Asks where to save the file at `url`, then downloads it there.
 pub fn save_as(url: String, name: &str, cx: &mut App) {
-    // The name comes from a stranger: only its last part is a name.
-    let name = name.rsplit(['/', '\\']).next().unwrap_or("file").to_owned();
+    let name = clean(name);
     let folder = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
     let chosen = cx.prompt_for_new_path(&folder, Some(&name));
     cx.spawn(async move |cx: &mut AsyncApp| {
-        let path = match chosen.await {
-            Ok(Ok(Some(path))) => path,
+        let (path, replace) = match chosen.await {
+            // The system asked about the file that is there, not about one that comes meanwhile.
+            Ok(Ok(Some(path))) => (path.clone(), path.exists()),
             // Without a file chooser, the downloads folder is where people look.
-            Ok(Err(_)) => free(folder.join(&name)),
+            Ok(Err(_)) => (folder.join(&name), false),
             _ => return,
         };
-        cx.update(|cx| transfers(cx).update(cx, |this, cx| this.start(url, path, cx)));
+        cx.update(|cx| transfers(cx).update(cx, |this, cx| this.start(url, path, replace, cx)));
     })
     .detach();
 }
 
-/// Never over a file that is there, when nobody was asked.
-fn free(path: PathBuf) -> PathBuf {
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let extension = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    let other = (1..1000).map(|i| path.with_file_name(format!("{stem} ({i}){extension}")));
-    std::iter::once(path.clone()).chain(other).find(|p| !p.exists()).unwrap_or(path)
+/// The name of a file comes from a stranger: only its last part is one, without what
+/// systems refuse nor what shows it as something else.
+fn clean(name: &str) -> String {
+    // In bytes, where systems allow 255.
+    const LONGEST: usize = 200;
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    // Characters that change the direction of the text can hide the real extension.
+    let turns =
+        |c| matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}');
+    let kept = last.chars().filter(|c| !c.is_control() && !turns(*c));
+    let kept: String = kept.map(|c| if "<>:\"|?*".contains(c) { '_' } else { c }).collect();
+    let kept = kept.trim_start_matches(['.', ' ']).trim_end_matches(['.', ' ']);
+    let (stem, extension) = match kept.rsplit_once('.').filter(|(_, e)| e.len() <= 10) {
+        Some((stem, extension)) => (stem, format!(".{extension}")),
+        None => (kept, String::new()),
+    };
+    let end = stem.char_indices().map(|(i, c)| i + c.len_utf8()).take_while(|end| *end <= LONGEST).last();
+    let stem = &stem[..end.unwrap_or(0)];
+    let device = stem.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let numbered = |name: &str| device.strip_prefix(name).is_some_and(|n| n.len() == 1 && n != "0");
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&device.as_str()) || numbered("COM") || numbered("LPT");
+    match stem {
+        "" => format!("file{extension}"),
+        _ if reserved => format!("_{stem}{extension}"),
+        _ => format!("{stem}{extension}"),
+    }
 }
 
 impl Transfers {
-    fn start(&mut self, url: String, path: PathBuf, cx: &mut Context<Self>) {
+    fn start(&mut self, url: String, path: PathBuf, replace: bool, cx: &mut Context<Self>) {
         self.next += 1;
         let id = self.next;
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -112,7 +132,7 @@ impl Transfers {
             let mut percent = None;
             let progress = Arc::new(parking_lot::Mutex::new((0, None)));
             let shared = progress.clone();
-            let saved = downloads.save(url, &to, move |received, total: Option<u64>| {
+            let saved = downloads.save(url, &to, replace, move |received, total: Option<u64>| {
                 *shared.lock() = (received, total);
                 let now = total.map_or(received >> 20, |total| received * 100 / total.max(1));
                 if percent != Some(now) {
@@ -129,6 +149,10 @@ impl Transfers {
             let (saved, ()) = futures::join!(saved, show);
             let done = saved.is_ok();
             let _ = this.update(cx, |this, cx| {
+                if let (Ok(path), Some(transfer)) = (saved, this.list.iter_mut().find(|t| t.id == id)) {
+                    transfer.name = path.file_name().unwrap_or_default().to_string_lossy().into_owned().into();
+                    transfer.path = path;
+                }
                 this.set(id, if done { State::Done } else { State::Failed }, cx);
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(STAY).await;
@@ -230,21 +254,37 @@ impl Transfers {
 impl Render for Transfers {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cards: Vec<_> = self.list.iter().map(|t| self.card(t, cx)).collect();
-        div().absolute().right(px(16.0)).bottom(px(80.0)).flex().flex_col().gap(px(8.0)).children(cards)
+        let corner = div().absolute().right(px(16.0)).bottom(px(80.0)).flex().flex_col().gap(px(8.0)).children(cards);
+        // Over the viewer, from which pictures are saved, and as deep as it is: see `overlay`.
+        const OVER: usize = usize::MAX / 4;
+        let corner = deferred(div().absolute().inset_0().child(corner)).with_priority(OVER);
+        deferred(corner).with_priority(OVER)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::free;
+    use super::clean;
 
     #[test]
-    fn nothing_is_overwritten_without_asking() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("cat.png");
-        assert_eq!(free(path.clone()), path);
-        std::fs::write(&path, "").unwrap();
-        std::fs::write(dir.path().join("cat (1).png"), "").unwrap();
-        assert_eq!(free(path), dir.path().join("cat (2).png"));
+    fn names_from_strangers_are_harmless() {
+        for (given, kept) in [
+            ("cat.png", "cat.png"),
+            ("Été à Nice (2).jpeg", "Été à Nice (2).jpeg"),
+            ("../../.bashrc", "bashrc"),
+            ("..\\..\\a.png", "a.png"),
+            ("/", "file"),
+            ("...", "file"),
+            ("a:b?.png", "a_b_.png"),
+            ("cute\u{202E}gnp.exe", "cutegnp.exe"),
+            ("a\nb.png ", "ab.png"),
+            ("con.png", "_con.png"),
+            ("COM1", "_COM1"),
+            ("common.png", "common.png"),
+        ] {
+            assert_eq!(clean(given), kept, "{given:?}");
+        }
+        let long = clean(&format!("{}.png", "é😀".repeat(100)));
+        assert!(long.len() < 255 && long.ends_with(".png"), "{long}");
     }
 }

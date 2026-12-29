@@ -42,6 +42,8 @@ struct Shared {
     push: broadcast::Sender<Option<Value>>,
     /// Status to answer to the next message sent.
     refuse: Mutex<Option<(u16, Value)>>,
+    /// Requests that fail, by the start of their line.
+    broken: Mutex<Option<String>>,
     slow_settings: Mutex<std::time::Duration>,
 }
 
@@ -64,6 +66,7 @@ impl Server {
             commands: Mutex::default(),
             push: broadcast::channel(64).0,
             refuse: Mutex::default(),
+            broken: Mutex::default(),
             slow_settings: Mutex::default(),
         });
         let app = Router::new().fallback(handle).with_state(shared.clone());
@@ -138,6 +141,10 @@ impl Server {
         let _ = self.shared.push.send(None);
     }
 
+    pub fn break_down(&self, line: Option<&str>) {
+        *self.shared.broken.lock() = line.map(Into::into);
+    }
+
     pub fn refuse_next(&self, status: u16, body: Value) {
         *self.shared.refuse.lock() = Some((status, body));
     }
@@ -188,6 +195,9 @@ async fn handle(State(shared): State<Arc<Shared>>, request: Request) -> Response
     let answer = |status: u16, body: Value| (StatusCode::from_u16(status).unwrap(), body.to_string()).into_response();
     if !allowed {
         return answer(401, json!({ "code": 0, "message": "401: Unauthorized" }));
+    }
+    if shared.broken.lock().as_ref().is_some_and(|b| line.starts_with(b)) {
+        return answer(500, json!({ "code": 0, "message": "500: Internal Server Error" }));
     }
     let segments: Vec<_> = path.split(['/', '?']).skip(1).collect();
     match (parts.method.as_str(), segments.as_slice()) {

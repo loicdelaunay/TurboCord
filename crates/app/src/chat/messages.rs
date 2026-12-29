@@ -2,7 +2,7 @@
 
 use super::{
     Desk,
-    content::{Content, names},
+    content::{Content, contents, names},
     message::Around,
     rows::{Row, RowKey, rows},
 };
@@ -380,19 +380,13 @@ impl Messages {
                 let known = parsed.get(&line.key).is_some_and(|p| Arc::ptr_eq(&p.item, &line.item));
                 if !known {
                     let message = &line.item.message;
-                    // A thread starts by a copy of the message it is about.
-                    let shown = message
-                        .referenced_message
-                        .as_deref()
-                        .filter(|_| message.kind == MessageKind::ThreadStarterMessage)
-                        .unwrap_or(message);
-                    let forwarded = message.message_snapshots.first();
+                    let (content, forwarded) = contents(instance, message, &s.settings.chat);
                     parsed.insert(
                         line.key.clone(),
                         Parsed {
                             item: line.item.clone(),
-                            content: Rc::new(Content::new(instance, shown, &s.settings.chat)),
-                            forwarded: forwarded.map(|f| Rc::new(Content::new(instance, &f.message, &s.settings.chat))),
+                            content: Rc::new(content),
+                            forwarded: forwarded.map(Rc::new),
                         },
                     );
                 }

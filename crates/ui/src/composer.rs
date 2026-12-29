@@ -66,6 +66,7 @@ pub struct Composer {
     on_edit_upload: Option<OnIndex>,
     on_spoiler: Option<OnIndex>,
     ping: Option<(bool, OnClick)>,
+    shows_typing: Option<(bool, OnClick)>,
     above: Vec<AnyElement>,
     body: Option<AnyElement>,
 }
@@ -91,6 +92,7 @@ impl Composer {
             on_edit_upload: None,
             on_spoiler: None,
             ping: None,
+            shows_typing: None,
             above: Vec::new(),
             body: None,
         }
@@ -174,6 +176,12 @@ impl Composer {
         self
     }
 
+    /// A button telling whether the others see that we are typing, and how to change it.
+    pub fn shows_typing(mut self, on: bool, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.shows_typing = Some((on, Box::new(f)));
+        self
+    }
+
     /// Something between the files and the field.
     pub fn above(mut self, element: Option<impl IntoElement>) -> Self {
         self.above.extend(element.map(IntoElement::into_any_element));
@@ -217,6 +225,14 @@ impl RenderOnce for Composer {
         let leading = self.buttons.contains(&ComposerButton::Attach).then(|| button(ComposerButton::Attach, cx));
         let trailing: Vec<_> =
             self.buttons.iter().filter(|b| **b != ComposerButton::Attach).map(|b| button(*b, cx)).collect();
+        let typing_button = self.shows_typing.map(|(on, f)| {
+            let glyph = if on { Glyph::Keyboard } else { Glyph::KeyboardOff };
+            IconBtn::new("shows-typing", glyph, cx.tr(Label::HideTyping))
+                .size(button_side)
+                .icon_size(m.icon)
+                .toggle(!on)
+                .on_click(f)
+        });
         let send = self.on_send.map(|f| {
             IconBtn::new("send", Glyph::Send, cx.tr(Label::Send))
                 .size(button_side)
@@ -325,6 +341,7 @@ impl RenderOnce for Composer {
                         .flex_none()
                         .gap(px(2.0))
                         .py(px((height - button_side) / 2.0))
+                        .children(typing_button)
                         .children(trailing)
                         .children(send),
                 ),
@@ -458,6 +475,9 @@ fn upload_card(index: usize, upload: Upload, actions: [Action; 3], cx: &App) -> 
         })
 }
 
+/// Of what cannot be chosen.
+pub(crate) const LOCKED: f32 = 0.35;
+
 /// What a suggestion shows on its left.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompletionIcon {
@@ -477,11 +497,13 @@ pub struct CompletionItem {
     pub color: Option<u32>,
     /// A heading above this one.
     pub section: Option<SharedString>,
+    /// Cannot be chosen: shown faded, with the reason as its detail.
+    pub locked: bool,
 }
 
 impl CompletionItem {
     pub fn new(icon: CompletionIcon, title: impl Into<SharedString>, detail: Option<SharedString>) -> Self {
-        Self { icon, title: title.into(), detail, color: None, section: None }
+        Self { icon, title: title.into(), detail, color: None, section: None, locked: false }
     }
 }
 
@@ -559,6 +581,7 @@ impl RenderOnce for Completion {
                     .role(Role::ListBoxOption)
                     .aria_label(item.title.clone())
                     .aria_selected(selected)
+                    .when_some(item.detail.clone().filter(|_| item.locked), |d, why| d.aria_description(why))
                     .flex()
                     .items_center()
                     .h(px(height))
@@ -569,9 +592,18 @@ impl RenderOnce for Completion {
                     .when_some(container, |d, c| d.bg(color(c)))
                     .text_color(color(content))
                     .states(container, content)
-                    .child(div().flex().flex_none().justify_center().w(px(side)).child(leading))
                     .child(
                         div()
+                            .flex()
+                            .flex_none()
+                            .justify_center()
+                            .w(px(side))
+                            .when(item.locked, |d| d.opacity(LOCKED))
+                            .child(leading),
+                    )
+                    .child(
+                        div()
+                            .when(item.locked, |d| d.text_color(color(ColorRole::ON_SURFACE_VARIANT)))
                             .flex_none()
                             .max_w(relative(0.6))
                             .truncate()
@@ -588,7 +620,9 @@ impl RenderOnce for Completion {
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                             .child(d)
                     }))
-                    .when_some(self.on_pick.clone(), |d, f| d.on_click(move |_, window, cx| f(i, window, cx)));
+                    .when_some(self.on_pick.clone().filter(|_| !item.locked), |d, f| {
+                        d.on_click(move |_, window, cx| f(i, window, cx))
+                    });
                 heading.into_iter().chain([row.into_any_element()])
             })
             .collect();

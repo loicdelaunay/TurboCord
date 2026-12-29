@@ -4,6 +4,7 @@ use super::Fit;
 use anyhow::{Context, Result, bail};
 use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
 use image::imageops::{FilterType, resize};
+use image::metadata::Orientation;
 use image::{AnimationDecoder, Delay, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 use std::io::Cursor;
 use std::time::{Duration, Instant};
@@ -47,6 +48,19 @@ pub(super) fn decode(bytes: &[u8], target: (u32, u32), fit: Fit, animated: bool)
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(vec![self::fit(image.into_rgba8(), target, fit)])
+}
+
+/// The size of the picture itself, upright. Only its header is read.
+pub(super) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    reader.limits(limits());
+    let mut decoder = reader.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    let turned = matches!(
+        decoder.orientation().ok()?,
+        Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH
+    );
+    Some(if turned { (height, width) } else { (width, height) })
 }
 
 /// Scales a picture and gives it the channel order of GPUI.
@@ -204,6 +218,13 @@ mod tests {
         assert_eq!(contain[0].buffer().get_pixel(1, 1).0, [50, 100, 200, 255]);
         let small = decode(&png(10, 10), (100, 100), Fit::Cover, true).unwrap();
         assert_eq!(small[0].buffer().dimensions(), (10, 10));
+    }
+
+    #[test]
+    fn the_size_of_the_picture_itself() {
+        assert_eq!(dimensions(&png(40, 20)), Some((40, 20)));
+        assert_eq!(dimensions(&gif(2, 8)), Some((8, 8)));
+        assert_eq!(dimensions(b"<html>"), None);
     }
 
     #[test]

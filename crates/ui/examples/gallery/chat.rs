@@ -9,7 +9,7 @@ use turbocord_ui::base::IconBtn;
 use turbocord_ui::channels::{CategoryHeader, ChannelIcon, ChannelRow, MemberRow, Typist, section_title};
 use turbocord_ui::composer::{Completion, CompletionIcon, CompletionItem, Composer, ComposerMode, Upload};
 use turbocord_ui::content::{
-    Embed, EmbedCredit, EmbedData, EmbedField, FileCard, ImageGrid, MediaItem, Poll, PollAnswer,
+    Embed, EmbedCredit, EmbedData, EmbedField, FileCard, ImageActions, ImageGrid, MediaItem, Poll, PollAnswer,
 };
 use turbocord_ui::icons::{Glyph, icon};
 use turbocord_ui::markdown::{self, parse, parse_inline};
@@ -288,7 +288,11 @@ impl Gallery {
                 let mut items = vec![photo(1), photo(2), photo(3)];
                 items[1].spoiler = true;
                 items[2].video = true;
-                vec![ImageGrid::new("grid", items).on_open(|_, _, _| {}).into_any_element()]
+                vec![
+                    ImageGrid::new("grid", items)
+                        .actions(ImageActions::default().on_open(|_, _, _| {}).on_save(|_, _, _| {}))
+                        .into_any_element(),
+                ]
             }
             10 => {
                 let answer = |text: &str, emoji: &str, votes| PollAnswer {

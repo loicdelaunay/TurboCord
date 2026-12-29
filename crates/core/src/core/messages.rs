@@ -1,10 +1,11 @@
 //! Writing, and telling what was read.
 
-use super::{Core, Inner};
+use super::{Core, Inner, read_all::Held};
 use crate::{
-    Change, Error, Key, Result, composer,
+    Change, Error, InstanceId, Key, Result, composer,
     gif::GifItem,
     markup,
+    split::split,
     state::{Delivery, LoadFailure, SendFailure, Transfer},
 };
 use std::{
@@ -34,6 +35,17 @@ pub struct Outgoing {
     pub silent: bool,
     /// Without previews of its links.
     pub no_embeds: bool,
+    /// Not a command, although it may start like one.
+    pub literal: bool,
+}
+
+/// What did not leave of several messages.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Unfinished {
+    /// The first one that was not even tried.
+    pub next: usize,
+    /// What happened to the one before. `None` when it was stopped on purpose.
+    pub failure: Option<SendFailure>,
 }
 
 impl Outgoing {
@@ -126,13 +138,33 @@ pub(super) struct Acks {
     pub waiting: HashMap<Key, Snowflake>,
     /// Told, not confirmed yet.
     told: HashMap<Key, HashSet<Snowflake>>,
+    /// Everything was read at once, which can still be undone.
+    pub held: Option<Held>,
 }
 
 impl Acks {
+    /// Whatever was read there no longer counts.
+    pub fn forget(&mut self, channel: Key) {
+        self.waiting.remove(&channel);
+        if let Some(held) = &mut self.held {
+            held.forget(channel);
+        }
+    }
+
+    pub fn tell(&mut self, instance: InstanceId, read: &[(Snowflake, Snowflake)]) {
+        for (channel, message) in read {
+            self.told.entry(Key::new(instance, *channel)).or_default().insert(*message);
+        }
+    }
+
+    pub fn untold(&mut self, instance: InstanceId, read: &[(Snowflake, Snowflake)]) {
+        read.iter().for_each(|(channel, _)| _ = self.told.remove(&Key::new(instance, *channel)));
+    }
+
     /// A channel was marked unread here: forgets that it was read, and expects
     /// the confirmation.
     pub fn went_back(&mut self, channel: Key, to: Snowflake) {
-        self.waiting.remove(&channel);
+        self.forget(channel);
         self.told.entry(channel).or_default().insert(to);
     }
 }
@@ -145,7 +177,9 @@ impl Core {
     /// Shows a message at once and sends it. The answer tells how it went, and
     /// so does the [`Delivery`] of the message on screen.
     pub async fn send(&self, channel: Key, mut outgoing: Outgoing) -> Result<Snowflake, SendFailure> {
-        if let Some(expanded) = composer::expand_command(&outgoing.content) {
+        if !outgoing.literal
+            && let Some(expanded) = composer::expand_command(&outgoing.content)
+        {
             outgoing.content = expanded;
         }
         outgoing.content = self.0.hooks.before_send(channel, outgoing.content);
@@ -161,6 +195,26 @@ impl Core {
             inner.load(channel, Page::Latest);
         }
         self.deliver(channel, nonce, Arc::new(outgoing)).await
+    }
+
+    /// Sends several messages, each once the server has the one before. `next` is called
+    /// ahead of each with its place, and stops there by answering `false`. What cannot be
+    /// sent stops the others too: it stays on screen like any message that failed.
+    pub async fn send_in_turn(
+        &self,
+        channel: Key,
+        messages: Vec<Outgoing>,
+        mut next: impl FnMut(usize) -> bool,
+    ) -> Result<(), Unfinished> {
+        for (i, message) in messages.into_iter().enumerate() {
+            if !next(i) {
+                return Err(Unfinished { next: i, failure: None });
+            }
+            if let Err(failure) = self.send(channel, message).await {
+                return Err(Unfinished { next: i + 1, failure: Some(failure) });
+            }
+        }
+        Ok(())
     }
 
     /// Sends again a message that failed.
@@ -233,8 +287,8 @@ impl Core {
             .ok_or(Error::NotFound)?;
         self.request(to.instance, move |rest| async move {
             let mut last = Snowflake::default();
-            for part in composer::split_message(&text, limit) {
-                let mut copy = NewMessage::text(part);
+            for part in split(&text, limit) {
+                let mut copy = NewMessage::text(part.text);
                 // Whoever wrote it cannot call the people of another server.
                 copy.allowed_mentions = Some(AllowedMentions { parse: Vec::new(), replied_user: false });
                 last = rest.send_message(to.id, &copy).await?.id;
@@ -369,6 +423,9 @@ impl Inner {
 
     pub(super) fn queue_ack(self: &Arc<Self>, channel: Key, message: Snowflake) {
         let mut acks = self.acks.lock();
+        if let Some(held) = &mut acks.held {
+            held.forget(channel);
+        }
         let armed = !acks.waiting.is_empty();
         acks.waiting.insert(channel, message);
         if !armed {
@@ -383,33 +440,25 @@ impl Inner {
     }
 
     pub(super) async fn flush_acks(self: &Arc<Self>) {
+        let waiting = std::mem::take(&mut self.acks.lock().waiting);
         let mut by_instance: HashMap<_, Vec<_>> = HashMap::new();
-        {
-            let mut acks = self.acks.lock();
-            let waiting = std::mem::take(&mut acks.waiting);
-            for (channel, message) in waiting {
-                acks.told.entry(channel).or_default().insert(message);
-                by_instance.entry(channel.instance).or_default().push((channel.id, message));
-            }
+        for (channel, message) in waiting {
+            by_instance.entry(channel.instance).or_default().push((channel.id, message));
         }
         for (instance, channels) in by_instance {
             let Ok(rest) = self.rest(instance) else { continue };
-            let told = match channels.as_slice() {
-                [(channel, message)] => rest.ack(*channel, *message).await,
-                many => rest.ack_many(many).await,
-            };
-            if let Err(e) = told {
+            if let Err((_, e)) = self.tell(instance, &rest, &channels).await {
                 tracing::info!("read state not saved: {e}");
-                // No confirmation will come.
-                let mut acks = self.acks.lock();
-                channels.iter().for_each(|(c, _)| _ = acks.told.remove(&Key::new(instance, *c)));
             }
         }
     }
 
     /// Whether an acknowledgment only repeats ours, possibly after we read more.
-    pub(super) fn is_echo(&self, channel: Key, message: Snowflake) -> bool {
+    pub(super) fn is_echo(&self, channel: Key, message: Snowflake, mentions: Option<u32>) -> bool {
         let mut acks = self.acks.lock();
+        if acks.held.as_mut().is_some_and(|h| h.heard(channel, message, mentions)) {
+            return true;
+        }
         let Some(told) = acks.told.get_mut(&channel) else { return false };
         let echo = told.remove(&message);
         // Older ones were overtaken.

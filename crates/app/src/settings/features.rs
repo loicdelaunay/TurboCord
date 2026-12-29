@@ -1,0 +1,63 @@
+//! What TurboCord has and Discord has not, each with its own switch.
+
+use super::chat::toggle;
+use crate::{
+    bridge::follow,
+    i18n::{Translate, features as t},
+    shared::AppExt,
+};
+use gpui_kit::{prelude::*, *};
+use turbocord_core::Change;
+use turbocord_ui::{
+    UiExt,
+    page::setting_group,
+    theme::{ColorRole, Type, TypeExt, color},
+};
+
+pub struct Features {
+    _follow: Subscription,
+}
+
+impl Features {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let follow = follow(cx, |_, batch, cx| {
+            if batch.has(Change::Settings) {
+                cx.notify();
+            }
+        });
+        Self { _follow: follow }
+    }
+}
+
+impl Render for Features {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = cx.core().read(|s| s.settings.features.clone());
+        // One field of the settings, with its texts.
+        macro_rules! feature {
+            ($field:ident, $title:ident, $detail:ident) => {
+                toggle(stringify!($field), t::$title, Some(t::$detail), on.$field, |s, on| s.features.$field = on, cx)
+            };
+        }
+        let writing = [
+            feature!(typing_button, TYPING_BUTTON, TYPING_BUTTON_DETAIL),
+            feature!(split_long, SPLIT, SPLIT_DETAIL),
+            feature!(hide_locked_emojis, LOCKED_EMOJIS, LOCKED_EMOJIS_DETAIL),
+        ];
+        let reading =
+            [feature!(read_all_button, READ_ALL, READ_ALL_DETAIL), feature!(translator, TRANSLATOR, TRANSLATOR_DETAIL)];
+        let media = [
+            feature!(gallery, GALLERY, GALLERY_DETAIL),
+            feature!(save_button, SAVE, SAVE_DETAIL),
+            feature!(reverse_search, REVERSE, REVERSE_DETAIL),
+            feature!(player, PLAYER, PLAYER_DETAIL),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(cx.ui().metrics().padding))
+            .child(div().type_scale(Type::Body).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(cx.t(t::INTRO)))
+            .child(setting_group(Some(cx.t(t::WRITING)), writing, cx))
+            .child(setting_group(Some(cx.t(t::READING)), reading, cx))
+            .child(setting_group(Some(cx.t(t::MEDIA)), media, cx))
+    }
+}

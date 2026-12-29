@@ -223,17 +223,33 @@ impl Rest {
         self.post(format!("/channels/{channel}/messages/{last_read}/ack")).json(&body).done().await
     }
 
-    /// Marks several channels read, each up to the given message.
+    /// Marks several channels read, each up to the given message. One by one on servers
+    /// that do not know how to do it at once.
     pub async fn ack_many(&self, channels: &[(Snowflake, Snowflake)]) -> Result<()> {
         // More than this in one request is refused.
-        for chunk in channels.chunks(100) {
+        for (i, chunk) in channels.chunks(100).enumerate() {
             let states: Vec<_> = chunk
                 .iter()
                 .map(|(channel, message)| {
                     serde_json::json!({ "channel_id": channel, "message_id": message, "read_state_type": 0 })
                 })
                 .collect();
-            self.post("/read-states/ack-bulk").json(&serde_json::json!({ "read_states": states })).done().await?;
+            let body = serde_json::json!({ "read_states": states });
+            match self.post("/read-states/ack-bulk").json(&body).done().await {
+                Err(Error::Api { status: 404 | 405, .. }) => return self.ack_each(&channels[i * 100..]).await,
+                told => told?,
+            }
+        }
+        Ok(())
+    }
+
+    async fn ack_each(&self, channels: &[(Snowflake, Snowflake)]) -> Result<()> {
+        for (channel, message) in channels {
+            match self.ack(*channel, *message).await {
+                // One that vanished meanwhile must not keep the others unread.
+                Err(Error::Api { status: 403 | 404, .. }) => {}
+                told => told?,
+            }
         }
         Ok(())
     }

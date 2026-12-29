@@ -8957,6 +8957,7 @@ dependencies = [
  "turbocord-client",
  "turbocord-model",
  "turbocord-server",
+ "unicode-segmentation",
  "url",
 ]
 
