@@ -65,7 +65,9 @@ guilds_per_user = 20
 # Voice channels. `false` closes the port below.
 enabled = true
 # UDP port of the calls, to be opened in the firewall. 443 unless something else has it, such as
-# a proxy with HTTP/3. Clients always come to it directly, even behind a reverse proxy.
+# a proxy with HTTP/3. Clients come to it directly, even behind a reverse proxy; only those whose
+# network blocks UDP go through HTTPS instead, with more delay. `turbocord-server check` tells
+# what is wrong with it.
 # port = 443
 # Where clients send their packets, when `domain` does not lead to this machine itself.
 # address = "203.0.113.7"

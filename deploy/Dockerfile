@@ -14,6 +14,7 @@ COPY --from=build --chown=nonroot:nonroot /out /
 ENV TURBOCORD_DATA_DIR=/data
 WORKDIR /data
 VOLUME /data
+# UDP is for voice.
 EXPOSE 80 443 443/udp
 ENTRYPOINT ["turbocord-server"]
 CMD ["run"]
