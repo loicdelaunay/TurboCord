@@ -677,3 +677,68 @@ async fn measure_fifty_people() {
     );
     println!("{:.2} % of the sound arrived", arrived * 100.);
 }
+
+/// Whoever changes what they say of themselves all the time wears out neither the others nor what
+/// is kept for someone who is cut: they would have to join again.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_says_too_much_cuts_nobody() {
+    let mut p = Party::of(start(), 3).await;
+    let (a, b) = (p.join(0).await, p.join(1).await);
+    together(&[&a, &b]).await;
+    let way = p.ask(2).await;
+    let mut socket = way.open().await;
+    send(&mut socket, ClientMessage::Identify(way.identify())).await;
+    assert!(matches!(next_json(&mut socket).await, Some((ServerMessage::Ready(_), None))));
+    let data = ProtocolData { mode: Mode::Aes256Gcm.name().into(), ..Default::default() };
+    let chosen = SelectProtocol { protocol: "udp".into(), data, codecs: Vec::new() };
+    send(&mut socket, ClientMessage::SelectProtocol(chosen)).await;
+    a.until("the noisy one", |s| s.people.len() == 2).await;
+    a.order(Order::Cut(Duration::from_secs(2)));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    for i in 0..580 {
+        let speaking = if i % 2 == 0 { SpeakingFlags::MICROPHONE } else { SpeakingFlags::empty() };
+        send(&mut socket, ClientMessage::Speaking(Speaking { speaking, ..Default::default() })).await;
+    }
+    a.until("resumed", |s| s.resumed == 1 || s.closed.is_some()).await;
+    assert_eq!(a.seen(|s| (s.resumed, s.closed)), (1, None));
+    assert!(a.seen(|s| s.replayed) < 100);
+    all_hear(&[&a, &b], 10).await;
+}
+
+/// Without a token, nobody learns who is in a channel. Nor do members, for one they do not see.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_is_in_a_channel_is_not_told_to_anybody() {
+    let mut p = Party::of(start(), 3).await;
+    let way = p.ask(0).await;
+    let mut codes = Vec::new();
+    for user in [way.user, p.people[1].id.parse().unwrap()] {
+        let mut socket = way.open().await;
+        let hello = Identify {
+            user_id: turbocord_model::Snowflake(user),
+            token: turbocord_model::Secret::new("x"),
+            ..way.identify()
+        };
+        send(&mut socket, ClientMessage::Identify(hello)).await;
+        codes.push(closed(&mut socket).await);
+    }
+    assert_eq!(codes, [close::AUTHENTICATION_FAILED; 2]);
+
+    let everyone = json!({"type": 0, "allow": "0", "deny": "1024"});
+    p.people[0].put(&format!("/channels/{}/permissions/{}", p.voice, p.guild), everyone).await.ok();
+    let there = p.moderate(1, 0, json!({"mute": true})).await;
+    let away = p.moderate(1, 2, json!({"mute": true})).await;
+    assert_eq!((there.status, there.body), (away.status, away.body));
+}
+
+/// Going to a channel of another guild leaves the first one, for those who see only one of them too.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_is_shown_in_two_guilds() {
+    let mut p = Party::of(start(), 3).await;
+    let (second, _) = p.people[0].guild("Elsewhere").await;
+    let other = voice_channel(&p.people[0], &second, "Cellar").await;
+    p.ask(0).await;
+    assert_eq!(p.state(1, 0).await["channel_id"], json!(p.voice));
+    ask(&p.people[0], &mut p.gateways[0], &second, &other).await;
+    let state = p.state(1, 0).await;
+    assert_eq!((&state["channel_id"], &state["guild_id"]), (&json!(null), &json!(p.guild)));
+}

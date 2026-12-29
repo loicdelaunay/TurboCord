@@ -56,6 +56,9 @@ pub const VOICE_CONNECT: Rule = rule(20, 60, 60);
 pub const VOICE_JOIN: Rule = rule(21, 20, 60);
 /// Changes of keys said to be impossible to use, and new keys that nobody asked for.
 pub const VOICE_REFUSAL: Rule = rule(22, 6, 60);
+/// Changes of what someone says of their sound and video: each one is told to all the others, and
+/// kept for those who are cut.
+pub const VOICE_SHOWN: Rule = rule(23, 60, 30);
 
 /// Past this many tracked keys, forget the expired ones, then any.
 const MAX_KEYS: usize = 50_000;

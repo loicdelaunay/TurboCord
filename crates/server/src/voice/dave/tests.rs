@@ -1,7 +1,10 @@
 //! Real clients of the encryption (the library that ours uses) around the service, in memory.
 
 use super::{Dave, Outgoing, Timer};
-use crate::voice::mls::KeyPackage;
+use crate::voice::mls::{
+    KeyPackage,
+    forged::{Forged, pair},
+};
 use davey::{DaveSession, MediaType, ProposalsOperationType as Operation};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -23,12 +26,16 @@ enum Manner {
     Liar,
     /// Commits what it wants, before anybody else.
     Hurried,
+    /// Does its worst: refuses what the others commit, and commits nothing good, before anybody else.
+    Hostile,
 }
 
 struct Client {
     id: u64,
     dave: DaveSession,
     manner: Manner,
+    /// Goes on after a message that it cannot use, as ours does.
+    careful: bool,
     executed: Vec<u16>,
 }
 
@@ -48,17 +55,28 @@ impl Client {
     fn receive(&mut self, message: &Outgoing) -> Vec<FromClient> {
         let mut out = Vec::new();
         match message {
-            Outgoing::ExternalSender(sender) => self.dave.set_external_sender(sender).unwrap(),
+            Outgoing::ExternalSender(sender) => {
+                let set = self.dave.set_external_sender(sender);
+                assert!(self.careful || set.is_ok());
+            }
             Outgoing::Proposals { revoke, list } => {
                 let operation = if *revoke { Operation::REVOKE } else { Operation::APPEND };
-                // A client that is not careful stops there: nothing useless may be sent.
-                if let Some(made) = self.dave.process_proposals(operation, list, None).unwrap() {
+                let made = match self.dave.process_proposals(operation, list, None) {
+                    Err(_) if self.careful => return out,
+                    // A client that is not careful stops there: nothing useless may be sent.
+                    made => made.unwrap(),
+                };
+                if let Some(made) = made {
                     let mut commit = made.commit;
-                    if self.manner == Manner::Forger {
+                    if matches!(self.manner, Manner::Forger | Manner::Hostile) {
                         // The last tag, which only members can check.
                         *commit.last_mut().unwrap() ^= 1;
                     }
                     commit.extend(made.welcome.unwrap_or_default());
+                    if self.manner == Manner::Hostile {
+                        // What those who arrive need, if any.
+                        *commit.last_mut().unwrap() ^= 2;
+                    }
                     out.push(FromClient::Commit(commit));
                 }
             }
@@ -90,7 +108,7 @@ impl Client {
     fn answer(&mut self, transition: u16, used: bool) -> Vec<FromClient> {
         match self.manner {
             Manner::Silent => Vec::new(),
-            Manner::Liar => vec![FromClient::Invalid(transition), self.package()],
+            Manner::Liar | Manner::Hostile => vec![FromClient::Invalid(transition), self.package()],
             Manner::Forger if !self.dave.is_ready() => vec![FromClient::Ready(transition)],
             _ if used => {
                 self.dave.prepare_transition(transition, 1).unwrap();
@@ -129,7 +147,7 @@ impl Call {
 
     fn join(&mut self, id: u64, manner: Manner) {
         let dave = DaveSession::new(VERSION, id, CHANNEL, None).unwrap();
-        let mut client = Client { id, dave, manner, executed: Vec::new() };
+        let mut client = Client { id, dave, manner, careful: false, executed: Vec::new() };
         let package = client.package();
         self.clients.insert(id, client);
         self.service.join(id);
@@ -140,6 +158,7 @@ impl Call {
     fn leave(&mut self, id: u64) {
         self.clients.remove(&id);
         self.up.retain(|(user, _)| *user != id);
+        self.down.retain(|(user, _)| *user != id);
         self.service.leave(id);
         self.collect();
     }
@@ -167,9 +186,11 @@ impl Call {
         let Some((user, message)) = self.down.pop_front() else { return false };
         if let Some(client) = self.clients.get_mut(&user) {
             let answers = client.receive(&message);
-            let hurried = client.manner == Manner::Hurried;
-            for answer in answers {
-                if hurried { self.up.push_front((user, answer)) } else { self.up.push_back((user, answer)) }
+            let hurried = matches!(client.manner, Manner::Hurried | Manner::Hostile);
+            if hurried {
+                answers.into_iter().rev().for_each(|answer| self.up.push_front((user, answer)));
+            } else {
+                self.up.extend(answers.into_iter().map(|answer| (user, answer)));
             }
         }
         true
@@ -356,7 +377,7 @@ fn a_commit_that_everybody_refuses_costs_its_author_their_say() {
     call.down.extend(forger.into_iter().chain(others));
     call.settle();
     assert_eq!(call.resets, 4, "a new group for the four who remain");
-    assert!(call.service.distrusted.contains(&2));
+    assert!(call.service.faults.contains_key(&2));
     // They are still there, and heard once they behave.
     call.clients.get_mut(&2).unwrap().manner = Manner::Honest;
     call.join(6, Manner::Honest);
@@ -382,7 +403,7 @@ fn a_false_refusal_only_costs_the_one_who_makes_it() {
     call.settle();
     call.all_hear(&[1, 2, 3, 4, 5, 6]);
     assert_eq!(call.resets, 0, "the others kept their group");
-    assert!(call.service.distrusted.is_empty());
+    assert!(call.service.faults.is_empty());
 
     // Said long after, it only means that they cannot decrypt.
     let last = call.service.last_transition;
@@ -477,4 +498,151 @@ fn messages_out_of_place_change_nothing() {
     call.all_hear(&[1, 2, 3]);
     call.service.commit(author, commit);
     assert!(call.service.take().0.is_empty(), "the past does not come back");
+}
+
+/// Someone already there takes a key of another member for their own, which nobody can then add. The
+/// key of whoever made the group is only known to its members: the server finds out by waiting.
+#[test]
+fn a_key_taken_from_someone_else_does_not_block() {
+    let mut call = Call::new();
+    for id in 1..=3 {
+        call.join(id, Manner::Honest);
+    }
+    call.settle();
+    call.clients.values_mut().for_each(|client| client.careful = true);
+    for victim in [1, 2] {
+        let members: Vec<_> = call.clients[&3].dave.group().unwrap().members().collect();
+        let holds = |id: u64| members.iter().find(|m| m.credential.serialized_content() == id.to_be_bytes());
+        let taken = holds(victim).unwrap().encryption_key.clone();
+        let own = pair();
+        let bad = Forged { encryption: taken, ..Forged::new(&own) };
+        call.up.push_back((3, FromClient::Package(bad.write(3, &own))));
+        // Someone arrives at the same time.
+        call.join(4, Manner::Honest);
+        assert!(call.settle() <= 1, "{victim}");
+        let everyone = call.service.group.members().collect::<BTreeSet<_>>();
+        assert!(everyone.is_superset(&[1, 2, 4].into()), "{victim}: {everyone:?}");
+        call.leave(4);
+        call.settle();
+    }
+}
+
+/// Two people, and a third who refuses every commit and makes bad ones. The two find each other, and
+/// use few of the refusals that the socket allows them: past those, theirs would not count any more.
+#[test]
+fn one_of_three_cannot_keep_the_others_apart() {
+    for silent in [false, true] {
+        let mut call = Call::new();
+        // The first to be told of anything.
+        call.join(1, Manner::Hostile);
+        call.join(2, Manner::Honest);
+        call.join(3, Manner::Honest);
+        let (mut refusals, mut waits) = (BTreeMap::<u64, u32>::new(), 0);
+        for _ in 0..2000 {
+            let down = call.step_down();
+            if silent {
+                call.up.retain(|(user, m)| *user != 1 || !matches!(m, FromClient::Commit(_)));
+            }
+            if let Some((user, FromClient::Invalid(id))) = call.up.front() {
+                let (user, id, count) = (*user, *id, refusals.entry(*user).or_default());
+                *count += 1;
+                if *count > 6 {
+                    // As the socket does.
+                    call.up.pop_front();
+                    call.service.ready(user, id);
+                    call.collect();
+                    continue;
+                }
+            }
+            if !call.step_up() && !down {
+                let Some(timer) = call.timer.take().filter(|t| call.service.turn == Some(t.turn)) else { break };
+                waits += u32::from(matches!(call.service.phase, super::Phase::Proposed { .. }));
+                call.service.expire(timer);
+                call.collect();
+            }
+        }
+        let honest = |id: u64| refusals.get(&id).copied().unwrap_or(0);
+        assert!(honest(2) <= 3 && honest(3) <= 3 && waits <= 2, "{silent} {refusals:?} {waits}");
+        let code = |id: u64| call.clients[&id].dave.voice_privacy_code().map(str::to_owned);
+        assert!(code(2).is_some() && code(2) == code(3));
+    }
+}
+
+/// Everybody comes, goes, starts over and misbehaves in any order, messages crossing on the way.
+/// Whatever happened, those who behave in the end find each other, and soon. More orders with
+/// `ROUNDS=2000`.
+#[test]
+fn no_disorder_lasts() {
+    let rounds = std::env::var("ROUNDS").map_or(40, |rounds| rounds.parse().unwrap());
+    for seed in 1..=rounds {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64.wrapping_mul(seed);
+        let mut dice = move |sides: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 16) as usize % sides
+        };
+        let mut call = Call::new();
+        for _ in 0..150 {
+            let id = 1 + dice(5) as u64;
+            match dice(12) {
+                0 | 1 if !call.clients.contains_key(&id) => {
+                    use Manner::*;
+                    let manner = [Honest, Honest, Honest, Silent, Forger, Liar, Hurried, Hostile][dice(8)];
+                    call.join(id, manner);
+                    call.clients.get_mut(&id).unwrap().careful = true;
+                }
+                2 if call.clients.contains_key(&id) => call.leave(id),
+                // Lost its keys, or says so.
+                3 => {
+                    if let Some(package) = call.clients.get_mut(&id).map(Client::package) {
+                        call.service.invalid(id, call.service.last_transition);
+                        call.collect();
+                        call.up.push_back((id, package));
+                    }
+                }
+                // Something is late.
+                4 => {
+                    if let Some(timer) = call.timer.take().filter(|t| call.service.turn == Some(t.turn)) {
+                        call.service.expire(timer);
+                        call.collect();
+                    }
+                }
+                5 | 6 => _ = call.step_up(),
+                7 | 8 => _ = call.step_down(),
+                _ => _ = call.step(),
+            }
+        }
+        // Whoever misbehaved leaves.
+        let bad: Vec<u64> = call.clients.values().filter(|c| c.manner != Manner::Honest).map(|c| c.id).collect();
+        for id in bad {
+            call.leave(id);
+        }
+        for id in 6..=7 {
+            call.join(id, Manner::Honest);
+            call.clients.get_mut(&id).unwrap().careful = true;
+        }
+        let waits = call.settle();
+        let there: Vec<u64> = call.clients.keys().copied().collect();
+        assert!(waits <= 4, "{seed}: {waits} waits, {there:?}");
+        call.all_hear(&there);
+    }
+}
+
+/// All of them lost their keys: the group is made again, and whoever makes it is told of what follows.
+#[test]
+fn a_group_that_everybody_lost_is_made_again() {
+    let mut call = Call::new();
+    call.join(1, Manner::Honest);
+    call.join(2, Manner::Honest);
+    call.settle();
+    for id in [1, 2] {
+        let package = call.clients.get_mut(&id).unwrap().package();
+        call.service.invalid(id, call.service.last_transition);
+        call.up.push_back((id, package));
+    }
+    call.settle();
+    call.join(3, Manner::Honest);
+    assert_eq!(call.settle(), 0);
+    call.all_hear(&[1, 2, 3]);
 }

@@ -59,7 +59,8 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
   - One question at a time to each main gateway: answers do not say what they answer. Changing one's mind before the answer waits for it, 2 s at most; leaving never waits.
   - Muting is not told while the main gateway is away, but the microphone closes at once. Our server takes an operation 4 that changes nothing for someone who wants another connection.
   - An answer is awaited 10 s (a full channel gives none), a move 5 s after a 4014, another server 60 s after a null endpoint. Five minutes without a connection end the call.
-  - A new session of the main gateway asks for the place again, and the sound goes on meanwhile if it can. A lost voice session is asked for again, three times in a row at most.
+  - A new session of the main gateway asks for the place again, and the sound goes on meanwhile if it can. A lost voice session is asked for again, three times in a row at most. After a refused token (4004), what the gateway already sent is first waited for, 0.5 s at most: a move may have crossed our question, and asking at once would make the token on its way worthless too.
+  - Someone silenced by the server stays so, microphone closed, until the server says otherwise, even while it is away.
   - Going to another instance starts another sound engine: the numbers of people would be mixed up.
 - **`app`** draws and asks. Plugins receive no sound, picture or key.
 - **`server::voice`**: `states` (who is where, in the hub), `socket` (voice WebSocket), `dave` and `mls` (encryption service), `relay`. It never decodes or mixes. Everyone has Video and voice activity in new guilds (`DEFAULT_EVERYONE`), and in those that existed (`005.sql`).
@@ -69,14 +70,14 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 **Main gateway**, client to server: 4 `{guild_id?, channel_id?, self_mute, self_deaf, self_video}`; 13 `{channel_id}` (U); streams 18 create, 19 stop, 20 watch, 21 the server does not answer, 22 pause (U).
 Server to client: `VOICE_STATE_UPDATE`; `VOICE_SERVER_UPDATE {token, guild_id | channel_id, endpoint}` (`endpoint: null`: leave and wait for the next one); `CALL_CREATE`, `CALL_UPDATE`, `CALL_DELETE`, `STREAM_CREATE`, `STREAM_SERVER_UPDATE`, `STREAM_UPDATE`, `STREAM_DELETE` (U).
 A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces calls already going on (U).
-Our server answers operation 4 with both events, in that order. The same state sent twice, or once the voice connection is lost, asks for another connection. What is refused (no permission, full channel) gets no answer. One place per account: another device takes it.
+Our server answers operation 4 with both events, in that order. The same state sent twice, or any state before the voice connection is made or once it is lost, asks for another connection. What is refused (no permission, full channel) gets no answer. One place per account: another device takes it. Whoever goes to another guild is first said to leave the former one, with the session of the device that took the place.
 **REST** (U): `GET /channels/{id}/call`, `POST …/call/ring`, `…/stop-ringing`. Official: `PATCH /guilds/{id}/members/{id} {mute, deaf, channel_id}`.
 
 **Voice WebSocket**: `wss://{endpoint}?v=8`. Ours is `host/voice`, on the HTTPS port.
 
 | Way | JSON operations |
 |---|---|
-| Client → server | 0 identify `{server_id, user_id, session_id, token, max_dave_protocol_version: 1}`, plus `channel_id`, `video`, `streams` (U), which our server never requires; 1 select `{protocol: "udp", data: {address, port, mode}}`, plus `codecs` (U); 3 heartbeat `{t, seq_ack}`; 5 speaking `{speaking, delay, ssrc}`; 7 resume `{server_id, session_id, token, seq_ack}`; 12 video (U); 15 wanted `{any, "<ssrc>": 0–100}`; 23 and 31 `{transition_id}` |
+| Client → server | 0 identify `{server_id, user_id, session_id, token, max_dave_protocol_version: 1}`, plus `channel_id`, `video`, `streams` (U), which our server never requires (without `video: true` it sends no video, which anybody could otherwise fill the line of the others with); 1 select `{protocol: "udp", data: {address, port, mode}}`, plus `codecs` (U); 3 heartbeat `{t, seq_ack}`; 5 speaking `{speaking, delay, ssrc}`; 7 resume `{server_id, session_id, token, seq_ack}`; 12 video (U); 15 wanted `{any, "<ssrc>": 0–100}`; 23 and 31 `{transition_id}` |
 | Server → client | 8 `{v, heartbeat_interval}`; 2 `{ssrc, ip, port, modes, streams}`; 4 `{mode, secret_key, dave_protocol_version, …}`; 5; 6 `{t}`; 9; 11 `{user_ids}`; 12, 14, 15 (U); 13 `{user_id}`; 21 `{transition_id, protocol_version}`; 22 `{transition_id}`; 24 `{protocol_version, epoch}` |
 
 **DAVE messages** are binary. Server: `u16 sequence, u8 op, body`; client: `u8 op, body`.
@@ -86,12 +87,14 @@ Our server answers operation 4 with both events, in that order. The same state s
 - The first commit naming exactly the open proposals wins. 22 leaves when all have answered 23 or 31, or after 2 s.
 - **One transition at a time**: arrivals and departures wait for the current 22, then leave together. A transition already announced is never dropped.
 - A revocation goes only to those who received the proposal.
-- **A refused commit**: op 31 before 23. From fewer than half of the others: only the reporter is removed and added again. From half or more, or with no valid commit in 5 s: a new group for all (24, epoch 1), and that author's later commits are ignored, without expelling them. Op 31 after 23 only means "cannot decrypt" and accuses nobody. When only a few refuse, another author is preferred once. Each person has 6 refusals a minute; the next ones only count as an answer.
+- **A refused commit**: op 31 before 23. From fewer than half of the others: only the reporter is removed and added again. From half or more, or with no valid commit in 5 s: a new group for all (24, epoch 1), proposed once everybody has sent a key package, or after 2 s. Its author, or those who were asked for a commit and gave none, are then the last whose commits are taken, without being expelled. Among three people one is exactly half of the others: whoever was at fault last is not believed alone. Op 31 after 23 only means "cannot decrypt" and accuses nobody. When only a few refuse, another author is preferred once. Each person has 6 refusals a minute; the next ones only count as an answer.
 - **Key packages are counted**: one is due when arriving, after 24 and after 31. An older one may still be on its way when another is asked for: only the last one is used, or what there is after 2 s.
+- **A key package that members could not add is refused**: a key that is not a point of the curve or that someone else already has, capabilities that miss ours or are cut. One of them in a proposal would keep everybody from committing. The key of whoever made the group is only known to its members: a copy of it costs one wait of 5 s.
+- What someone says of their sound and video (5, 12) is passed on 60 times at once, then twice a second. The rest is dropped: it would fill what is kept for the others, who would have to join again.
 - One person left: 24 with epoch 1, then 21 with transition 0.
 - The MLS group is the channel; for a stream, `rtc_server_id - 1` (U).
 - A token waits 60 s, an interrupted connection 30 s, during which sound goes on. Someone shown in a channel without a connection for 60 s leaves it.
-- Resume below 4000 and on 4015; ask the main gateway again on 4006 and 4009; wait for a move on 4014; stop on 4004, 4011, 4012, 4016, 4017, 4020, 4021, 4022. Another code: resume. A cut between op 1 and op 4 loses the session, since neither is said twice.
+- Resume below 4000 and on 4015; ask the main gateway again on 4006 and 4009; wait for a move on 4014; stop on 4004 (after the three attempts above), 4011, 4012, 4016, 4017, 4020, 4021, 4022. Another code: resume. A cut between op 1 and op 4 loses the session, since neither is said twice.
 - Our server says what makes someone leave (a permission, a channel or a guild less) before it says that they left.
 - A server that closes with a code reads to the end first: gone with something unread, the system throws the code away and the client resumes.
 
@@ -114,7 +117,7 @@ Our server answers operation 4 with both events, in that order. The same state s
 2. Nothing is captured without a click. Muting closes the microphone. What is shared stays visible.
 3. No sound leaves before the DAVE key is ready. Version 0 is refused, whatever the server says. The list of people comes from the MLS group.
 4. **What encryption does not promise**: whoever runs a server can still add a visible participant or answer in someone's place. Only comparing the 30-digit code by another channel shows it. The code changes at each arrival or departure.
-5. The relay enforces Connect, Speak, Video, mute, bitrate and SSRC on each packet. It rebuilds header extensions, forwards no RTCP, and limits joins, op 31, retransmissions and keyframe requests.
+5. The relay enforces Connect, Speak, Video, mute, bitrate and SSRC on each packet. It rebuilds header extensions, forwards no RTCP, and limits joins, op 5, 12 and 31; with video, retransmissions and keyframe requests too. Without a token, or for a channel that one does not see, nothing says who is there.
 6. It only sends to an address with the same IP as the WebSocket, or that repeated the proof. This also holds when an address changes. Strangers get silence, repeated counters are dropped.
 7. The client sends sound only to an address that answered its discovery, and bounds every number a server gives (heartbeat, list sizes, picture size).
 8. No token, `secret_key` or MLS content in logs or the inspector.

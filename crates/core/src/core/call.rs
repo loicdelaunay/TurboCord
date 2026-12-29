@@ -43,6 +43,8 @@ const ANSWER: Duration = Duration::from_secs(10);
 /// For its answer to what we no longer want, before asking for something else. Answers do not say
 /// what they answer: two questions at once would be mixed up.
 const ECHO: Duration = Duration::from_secs(2);
+/// For what it already sent to arrive.
+const IN_FLIGHT: Duration = Duration::from_millis(500);
 /// For it to say where we were moved, once the voice server let go of us.
 const MOVE: Duration = Duration::from_secs(5);
 /// For another voice server, once told that the former one went away.
@@ -316,6 +318,8 @@ struct Here {
     call: Call,
     /// Our place, once the server confirmed it.
     place: Option<VoiceState>,
+    /// Not allowed to talk, and to hear, as last said by the server. Still true while it is away.
+    silenced: (bool, bool),
     line: Option<Line>,
     /// Where to connect, received before our place.
     offer: Option<Offer>,
@@ -422,6 +426,7 @@ impl Here {
                 speaking: false,
             },
             place: None,
+            silenced: (false, false),
             line: None,
             offer: None,
             expected: None,
@@ -651,9 +656,11 @@ impl Calls {
         // Until our place is confirmed, what comes is about where we were before asking.
         let confirmed = here.place.is_some();
         match state.channel_id {
-            Some(_) if !ours && confirmed => self.end(inner, Some(CallEnd::Elsewhere), false),
+            // Named after the other device too when it left this guild for another one.
+            _ if !ours && confirmed => self.end(inner, Some(CallEnd::Elsewhere), false),
             _ if !ours => {}
             Some(channel) if channel == here.call.channel.id => {
+                here.silenced = silenced(&state);
                 here.place = Some(state);
                 self.connect(inner);
             }
@@ -661,6 +668,7 @@ impl Calls {
             Some(channel) if confirmed => {
                 let (channel, guild) = (here.call.channel.with(channel), here.call.guild);
                 let moved = Here {
+                    silenced: silenced(&state),
                     place: Some(state),
                     expected: Some((Instant::now() + ANSWER, CallEnd::NoAnswer)),
                     told: here.told,
@@ -792,10 +800,18 @@ impl Calls {
             return;
         }
         let why = match reason {
-            // A token serves once: refused means that a former attempt used it.
-            Reason::SessionLost | Reason::Refused(close::AUTHENTICATION_FAILED) if here.again < MOST_AGAIN => {
+            Reason::SessionLost if here.again < MOST_AGAIN => {
                 here.again += 1;
                 return self.ask(inner);
+            }
+            // A token serves once: refused means that a former attempt used it, or that another one
+            // is on its way. Asking at once would make that one worthless too, and so on.
+            Reason::Refused(close::AUTHENTICATION_FAILED) if here.again < MOST_AGAIN => {
+                here.again += 1;
+                here.unasked = true;
+                let channel = here.call.channel;
+                self.asked.insert(channel.instance, (Some(channel.id), Instant::now() + IN_FLIGHT));
+                return;
             }
             Reason::Disconnected => {
                 here.expected = Some((Instant::now() + MOVE, CallEnd::Disconnected));
@@ -866,9 +882,8 @@ impl Calls {
         controls.deafened = true;
         if let Some(here) = &self.here {
             // What the server silences is not even captured.
-            let place = here.place.as_ref();
-            controls.muted = here.call.since.is_none() || muted.0 || place.is_some_and(|p| p.mute || p.suppress);
-            controls.deafened = muted.1 || place.is_some_and(|p| p.deaf);
+            controls.muted = here.call.since.is_none() || muted.0 || here.silenced.0;
+            controls.deafened = muted.1 || here.silenced.1;
             controls.bitrate = bitrate.unwrap_or(controls.bitrate);
         }
         if self.sound.is_none() && !self.start(inner, &settings, controls, instance) {
@@ -884,14 +899,13 @@ impl Calls {
             sound.engine.control(controls);
             sound.controls = controls;
         }
-        let person = |user: Snowflake| Source { person: user.0, screen: false };
         for (user, volume) in &volumes {
             if sound.volumes.get(user) != Some(volume) {
-                sound.engine.set_volume(person(*user), *volume);
+                sound.set_volume(*user, *volume);
             }
         }
         for user in sound.volumes.keys().filter(|user| !volumes.contains_key(user)) {
-            sound.engine.set_volume(person(*user), 1.0);
+            sound.set_volume(*user, 1.0);
         }
         sound.volumes = volumes;
         if let Some(here) = &self.here
@@ -987,11 +1001,18 @@ impl Calls {
     }
 }
 
+/// What someone can send. Which one it is, they say themselves.
+fn sources(user: Snowflake) -> [Source; 2] {
+    [false, true].map(|screen| Source { person: user.0, screen })
+}
+
 impl Running {
     fn forget(&self, user: Snowflake) {
-        for screen in [false, true] {
-            self.engine.playback().forget(Source { person: user.0, screen });
-        }
+        sources(user).into_iter().for_each(|source| self.engine.playback().forget(source));
+    }
+
+    fn set_volume(&self, user: Snowflake, volume: f32) {
+        sources(user).into_iter().for_each(|source| self.engine.set_volume(source, volume));
     }
 }
 
@@ -1001,6 +1022,11 @@ const SILENT: Want = Want { sound: false, video: 0, pixels: 0 };
 /// Whether the server is to be told that we are muted, and deafened.
 fn switches(state: &State) -> (bool, bool) {
     (state.saved.muted || state.saved.deafened, state.saved.deafened)
+}
+
+/// Whether the server lets nobody hear us, and us hear nobody.
+fn silenced(state: &VoiceState) -> (bool, bool) {
+    (state.mute || state.suppress, state.deaf)
 }
 
 /// Long enough after connecting for those who were there to have been named.

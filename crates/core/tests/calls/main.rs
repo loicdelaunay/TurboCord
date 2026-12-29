@@ -8,7 +8,14 @@ mod network;
 
 use network::Network;
 use parking_lot::Mutex;
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    time::Duration,
+};
 use tokio::{sync::oneshot, task::JoinHandle, time::sleep};
 use turbocord_core::{
     ChangeReceiver, Core, CoreConfig, Error, InstanceId, Key, LoginStep, MemoryStore, NoHooks, Notice, PersonSound,
@@ -644,6 +651,14 @@ async fn another_device_takes_the_call_over() {
     desk.ends(CallEnd::Elsewhere).await;
     laptop.keeps_hearing(&[b]).await;
     bob.keeps_hearing(&[c]).await;
+    // Nor does it matter which guild the other device goes to.
+    let elsewhere = desk.core.create_guild(desk.id, "Elsewhere".into(), None).await.unwrap().id;
+    let cellar = desk.new_voice_channel(elsewhere, "Cellar").await;
+    desk.join(desk.key(cellar)).await;
+    laptop.ends(CallEnd::Elsewhere).await;
+    laptop.join(laptop.key(lounge)).await;
+    desk.ends(CallEnd::Elsewhere).await;
+    bob.keeps_hearing(&[c]).await;
     // The former device has no say in it any more.
     desk.core.leave_call();
     desk.core.mute_self(true);
@@ -701,6 +716,119 @@ async fn two_servers_with_the_same_numbers() {
     alice.core.remove_instance(other).await.unwrap();
     alice.closes_devices().await;
     assert_eq!(alice.call(), None);
+}
+
+/// Nobody who was silenced has their microphone opened again because the server went away: what it
+/// decided is not known for a moment, and that is no permission.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_is_silenced_stays_so_while_the_server_is_away() {
+    let mut world = World::start().await;
+    let [a, b, ..] = TONES;
+    let (alice, bob) = (world.owner(a).await, world.guest("bob", b).await);
+    let lounge = alice.new_voice_channel(world.guild, "Lounge").await;
+    alice.join(alice.key(lounge)).await;
+    bob.join(bob.key(lounge)).await;
+    alice.hears(&[b]).await;
+    let edit = MemberEdit { mute: Some(true), ..Default::default() };
+    alice.core.edit_member(alice.key(world.guild), bob.me(), edit, String::new()).await.unwrap();
+    for _ in 0..300 {
+        if bob.ear().open() == (false, true) {
+            break;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    let (ear, over) = (bob.ear(), Arc::new(AtomicBool::new(false)));
+    let watch = std::thread::spawn({
+        let (ear, over) = (ear.clone(), over.clone());
+        move || {
+            let mut opened = 0;
+            while !over.load(Relaxed) {
+                opened += u32::from(ear.open().0);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            opened
+        }
+    });
+    world.stop().await;
+    sleep(Duration::from_secs(1)).await;
+    world.run();
+    bob.until("back", |s| s.call.as_ref().is_some_and(|c| c.status == CallStatus::Connected)).await;
+    bob.with(&[alice.me()]).await;
+    bob.hears(&[a]).await;
+    over.store(true, Relaxed);
+    assert_eq!(watch.join().unwrap(), 0, "times the microphone was seen open");
+    // Allowed again, it opens.
+    let edit = MemberEdit { mute: Some(false), ..Default::default() };
+    alice.core.edit_member(alice.key(world.guild), bob.me(), edit, String::new()).await.unwrap();
+    alice.hears(&[b]).await;
+}
+
+/// Everything at once, always in the same order: joining, leaving, moving, being moved, muting. In
+/// the end those who joined last are together, and nobody else's microphone is open. More orders
+/// with `SEEDS=20`.
+#[tokio::test(flavor = "multi_thread")]
+async fn haste_leaves_nobody_behind() {
+    for seed in 1..=std::env::var("SEEDS").map_or(1, |seeds| seeds.parse().unwrap()) {
+        let world = World::start().await;
+        let [a, b, c, _] = TONES;
+        let people = [world.owner(a).await, world.guest("bob", b).await, world.guest("carol", c).await];
+        let guild = people[0].key(world.guild);
+        let rooms = [
+            people[0].new_voice_channel(world.guild, "Lounge").await,
+            people[0].new_voice_channel(world.guild, "Attic").await,
+        ];
+        for person in &people {
+            person.until("the channels", |s| rooms.iter().all(|r| s.channel(person.key(*r)).is_some())).await;
+        }
+        let mut state = 0x9E37_79B9_7F4A_7C15u64.wrapping_mul(seed);
+        let mut dice = move |sides: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 16) % sides
+        };
+        // Each join counts for the limit of the server, 20 a minute, moves included.
+        let mut joins = [0; 3];
+        for _ in 0..90 {
+            let who = dice(3) as usize;
+            let (person, room) = (&people[who], rooms[dice(2) as usize]);
+            match dice(8) {
+                0..=2 if joins[who] < 12 => {
+                    joins[who] += 1;
+                    let _ = person.core.join_call(person.key(room));
+                }
+                3 => person.core.leave_call(),
+                4 => person.core.mute_self(dice(2) == 0),
+                5 if joins[who] < 12 => {
+                    joins[who] += 1;
+                    let edit = MemberEdit { channel_id: Some(Some(room)), ..Default::default() };
+                    let _ = people[0].core.edit_member(guild, person.me(), edit, String::new()).await;
+                }
+                6 => {
+                    let edit = MemberEdit { channel_id: Some(None), ..Default::default() };
+                    let _ = people[0].core.edit_member(guild, person.me(), edit, String::new()).await;
+                }
+                _ => sleep(Duration::from_millis([1, 5, 30, 150][dice(4) as usize])).await,
+            }
+        }
+        for person in &people {
+            person.core.mute_self(false);
+        }
+        for person in &people[..2] {
+            person.core.join_call(person.key(rooms[0])).unwrap();
+        }
+        people[2].core.leave_call();
+        people[0].with(&[people[1].me()]).await;
+        people[1].with(&[people[0].me()]).await;
+        people[0].hears(&[b]).await;
+        people[1].hears(&[a]).await;
+        people[2].until("no call", |s| s.call.is_none()).await;
+        if !people[2].ears.lock().is_empty() {
+            people[2].closes_devices().await;
+        }
+        let there = |s: &State| s.guild(guild).unwrap().voice.len();
+        people[0].until("two people shown", |s| there(s) == 2).await;
+    }
 }
 
 /// Our application in a call with another one, to be run by hand: it joins `CALL_CHANNEL` of

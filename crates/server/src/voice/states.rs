@@ -119,8 +119,9 @@ pub async fn update(app: &Arc<App>, session: &Arc<Session>, wanted: UpdateVoiceS
         settle(&guild, &mut state);
         if let Some(ours) = ours.filter(|p| p.state.channel_id == Some(channel)) {
             let presence = Presence { state, brought: ours.brought };
-            // The same thing twice, or nobody at the other end, asks for another connection.
-            if presence != ours && tx.app.voice.is_expected(user) {
+            // The same thing twice, or nobody at the other end, asks for another connection. A token
+            // not used yet is no one: they may have gone elsewhere and back since, without a word.
+            if presence != ours && tx.app.voice.is_connected(user) {
                 tx.voice(Change::Update(presence));
                 return Ok(());
             }
@@ -326,7 +327,9 @@ impl Moderation {
 
     /// Checks everything. No rank here: as on Discord, the permission is enough.
     pub fn check(&self, tx: &Tx, guild: &GuildState, me: Snowflake, target: Snowflake) -> Result<VoiceState> {
-        let there = tx.app.hub.voice(target).map(|p| p.state).filter(|s| s.guild_id == Some(guild.id));
+        // Someone in a channel that `me` does not see is not known to be anywhere.
+        let seen = |s: &VoiceState| s.channel_id.is_some_and(|channel| guild.can_see(me, channel));
+        let there = tx.app.hub.voice(target).map(|p| p.state).filter(|s| s.guild_id == Some(guild.id) && seen(s));
         let there = there.ok_or(Error::NOT_IN_VOICE)?;
         let perms = guild.channel_permissions(me, there.channel_id.unwrap_or_default());
         let asked = [

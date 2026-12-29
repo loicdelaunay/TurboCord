@@ -7,7 +7,10 @@
 use aws_lc_rs::{
     digest::{SHA256, digest},
     rand::SystemRandom,
-    signature::{ECDSA_P256_SHA256_ASN1, ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair, UnparsedPublicKey},
+    signature::{
+        ECDSA_P256_SHA256_ASN1, ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair, ParsedPublicKey,
+        UnparsedPublicKey,
+    },
 };
 
 /// Why a message was not taken. It names no one, and goes to the log at most.
@@ -99,8 +102,26 @@ fn check_signature(key: &[u8], label: &str, content: &[u8], signature: &[u8]) ->
     key.verify(&labelled(label, content), signature).map_err(|_| "signature")
 }
 
+/// Reads a public key, which must be a point of the curve. Nobody can commit anything in a group
+/// where one is not: whoever brought it would silence everybody.
+fn point<'a>(r: &mut Reader<'a>) -> Read<&'a [u8]> {
+    let key = r.vector()?;
+    if key.first() != Some(&4) || ParsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, key).is_err() {
+        return Err("public key");
+    }
+    Ok(key)
+}
+
+/// Reads a list of numbers on two bytes, where `needed` must be.
+fn list(r: &mut Reader, needed: Option<u16>) -> Read<()> {
+    let (numbers, rest) = r.vector()?.as_chunks::<2>();
+    let found = needed.is_none_or(|n| numbers.contains(&n.to_be_bytes()));
+    if rest.is_empty() && found { Ok(()) } else { Err("capabilities") }
+}
+
 /// The place of someone in the group.
 struct Leaf<'a> {
+    encryption_key: &'a [u8],
     signature_key: &'a [u8],
     identity: &'a [u8],
 }
@@ -109,14 +130,15 @@ impl<'a> Leaf<'a> {
     /// In a key package the signature is checked. In a commit it covers what only members know.
     fn read(r: &mut Reader<'a>, in_key_package: bool) -> Read<Self> {
         let start = *r;
-        r.vector()?; // encryption key
-        let signature_key = r.vector()?;
+        let encryption_key = point(r)?;
+        let signature_key = point(r)?;
         if r.u16()? != BASIC_CREDENTIAL {
             return Err("credential");
         }
         let identity = r.vector()?;
-        for _ in 0..5 {
-            r.vector()?; // capabilities
+        // Versions, ciphersuites, extensions, proposals and credentials.
+        for needed in [Some(MLS_10), Some(CIPHERSUITE), None, None, Some(BASIC_CREDENTIAL)] {
+            list(r, needed)?;
         }
         match r.u8()? {
             // DAVE wants them to last for ever, a clock being no reason to lose a call.
@@ -136,7 +158,7 @@ impl<'a> Leaf<'a> {
         if in_key_package {
             check_signature(signature_key, "MLS 1.0 LeafNodeTBS", signed, signature)?;
         }
-        Ok(Self { signature_key, identity })
+        Ok(Self { encryption_key, signature_key, identity })
     }
 }
 
@@ -146,12 +168,25 @@ pub struct KeyPackage {
     user: u64,
     bytes: Box<[u8]>,
     reference: Reference,
+    /// For the welcome.
+    init_key: Box<[u8]>,
+    encryption_key: Box<[u8]>,
     signature_key: Box<[u8]>,
 }
 
 impl KeyPackage {
     pub fn user(&self) -> u64 {
         self.user
+    }
+
+    fn has_key(&self, key: &[u8]) -> bool {
+        [&self.init_key, &self.encryption_key, &self.signature_key].into_iter().any(|own| **own == *key)
+    }
+
+    /// Whether it repeats a key of someone else. Members refuse to have both.
+    pub fn copies(&self, other: &Self) -> bool {
+        let keys = [&other.init_key, &other.encryption_key, &other.signature_key];
+        self.user != other.user && keys.into_iter().any(|key| self.has_key(key))
     }
 
     pub fn read(user: u64, bytes: &[u8]) -> Read<Self> {
@@ -163,8 +198,11 @@ impl KeyPackage {
         if (r.u16()?, r.u16()?) != (MLS_10, CIPHERSUITE) {
             return Err("ciphersuite");
         }
-        r.vector()?; // key for the welcome
+        let init_key = point(&mut r)?;
         let leaf = Leaf::read(&mut r, true)?;
+        if init_key == leaf.encryption_key {
+            return Err("one key for two uses");
+        }
         if leaf.identity != user.to_be_bytes() {
             return Err("identity of someone else");
         }
@@ -181,6 +219,8 @@ impl KeyPackage {
             user,
             bytes: bytes.into(),
             reference: reference("MLS 1.0 KeyPackage Reference", bytes),
+            init_key: init_key.into(),
+            encryption_key: leaf.encryption_key.into(),
             signature_key: leaf.signature_key.into(),
         })
     }
@@ -189,9 +229,17 @@ impl KeyPackage {
 #[derive(Clone)]
 struct Member {
     user: u64,
+    encryption_key: Box<[u8]>,
     signature_key: Box<[u8]>,
     /// Where they sit in the tree. Someone new takes the first free place.
     leaf: u32,
+}
+
+impl Member {
+    fn new(package: &KeyPackage, leaf: u32) -> Self {
+        let (encryption_key, signature_key) = (package.encryption_key.clone(), package.signature_key.clone());
+        Self { user: package.user, encryption_key, signature_key, leaf }
+    }
 }
 
 #[derive(Clone)]
@@ -266,7 +314,22 @@ impl Group {
         std::mem::take(&mut self.open).into_iter().filter_map(package).collect()
     }
 
-    /// Opens a round: those who leave, then those who arrive. Nothing else may be open.
+    /// Whether a key package repeats a key of someone else, member or about to be.
+    pub fn has_key_of(&self, package: &KeyPackage) -> bool {
+        let held = |m: &Member| {
+            m.user != package.user && (package.has_key(&m.encryption_key) || package.has_key(&m.signature_key))
+        };
+        let open = |p: &Proposal| matches!(&p.change, Change::Add(other) if package.copies(other));
+        self.members.iter().any(held) || self.open.iter().any(open)
+    }
+
+    /// Whether nothing is to be committed.
+    pub fn is_settled(&self) -> bool {
+        self.open.is_empty()
+    }
+
+    /// Opens a round: those who leave, then those who arrive. Nothing else may be open. Whoever
+    /// arrives with a key of someone else is left out.
     pub fn propose(&mut self, leaving: &[u64], arriving: Vec<KeyPackage>) -> Read<()> {
         let leaves: Vec<u32> = self.members.iter().filter(|m| leaving.contains(&m.user)).map(|m| m.leaf).collect();
         for leaf in leaves {
@@ -274,6 +337,10 @@ impl Group {
             self.open_proposal(&body, Change::Remove(leaf))?;
         }
         for package in arriving {
+            // A member may have taken it since it was received.
+            if self.has_key_of(&package) {
+                continue;
+            }
             let body = [&[0, 1][..], &package.bytes].concat();
             self.open_proposal(&body, Change::Add(package))?;
         }
@@ -346,13 +413,11 @@ impl Group {
             self.members.iter().find(|m| m.user == user).cloned()
         } else {
             self.open.iter().find_map(|p| match &p.change {
-                Change::Add(package) if package.user == user => {
-                    Some(Member { user, signature_key: package.signature_key.clone(), leaf: 0 })
-                }
+                Change::Add(package) if package.user == user => Some(Member::new(package, 0)),
                 _ => None,
             })
         };
-        let author = author.ok_or("not a member")?;
+        let mut author = author.ok_or("not a member")?;
         if author.leaf != leaf {
             return Err("place of someone else");
         }
@@ -382,7 +447,13 @@ impl Group {
                 if new.signature_key != &author.signature_key[..] || new.identity != user.to_be_bytes() {
                     return Err("changes who they are");
                 }
-                r.vector()?; // path
+                author.encryption_key = new.encryption_key.into();
+                // Members only check the part of the path that they share with the author.
+                let mut path = Reader(r.vector()?);
+                while !path.0.is_empty() {
+                    point(&mut path)?;
+                    path.vector()?;
+                }
             }
             _ => return Err("path"),
         }
@@ -391,7 +462,11 @@ impl Group {
         }
         let commit = r.since(Reader(payload));
 
-        let mut members = if self.established() { self.members.clone() } else { vec![author] };
+        let mut members = self.members.clone();
+        match members.iter_mut().find(|m| m.user == user) {
+            Some(member) => *member = author,
+            None => members.push(author),
+        }
         for proposal in &chosen {
             if let Change::Remove(leaf) = proposal.change {
                 members.retain(|m| m.leaf != leaf);
@@ -402,7 +477,7 @@ impl Group {
             if let Change::Add(package) = &proposal.change {
                 let taken = |leaf: &u32| members.iter().any(|m| m.leaf == *leaf);
                 let leaf = (0..u32::MAX).find(|leaf| !taken(leaf)).ok_or("full")?;
-                members.push(Member { user: package.user, signature_key: package.signature_key.clone(), leaf });
+                members.push(Member::new(package, leaf));
                 arriving.push(package);
             }
         }
@@ -444,8 +519,61 @@ fn welcomes(mut r: Reader, arriving: &[&KeyPackage]) -> Read<Vec<(u64, Vec<u8>)>
     arriving.iter().map(part).collect()
 }
 
+/// Key packages made by hand: the library refuses to make bad ones.
+#[cfg(test)]
+pub(super) mod forged {
+    use super::*;
+
+    pub fn pair() -> EcdsaKeyPair {
+        EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).unwrap()
+    }
+
+    pub struct Forged {
+        pub init: Vec<u8>,
+        pub encryption: Vec<u8>,
+        pub signature: Vec<u8>,
+        /// Versions, ciphersuites, extensions, proposals, credentials.
+        pub capabilities: [Vec<u8>; 5],
+    }
+
+    impl Forged {
+        /// Nothing wrong yet. `own` signs.
+        pub fn new(own: &EcdsaKeyPair) -> Self {
+            Self {
+                init: pair().public_key().as_ref().to_vec(),
+                encryption: pair().public_key().as_ref().to_vec(),
+                signature: own.public_key().as_ref().to_vec(),
+                capabilities: [vec![0, 1], vec![0, 2], vec![], vec![], vec![0, 1]],
+            }
+        }
+
+        pub fn write(&self, user: u64, own: &EcdsaKeyPair) -> Vec<u8> {
+            let sign = |label: &str, out: &mut Vec<u8>, from: usize| {
+                let signature = own.sign(&SystemRandom::new(), &labelled(label, &out[from..])).unwrap();
+                put(out, signature.as_ref());
+            };
+            let mut out = vec![0, 1, 0, 2];
+            put(&mut out, &self.init);
+            let leaf = out.len();
+            put(&mut out, &self.encryption);
+            put(&mut out, &self.signature);
+            out.extend([0, 1]);
+            put(&mut out, &user.to_be_bytes());
+            self.capabilities.iter().for_each(|list| put(&mut out, list));
+            out.push(1);
+            out.extend([[0; 8], [0xFF; 8]].concat());
+            put(&mut out, &[]);
+            sign("MLS 1.0 LeafNodeTBS", &mut out, leaf);
+            put(&mut out, &[]);
+            sign("MLS 1.0 KeyPackageTBS", &mut out, 0);
+            out
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::forged::{Forged, pair};
     use super::*;
     use davey::{DaveSession, ProposalsOperationType::APPEND};
     use std::num::NonZeroU16;
@@ -511,6 +639,91 @@ mod tests {
         let accepted = group.commit(1, &examples[0].1).unwrap();
         assert_eq!(accepted.welcomes.len(), 1);
         assert_eq!(group.members().collect::<Vec<_>>(), [1, 3, 4]);
+    }
+
+    /// Bad keys under good signatures: whatever is proposed to the members, they have to be able to
+    /// commit it. Otherwise whoever sends such a key package keeps everybody else out of the call.
+    #[test]
+    fn a_key_package_that_nobody_could_add_is_refused() {
+        let own = pair();
+        let good = || Forged::new(&own);
+        let mut compressed = own.public_key().as_ref()[..33].to_vec();
+        compressed[0] = 2 + (own.public_key().as_ref()[64] & 1);
+        let nowhere = [&[4][..], &[0xAA; 64]].concat();
+
+        // Two people in a call, and a third who arrives.
+        let mut group = Group::new(7).unwrap();
+        let client = |user: u64| {
+            let mut session = DaveSession::new(NonZeroU16::MIN, user, 7, None).unwrap();
+            session.set_external_sender(&group.external_sender()).unwrap();
+            let package = KeyPackage::read(user, &session.create_key_package().unwrap()).unwrap();
+            (session, package)
+        };
+        let ((mut a, pa), (_, pb), (_, pc)) = (client(1), client(2), client(3));
+        let key_of = |package: &KeyPackage, after: usize| {
+            let mut r = Reader(&package.bytes[4..]);
+            (0..after).for_each(|_| _ = r.vector().unwrap());
+            r.vector().unwrap().to_vec()
+        };
+        // Of a member, and of someone who arrives at the same time.
+        let (init, taken) = (key_of(&pc, 0), [key_of(&pb, 1), key_of(&pc, 1)]);
+        group.propose(&[], vec![pa, pb]).unwrap();
+        let made = a.process_proposals(APPEND, &group.proposals_for(1), None).unwrap().unwrap();
+        let first = group.commit(1, &[made.commit, made.welcome.unwrap()].concat()).unwrap();
+        assert!(a.process_commit(&first.commit).unwrap());
+
+        let list = |place: usize, value: Vec<u8>| {
+            let mut forged = good();
+            forged.capabilities[place] = value;
+            forged
+        };
+        let same = pair().public_key().as_ref().to_vec();
+        let cases = [
+            ("fine", good()),
+            ("no init key", Forged { init: vec![], ..good() }),
+            ("an init key that is no point", Forged { init: nowhere.clone(), ..good() }),
+            ("no encryption key", Forged { encryption: vec![], ..good() }),
+            ("an encryption key that is no point", Forged { encryption: nowhere, ..good() }),
+            ("a compressed signature key", Forged { signature: compressed, ..good() }),
+            ("one key for two uses", Forged { init: same.clone(), encryption: same, ..good() }),
+            ("the init key of someone else", Forged { init, ..good() }),
+            ("the encryption key of a member", Forged { encryption: taken[0].clone(), ..good() }),
+            ("the encryption key of someone else", Forged { encryption: taken[1].clone(), ..good() }),
+            ("no version", list(0, vec![])),
+            ("another version", list(0, vec![0, 9])),
+            ("half a version", list(0, vec![0, 1, 0])),
+            ("no ciphersuite", list(1, vec![])),
+            ("half a ciphersuite", list(1, vec![0, 2, 0])),
+            ("half an extension", list(2, vec![1])),
+            ("half a proposal", list(3, vec![1])),
+            ("no credential", list(4, vec![])),
+            ("half a credential", list(4, vec![0, 1, 0])),
+            ("much more", list(2, [0xAB; 1500].to_vec())),
+        ];
+        let mut stuck = Vec::new();
+        for (name, forged) in cases {
+            let Ok(package) = KeyPackage::read(9, &forged.write(9, &own)) else {
+                assert_ne!(name, "fine");
+                continue;
+            };
+            group.propose(&[], vec![pc.clone(), package]).unwrap();
+            if let Err(e) = a.process_proposals(APPEND, &group.proposals_for(1), None) {
+                stuck.push(format!("{name}: {e:?}"));
+            }
+            // As if nothing had been said.
+            let open = std::mem::take(&mut group.open);
+            let mut references = Vec::new();
+            for proposal in &open {
+                put(&mut references, &proposal.reference);
+            }
+            for proposal in &open {
+                let (mut one, mut out) = (Vec::new(), Vec::new());
+                put(&mut one, &proposal.reference);
+                put(&mut out, &one);
+                let _ = a.process_proposals(davey::ProposalsOperationType::REVOKE, &out, None);
+            }
+        }
+        assert!(stuck.is_empty(), "the group is stuck: {stuck:#?}");
     }
 
     #[test]

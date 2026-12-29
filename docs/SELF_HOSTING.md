@@ -256,7 +256,8 @@ total_mbps = 80
   and publish it if the server is in a container (`"443:443/udp"`). A proxy that offers HTTP/3
   (Caddy does) already uses 443 in UDP: choose another number for `port`, the same one
   everywhere. `trusted_proxies` has to be right: people whose packets do not come from the same
-  address as their HTTPS connection hear nothing.
+  address as their HTTPS connection lose the sound when their network changes, and hear nothing at
+  all with other applications.
 - **When the domain does not lead to the server itself**, because it goes through a service such as
   Cloudflare, give the address of the server in `address`.
 - **Bandwidth** is what runs out first. Three people talking at once take about 3 Mb/s in a channel

@@ -144,10 +144,10 @@ impl Voice {
         }
     }
 
-    /// Whether they are connected, or about to be.
-    fn is_expected(&self, user: Snowflake) -> bool {
+    /// Whether they are connected, or were a moment ago.
+    fn is_connected(&self, user: Snowflake) -> bool {
         let calls = self.calls.lock();
-        calls.tickets.values().any(|t| t.user == user && !matches!(t.state, State::Spent))
+        calls.tickets.values().any(|t| t.user == user && matches!(t.state, State::Open(_)))
     }
 
     /// The person of a ticket that nobody uses any more.
@@ -179,8 +179,8 @@ impl Voice {
         if hello.max_dave_protocol_version < DAVE_VERSION {
             return Err(close::ENCRYPTION_REQUIRED);
         }
-        // The hub first: see the order of the locks.
-        let rules = states::rules(app, hello.user_id).ok_or(close::SESSION_INVALID)?;
+        // The hub first: see the order of the locks. What it says is for who has the token.
+        let rules = states::rules(app, hello.user_id);
         let mut calls = self.calls.lock();
         let ticket = calls.tickets.get_mut(&ticket_id(hello.token.expose())).ok_or(close::AUTHENTICATION_FAILED)?;
         if (ticket.user, ticket.server) != (hello.user_id, hello.server_id) {
@@ -190,18 +190,22 @@ impl Voice {
         if !fresh || ticket.gateway != hello.session_id.expose() {
             return Err(close::SESSION_INVALID);
         }
+        let rules = rules.ok_or(close::SESSION_INVALID)?;
         // Two people get the same number once in 500 million: try again then.
         let session = (0..4).find_map(|_| {
             let ssrcs = Ssrcs::new(u32::from_ne_bytes(random()));
             let session = Arc::new(Session::new(ticket.user, ticket.channel, ssrcs, address));
-            relay.add(&session, rules).then_some(session)
+            relay.add(&session, rules, hello.video).then_some(session)
         });
         let session = session.ok_or(close::SESSION_INVALID)?;
         ticket.state = State::Open(session.clone());
         drop(calls);
-        // What was decided about them meanwhile did not find this connection.
-        if let Some(rules) = states::rules(app, hello.user_id) {
+        // What was decided about them meanwhile did not find this connection. Read again after each
+        // time, in case something was decided in between and would be overwritten.
+        let mut known = rules;
+        while let Some(rules) = states::rules(app, hello.user_id).filter(|rules| *rules != known) {
             relay.set_rules(session.ssrcs, rules);
+            known = rules;
         }
         Ok(session)
     }
@@ -345,12 +349,12 @@ impl Voice {
                 }
                 let state = Speaking { speaking, ssrc: ssrcs.sound(), user_id: Some(user), delay: None };
                 Self::in_room(app, session, |room| {
-                    room.show(user, |p| &mut p.speaking, state, ServerMessage::Speaking);
+                    room.show(app, user, |p| &mut p.speaking, state, ServerMessage::Speaking);
                 });
             }
             ClientMessage::Video(video) => {
                 let state = own_video(video, user, ssrcs, relay.rules(ssrcs).shows);
-                Self::in_room(app, session, |room| room.show(user, |p| &mut p.video, state, ServerMessage::Video));
+                Self::in_room(app, session, |room| room.show(app, user, |p| &mut p.video, state, ServerMessage::Video));
             }
             ClientMessage::Wants(wants) => relay.set_wants(ssrcs, wants),
             ClientMessage::TransitionReady(t) => {
@@ -439,16 +443,18 @@ impl Room {
         }
     }
 
-    /// Remembers the state of someone, and tells the others if it is another one.
+    /// Remembers the state of someone, and tells the others if it is another one. Nothing of what
+    /// comes too often: the packets themselves tell who talks.
     fn show<T: Clone + PartialEq>(
         &mut self,
+        app: &App,
         user: Snowflake,
         place: impl FnOnce(&mut Person) -> &mut Option<T>,
         state: T,
         message: impl FnOnce(T) -> ServerMessage,
     ) {
         let Some(place) = self.people.get_mut(&user).map(place) else { return };
-        if place.as_ref() != Some(&state) {
+        if place.as_ref() != Some(&state) && app.limits.check(limit::VOICE_SHOWN, user).is_ok() {
             *place = Some(state.clone());
             self.tell(Some(user), &message(state));
         }

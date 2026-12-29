@@ -7,6 +7,7 @@
 //! - The server cannot tell whether a commit is good, only the others can. When half of them or
 //!   more refuse it, everyone starts a new group without its author having a say in what follows.
 //!   They stay in the call: whoever lies about a commit must not be able to expel anybody.
+//! - Among three people one is half of the others: whoever was at fault last is not believed alone.
 
 use super::mls::{Group, KeyPackage};
 use std::{
@@ -66,7 +67,8 @@ enum Phase {
         author: u64,
         told: BTreeSet<u64>,
         waiting: BTreeSet<u64>,
-        refused: usize,
+        /// Those who refuse it, except its author.
+        refused: BTreeSet<u64>,
     },
 }
 
@@ -85,10 +87,14 @@ pub struct Dave {
     doubtful: BTreeMap<u64, KeyPackage>,
     /// Members who lost their keys. They come back with another key package.
     lost: BTreeSet<u64>,
-    /// Authors whose commits were refused by the others.
-    distrusted: BTreeSet<u64>,
+    /// Those whose commits were refused by the others, or who gave none when it was up to them. The
+    /// higher the number, the more recent. Only those with the lowest are listened to.
+    faults: BTreeMap<u64, u32>,
     /// Author of the last commit, when someone refused it: another one is preferred once.
     spared: Option<u64>,
+    /// After a commit that was refused or never came, everybody is waited for before trying again:
+    /// between the first two to be there, one word would be enough to accuse.
+    gathering: bool,
     phase: Phase,
     last_transition: u16,
     failures: u32,
@@ -112,8 +118,9 @@ impl Dave {
             owed: BTreeMap::new(),
             doubtful: BTreeMap::new(),
             lost: BTreeSet::new(),
-            distrusted: BTreeSet::new(),
+            faults: BTreeMap::new(),
             spared: None,
+            gathering: false,
             phase: Phase::Idle,
             last_transition: 0,
             failures: 0,
@@ -126,7 +133,7 @@ impl Dave {
 
     /// What to send since the last call, in order, and what to wait for from now on.
     pub fn take(&mut self) -> (Vec<(u64, Outgoing)>, Option<Timer>) {
-        if self.turn.is_none() && !self.doubtful.is_empty() {
+        if self.turn.is_none() && (!self.doubtful.is_empty() || self.is_waiting()) {
             self.wait(READY_WITHIN);
         }
         (std::mem::take(&mut self.out), self.timer.take())
@@ -184,6 +191,10 @@ impl Dave {
         if !self.present.contains(&user) {
             return;
         }
+        let mut waiting = self.arriving.values().chain(self.doubtful.values());
+        if self.group.has_key_of(&package) || waiting.any(|other| package.copies(other)) {
+            return tracing::debug!("key package not taken: a key of someone else");
+        }
         let owed = self.owed.entry(user).or_default();
         *owed = owed.saturating_sub(1);
         if *owed > 0 {
@@ -202,8 +213,7 @@ impl Dave {
     /// The first valid commit wins, the others are late.
     pub fn commit(&mut self, user: u64, payload: &[u8]) {
         let Phase::Proposed { to } = &self.phase else { return };
-        let trusted = |u: &u64| !self.distrusted.contains(u) && self.spared != Some(*u);
-        if !to.contains(&user) || (!trusted(&user) && to.iter().any(trusted)) {
+        if !to.contains(&user) || !self.is_heard(to, user) {
             return;
         }
         let first = !self.group.established();
@@ -219,12 +229,16 @@ impl Dave {
         for member in &told {
             self.out.push((*member, Outgoing::Commit { transition: id, commit: commit.clone() }));
         }
+        if first {
+            // Whoever makes the group is in it, even if they had lost the former one.
+            self.lost.remove(&user);
+        }
         for (newcomer, welcome) in accepted.welcomes {
             self.lost.remove(&newcomer);
             told.insert(newcomer);
             self.out.push((newcomer, Outgoing::Welcome { transition: id, welcome }));
         }
-        self.phase = Phase::Announced { id, author: user, waiting: told.clone(), told, refused: 0 };
+        self.phase = Phase::Announced { id, author: user, waiting: told.clone(), told, refused: BTreeSet::new() };
         self.wait(READY_WITHIN);
     }
 
@@ -249,7 +263,9 @@ impl Dave {
             && *id == transition
             && waiting.remove(&user)
         {
-            *refused += usize::from(user != *author);
+            if user != *author {
+                refused.insert(user);
+            }
             self.finish_if_ready();
         }
     }
@@ -258,18 +274,20 @@ impl Dave {
         if self.turn != Some(timer.turn) {
             return;
         }
-        match self.phase {
+        match &self.phase {
             Phase::Idle => {
                 // What they still owed will not come.
                 self.turn = None;
+                self.gathering = false;
                 self.owed.clear();
                 self.arriving.append(&mut self.doubtful);
                 self.advance();
             }
             Phase::Announced { .. } => self.finish(),
-            Phase::Proposed { .. } => {
+            Phase::Proposed { to } => {
                 // Whoever was not listened to may have been the only one to answer.
-                self.distrusted.clear();
+                let silent: Vec<u64> = to.iter().copied().filter(|u| self.is_heard(to, *u)).collect();
+                self.blame(&silent);
                 self.spared = None;
                 self.failures += 1;
                 self.start_over();
@@ -278,6 +296,21 @@ impl Dave {
     }
 
     // ---- What follows -----------------------------------------------------
+
+    fn fault(&self, user: u64) -> u32 {
+        self.faults.get(&user).copied().unwrap_or(0)
+    }
+
+    fn blame(&mut self, users: &[u64]) {
+        let last = self.faults.values().max().copied().unwrap_or(0).saturating_add(1);
+        self.faults.extend(users.iter().map(|user| (*user, last)));
+    }
+
+    /// Whether a commit of `user` may be taken, among those who were asked for one.
+    fn is_heard(&self, to: &BTreeSet<u64>, user: u64) -> bool {
+        let rank = |u: u64| (self.spared == Some(u), self.fault(u));
+        to.iter().all(|other| rank(user) <= rank(*other))
+    }
 
     /// During a round, `user` left or starts over: they commit nothing, and are not added.
     fn step_back(&mut self, user: u64) {
@@ -305,9 +338,14 @@ impl Dave {
         self.turn = None;
     }
 
+    /// Whether a new group waits for someone.
+    fn is_waiting(&self) -> bool {
+        self.gathering && !self.arriving.is_empty() && self.arriving.len() < self.present.len()
+    }
+
     /// Proposes everything that waited, unless a change is going on.
     fn advance(&mut self) {
-        if !matches!(self.phase, Phase::Idle) {
+        if !matches!(self.phase, Phase::Idle) || self.is_waiting() {
             return;
         }
         // It waited for a doubtful key package: another round comes first.
@@ -330,10 +368,14 @@ impl Dave {
         if let Err(reason) = self.group.propose(&leaving, arriving) {
             return tracing::error!("cannot change the encryption group: {reason}");
         }
+        if self.group.is_settled() {
+            return;
+        }
         for user in &to {
             let list = self.group.proposals_for(*user).into();
             self.out.push((*user, Outgoing::Proposals { revoke: false, list }));
         }
+        self.gathering = false;
         self.phase = Phase::Proposed { to };
         self.wait(COMMIT_WITHIN * (1 << self.failures.min(MAX_DOUBLINGS)));
     }
@@ -347,22 +389,23 @@ impl Dave {
     /// Everybody uses the new keys from now on.
     fn finish(&mut self) {
         let Some((author, others, refused)) = self.execute() else { return };
-        if refused == 0 {
+        let believed = || refused.iter().all(|user| self.fault(*user) <= self.fault(author));
+        if refused.is_empty() {
             self.spared = None;
             self.failures = 0;
-        } else if refused * 2 < others {
+        } else if refused.len() * 2 > others || refused.len() * 2 == others && believed() {
+            self.blame(&[author]);
+            return self.start_over();
+        } else {
             // Those who refused it come back by themselves. The author may have wanted only them out.
             self.spared = Some(author);
-        } else {
-            self.distrusted.insert(author);
-            return self.start_over();
         }
         self.advance();
     }
 
     /// Ends an announced change, which always happens once it was announced. Returns its author,
-    /// how many others were told, and how many of them refused it.
-    fn execute(&mut self) -> Option<(u64, usize, usize)> {
+    /// how many others were told, and those of them who refused it.
+    fn execute(&mut self) -> Option<(u64, usize, BTreeSet<u64>)> {
         let Phase::Announced { id, author, told, refused, .. } = std::mem::replace(&mut self.phase, Phase::Idle) else {
             return None;
         };
@@ -383,9 +426,7 @@ impl Dave {
         self.arriving.clear();
         self.doubtful.clear();
         self.lost.clear();
-        if self.present.is_subset(&self.distrusted) {
-            self.distrusted.clear();
-        }
+        self.gathering = true;
         for user in &self.present {
             *self.owed.entry(*user).or_default() += 1;
             let epoch = PrepareEpoch { protocol_version: DAVE_VERSION, epoch: 1, transition_id: None };
@@ -398,6 +439,7 @@ impl Dave {
         self.execute();
         self.failures = 0;
         self.start_over();
+        self.gathering = false;
         for user in &self.present {
             let now = PrepareTransition { transition_id: 0, protocol_version: DAVE_VERSION };
             self.out.push((*user, Outgoing::Json(ServerMessage::PrepareTransition(now))));

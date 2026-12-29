@@ -303,7 +303,8 @@ impl Hub {
     }
 
     /// Puts someone in a voice channel, or takes them out of it. Those who see that channel are
-    /// told, and those who only saw the former one are told that they left.
+    /// told, and those who only saw the former one are told that they left. Another guild is another
+    /// list: whoever saw them in the former one is told too, first.
     pub fn set_voice(&self, user: Snowflake, new: Option<InVoice>, member: Option<Member>) -> Result<()> {
         let mut inner = self.0.lock();
         let old = match new.clone() {
@@ -312,7 +313,12 @@ impl Hub {
         };
         let place = |v: &Option<InVoice>| v.as_ref().and_then(|v| Some((v.state.guild_id?, v.state.channel_id?)));
         let (from, to) = (place(&old), place(&new));
+        let elsewhere = from.zip(to).is_some_and(|(from, to)| from.0 != to.0);
+        let gone = old.as_ref().filter(|_| elsewhere).map(|v| v.state.guild_id);
         let Some(last) = new.or(old) else { return Ok(()) };
+        // Named after the device that took the place.
+        let gone = gone.map(|guild_id| VoiceState { guild_id, channel_id: None, ..last.state.clone() });
+        let gone = gone.map(|state| Packet::new("VOICE_STATE_UPDATE", &state)).transpose()?;
         let shown = VoiceState { member: member.map(Box::new), ..last.state };
         let left = Packet::new("VOICE_STATE_UPDATE", &VoiceState { channel_id: None, ..shown.clone() })?;
         let here = Packet::new("VOICE_STATE_UPDATE", &shown)?;
@@ -321,9 +327,13 @@ impl Hub {
             place.is_some_and(|(id, channel)| guild(id).is_some_and(|g| g.can_see(viewer, channel)))
         };
         for viewer in inner.online.keys() {
+            let was_there = sees(from, *viewer) || *viewer == user;
+            if let Some(gone) = gone.as_ref().filter(|_| was_there) {
+                inner.send(*viewer, gone);
+            }
             if sees(to, *viewer) || (*viewer == user && to.is_some()) {
                 inner.send(*viewer, &here);
-            } else if sees(from, *viewer) || *viewer == user {
+            } else if was_there && gone.is_none() {
                 inner.send(*viewer, &left);
             }
         }

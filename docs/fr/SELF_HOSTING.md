@@ -261,7 +261,7 @@ total_mbps = 80
   (`"443:443/udp"`). Un proxy qui propose HTTP/3 (c'est le cas de Caddy) occupe déjà le 443 en
   UDP : choisissez un autre numéro pour `port`, le même partout. `trusted_proxies` doit être
   juste : une personne dont les paquets n'arrivent pas de la même adresse que sa connexion HTTPS
-  n'entend rien.
+  perd le son quand son réseau change, et n'entend rien du tout avec une autre application.
 - **Quand le domaine ne mène pas au serveur lui-même**, parce qu'il passe par un service comme
   Cloudflare, donnez l'adresse du serveur dans `address`.
 - **Le débit** est ce qui manque en premier. Trois personnes qui parlent en même temps prennent

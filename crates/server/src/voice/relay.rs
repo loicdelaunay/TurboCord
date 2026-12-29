@@ -105,6 +105,8 @@ struct Peer {
     rules: Rules,
     /// Has the keys of the others: until then there is nothing to send them.
     equipped: bool,
+    /// Said, when connecting, to have a use for video. Otherwise anybody could fill their line with it.
+    watches: bool,
     wants: Wants,
     sound: Budget,
     video: Budget,
@@ -194,7 +196,7 @@ impl Relay {
     // ---- For the WebSockets -----------------------------------------------
 
     /// Knows someone, who can then look for their address. False if the SSRC is taken.
-    pub fn add(&self, session: &Arc<Session>, rules: Rules) -> bool {
+    pub fn add(&self, session: &Arc<Session>, rules: Rules, watches: bool) -> bool {
         let (mut table, now) = (self.table.lock(), Instant::now());
         let id = session.ssrcs.sound();
         if table.peers.contains_key(&id) {
@@ -209,6 +211,7 @@ impl Relay {
             ways: None,
             rules,
             equipped: false,
+            watches,
             wants: Wants::default(),
             sound: Budget::new(sound_rate(rules.bitrate), now),
             video: Budget::new(VIDEO_BITRATE / 8, now),
@@ -496,7 +499,8 @@ impl Table {
         for other in room.iter().filter(|other| **other != id) {
             let Some(peer) = self.peers.get_mut(other) else { continue };
             let (Some(address), Some((_, sealer))) = (peer.address, &mut peer.ways) else { continue };
-            if !peer.equipped || is_sound && !peer.rules.hears || peer.wants.quality(ssrc) == 0 {
+            let useful = if is_sound { peer.rules.hears } else { peer.watches };
+            if !peer.equipped || !useful || peer.wants.quality(ssrc) == 0 {
                 continue;
             }
             let start = out.bytes.len();
@@ -540,8 +544,8 @@ mod tests {
     fn join(relay: &Relay, number: u32, network: &str) -> Caller {
         let ssrcs = Ssrcs::new(number * 8);
         let session = Arc::new(Session::new(Snowflake(number.into()), ROOM, ssrcs, network.parse().unwrap()));
-        assert!(relay.add(&session, RULES));
-        assert!(!relay.add(&session, RULES), "a number for two");
+        assert!(relay.add(&session, RULES, true));
+        assert!(!relay.add(&session, RULES, true), "a number for two");
         let key = SessionKey::new(Mode::Aes256Gcm, &[number as u8; 32]);
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         socket.connect(("127.0.0.1", relay.port)).unwrap();
@@ -688,6 +692,15 @@ mod tests {
         relay.set_wants(others, Wants { streams: [(own.video(0), 0)].into(), ..Default::default() });
         video(&mut a);
         assert_eq!(b.hear(), None);
+        relay.set_wants(others, Wants::default());
+        video(&mut a);
+        assert!(b.hear().is_some());
+        // Someone who did not say, when connecting, that they watch.
+        relay.table.lock().peers.get_mut(&others.sound()).unwrap().watches = false;
+        video(&mut a);
+        assert_eq!(b.hear(), None);
+        a.say(b"x");
+        assert!(b.hear().is_some());
         // Reports stay with the relay.
         let mut report = Vec::new();
         let pli = Rtcp::Pli { sender: own.sound(), media: others.video(0) };
