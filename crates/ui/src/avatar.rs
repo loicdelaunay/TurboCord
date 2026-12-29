@@ -80,6 +80,7 @@ pub struct Avatar {
     radius: Option<Pixels>,
     letters: usize,
     presence: Option<Presence>,
+    speaking: bool,
     surface: ColorRole,
 }
 
@@ -93,6 +94,7 @@ impl Avatar {
             radius: None,
             letters: 2,
             presence: None,
+            speaking: false,
             surface: ColorRole::SURFACE,
         }
     }
@@ -115,6 +117,12 @@ impl Avatar {
 
     pub fn presence(mut self, presence: impl Into<Option<Presence>>) -> Self {
         self.presence = presence.into();
+        self
+    }
+
+    /// Someone heard now: a ring around their picture. It takes no room.
+    pub fn speaking(mut self, speaking: bool) -> Self {
+        self.speaking = speaking;
         self
     }
 
@@ -168,7 +176,12 @@ impl RenderOnce for Avatar {
                 .bg(color(self.surface))
                 .child(presence_dot(presence, dot, self.surface))
         });
-        div().relative().flex_none().size(px(size)).child(face).children(dot)
+        let ring = self.speaking.then(|| {
+            let width = (size * 0.07).clamp(1.5, 4.0);
+            let ring = div().absolute().inset(px(-width)).border(px(width)).border_color(color(ColorRole::SUCCESS));
+            ring.rounded(radius + px(width))
+        });
+        div().relative().flex_none().size(px(size)).child(face).children(ring).children(dot)
     }
 }
 

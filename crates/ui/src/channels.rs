@@ -85,6 +85,7 @@ pub struct ChannelRow {
     /// Who the initials are of, when the name says more than that.
     called: Option<SharedString>,
     depth: u8,
+    detail: Option<SharedString>,
     selected: bool,
     unread: bool,
     mentions: u32,
@@ -108,6 +109,7 @@ impl ChannelRow {
             person: None,
             called: None,
             depth: 0,
+            detail: None,
             selected: false,
             unread: false,
             mentions: 0,
@@ -152,6 +154,12 @@ impl ChannelRow {
     /// 1 for a thread below its channel.
     pub fn depth(mut self, depth: u8) -> Self {
         self.depth = depth;
+        self
+    }
+
+    /// A few characters on the right, such as how many people there are: `3/10`.
+    pub fn detail(mut self, detail: Option<SharedString>) -> Self {
+        self.detail = detail;
         self
     }
 
@@ -233,6 +241,7 @@ impl RenderOnce for ChannelRow {
         if self.muted {
             description.push(cx.tr(Label::Muted).to_string());
         }
+        description.extend(self.detail.as_ref().map(|d| d.to_string()));
 
         let leading = match self.person {
             Some((avatar, presence)) => Avatar::new("avatar", self.called.unwrap_or(self.name.clone()), m.avatar_list)
@@ -307,6 +316,7 @@ impl RenderOnce for ChannelRow {
             .child(text)
             .children(typing)
             .children(ornaments)
+            .children(self.detail.map(|detail| div().flex_none().type_scale(Type::Small).child(detail)))
             .children(actions)
             .when(self.mentions > 0, |d| d.child(count_badge(self.mentions, cx)))
             .when_some(self.on_click, |d, f| d.on_click(f))
@@ -338,6 +348,195 @@ impl RenderOnce for ChannelRow {
             .when(self.muted && !self.selected, |d| d.opacity(0.55))
             .child(ripple("ripple", radius, content, row))
             .children(mark)
+    }
+}
+
+/// Something to know about someone in a call: a microphone that is off, a sound that cannot be read.
+#[derive(Clone, PartialEq, Debug)]
+pub struct VoiceMark {
+    pub glyph: Glyph,
+    /// Its tooltip, also read aloud.
+    pub label: SharedString,
+    pub role: ColorRole,
+}
+
+fn voice_marks(marks: &[VoiceMark], size: f32) -> impl Iterator<Item = Stateful<Div>> {
+    marks.iter().enumerate().map(move |(i, mark)| {
+        let glyph = icon(mark.glyph, px(size));
+        div().id(("mark", i)).flex_none().text_color(color(mark.role)).tip(mark.label.clone()).child(glyph)
+    })
+}
+
+/// Someone in a call, as a line below a channel or as a tile. A ring tells who talks.
+#[derive(IntoElement)]
+pub struct Speaker {
+    id: ElementId,
+    name: SharedString,
+    avatar: Option<Source>,
+    speaking: Option<SharedString>,
+    marks: Vec<VoiceMark>,
+    note: Option<SharedString>,
+    away: bool,
+    tile: Option<Size<Pixels>>,
+    indent: f32,
+    on_click: Option<OnClick>,
+    on_menu: Option<OnMenu>,
+}
+
+impl Speaker {
+    /// A line as high as those of the channels.
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            avatar: None,
+            speaking: None,
+            marks: Vec::new(),
+            note: None,
+            away: false,
+            tile: None,
+            indent: 0.0,
+            on_click: None,
+            on_menu: None,
+        }
+    }
+
+    /// A tile of that size instead.
+    pub fn tile(mut self, size: Size<Pixels>) -> Self {
+        self.tile = Some(size);
+        self
+    }
+
+    /// Room on the left of a line, in pixels.
+    pub fn indent(mut self, indent: f32) -> Self {
+        self.indent = indent;
+        self
+    }
+
+    pub fn avatar(mut self, avatar: Option<Source>) -> Self {
+        self.avatar = avatar;
+        self
+    }
+
+    /// Heard now, with the words for those who do not see the ring.
+    pub fn speaking(mut self, speaking: Option<SharedString>) -> Self {
+        self.speaking = speaking;
+        self
+    }
+
+    pub fn marks(mut self, marks: Vec<VoiceMark>) -> Self {
+        self.marks = marks;
+        self
+    }
+
+    /// What is wrong, in words: only a tile has room for them.
+    pub fn note(mut self, note: Option<SharedString>) -> Self {
+        self.note = note;
+        self
+    }
+
+    /// Not there yet.
+    pub fn away(mut self, away: bool) -> Self {
+        self.away = away;
+        self
+    }
+
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(f));
+        self
+    }
+
+    /// A right click, with its position in the window.
+    pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.on_menu = Some(Box::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Speaker {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let m = *cx.ui().metrics();
+        let marks = voice_marks(&self.marks, (m.icon_small - 2.0).max(12.0));
+        let marks = div().flex().flex_none().items_center().gap(px(m.gap * 0.5)).children(marks);
+        let avatar = |side: f32, on| {
+            Avatar::new("avatar", self.name.clone(), side)
+                .image(self.avatar.clone())
+                .speaking(self.speaking.is_some())
+                .on(on)
+        };
+        let name = div().id("name").min_w_0().truncate().tip(self.name.clone()).child(self.name.clone());
+        let (radius, row) = match self.tile {
+            None => {
+                let radius = cx.ui().radius(m.channel_row / 2.0);
+                let row = div()
+                    .flex()
+                    .items_center()
+                    .w_full()
+                    .h(px(m.channel_row))
+                    .pl(px(self.indent + m.gap))
+                    .pr(px(m.gap))
+                    .gap(px(m.gap))
+                    .type_scale(Type::Small)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .when(self.speaking.is_some(), |d| d.text_color(color(ColorRole::ON_SURFACE)))
+                    .child(avatar(m.avatar_list * 0.75, ColorRole::SURFACE_CONTAINER_LOW))
+                    .child(name.flex_1())
+                    .child(marks);
+                (radius, row)
+            }
+            Some(size) => {
+                let radius = cx.ui().radius(12.0);
+                let height = f32::from(size.height);
+                let note = self.note.map(|note| {
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_center()
+                        .type_scale(Type::Small)
+                        .text_color(color(ColorRole::ERROR))
+                        .child(note)
+                });
+                let row = div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .w(size.width)
+                    .h(size.height)
+                    .p(px(m.gap))
+                    .gap(px(m.gap * 0.75))
+                    .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+                    .child(avatar((height * 0.42).min(112.0), ColorRole::SURFACE_CONTAINER_HIGH))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w_full()
+                            .gap(px(m.gap * 0.5))
+                            .type_scale(Type::Label)
+                            .child(name)
+                            .child(marks),
+                    )
+                    .children(note);
+                (radius, row)
+            }
+        };
+        let described: Vec<_> = self.speaking.into_iter().chain(self.marks.into_iter().map(|m| m.label)).collect();
+        let container = self.tile.map(|_| ColorRole::SURFACE_CONTAINER_HIGH);
+        let row = row
+            .id(self.id.clone())
+            .role(Role::ListItem)
+            .aria_label(self.name)
+            .when(!described.is_empty(), |d| d.aria_description(described.join(", ")))
+            .tab_index(0)
+            .flex_none()
+            .rounded(radius)
+            .states(container, ColorRole::ON_SURFACE)
+            .when(self.away, |d| d.opacity(0.5))
+            .when_some(self.on_click, |d, f| d.on_click(f))
+            .context_menu(self.on_menu);
+        ripple(ElementId::from((self.id, "ripple")), radius, ColorRole::ON_SURFACE, row)
     }
 }
 

@@ -1,6 +1,6 @@
 //! Material form controls, sized for the density.
 
-use crate::base::focus_ring;
+use crate::base::{OnAction, focus_ring};
 use crate::theme::{ColorRole, Type, TypeExt, UiExt, color, tint};
 use gpui_kit::base::input::{InputState, TextareaState};
 use gpui_kit::base::slider::SliderState;
@@ -67,7 +67,7 @@ pub fn slider(
     MaterialSlider::new(state, label).size(SliderSize::XSmall).value_indicator(true).format(format)
 }
 
-type OnValue = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+pub(crate) type OnValue = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
 /// What a [`ThinSlider`] remembers: where it was drawn.
 #[derive(Default)]
@@ -92,7 +92,10 @@ pub struct ThinSlider {
     text: SharedString,
     step: f32,
     drags: bool,
+    /// Where it is without having been moved.
+    usual: Option<f32>,
     on_change: Option<OnValue>,
+    on_reset: Option<OnAction>,
 }
 
 impl ThinSlider {
@@ -110,7 +113,9 @@ impl ThinSlider {
             text: text.into(),
             step: 0.05,
             drags: true,
+            usual: None,
             on_change: None,
+            on_reset: None,
         }
     }
 
@@ -128,6 +133,13 @@ impl ThinSlider {
 
     pub fn on_change(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(f));
+        self
+    }
+
+    /// Marks its usual value, to which a double click goes back.
+    pub fn usual(mut self, value: f32, reset: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.usual = Some(value.clamp(0.0, 1.0));
+        self.on_reset = Some(Rc::new(reset));
         self
     }
 }
@@ -178,16 +190,23 @@ impl RenderOnce for ThinSlider {
             })
         };
         let (step, more, less) = (self.step, by.clone(), by.clone());
-        let (pressed_at, pressed) = (at.clone(), on_change.clone());
+        let (pressed_at, pressed, reset) = (at.clone(), on_change.clone(), self.on_reset);
+        let usual = self.usual.map(|usual| {
+            let mark = div().absolute().left(relative(usual)).ml(px(-1.0)).w(px(2.0)).h(px(height.min(10.0)));
+            mark.rounded_full().bg(color(ColorRole::ON_SURFACE_VARIANT))
+        });
         let me = state.entity_id();
         bar.role(Role::Slider)
             .tab_index(0)
             .cursor_pointer()
             .focus_visible(|s| s.shadow(focus_ring()))
+            .children(usual)
             .child(handle)
             .child(canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ()).absolute().size_full())
             .on_mouse_down(MouseButton::Left, move |e, window, cx| {
-                if let Some(value) = pressed_at(e.position.x) {
+                if let Some(reset) = reset.as_ref().filter(|_| e.click_count == 2) {
+                    reset(window, cx);
+                } else if let Some(value) = pressed_at(e.position.x) {
                     pressed(value, window, cx);
                 }
             })
@@ -345,6 +364,8 @@ mod tests {
             let moved = self.moved.clone();
             let slider = ThinSlider::new("slider", "Volume", 0.5, "50%").step(0.25);
             let slider = if self.drags { slider } else { slider.without_drag() };
+            let reset = self.moved.clone();
+            let slider = slider.usual(0.5, move |_, _| reset.borrow_mut().push(-1.0));
             div().flex().w_full().child(slider.on_change(move |to, _, _| moved.borrow_mut().push(to)))
         }
     }
@@ -366,6 +387,13 @@ mod tests {
             cx.simulate_mouse_up(at(300.0), MouseButton::Left, Modifiers::default());
             let seen = moved.take();
             assert_eq!((seen.first(), seen.last()), (Some(&0.1), Some(if drags { &1.0 } else { &0.1 })), "{seen:?}");
+            for click_count in [1, 2] {
+                let modifiers = Modifiers::default();
+                let (position, button) = (at(20.0), MouseButton::Left);
+                cx.simulate_event(MouseDownEvent { position, button, modifiers, click_count, first_mouse: false });
+                cx.simulate_event(MouseUpEvent { position, button, modifiers, click_count });
+            }
+            assert_eq!(moved.take(), [0.1, -1.0], "a double click goes back to the usual value");
             cx.simulate_keystrokes("right left up a");
             assert_eq!(moved.take(), [0.75, 0.25, 0.75], "one step from where it is");
         }
