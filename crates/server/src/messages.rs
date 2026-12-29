@@ -7,6 +7,7 @@ use crate::{
     id::{iso, now_ms, parse_iso, random_id},
     media::{content_type, percent_encode},
     store::{self, RowExt, Sql, ToDb},
+    voice::calls,
 };
 use anyhow::Context;
 use rusqlite::Params;
@@ -126,6 +127,9 @@ impl Ctx<'_> {
                     mentions.into_iter().filter_map(|u| user(u).transpose()).collect::<Result<_, _>>()?;
                 message.attachments = self.attachments(message.id)?;
                 message.reactions = self.reactions(message.id, viewer)?;
+                if message.kind == MessageKind::Call {
+                    message.call = calls::told(self, message.id)?;
+                }
                 if let Some(poll) = &mut message.poll {
                     poll.results = Some(self.poll_results(message.id, viewer, poll)?);
                 }
@@ -210,7 +214,7 @@ pub fn stored_emoji(key: &str, name: String, animated: bool) -> Emoji {
 }
 
 /// What `MESSAGE_UPDATE` carries: everything but what depends on the viewer.
-fn update_payload(message: &Message, guild: Option<Snowflake>) -> Result<Value> {
+pub fn update_payload(message: &Message, guild: Option<Snowflake>) -> Result<Value> {
     let mut value = serde_json::to_value(message)?;
     if let Some(o) = value.as_object_mut() {
         for key in ["reactions", "poll", "referenced_message"] {
@@ -259,6 +263,8 @@ pub struct Draft {
     /// Imposed on the first message of a forum post, which shares its thread's.
     pub id: Option<Snowflake>,
     pub kind: MessageKind,
+    /// Who is in the call it announces.
+    pub call: Option<Vec<Snowflake>>,
     pub content: String,
     pub nonce: Option<String>,
     pub flags: MessageFlags,
@@ -505,6 +511,10 @@ impl Tx<'_> {
             (!draft.embeds.is_empty()).then(|| serde_json::to_string(&draft.embeds)).transpose()?,
             (!stickers.is_empty()).then(|| serde_json::to_string(&stickers)).transpose()?,
         ])?;
+        if let Some(people) = draft.call {
+            let sql = "INSERT INTO calls (message_id, people) VALUES (?, ?)";
+            self.run(sql, (id.db(), serde_json::to_string(&people)?))?;
+        }
         for (i, attachment) in draft.attachments.into_iter().take(10).enumerate() {
             self.attach(author, channel.id, id, i, attachment)?;
         }

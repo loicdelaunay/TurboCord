@@ -1,4 +1,4 @@
-//! Voice: who is in which channel ([`states`]), the WebSocket of each call ([`socket`]), the
+//! Voice: who is in which channel ([`states`]), the calls of conversations ([`calls`]), the WebSocket of each call ([`socket`]), the
 //! changes of its encryption ([`dave`], [`mls`]), the packets themselves ([`relay`]) and the
 //! WebSocket that carries them where UDP is blocked ([`tunnel`]).
 //!
@@ -7,6 +7,7 @@
 //!
 //! Locks are taken in this order, never backwards: writer of the database, hub, calls, relay.
 
+pub mod calls;
 mod dave;
 mod mls;
 mod relay;
@@ -47,7 +48,7 @@ const ADDRESS_FOR: Duration = Duration::from_secs(300);
 /// serves to resume it.
 struct Ticket {
     user: Snowflake,
-    /// As said when identifying: the guild.
+    /// As said when identifying: the guild, or the channel of a private call.
     server: Snowflake,
     channel: Snowflake,
     /// Of the main gateway.
@@ -87,6 +88,8 @@ struct Calls {
 #[derive(Default)]
 pub struct Voice {
     relay: Option<Arc<Relay>>,
+    /// Calls of private conversations.
+    private: calls::Calls,
     calls: Mutex<Calls>,
     /// Where clients send their packets, as last found.
     found: Mutex<Option<(Instant, Vec<IpAddr>)>>,
@@ -94,7 +97,7 @@ pub struct Voice {
 
 impl Voice {
     pub fn new(relay: Option<Arc<Relay>>) -> Self {
-        Self { relay, calls: Mutex::default(), found: Mutex::default() }
+        Self { relay, private: Default::default(), calls: Mutex::default(), found: Mutex::default() }
     }
 
     pub fn is_on(&self) -> bool {

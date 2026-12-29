@@ -179,6 +179,9 @@ pub async fn serve(
             tracing::info!("stopping");
             app.hub.end_all(close::UNKNOWN_ERROR);
             app.voice.stop();
+            if let Err(e) = crate::voice::calls::stop(&app) {
+                tracing::error!("calls: {e:?}");
+            }
             handle.graceful_shutdown(Some(STOP_WITHIN));
         }
     });

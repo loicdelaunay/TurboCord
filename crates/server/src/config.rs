@@ -78,13 +78,23 @@ pub struct Voice {
     /// In a voice channel at the same time, on the whole server.
     pub people: u32,
     pub people_per_channel: u32,
+    /// How long a private call rings at someone who does not answer.
+    pub ring_seconds: u32,
     /// Everything that calls may send. Video stops before sound does.
     pub total_mbps: u32,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: true, port: None, address: None, people: 100, people_per_channel: 25, total_mbps: 80 }
+        Self {
+            enabled: true,
+            port: None,
+            address: None,
+            people: 100,
+            people_per_channel: 25,
+            ring_seconds: 30,
+            total_mbps: 80,
+        }
     }
 }
 
@@ -191,6 +201,9 @@ impl Config {
         }
         if !(1..=99).contains(&self.voice.people_per_channel) {
             bail!("voice.people_per_channel must be between 1 and 99");
+        }
+        if !(1..=120).contains(&self.voice.ring_seconds) {
+            bail!("voice.ring_seconds must be between 1 and 120");
         }
         Ok(())
     }
@@ -323,6 +336,7 @@ mod tests {
         assert_eq!(at("public_url = 'http://[fd00::1]:80/'", "127.0.0.1:80").1, "fd00::1");
         assert!(parse("[voice]\naddress = '203.0.113.7:443/'", &[]).is_err());
         assert!(parse("[voice]\npeople_per_channel = 0", &[]).is_err());
+        assert!(parse("[voice]\nring_seconds = 0", &[]).is_err());
         assert!(!parse("", &[("TURBOCORD_VOICE__ENABLED", "false")]).unwrap().voice.enabled);
     }
 

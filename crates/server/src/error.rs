@@ -78,6 +78,7 @@ known! {
     NOT_VERIFIED = 403, 50009, "Channel verification level is too high for you to gain access";
     CANNOT_SEND_STICKER = 400, 50081, "Cannot use this sticker";
     MISSING_PERMISSIONS = 403, 50013, "Missing Permissions";
+    WRONG_CHANNEL_TYPE = 400, 50024, "Cannot execute action on this channel type";
     SYSTEM_MESSAGE = 403, 50021, "Cannot execute action on a system message";
     INVALID_WEBHOOK_TOKEN = 401, 50027, "Invalid Webhook Token";
     INVALID_FORM = 400, 50035, "Invalid Form Body";

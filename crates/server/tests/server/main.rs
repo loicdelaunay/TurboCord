@@ -3,6 +3,7 @@
 mod accounts;
 mod administration;
 mod caller;
+mod calls;
 mod chat;
 mod events;
 mod files;

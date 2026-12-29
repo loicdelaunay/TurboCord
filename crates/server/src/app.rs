@@ -330,6 +330,15 @@ impl Ctx<'_> {
         }
     }
 
+    /// In a conversation of two, refuses what nobody would receive.
+    pub fn refuse_deleted(&self, user: Snowflake, access: &Access) -> Result<()> {
+        let other = access.people.iter().find(|u| **u != user).filter(|_| access.channel.kind == ChannelKind::Dm);
+        match other {
+            Some(other) if store::is_deleted(self, *other)? => Err(Error::CANNOT_MESSAGE_USER),
+            _ => Ok(()),
+        }
+    }
+
     /// Whether `viewer` has a reason to know about `user`: themself, a friend,
     /// someone who asked to be, a shared guild or conversation. Having asked
     /// them is no reason.

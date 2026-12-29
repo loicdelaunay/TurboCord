@@ -59,6 +59,12 @@ pub const VOICE_REFUSAL: Rule = rule(22, 6, 60);
 /// Changes of what someone says of their sound and video: each one is told to all the others, and
 /// kept for those who are cut.
 pub const VOICE_SHOWN: Rule = rule(23, 60, 30);
+/// Calls started in conversations: each one leaves a message there.
+pub const CALL: Rule = rule(24, 6, 60);
+/// Asking others to come to a call, then one person in particular: a telephone that starts again
+/// and again is a way to harass.
+pub const RING: Rule = rule(25, 15, 300);
+pub const RING_ONE: Rule = rule(26, 4, 120);
 
 /// Past this many tracked keys, forget the expired ones, then any.
 const MAX_KEYS: usize = 50_000;

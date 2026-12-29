@@ -172,6 +172,15 @@ impl Client {
         gateway.expect("READY_SUPPLEMENTAL").await;
         gateway
     }
+
+    /// Like the application, which wants to know of the calls going on. Returns what came with them.
+    pub async fn connect_with_calls(&self) -> (Gateway, Vec<Value>) {
+        let mut gateway = Gateway::open(&self.url, "").await;
+        gateway.send(2, json!({"token": self.token, "properties": {}, "capabilities": 1 << 12})).await;
+        gateway.ready = gateway.expect("READY").await;
+        let events = gateway.drain().await;
+        (gateway, events)
+    }
 }
 
 enum Decoder {

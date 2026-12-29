@@ -400,6 +400,16 @@ pub fn blocked(conn: &Connection, a: Snowflake, b: Snowflake) -> Result<bool> {
     )?)
 }
 
+/// The conversation of two people, whether they see it or closed it.
+pub fn conversation_of(conn: &Connection, a: Snowflake, b: Snowflake) -> Result<Option<Snowflake>> {
+    Ok(conn.one(
+        "SELECT c.id FROM channels c JOIN recipients a ON a.channel_id = c.id JOIN recipients b ON b.channel_id = c.id
+         WHERE c.kind = 1 AND a.user_id = ? AND b.user_id = ?",
+        [a.db(), b.db()],
+        |r| r.id(0),
+    )?)
+}
+
 pub fn share_a_guild(conn: &Connection, a: Snowflake, b: Snowflake) -> Result<bool> {
     Ok(conn.exists(
         "SELECT 1 FROM members a JOIN members b USING (guild_id) WHERE a.user_id = ? AND b.user_id = ?",

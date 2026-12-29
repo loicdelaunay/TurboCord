@@ -35,7 +35,10 @@ struct FullReady {
     user_settings_proto: String,
 }
 
-pub fn open(tx: &mut Tx, token: &str, presence: Option<(Status, Vec<Activity>)>) -> Result<Opened> {
+/// Clients that say so are told of the calls going on in their conversations. The others ask.
+const CALLS_GOING_ON: u64 = 1 << 12;
+
+pub fn open(tx: &mut Tx, token: &str, capabilities: u64, presence: Option<(Status, Vec<Activity>)>) -> Result<Opened> {
     let login = auth::verify(tx, token)?;
     let me = login.user;
     tx.run("UPDATE sessions SET last_used = ? WHERE id = ?", [now_ms().db(), login.id.db()])?;
@@ -102,9 +105,16 @@ pub fn open(tx: &mut Tx, token: &str, presence: Option<(Status, Vec<Activity>)>)
 
     let session = Arc::new(Session::new(ready.session_id.clone(), me, login.id));
     let (user_settings, user_settings_proto) = (rest::preferences(tx, me)?, rest::proto(tx, me, 1)?);
+    let conversations: Vec<_> = ready.private_channels.iter().map(|c| c.id).collect();
     let ready = serde_json::to_string(&FullReady { ready, user_settings, user_settings_proto })?;
     let supplemental = Packet::new("READY_SUPPLEMENTAL", &supplemental)?;
     tx.app.hub.open(session.clone(), guilds, friends, presence);
+    // At once, for none to be told after its end.
+    for channel in conversations.into_iter().filter(|_| capabilities & CALLS_GOING_ON != 0) {
+        if let Some(call) = voice::calls::announcement(tx, channel)? {
+            session.push(&call);
+        }
+    }
     Ok(Opened { session, ready, supplemental })
 }
 

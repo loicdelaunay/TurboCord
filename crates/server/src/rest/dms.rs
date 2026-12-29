@@ -9,6 +9,7 @@ use crate::{
     limit,
     messages::Draft,
     store::{self, RowExt, Sql, ToDb},
+    voice::states::Change,
 };
 use axum::{
     Json, Router,
@@ -53,13 +54,7 @@ async fn open(State(app): State<Arc<App>>, me: Login, In(o): In<Open>) -> Result
     app.limits.check(limit::CREATE_DM, me.user)?;
     app.write(move |tx| {
         let [other] = people[..] else { return create_group(tx, me.user, people).map(Json) };
-        let existing = tx.one(
-            "SELECT c.id FROM channels c JOIN recipients a ON a.channel_id = c.id JOIN recipients b ON b.channel_id = c.id
-             WHERE c.kind = 1 AND a.user_id = ? AND b.user_id = ?",
-            [me.user.db(), other.db()],
-            |r| r.id(0),
-        )?;
-        if let Some(id) = existing {
+        if let Some(id) = store::conversation_of(tx, me.user, other)? {
             let reopened = tx.run(
                 "UPDATE recipients SET closed = 0 WHERE channel_id = ? AND user_id = ? AND closed = 1",
                 [id.db(), me.user.db()],
@@ -123,6 +118,7 @@ pub fn close(tx: &mut Tx, me: Snowflake, access: &Access) -> Result<Channel> {
         let sql = "UPDATE recipients SET closed = 1 WHERE channel_id = ? AND user_id = ?";
         tx.run(sql, [channel.id.db(), me.db()])?;
         tx.emit(Audience::user(me), "CHANNEL_DELETE", &channel)?;
+        tx.voice(Change::Quit { user: me, channel: channel.id });
     } else {
         leave_group(tx, me, me, access)?;
     }
@@ -175,6 +171,8 @@ async fn add(
         tx.emit(access.audience(), "CHANNEL_RECIPIENT_ADD", &event)?;
         let channel = tx.conversation(id, user)?;
         tx.emit(Audience::user(user), "CHANNEL_CREATE", &channel)?;
+        // There may be a call. It does not ring at them: somebody has to ask.
+        tx.voice(Change::Reveal { user, channel: id });
         access.people.push(user);
         let draft = Draft { kind: MessageKind::RecipientAdd, about: vec![user], ..Default::default() };
         tx.post(me.user, &access, draft)?;
@@ -209,6 +207,7 @@ pub fn leave_group(tx: &mut Tx, me: Snowflake, user: Snowflake, access: &Access)
     tx.run("DELETE FROM recipients WHERE channel_id = ? AND user_id = ?", [id.db(), user.db()])?;
     tx.run("DELETE FROM read_states WHERE channel_id = ? AND user_id = ?", [id.db(), user.db()])?;
     tx.emit(Audience::user(user), "CHANNEL_DELETE", &seen)?;
+    tx.voice(Change::Quit { user, channel: id });
     let people: Vec<_> = access.people.iter().copied().filter(|u| *u != user).collect();
     let Some(heir) = people.first().copied() else {
         let blobs = tx.blobs("m.channel_id = ?", [id.db()])?;

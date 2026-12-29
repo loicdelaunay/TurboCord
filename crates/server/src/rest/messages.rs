@@ -171,12 +171,7 @@ pub fn send(tx: &mut Tx, me: Snowflake, access: &Access, draft: Draft) -> Result
         return Err(Error::THREAD_LOCKED);
     }
     tx.refuse_blocked(me, access)?;
-    if access.channel.kind == ChannelKind::Dm
-        && let Some(other) = access.people.iter().find(|u| **u != me)
-        && store::is_deleted(tx, *other)?
-    {
-        return Err(Error::CANNOT_MESSAGE_USER);
-    }
+    tx.refuse_deleted(me, access)?;
     tx.check_verified(me, access)?;
     tx.check_slowmode(me, access)?;
     tx.post(me, access, draft)

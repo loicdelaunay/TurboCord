@@ -26,7 +26,7 @@ use session::{Next, Packet, Session, frame};
 use std::{collections::HashMap, io::Write, sync::Arc, time::Duration};
 use tokio::time::{Instant, sleep_until, timeout};
 use turbocord_model::{
-    gateway::{RawFrame, close},
+    gateway::{RawFrame, RequestCallConnect, close},
     *,
 };
 
@@ -176,6 +176,8 @@ impl Link {
 #[derive(Deserialize)]
 struct Identify {
     token: String,
+    #[serde(default, deserialize_with = "or_default")]
+    capabilities: u64,
     #[serde(default)]
     presence: Option<PresenceUpdate>,
 }
@@ -249,9 +251,10 @@ async fn run(app: &Arc<App>, link: &mut Link) -> Ended {
         match frame.op {
             1 | 40 => link.op(11, Value::Null).await?,
             2 => {
-                let Identify { token, presence } = parse(frame.d)?;
+                let Identify { token, capabilities, presence } = parse(frame.d)?;
                 let presence = presence.and_then(PresenceUpdate::into_parts);
-                let opened = app.write(move |tx| ready::open(tx, &token, presence)).await.map_err(failed)?;
+                let opened =
+                    app.write(move |tx| ready::open(tx, &token, capabilities, presence)).await.map_err(failed)?;
                 let session = opened.session;
                 // From here on the session exists: leave through `end`.
                 let sent = async {
@@ -330,6 +333,10 @@ async fn serve(app: &Arc<App>, link: &mut Link, session: &Arc<Session>, epoch: u
                 if !valid.await.map_err(failed)? {
                     return Err(close::AUTHENTICATION_FAILED);
                 }
+                // The answer comes after all that happened before the question.
+                if !flush(link, session, epoch).await? {
+                    return Ok(false);
+                }
                 link.op(11, Value::Null).await?;
             }
             2 | 6 => return Err(close::ALREADY_AUTHENTICATED),
@@ -347,6 +354,18 @@ async fn serve(app: &Arc<App>, link: &mut Link, session: &Arc<Session>, epoch: u
                 let request = parse(frame.d)?;
                 reply(request_members(app, session, request).await)?;
             }
+            13 => {
+                let RequestCallConnect { channel_id } = parse(frame.d)?;
+                let session = session.clone();
+                let told = app.write(move |tx| {
+                    tx.access(session.user, channel_id)?;
+                    if let Some(call) = voice::calls::announcement(tx, channel_id)? {
+                        session.push(&call);
+                    }
+                    Ok(())
+                });
+                reply(told.await)?;
+            }
             14 => {
                 let Subscribe { guild_id, subscription } = parse(frame.d)?;
                 reply(subscribe(app, session, HashMap::from([(guild_id, subscription)])).await)?;
@@ -355,7 +374,7 @@ async fn serve(app: &Arc<App>, link: &mut Link, session: &Arc<Session>, epoch: u
                 let SubscribeBulk { subscriptions } = parse(frame.d)?;
                 reply(subscribe(app, session, subscriptions).await)?;
             }
-            // Calls, streams, activities...: not offered here.
+            // Streams, activities...: not offered here.
             _ => {}
         }
     }

@@ -678,6 +678,24 @@ pub struct Poll {
     pub results: Option<PollResults>,
 }
 
+/// What a server says before one calls in a private conversation (U).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CallInfo {
+    pub ringable: bool,
+}
+
+/// The call that a message tells about, which started with it.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageCall {
+    /// Everybody who took part so far: whoever is not there once it is over missed it.
+    #[serde(deserialize_with = "null_default")]
+    pub participants: Vec<Snowflake>,
+    /// `None` while it goes on.
+    pub ended_timestamp: Option<String>,
+}
+
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Message {
@@ -723,6 +741,9 @@ pub struct Message {
     pub message_snapshots: Vec<MessageSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
+    /// Only on a [`MessageKind::Call`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call: Option<Box<MessageCall>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<Box<Channel>>,
     #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
@@ -770,6 +791,7 @@ pub struct MessagePatch {
     pub components: Option<Vec<Component>>,
     pub application_id: Option<Snowflake>,
     pub poll: Option<Poll>,
+    pub call: Option<Box<MessageCall>>,
     pub thread: Option<Box<Channel>>,
 }
 
@@ -779,7 +801,7 @@ impl MessagePatch {
         macro_rules! fill { ($($f:ident),+) => { $(if self.$f.is_some() { m.$f = self.$f; })+ } }
         set!(content, edited_timestamp, flags, pinned, mention_everyone, mentions, mention_roles, attachments, embeds);
         set!(components);
-        fill!(application_id, poll, thread);
+        fill!(application_id, poll, call, thread);
     }
 }
 

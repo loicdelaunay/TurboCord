@@ -46,7 +46,9 @@ impl Server {
         let redirects = net::listen_for_redirects(&config)?;
         let urls = config.urls(address);
         let voice = voice::Voice::new(net::listen_for_voice(&config, address));
-        Ok(Self { app: Arc::new(App::open(config, urls, 0, voice)?), listener, redirects, address })
+        let app = Arc::new(App::open(config, urls, 0, voice)?);
+        voice::calls::repair(&app).map_err(|e| anyhow::anyhow!("calls: {e:?}"))?;
+        Ok(Self { app, listener, redirects, address })
     }
 
     pub fn address(&self) -> SocketAddr {

@@ -98,6 +98,14 @@ pub async fn ask_with(client: &Client, gateway: &mut Gateway, guild: &str, chann
     told(client, gateway).await
 }
 
+/// The same in a private conversation.
+pub async fn ask_private(client: &Client, gateway: &mut Gateway, channel: &str) -> Way {
+    gateway.send(4, json!({"guild_id": null, "channel_id": channel, "self_mute": false, "self_deaf": false})).await;
+    let way = told(client, gateway).await;
+    assert_eq!((way.server.to_string(), way.channel.to_string()), (channel.to_owned(), channel.to_owned()));
+    way
+}
+
 /// Reads how to join, in the order that clients expect.
 pub async fn told(client: &Client, gateway: &mut Gateway) -> Way {
     let own = gateway.ready["session_id"].as_str().unwrap().to_owned();
@@ -113,7 +121,8 @@ pub async fn told(client: &Client, gateway: &mut Gateway) -> Way {
             let text = |v: &Value| v.as_str().unwrap().to_owned();
             return Way {
                 user: client.id.parse().unwrap(),
-                server: text(&d["guild_id"]).parse().unwrap(),
+                // A private call is named after its channel.
+                server: d["guild_id"].as_str().unwrap_or(d["channel_id"].as_str().unwrap_or("")).parse().unwrap(),
                 channel: channel.expect("the state comes first").parse().unwrap(),
                 session: own,
                 token: text(&d["token"]),

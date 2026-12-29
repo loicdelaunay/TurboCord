@@ -9,6 +9,7 @@ use crate::{
     id::now_ms,
     limit,
     store::{self, RowExt, Sql, ToDb},
+    voice::states::Change,
 };
 use RelationshipKind::{Blocked, Friend, Incoming, Outgoing};
 use axum::{
@@ -129,6 +130,11 @@ async fn set(State(app): State<Arc<App>>, me: Login, P(other): P<Snowflake>, In(
                     // The other side is not told why the relation ended.
                     if store::relationship(tx, other, me.user)?.is_some_and(|r| r.kind != Blocked) {
                         erase(tx, other, me.user)?;
+                    }
+                    // What they cannot write, they cannot say either.
+                    if let Some(channel) = store::conversation_of(tx, me.user, other)? {
+                        tx.voice(Change::Quit { user: other, channel });
+                        tx.voice(Change::Quit { user: me.user, channel });
                     }
                     Ok(None)
                 }

@@ -4,7 +4,7 @@
 //! Every change is made while holding the writer of the database, like the others: see
 //! [`crate::hub`].
 
-use super::{Rules, TicketId};
+use super::{Rules, TicketId, calls};
 use crate::{
     app::{App, Ctx, Tx},
     error::{Error, Result},
@@ -37,6 +37,8 @@ pub enum Change {
     Enter {
         session: Arc<Session>,
         presence: Presence,
+        /// The message of the private call they start.
+        call: Option<Snowflake>,
     },
     /// Something about themselves, without connecting again.
     Update(Presence),
@@ -47,40 +49,79 @@ pub enum Change {
     Leave {
         user: Snowflake,
     },
+    /// Someone lost the conversation where they may be in a call, or be called.
+    Quit {
+        user: Snowflake,
+        channel: Snowflake,
+    },
+    /// They see a conversation since a moment ago.
+    Reveal {
+        user: Snowflake,
+        channel: Snowflake,
+    },
+    /// People are called to a private call.
+    Ring {
+        channel: Snowflake,
+        users: Vec<Snowflake>,
+    },
+    /// They answered, or somebody gave up.
+    Hush {
+        channel: Snowflake,
+        users: Vec<Snowflake>,
+    },
+    /// Nobody answered that time.
+    RingOver {
+        channel: Snowflake,
+        time: u64,
+    },
 }
 
 /// `VOICE_SERVER_UPDATE`. The address has no scheme.
 #[derive(Serialize)]
 struct Server<'a> {
     token: &'a str,
-    guild_id: Snowflake,
+    guild_id: Option<Snowflake>,
+    /// Instead of the guild for a private call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel_id: Option<Snowflake>,
     endpoint: &'a str,
 }
 
-/// What `user` may do in a channel, given what is said of them there.
-fn judge(guild: &GuildState, state: &VoiceState) -> Rules {
+/// What everybody may do in a private call.
+const IN_PRIVATE: Permissions = Permissions::SPEAK.union(Permissions::STREAM);
+
+fn permissions(guild: Option<&GuildState>, state: &VoiceState) -> Permissions {
+    guild.map_or(IN_PRIVATE, |g| g.channel_permissions(state.user_id, state.channel_id.unwrap_or_default()))
+}
+
+/// What `user` may do in a channel, given what is said of them there. No guild for a private call.
+fn judge(guild: Option<&GuildState>, state: &VoiceState) -> Rules {
     let channel = state.channel_id.unwrap_or_default();
-    let perms = guild.channel_permissions(state.user_id, channel);
+    let perms = permissions(guild, state);
     Rules {
         // Those who chose not to hear may talk all the same: bots that play music do.
         talks: !(state.suppress || state.mute || state.self_mute),
         shows: perms.contains(Permissions::STREAM),
         hears: !(state.deaf || state.self_deaf),
         priority: perms.contains(Permissions::PRIORITY_SPEAKER),
-        bitrate: guild.channels.get(&channel).and_then(|c| c.bitrate).unwrap_or(BITRATE),
+        bitrate: guild.and_then(|g| g.channels.get(&channel)?.bitrate).unwrap_or(BITRATE),
     }
 }
 
 /// `None` for someone who is in no channel.
 pub fn rules(app: &App, user: Snowflake) -> Option<Rules> {
     let state = app.hub.voice(user)?.state;
-    Some(judge(&*app.hub.guild(state.guild_id?)?, &state))
+    match state.guild_id {
+        Some(id) => Some(judge(Some(&*app.hub.guild(id)?), &state)),
+        None => Some(judge(None, &state)),
+    }
 }
 
 /// Writes in a state what the guild decides: moderators and permissions.
-fn settle(guild: &GuildState, state: &mut VoiceState) {
-    let perms = guild.channel_permissions(state.user_id, state.channel_id.unwrap_or_default());
-    (state.mute, state.deaf) = guild.members.get(&state.user_id).map_or((false, false), |m| (m.mute, m.deaf));
+fn settle(guild: Option<&GuildState>, state: &mut VoiceState) {
+    let perms = permissions(guild, state);
+    let member = guild.and_then(|g| g.members.get(&state.user_id));
+    (state.mute, state.deaf) = member.map_or((false, false), |m| (m.mute, m.deaf));
     state.suppress = !perms.contains(Permissions::SPEAK);
     state.self_video &= perms.contains(Permissions::STREAM);
 }
@@ -103,11 +144,9 @@ pub async fn update(app: &Arc<App>, session: &Arc<Session>, wanted: UpdateVoiceS
             }
             return Ok(());
         };
-        // Private calls are still to come: they have no guild.
-        let Some(guild_id) = wanted.guild_id else { return Ok(()) };
-        let guild = tx.guild_of(user, guild_id)?;
+        let guild = wanted.guild_id.map(|id| tx.guild_of(user, id)).transpose()?;
         let mut state = VoiceState {
-            guild_id: Some(guild_id),
+            guild_id: wanted.guild_id,
             channel_id: Some(channel),
             user_id: user,
             session_id: session.id.clone(),
@@ -116,7 +155,7 @@ pub async fn update(app: &Arc<App>, session: &Arc<Session>, wanted: UpdateVoiceS
             self_video: wanted.self_video,
             ..Default::default()
         };
-        settle(&guild, &mut state);
+        settle(guild.as_deref(), &mut state);
         if let Some(ours) = ours.filter(|p| p.state.channel_id == Some(channel)) {
             let presence = Presence { state, brought: ours.brought };
             // The same thing twice, or nobody at the other end, asks for another connection. A token
@@ -126,19 +165,24 @@ pub async fn update(app: &Arc<App>, session: &Arc<Session>, wanted: UpdateVoiceS
                 return Ok(());
             }
             tx.app.limits.check(limit::VOICE_JOIN, user)?;
-            tx.voice(Change::Enter { session, presence });
+            tx.voice(Change::Enter { session, presence, call: None });
             return Ok(());
         }
-        let perms = guild.channel_permissions(user, channel);
-        let is_voice = guild.channels.get(&channel).is_some_and(|c| c.kind == ChannelKind::Voice);
-        if !is_voice || !perms.contains(Permissions::VIEW_CHANNEL | Permissions::CONNECT) {
-            return Err(Error::MISSING_PERMISSIONS);
+        let mut may_move = false;
+        if let Some(guild) = &guild {
+            let perms = guild.channel_permissions(user, channel);
+            let is_voice = guild.channels.get(&channel).is_some_and(|c| c.kind == ChannelKind::Voice);
+            if !is_voice || !perms.contains(Permissions::VIEW_CHANNEL | Permissions::CONNECT) {
+                return Err(Error::MISSING_PERMISSIONS);
+            }
+            may_move = perms.contains(Permissions::MOVE_MEMBERS);
         }
-        if is_full(tx, &guild, user, channel, perms.contains(Permissions::MOVE_MEMBERS)) {
+        if is_full(tx, guild.as_deref(), user, channel, may_move) {
             return Ok(());
         }
         tx.app.limits.check(limit::VOICE_JOIN, user)?;
-        tx.voice(Change::Enter { session, presence: Presence { state, brought: false } });
+        let call = if guild.is_none() { calls::prepare(tx, user, channel)? } else { None };
+        tx.voice(Change::Enter { session, presence: Presence { state, brought: false }, call });
         Ok(())
     })
     .await
@@ -146,10 +190,10 @@ pub async fn update(app: &Arc<App>, session: &Arc<Session>, wanted: UpdateVoiceS
 
 /// Whether a channel, or the whole server, has no place left for `user`. Those who can move
 /// people only care about the limits of the server.
-pub fn is_full(cx: &Ctx, guild: &GuildState, user: Snowflake, channel: Snowflake, may_move: bool) -> bool {
+pub fn is_full(cx: &Ctx, guild: Option<&GuildState>, user: Snowflake, channel: Snowflake, may_move: bool) -> bool {
     let limits = &cx.app.config.voice;
     let (everybody, here) = cx.app.hub.count_voices(channel, user);
-    let own = guild.channels.get(&channel).and_then(|c| c.user_limit).filter(|n| *n > 0 && !may_move);
+    let own = guild.and_then(|g| g.channels.get(&channel)?.user_limit).filter(|n| *n > 0 && !may_move);
     let full = here >= limits.people_per_channel.min(own.unwrap_or(u32::MAX));
     if everybody >= limits.people {
         tracing::warn!("voice: someone was turned away, {everybody} people are talking (`voice.people`)");
@@ -161,7 +205,7 @@ pub fn is_full(cx: &Ctx, guild: &GuildState, user: Snowflake, channel: Snowflake
 pub fn apply(cx: &Ctx, change: Change) -> Result<()> {
     let app = cx.app;
     match change {
-        Change::Enter { session, presence } => enter(cx, &session, presence),
+        Change::Enter { session, presence, call } => enter(cx, &session, presence, call),
         Change::Update(presence) => {
             let user = presence.state.user_id;
             show(cx, user, Some(presence))?;
@@ -176,21 +220,31 @@ pub fn apply(cx: &Ctx, change: Change) -> Result<()> {
             let Some(guild) = presence.state.guild_id.and_then(|id| app.hub.guild(id)) else { return Ok(()) };
             presence.state.channel_id = Some(channel);
             presence.brought = true;
-            settle(&guild, &mut presence.state);
-            enter(cx, &session, presence)
+            settle(Some(&guild), &mut presence.state);
+            enter(cx, &session, presence, None)
         }
         Change::Leave { user } => leave(cx, user, close::DISCONNECTED),
+        Change::Quit { user, channel } => {
+            calls::stop_ringing(cx, channel, |called, _| called == user)?;
+            let there = |p: Presence| p.state.guild_id.is_none() && p.state.channel_id == Some(channel);
+            if app.hub.voice(user).is_some_and(there) { leave(cx, user, close::CALL_ENDED) } else { Ok(()) }
+        }
+        Change::Reveal { user, channel } => calls::reveal(cx, user, channel),
+        Change::Ring { channel, users } => calls::ring(cx, channel, &users),
+        Change::Hush { channel, users } => calls::stop_ringing(cx, channel, |called, _| users.contains(&called)),
+        Change::RingOver { channel, time } => calls::stop_ringing(cx, channel, |_, own| own == time),
     }
 }
 
 /// Shows someone in a channel, and tells their client how to connect to it.
-fn enter(cx: &Ctx, session: &Arc<Session>, presence: Presence) -> Result<()> {
+fn enter(cx: &Ctx, session: &Arc<Session>, presence: Presence, call: Option<Snowflake>) -> Result<()> {
     let (app, user) = (cx.app, session.user);
-    let (Some(guild_id), Some(channel)) = (presence.state.guild_id, presence.state.channel_id) else { return Ok(()) };
+    let (guild_id, Some(channel)) = (presence.state.guild_id, presence.state.channel_id) else { return Ok(()) };
     // Its session may have ended while this waited for its turn.
     if app.hub.session(&session.id).is_none() {
-        return Ok(());
+        return call.map_or(Ok(()), |message| calls::conclude(cx, channel, message));
     }
+    calls::enter(cx, &presence.state, call)?;
     if app.hub.voice(user).as_ref() == Some(&presence) {
         // Clients wait for both answers, even when they are where they were.
         let state = VoiceState { member: member_of(cx, &presence.state)?, ..presence.state };
@@ -198,10 +252,12 @@ fn enter(cx: &Ctx, session: &Arc<Session>, presence: Presence) -> Result<()> {
     } else {
         show(cx, user, Some(presence))?;
     }
-    let (token, ticket) = app.voice.admit(app, user, guild_id, channel, &session.id);
+    let (token, ticket) = app.voice.admit(app, user, guild_id.unwrap_or(channel), channel, &session.id);
     let ws = &app.urls.ws;
     let endpoint = format!("{}/voice", ws.split_once("://").map_or(ws.as_str(), |(_, host)| host));
-    session.push(&Packet::new("VOICE_SERVER_UPDATE", &Server { token: &token, guild_id, endpoint: &endpoint })?);
+    let channel_id = guild_id.is_none().then_some(channel);
+    let server = Server { token: &token, guild_id, channel_id, endpoint: &endpoint };
+    session.push(&Packet::new("VOICE_SERVER_UPDATE", &server)?);
     let app = app.clone();
     // Nobody stays shown in a channel without ever connecting to it.
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -224,7 +280,18 @@ fn show(cx: &Ctx, user: Snowflake, presence: Option<Presence>) -> Result<()> {
     }
     let guild = presence.as_ref().or(before.as_ref()).and_then(|p| p.state.guild_id);
     let member = guild.map(|g| store::member(cx, g, user)).transpose()?.flatten();
-    cx.app.hub.set_voice(user, presence, member)
+    let private = |p: &Option<Presence>| {
+        let state = &p.as_ref()?.state;
+        state.channel_id.filter(|_| state.guild_id.is_none())
+    };
+    let (from, to) = (private(&before), private(&presence));
+    let people =
+        |channel: Option<Snowflake>| channel.map_or_else(|| Ok(Vec::new()), |channel| store::recipients(cx, channel));
+    cx.app.hub.set_voice(user, presence, member, [people(from)?, people(to)?])?;
+    match from.filter(|_| from != to) {
+        Some(channel) => calls::left(cx, channel),
+        None => Ok(()),
+    }
 }
 
 /// A guild changed: those who may not stay in a channel leave it, and the others are judged again.
@@ -245,8 +312,8 @@ pub fn review(cx: &Ctx, guild_id: Snowflake) -> Result<()> {
             continue;
         }
         let mut now = presence;
-        settle(guild, &mut now.state);
-        let rules = judge(guild, &now.state);
+        settle(Some(guild), &mut now.state);
+        let rules = judge(Some(guild), &now.state);
         show(cx, user, Some(now))?;
         app.voice.set_rules(user, rules);
     }
@@ -351,7 +418,7 @@ impl Moderation {
             if !mine.contains(Permissions::CONNECT) || !theirs.contains(Permissions::VIEW_CHANNEL) {
                 return Err(Error::MISSING_PERMISSIONS);
             }
-            if is_full(tx, guild, target, to, true) {
+            if is_full(tx, Some(guild), target, to, true) {
                 return Err(Error::field("channel_id", "CHANNEL_FULL", "This channel is full."));
             }
         }

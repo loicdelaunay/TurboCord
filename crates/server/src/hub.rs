@@ -303,17 +303,24 @@ impl Hub {
     }
 
     /// Puts someone in a voice channel, or takes them out of it. Those who see that channel are
-    /// told, and those who only saw the former one are told that they left. Another guild is another
-    /// list: whoever saw them in the former one is told too, first.
-    pub fn set_voice(&self, user: Snowflake, new: Option<InVoice>, member: Option<Member>) -> Result<()> {
+    /// told, and those who only saw the former one are told that they left. Another guild, or
+    /// another conversation, is another list: whoever saw them in the former one is told too, first.
+    /// `people` are those of the former channel and of the new one, for conversations.
+    pub fn set_voice(
+        &self,
+        user: Snowflake,
+        new: Option<InVoice>,
+        member: Option<Member>,
+        people: [Vec<Snowflake>; 2],
+    ) -> Result<()> {
         let mut inner = self.0.lock();
         let old = match new.clone() {
             Some(v) => inner.voices.insert(user, v),
             None => inner.voices.remove(&user),
         };
-        let place = |v: &Option<InVoice>| v.as_ref().and_then(|v| Some((v.state.guild_id?, v.state.channel_id?)));
+        let place = |v: &Option<InVoice>| v.as_ref().and_then(|v| Some((v.state.guild_id, v.state.channel_id?)));
         let (from, to) = (place(&old), place(&new));
-        let elsewhere = from.zip(to).is_some_and(|(from, to)| from.0 != to.0);
+        let elsewhere = from.zip(to).is_some_and(|(from, to)| from.0 != to.0 || from.0.is_none() && from != to);
         let gone = old.as_ref().filter(|_| elsewhere).map(|v| v.state.guild_id);
         let Some(last) = new.or(old) else { return Ok(()) };
         // Named after the device that took the place.
@@ -322,16 +329,19 @@ impl Hub {
         let shown = VoiceState { member: member.map(Box::new), ..last.state };
         let left = Packet::new("VOICE_STATE_UPDATE", &VoiceState { channel_id: None, ..shown.clone() })?;
         let here = Packet::new("VOICE_STATE_UPDATE", &shown)?;
-        let sees = |place: Option<(Snowflake, Snowflake)>, viewer: Snowflake| {
-            let guild = |id| inner.guilds.get(&id);
-            place.is_some_and(|(id, channel)| guild(id).is_some_and(|g| g.can_see(viewer, channel)))
+        let [before, after] = &people;
+        let sees = |place: Option<(Option<Snowflake>, Snowflake)>, people: &[Snowflake], viewer: Snowflake| match place
+        {
+            Some((Some(guild), channel)) => inner.guilds.get(&guild).is_some_and(|g| g.can_see(viewer, channel)),
+            Some((None, _)) => people.contains(&viewer),
+            None => false,
         };
         for viewer in inner.online.keys() {
-            let was_there = sees(from, *viewer) || *viewer == user;
+            let was_there = sees(from, before, *viewer) || *viewer == user;
             if let Some(gone) = gone.as_ref().filter(|_| was_there) {
                 inner.send(*viewer, gone);
             }
-            if sees(to, *viewer) || (*viewer == user && to.is_some()) {
+            if sees(to, after, *viewer) || (*viewer == user && to.is_some()) {
                 inner.send(*viewer, &here);
             } else if was_there && gone.is_none() {
                 inner.send(*viewer, &left);

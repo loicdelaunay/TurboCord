@@ -2,6 +2,7 @@
 
 mod account;
 mod audit;
+mod calls;
 mod channels;
 mod dms;
 mod events;
@@ -61,6 +62,7 @@ pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .merge(account::router())
         .merge(audit::router())
+        .merge(calls::router())
         .merge(channels::router())
         .merge(dms::router())
         .merge(events::router())
