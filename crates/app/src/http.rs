@@ -6,6 +6,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use futures::future::BoxFuture;
 use gpui_kit::http_client::{AsyncBody, HttpClient, Request, Response, Url, http::HeaderValue};
 use std::{
+    fs::File,
     io::ErrorKind,
     path::{Path, PathBuf},
     pin::Pin,
@@ -101,16 +102,23 @@ impl Downloads {
 }
 
 /// Gives a file its name, or the next one that is free.
-fn put(mut file: NamedTempFile, to: &Path) -> Result<PathBuf> {
+fn put(file: NamedTempFile, to: &Path) -> Result<PathBuf> {
     let stem = to.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let extension = to.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     let others = (1..1000).map(|i| to.with_file_name(format!("{stem} ({i}){extension}")));
     for path in std::iter::once(to.to_owned()).chain(others) {
-        match file.persist_noclobber(&path) {
-            Ok(_) => return Ok(path),
-            Err(e) if e.error.kind() == ErrorKind::AlreadyExists => file = e.file,
-            Err(e) => return Err(e.error.into()),
+        // Takes the name first: many removable and network disks have no way to rename a
+        // file only where there is none.
+        match File::create_new(&path) {
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
         }
+        if let Err(e) = file.persist(&path) {
+            _ = std::fs::remove_file(&path);
+            return Err(e.error.into());
+        }
+        return Ok(path);
     }
     bail!("too many files of this name")
 }

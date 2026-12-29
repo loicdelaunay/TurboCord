@@ -4,7 +4,14 @@
 //! A sentence is given whole to the engine, with a number in brackets for each thing to
 //! keep, which it copies well: "Say hi to [1]". When something got lost on the way, the
 //! parts that have a style are translated apart from the rest, and as a last resort each
-//! group of words, less well but around what did not move.
+//! group of words, less well but around what did not move. Spoilers and links are always
+//! translated apart: moved, a word would come out of the one or into the other.
+//!
+//! An engine may also write what was not there: it takes `＠everyone` for `@everyone`. Such
+//! a sentence stays as it was.
+
+/// Signs that are not of the address they follow.
+const AFTER_ADDRESS: [char; 9] = ['.', ',', ';', ':', '!', '?', ')', '\'', '"'];
 
 /// Signs that open and close a style.
 const MARKS: [&str; 7] = ["***", "**", "*", "__", "_", "~~", "||"];
@@ -29,6 +36,20 @@ impl<'a> Piece<'a> {
     fn speaks(self) -> bool {
         matches!(self, Self::Words(w) if w.chars().any(char::is_alphabetic))
     }
+
+    /// Calls someone, leads somewhere or hides something: neither one less nor one more.
+    fn acts(self) -> bool {
+        match self {
+            Self::Words(_) => false,
+            Self::Kept(t) => ["<", "http", "](", "@everyone", "@here"].iter().any(|s| t.starts_with(s)),
+            Self::Mark(t) => t == "||",
+        }
+    }
+
+    /// The start or the end of a link.
+    fn is_link(self) -> bool {
+        matches!(self, Self::Kept(t) if t == "[" || t.starts_with("]("))
+    }
 }
 
 /// Translates a message with `sentence`, which gets one at a time. Common nouns have a
@@ -38,20 +59,41 @@ pub(crate) fn translate<E>(
     capitals: bool,
     sentence: &mut impl FnMut(&str) -> Result<String, E>,
 ) -> Result<String, E> {
-    let mut work = Work { capitals, sentence };
+    let mut work = Work { capitals, hidden: false, sentence };
     let mut out = String::with_capacity(message.len() + message.len() / 4);
     for pieces in sentences(message) {
         // Japanese and Chinese have no space between sentences, others do.
         if out.ends_with(['.', '!', '?']) && pieces.iter().any(|p| p.speaks()) {
             out.push(' ');
         }
-        out.push_str(&work.pieces(&pieces, false)?);
+        let translated = work.pieces(&pieces, false)?;
+        work.hidden ^= switches(&pieces);
+        if acting(&inline(&translated)) == acting(&pieces) {
+            out.push_str(&translated);
+        } else {
+            out.extend(pieces.iter().map(|p| p.text()));
+        }
     }
-    Ok(out)
+    // What two sentences only make together, such as a block of code.
+    let same = acting(&sentences(&out).concat()) == acting(&sentences(message).concat());
+    Ok(if same { out } else { message.to_owned() })
+}
+
+fn acting<'a>(pieces: &[Piece<'a>]) -> Vec<&'a str> {
+    let mut acting: Vec<_> = pieces.iter().filter(|p| p.acts()).map(|p| p.text()).collect();
+    acting.sort_unstable();
+    acting
+}
+
+/// Whether what follows is no longer hidden, or no longer shown.
+fn switches(pieces: &[Piece]) -> bool {
+    pieces.iter().filter(|p| **p == Piece::Mark("||")).count() % 2 == 1
 }
 
 struct Work<'f, F> {
     capitals: bool,
+    /// The sentence starts inside of a spoiler.
+    hidden: bool,
     sentence: &'f mut F,
 }
 
@@ -62,24 +104,28 @@ impl<E, F: FnMut(&str) -> Result<String, E>> Work<'_, F> {
         let ends = pieces.iter().position(|p| p.speaks()).zip(pieces.iter().rposition(|p| p.speaks()));
         let Some((first, last)) = ends else { return Ok(text(pieces)) };
         let inside = &pieces[first..=last];
-        let translated = match self.whole(inside, within)? {
-            Some(translated) => translated,
-            None => match self.styles_apart(inside, within)? {
-                Some(translated) => translated,
-                None => {
-                    let mut all = String::new();
-                    for (i, piece) in inside.iter().enumerate() {
-                        if piece.speaks() {
-                            all.push_str(&self.around(piece.text(), within || i > 0)?);
-                        } else {
-                            all.push_str(piece.text());
-                        }
-                    }
-                    all
-                }
-            },
-        };
-        Ok(text(&pieces[..first]) + &translated + &text(&pieces[last + 1..]))
+        let moves = !inside.iter().any(|p| p.is_link() || *p == Piece::Mark("||"));
+        if moves && let Some(translated) = self.whole(inside, within)? {
+            return Ok(text(&pieces[..first]) + &translated + &text(&pieces[last + 1..]));
+        }
+        // With the signs around the first and the last words, which make a style of them.
+        let sign = |p: &&Piece| matches!(p, Piece::Mark(_)) || p.is_link();
+        let start = first - pieces[..first].iter().rev().take_while(sign).count();
+        let end = last + 1 + pieces[last + 1..].iter().take_while(sign).count();
+        // From the middle of a spoiler, its end would pass for the start of another.
+        let hidden = !within && self.hidden != switches(&pieces[..start]);
+        if !hidden && let Some(translated) = self.styles_apart(&pieces[start..end], within)? {
+            return Ok(text(&pieces[..start]) + &translated + &text(&pieces[end..]));
+        }
+        let mut all = Joined::default();
+        for (i, piece) in pieces.iter().enumerate() {
+            match piece {
+                Piece::Words(words) if piece.speaks() => all.push(&self.around(words, within || i > first)?),
+                Piece::Mark(mark) => all.mark(mark),
+                piece => all.push(piece.text()),
+            }
+        }
+        Ok(all.text)
     }
 
     /// Translates what is between the spaces at both ends, and puts them back.
@@ -145,6 +191,9 @@ impl<E, F: FnMut(&str) -> Result<String, E>> Work<'_, F> {
                 open => {
                     let closes = |p: &Piece| p == open || *open == Piece::Kept("[") && p.text().starts_with("](");
                     let Some(end) = after.iter().position(closes) else { return Ok(None) };
+                    if *open != Piece::Mark("||") && switches(&after[..end]) {
+                        return Ok(None);
+                    }
                     styled = true;
                     rest = &after[end + 1..];
                     open.text().to_owned() + &self.pieces(&after[..end], true)? + after[end].text()
@@ -153,10 +202,11 @@ impl<E, F: FnMut(&str) -> Result<String, E>> Work<'_, F> {
             kept.push(part);
             given.push_str(&format!("[{}]", kept.len()));
         }
-        if !styled || !Piece::Words(&given).speaks() {
+        if !styled {
             return Ok(None);
         }
-        let translated = self.around(&given, within)?;
+        let speaks = inline(&given).iter().any(|p| p.speaks());
+        let translated = if speaks { self.around(&given, within)? } else { given };
         let kept: Vec<_> = kept.iter().map(String::as_str).collect();
         Ok(restore(&inline(&translated), &kept))
     }
@@ -166,17 +216,45 @@ impl<E, F: FnMut(&str) -> Result<String, E>> Work<'_, F> {
 /// anything that was not.
 fn restore(pieces: &[Piece], kept: &[&str]) -> Option<String> {
     let mut left: Vec<_> = kept.iter().map(Some).collect();
-    let mut out = String::new();
+    let mut out = Joined::default();
     for piece in pieces {
         match piece {
             Piece::Kept(text) => {
                 let number: usize = text.strip_prefix('[')?.strip_suffix(']')?.parse().ok()?;
-                out.push_str(left.get_mut(number.checked_sub(1)?)?.take()?);
+                out.push(left.get_mut(number.checked_sub(1)?)?.take()?);
             }
-            other => out.push_str(other.text()),
+            Piece::Mark(mark) => out.mark(mark),
+            Piece::Words(words) => out.push(words),
         }
     }
-    left.iter().all(Option::is_none).then_some(out)
+    left.iter().all(Option::is_none).then_some(out.text)
+}
+
+/// Pieces one after the other. An address goes on until a space, which Japanese and
+/// Chinese do not put.
+#[derive(Default)]
+struct Joined {
+    text: String,
+    /// It ends with an address.
+    address: bool,
+}
+
+impl Joined {
+    fn push(&mut self, text: &str) {
+        let address = text.starts_with("http://") || text.starts_with("https://");
+        let next = text.trim_start_matches(AFTER_ADDRESS).chars().next();
+        let goes_on = next.is_some_and(|c| !c.is_whitespace() && !matches!(c, '<' | '>' | '|' | '*'));
+        if self.address && goes_on || address && self.text.ends_with(char::is_alphanumeric) {
+            self.text.push(' ');
+        }
+        self.text.push_str(text);
+        self.address = address;
+    }
+
+    fn mark(&mut self, mark: &str) {
+        self.text.push_str(mark);
+        self.address = false;
+    }
 }
 
 /// The signs in order, with whether each touches the words it is about: `** so**` is not
@@ -367,7 +445,20 @@ fn kept(rest: &str) -> usize {
         }
         'h' if rest.starts_with("http://") || rest.starts_with("https://") => {
             let end = run(0, |c| !c.is_whitespace() && !matches!(c, '<' | '>' | '|' | '*'));
-            rest[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '"']).len()
+            let mut address = &rest[..end];
+            let count = |sign| address.matches(sign).count();
+            // `…/Paris_(Texas)` has its own.
+            let mut extra = count(')').saturating_sub(count('('));
+            while let Some(last) = address.chars().next_back().filter(|c| AFTER_ADDRESS.contains(c)) {
+                if last == ')' {
+                    match extra {
+                        0 => break,
+                        _ => extra -= 1,
+                    }
+                }
+                address = &address[..address.len() - 1];
+            }
+            address.len()
         }
         // Someone, or a channel, by name.
         '@' | '#' => match run(1, is_word) {
@@ -381,22 +472,35 @@ fn kept(rest: &str) -> usize {
         // `[words](address)`: only the words are not kept.
         '[' => match run(1, |c| c.is_ascii_digit()) {
             digits if digits > 0 && rest[1 + digits..].starts_with(']') => digits + 2,
-            _ => usize::from(rest.find("](http").is_some_and(|link| rest.find(']') == Some(link))),
+            _ => usize::from(rest.find(']').is_some_and(|end| leads(&rest[end..]))),
         },
-        ']' if rest.starts_with("](http") => until(")"),
+        ']' if leads(rest) => {
+            let mut depth = 0;
+            let end = rest[2..].find(|c| {
+                depth += i32::from(c == '(') - i32::from(c == ')');
+                depth < 0
+            });
+            end.map_or(0, |end| 2 + end + 1)
+        }
         c if is_emoji(c) => run(0, is_emoji),
         _ => 0,
     }
 }
 
-/// A sign of style at `at`, which touches something on one side at least.
+/// Whether the address of a link comes next, after its words.
+fn leads(rest: &str) -> bool {
+    ["](http", "](<http"].iter().any(|s| rest.starts_with(s))
+}
+
+/// A sign of style at `at`, which touches something on one side at least. A spoiler hides
+/// what it is around in any case.
 fn mark(line: &str, at: usize) -> Option<&'static str> {
     let mark = MARKS.into_iter().find(|m| line[at..].starts_with(m))?;
     let before = line[..at].chars().next_back();
     let after = line[at + mark.len()..].chars().next();
     let blank = |c: Option<char>| c.is_none_or(char::is_whitespace);
     let inside = mark.starts_with('_') && before.is_some_and(is_word) && after.is_some_and(is_word);
-    (!inside && !(blank(before) && blank(after))).then_some(mark)
+    (mark == "||" || !inside && !(blank(before) && blank(after))).then_some(mark)
 }
 
 #[cfg(test)]
@@ -485,6 +589,67 @@ mod tests {
         assert_eq!(translate("今日は。元気？", false, &mut engine).unwrap(), "Hi. Well?");
         // Nothing at all: the original is better than a hole.
         assert_eq!(translate("dis", false, &mut |_: &str| Ok::<_, ()>(String::new())).unwrap(), "dis");
+    }
+
+    /// Seen with the models: they read wide characters as the ordinary ones.
+    #[test]
+    fn a_translation_calls_nobody_new() {
+        for message in [
+            "salut ＠everyone",
+            "vois ＜＠123＞ ici",
+            "vois ＜@123＞ ici",
+            "va sur ｈttps://a.b/c vite",
+            "lis ［ce lien］(https://a.b/c) vite",
+            "lis ［ce lien］(<https://a.b/c>) vite",
+            "un ｜｜mot｜｜ ici",
+            // A sentence alone does nothing: together they would show what is hidden.
+            "du ｀｀｀\n||mot||\nou ｀｀｀",
+        ] {
+            let mut engine = |s: &str| {
+                let narrow = |c: char| {
+                    if c == '＠' || ('！'..='～').contains(&c) { char::from_u32(c as u32 - 0xFEE0) } else { Some(c) }
+                };
+                Ok::<_, ()>(s.chars().filter_map(narrow).collect::<String>())
+            };
+            assert_eq!(translate(message, false, &mut engine).unwrap(), message);
+        }
+    }
+
+    /// Japanese puts the end first, which took words out of a spoiler or into a link.
+    #[test]
+    fn what_is_hidden_or_leads_somewhere_stays_so() {
+        for (message, expected) in [
+            ("le tueur est ||un voisin|| qui dort", "dort qui ||voisin un|| est tueur le"),
+            ("il meurt || a la fin || du film", "film du || fin la a || meurt il"),
+            ("a la fin ||il meurt||", "||meurt il|| fin la a"),
+            ("||il **meurt** vite||", "||vite **meurt** il||"),
+            ("un ||deux trois", "un ||trois deux"),
+            // It ends before what looks like the start of another.
+            ("||😀 il meurt|| puis dort ||😀", "||😀 meurt il|| dort puis ||😀"),
+            ("||Fini. Il meurt|| puis dort ||😀", "||Fini. meurt Il|| dort puis ||😀"),
+            (
+                "prends [le jeu](https://a.b/1) de [la page](https://c.d/2)",
+                "[page la](https://c.d/2) de [jeu le](https://a.b/1) prends",
+            ),
+        ] {
+            let mut engine = |s: &str| Ok::<_, ()>(s.split_whitespace().rev().collect::<Vec<_>>().join(" "));
+            assert_eq!(translate(message, false, &mut engine).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn an_address_does_not_take_the_words_around_it() {
+        let join = |around: &'static str| {
+            let mut engine = |_: &str| Ok::<_, ()>(around.to_owned());
+            translate("va sur https://a.b/c_(d) vite", false, &mut engine).unwrap()
+        };
+        assert_eq!(join("昨日[1]で"), "昨日 https://a.b/c_(d) で");
+        assert_eq!(join("昨日 [1]、で"), "昨日 https://a.b/c_(d) 、で");
+        assert_eq!(join("go ([1]), now"), "go (https://a.b/c_(d)), now");
+        assert_eq!(
+            shout("vois (https://a.b/c) et [toi](https://a.b/c_(d)) ici").0,
+            "VOIS (https://a.b/c) ET [TOI](https://a.b/c_(d)) ICI"
+        );
     }
 
     #[test]

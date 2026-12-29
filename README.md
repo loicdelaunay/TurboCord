@@ -34,6 +34,8 @@ Your Discord guilds and your own server, in the same window.**
 - 🔭 Voice channels, then video and screen sharing, on Discord and on your own server ([what is planned](docs/ROADMAP.md))
 
 ### 🎁 Built in, each with its own switch
+<img src="docs/images/translator.webp" alt="Messages in German, French and Spanish with their English translation below, and the media controls above the name">
+
 - **Local translator**, 21 languages: messages and what you write, translated on your computer. You only download the languages you want
 - **Gallery** of all the pictures of a conversation, with sharp zoom, download and reverse image search in your browser
 - **Long texts** cut cleanly into several messages, code blocks included

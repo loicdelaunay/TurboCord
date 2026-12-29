@@ -235,10 +235,12 @@ impl RenderOnce for Menu {
                             .children(leading.map(|g| icon(g, px(m.icon_small)))),
                     )
                 })
-                .child(div().flex_1().min_w_0().truncate().child(entry.label))
+                // A detail may come from elsewhere, and be as long as one wants there.
+                .child(div().flex_1().min_w(relative(0.35)).truncate().child(entry.label))
                 .children(entry.detail.map(|detail| {
                     div()
-                        .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .type_scale(Type::Small)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                         .child(detail)

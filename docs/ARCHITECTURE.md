@@ -245,7 +245,7 @@ scrolled when it has to be loaded further, and one draft, the text of one pane.
 Marking everything as read shows at once, and servers are only told once it can no longer be
 undone: `read_everything` and `undo_read_everything`. What a server could not be told is
 unread again. A long text leaves through `send_in_turn`, cut by `split`: each message waits for
-the one before, and what did not leave comes back in the field.
+the one before, and what did not leave comes back in the field, or is the draft when quitting.
 
 What the account knows wins over this computer. A mute ends when its date passes,
 wherever it was set, and so does a custom status. A status chosen elsewhere applies here. The order of the
@@ -342,7 +342,9 @@ and deletes the models listed in `packs.tsv`; `Language::of` tells the language 
 - **Memory**: 100 MB for one direction, 230 MB through English, none after a minute.
 - **Markup**: a sentence goes whole, with `[1]` for what must not change. When something is
   lost, the parts that have a style are translated apart, then each group of words: what is
-  kept always comes out intact.
+  kept always comes out intact. Spoilers and links are always apart, so that no word leaves
+  or enters them, and a sentence that would gain a mention or a link stays as it was written.
+- **Licences**: credited in `crates/translate/NOTICE.md`.
 
 ### update
 

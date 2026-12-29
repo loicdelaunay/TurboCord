@@ -122,6 +122,20 @@ impl Translations {
         self.packs_changed(cx);
     }
 
+    /// The files may not be what they were: one that is damaged was deleted to be offered
+    /// again.
+    pub fn failed(&mut self, failure: &Failure, cx: &mut Context<Self>) {
+        let changed = match failure {
+            Failure::Damaged => true,
+            Failure::Missing(_, needed) => needed.iter().any(|l| self.has(*l)),
+            _ => false,
+        };
+        if changed {
+            self.look_at_disk();
+            self.packs_changed(cx);
+        }
+    }
+
     fn advance(&mut self, language: Language, progress: Progress, cx: &mut Context<Self>) {
         if let Some(download) = self.downloads.get_mut(&language) {
             download.progress = progress;

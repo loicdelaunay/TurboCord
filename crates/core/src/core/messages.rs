@@ -19,7 +19,8 @@ use turbocord_client::{
     nonce,
 };
 use turbocord_model::{
-    Attachment, Emoji, Message, MessageFlags, MessageKind, MessageReference, Snowflake, User, gateway::ReactionEvent,
+    Attachment, Emoji, Message, MessageFlags, MessageKind, MessageReference, Snowflake, User,
+    gateway::{MessageAck, ReactionEvent},
 };
 
 /// A message to send.
@@ -454,9 +455,11 @@ impl Inner {
     }
 
     /// Whether an acknowledgment only repeats ours, possibly after we read more.
-    pub(super) fn is_echo(&self, channel: Key, message: Snowflake, mentions: Option<u32>) -> bool {
+    pub(super) fn is_echo(&self, instance: InstanceId, ack: &MessageAck) -> bool {
+        let (channel, message) = (Key::new(instance, ack.channel_id), ack.message_id);
         let mut acks = self.acks.lock();
-        if acks.held.as_mut().is_some_and(|h| h.heard(channel, message, mentions)) {
+        // Marked unread elsewhere, it comes back here too.
+        if !ack.manual && acks.held.as_mut().is_some_and(|h| h.heard(channel, message, ack.mention_count)) {
             return true;
         }
         let Some(told) = acks.told.get_mut(&channel) else { return false };

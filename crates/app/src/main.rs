@@ -141,8 +141,9 @@ fn launch(args: &[OsString], hidden: bool) -> anyhow::Result<()> {
         if cfg!(target_os = "macos") {
             // The system ends the process there, without coming back from `run`.
             cx.on_app_quit(move |_| {
-                quitting.take().into_iter().for_each(Ending::finish);
-                std::future::ready(())
+                let end = quitting.take();
+                // Once everything else that waits for this moment was called.
+                async move { end.into_iter().for_each(Ending::finish) }
             })
             .detach();
         }

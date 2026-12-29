@@ -4,13 +4,7 @@
 //! asking something of a name that is gone could start a program.
 
 use super::{Can, Line, MAX_PLAYERS, Order, Playing, Source, System, Tell, one_line};
-use futures::{
-    FutureExt, StreamExt,
-    channel::mpsc,
-    future::BoxFuture,
-    select,
-    stream::{FuturesUnordered, select as either},
-};
+use futures::{FutureExt, StreamExt, channel::mpsc, future::BoxFuture, select, stream::FuturesUnordered};
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
@@ -38,6 +32,8 @@ const SETTLE: Duration = Duration::from_millis(100);
 const CHECK: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(3);
 const MAX_ADDRESS: usize = 4096;
+/// Once read, a list takes up to forty times the room it had in its message.
+const MAX_ANSWER: usize = 2 << 20;
 
 struct Mpris {
     orders: mpsc::UnboundedSender<(String, Order)>,
@@ -66,6 +62,7 @@ type Properties = HashMap<String, OwnedVariant>;
 /// A connection that owns names of players.
 #[derive(Default)]
 struct Known {
+    /// Empty for a moment once it gave them up: it may well take them again.
     names: Vec<String>,
     /// How it calls itself, once it said it.
     identity: Option<String>,
@@ -77,6 +74,8 @@ struct Known {
 }
 
 enum Done {
+    /// The names taken before we came, with their owners.
+    There(Vec<(String, String)>),
     Settled(String),
     /// Time to see what became of an order.
     Obeyed(String),
@@ -90,6 +89,34 @@ fn later(owner: String, delay: Duration) -> BoxFuture<'static, Done> {
     sleep(delay).map(|()| Done::Settled(owner)).boxed()
 }
 
+/// Who was there before us. Signals have to be read meanwhile: once a few dozen of them
+/// wait, the connection reads no answer any more.
+fn there(bus: Connection) -> BoxFuture<'static, Done> {
+    async move {
+        let mut there = Vec::new();
+        let ask = async {
+            let bus = fdo::DBusProxy::new(&bus).await?;
+            for name in bus.list_names().await?.into_iter().filter(|n| n.starts_with(NAMES)) {
+                if let Ok(owner) = bus.get_name_owner(name.inner().clone()).await {
+                    there.push((name.to_string(), owner.to_string()));
+                }
+            }
+            Ok::<_, zbus::Error>(())
+        };
+        ask.await.unwrap_or_else(|e| tracing::warn!("the players already there are not known: {e}"));
+        Done::There(there)
+    }
+    .boxed()
+}
+
+fn answer<T: serde::de::DeserializeOwned + zbus::zvariant::Type>(message: &Message) -> zbus::Result<T> {
+    let body = message.body();
+    if body.len() > MAX_ANSWER {
+        return Err(zbus::Error::Failure(format!("{} bytes about a track", body.len())));
+    }
+    body.deserialize()
+}
+
 /// Reads a player whole: its signals leave out where the track is.
 fn read(bus: Connection, owner: String, identity: Option<String>) -> BoxFuture<'static, Done> {
     async move {
@@ -98,13 +125,13 @@ fn read(bus: Connection, owner: String, identity: Option<String>) -> BoxFuture<'
             let identity = match identity {
                 Some(known) => known,
                 None => {
-                    let answer = bus.call_method(to, PATH, Some(PROPERTIES), "Get", &(NAMES, "Identity")).await;
-                    let answer = answer.and_then(|a| a.body().deserialize::<OwnedVariant>());
-                    answer.ok().as_deref().and_then(text).map(one_line).unwrap_or_default()
+                    let name = bus.call_method(to, PATH, Some(PROPERTIES), "Get", &(NAMES, "Identity")).await;
+                    let name = name.and_then(|n| answer::<OwnedVariant>(&n));
+                    name.ok().as_deref().and_then(text).map(one_line).unwrap_or_default()
                 }
             };
-            let answer = bus.call_method(to, PATH, Some(PROPERTIES), "GetAll", &(PLAYER,)).await?;
-            Ok::<_, zbus::Error>((identity, answer.body().deserialize::<Properties>()?))
+            let all = bus.call_method(to, PATH, Some(PROPERTIES), "GetAll", &(PLAYER,)).await?;
+            Ok::<_, zbus::Error>((identity, answer::<Properties>(&all)?))
         };
         let read = match timeout(PATIENCE, ask).await {
             Ok(read) => read.inspect_err(|e| tracing::debug!("a player cannot be read: {e}")).ok(),
@@ -118,13 +145,29 @@ fn read(bus: Connection, owner: String, identity: Option<String>) -> BoxFuture<'
 struct Desk<'a> {
     bus: Connection,
     players: BTreeMap<String, Known>,
+    /// The names heard of, with their owners, while asking who is there.
+    since: Option<HashMap<String, Option<String>>>,
     work: Work,
     tell: &'a Tell,
 }
 
-impl Desk<'_> {
+impl<'a> Desk<'a> {
+    fn new(bus: Connection, tell: &'a Tell) -> Self {
+        let mut desk = Self { bus, players: BTreeMap::new(), since: None, work: Work::new(), tell };
+        desk.ask();
+        desk
+    }
+
+    fn ask(&mut self) {
+        if self.since.is_none() {
+            self.since = Some(HashMap::new());
+            self.work.push(there(self.bus.clone()));
+        }
+    }
+
     fn tell(&self) {
-        let all = self.players.values().filter_map(|p| Some(p.playing.as_ref()?.0.clone()));
+        let there = self.players.values().filter(|p| !p.names.is_empty());
+        let all = there.filter_map(|p| Some(p.playing.as_ref()?.0.clone()));
         let _ = self.tell.unbounded_send(all.collect());
     }
 
@@ -133,17 +176,32 @@ impl Desk<'_> {
         if name == ECHO {
             return;
         }
-        self.players.values_mut().for_each(|p| p.names.retain(|n| *n != name));
-        self.players.retain(|_, p| !p.names.is_empty());
+        if let Some(since) = &mut self.since {
+            since.insert(name.clone(), owner.clone());
+        }
+        let mut left = None;
+        for (id, player) in &mut self.players {
+            if let Some(at) = player.names.iter().position(|n| *n == name) {
+                player.names.swap_remove(at);
+                left = player.names.is_empty().then(|| id.clone());
+            }
+        }
         if let Some(owner) = owner
             && (self.players.len() < MAX_PLAYERS || self.players.contains_key(&owner))
         {
+            let known = self.players.contains_key(&owner);
             let player = self.players.entry(owner.clone()).or_default();
             player.names.push(name);
-            if !player.busy {
+            if known {
+                self.changed(&owner);
+            } else {
                 player.busy = true;
-                self.work.push(read(self.bus.clone(), owner, player.identity.clone()));
+                self.work.push(read(self.bus.clone(), owner, None));
             }
+        }
+        // Forgotten in a while, unless it is there again.
+        if let Some(left) = left {
+            self.changed(&left);
         }
         self.tell();
     }
@@ -159,7 +217,25 @@ impl Desk<'_> {
 
     fn done(&mut self, done: Done) {
         match done {
+            Done::There(there) => {
+                let mut all: HashMap<_, _> = there.into_iter().map(|(name, owner)| (name, Some(owner))).collect();
+                // More recent.
+                all.extend(self.since.take().unwrap_or_default());
+                for (name, owner) in all.into_iter().filter(|(_, owner)| owner.is_some()) {
+                    if !self.players.values().any(|p| p.names.contains(&name)) {
+                        self.owned(name, owner);
+                    }
+                }
+            }
             Done::Obeyed(owner) => self.changed(&owner),
+            Done::Settled(owner) if self.players.get(&owner).is_some_and(|p| p.names.is_empty() && !p.busy) => {
+                let full = self.players.len() >= MAX_PLAYERS;
+                self.players.remove(&owner);
+                if full {
+                    // There is room again for one that had none.
+                    self.ask();
+                }
+            }
             Done::Settled(owner) => {
                 if let Some(player) = self.players.get_mut(&owner)
                     && player.stale
@@ -173,7 +249,11 @@ impl Desk<'_> {
                 let Some(player) = self.players.get_mut(&owner) else { return };
                 player.busy = false;
                 player.playing = answer.and_then(|(identity, properties)| {
-                    let name = if identity.is_empty() { short(&player.names[0]) } else { identity.clone() };
+                    let name = if identity.is_empty() {
+                        player.names.first().map_or(String::new(), |n| short(n))
+                    } else {
+                        identity.clone()
+                    };
                     player.identity = Some(identity);
                     playing(&owner, name, &properties, Instant::now())
                 });
@@ -222,24 +302,15 @@ impl Desk<'_> {
 async fn serve(bus: Connection, mut orders: mpsc::UnboundedReceiver<(String, Order)>, tell: &Tell) -> zbus::Result<()> {
     let signal = || MatchRule::builder().msg_type(Type::Signal);
     let names = signal().sender(BUS).interface(BUS).member("NameOwnerChanged").arg0ns(NAMES).build()?;
-    let changes = signal().path(PATH).interface(PROPERTIES).member("PropertiesChanged").arg(0, PLAYER).build()?;
-    let seeks = signal().path(PATH).interface(PLAYER).member("Seeked").build()?;
-    // Before asking who is there: nobody can come in between.
+    // `PropertiesChanged` and `Seeked`. Naming the interface that changed would have zbus read
+    // each of them whole.
+    let changes = signal().path(PATH).build()?;
+    // Before asking who is there: nobody can come in between. The changes last: nothing is
+    // answered once a few dozen of them wait.
     let mut names = MessageStream::for_match_rule(names, &bus, None).await?.fuse();
-    let changes = MessageStream::for_match_rule(changes, &bus, None).await?;
-    let seeks = MessageStream::for_match_rule(seeks, &bus, None).await?;
-    let mut changes = either(changes, seeks).fuse();
+    let mut changes = MessageStream::for_match_rule(changes, &bus, None).await?.fuse();
 
-    let work = Work::new();
-    let mut desk = Desk { bus: bus.clone(), players: BTreeMap::new(), work, tell };
-    let there = fdo::DBusProxy::new(&bus).await?;
-    for name in there.list_names().await? {
-        if name.starts_with(NAMES)
-            && let Ok(owner) = there.get_name_owner(name.inner().clone()).await
-        {
-            desk.owned(name.to_string(), Some(owner.to_string()));
-        }
-    }
+    let mut desk = Desk::new(bus.clone(), tell);
     loop {
         select! {
             order = orders.next() => match order {

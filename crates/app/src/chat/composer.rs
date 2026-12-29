@@ -25,7 +25,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, rc::Rc, time::Duration};
 use turbocord_core::{
     Change, Key, Outgoing, PaneId, Snowflake, State, Unfinished, clock,
     composer::{emoticons, expand_command, silent, to_wire},
@@ -390,6 +390,7 @@ impl Composer {
     /// Back to what was written here. The draft of a channel open twice stays in the
     /// pane where it is written.
     fn restore_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.translating = None;
         let draft = self.channel.map(|channel| {
             let own = self.desk.written(self.pane, channel);
             let taken = own.is_none() && self.desk.elsewhere(self.pane, channel).is_some();
@@ -588,7 +589,8 @@ impl Composer {
         });
         let Some((text, names)) = written else { return };
         (self.mode, self.names) = (Mode::Edit(message), names);
-        (self.suggestions, self.command) = (None, None);
+        // A translation was about the text that goes away: it would come over this one.
+        (self.suggestions, self.command, self.translating) = (None, None, None);
         self.set_text(text, window, cx);
         self.focus(window, cx);
         cx.notify();
@@ -695,18 +697,35 @@ impl Composer {
                 if this.channel != Some(channel) || this.wire(cx) != now {
                     return;
                 }
-                this.translating = Some(match answer {
-                    Ok(text) => {
-                        let after = this.replace(channel, text.trim(), window, cx);
-                        Translating::Done { to, before, after }
-                    }
-                    Err(failure) => Translating::Failed(failure),
-                });
-                cx.notify();
+                this.translated(channel, to, before, answer, window, cx);
             });
         });
         self.suggestions = None;
         self.translating = Some(Translating::Working { to, _task: task });
+        cx.notify();
+    }
+
+    pub(crate) fn translated(
+        &mut self,
+        channel: Key,
+        to: Language,
+        before: String,
+        answer: Result<String, Failure>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.translating = Some(match answer {
+            Ok(text) => {
+                let after = self.replace(channel, text.trim(), window, cx);
+                Translating::Done { to, before, after }
+            }
+            Err(failure) => {
+                if let Some(translations) = translate::shared(cx) {
+                    translations.update(cx, |t, cx| t.failed(&failure, cx));
+                }
+                Translating::Failed(failure)
+            }
+        });
         cx.notify();
     }
 
@@ -721,7 +740,7 @@ impl Composer {
         self.wire(cx)
     }
 
-    fn undo_translation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn undo_translation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let (Some(channel), Some(Translating::Done { before, .. })) = (self.channel, self.translating.take()) {
             self.replace(channel, &before, window, cx);
             self.focus(window, cx);
@@ -868,15 +887,16 @@ impl Composer {
         if !self.can_send(&now, &text) {
             return;
         }
+        // However long: what is for an extension must not become messages.
+        if self.files.is_empty() && crate::plugins::run_command(&text, channel, cx) {
+            self.cancel(window, cx);
+            return self.empty(window, cx);
+        }
         if text.chars().count() > now.message_limit {
             if let Some(cut) = self.cut.take().filter(Cut::is_offered) {
                 self.send_cut(channel, cut, window, cx);
             }
             return;
-        }
-        if self.files.is_empty() && crate::plugins::run_command(&text, channel, cx) {
-            self.cancel(window, cx);
-            return self.empty(window, cx);
         }
         let (content, silent) = as_sent(&text, cx.core().read(|s| s.settings.chat.emoticons));
         let outgoing = Outgoing {
@@ -933,9 +953,20 @@ impl Composer {
         self.messages.update(cx, |m, cx| m.show_present(cx));
         let count = messages.len();
         self.desk.starts_leaving(channel, count);
-        let (core, desk) = (cx.core().clone(), self.desk.clone());
+        let (core, desk, cut) = (cx.core().clone(), self.desk.clone(), Rc::new(cut));
+        let quitting = App::on_app_quit(cx, {
+            let (desk, cut) = (desk.clone(), cut.clone());
+            move |cx| {
+                // From the one on its way, which may still be waiting for its turn: better
+                // twice than a hole.
+                let left = desk.leaving(channel).and_then(|l| cut.onwards(l.place - 1));
+                left.into_iter().for_each(|left| put_in_draft(channel, left, cx));
+                std::future::ready(())
+            }
+        });
         // Goes on when this pane is closed, and the window too.
         cx.spawn(async move |_, cx| {
+            let _quitting = quitting;
             let draw = |cx: &mut App| with_composers(cx, |_, cx| cx.notify());
             let next = |i: usize| {
                 let goes_on = desk.leaves(channel, i + 1);
@@ -1354,14 +1385,15 @@ fn before(text: String, since: Option<String>) -> String {
     }
 }
 
+fn put_in_draft(channel: Key, text: String, cx: &App) {
+    let since = cx.core().read(|s| s.draft(channel).map(str::to_owned));
+    cx.core().set_draft(channel, before(text, since));
+}
+
 /// Gives back a text to whichever pane shows the channel, else it is its draft.
 fn come_back(channel: Key, text: String, cx: &mut App) {
-    let draft = move |text: String, cx: &App| {
-        let since = cx.core().read(|s| s.draft(channel).map(str::to_owned));
-        cx.core().set_draft(channel, before(text, since));
-    };
     if cx.shared().window.is_none() {
-        return draft(text, cx);
+        return put_in_draft(channel, text, cx);
     }
     with_window(cx, move |window, cx| {
         let mut text = Some(text);
@@ -1371,7 +1403,7 @@ fn come_back(channel: Key, text: String, cx: &mut App) {
             }
         });
         if let Some(text) = text {
-            draft(text, cx);
+            put_in_draft(channel, text, cx);
         }
     });
 }

@@ -545,8 +545,7 @@ impl Inner {
                 let remember = self.hooks.wants_recent_messages();
                 self.update(|state, fx| state.message_received(id, *message, remember, fx));
             }
-            Event::MessageAck(ack) if self.is_echo(Key::new(id, ack.channel_id), ack.message_id, ack.mention_count) => {
-            }
+            Event::MessageAck(ack) if self.is_echo(id, &ack) => {}
             Event::MessageAck(ack) if ack.manual => {
                 let channel = Key::new(id, ack.channel_id);
                 // What was read here in the meantime no longer counts.

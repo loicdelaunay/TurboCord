@@ -208,6 +208,7 @@ impl Core {
             }
             state.read(channel, fx)
         });
+        self.0.looked_at(&[channel]);
         if let Some(message) = read {
             self.0.queue_ack(channel, message);
         }
@@ -397,8 +398,8 @@ impl State {
 impl Inner {
     /// Brings subscriptions, windows and read states in line with what is displayed.
     pub(super) fn sync(self: &Arc<Self>) {
-        let (load, read, unknown, subscriptions) = self.update(|state, fx| {
-            let (mut load, mut read, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+        let (load, attended, read, unknown, subscriptions) = self.update(|state, fx| {
+            let (mut load, mut attended, mut read, mut unknown) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for channel in state.shown_channels() {
                 let instance = state.instance(channel.instance);
                 let online = instance.is_some_and(|i| i.connection == Connection::Online);
@@ -413,6 +414,7 @@ impl Inner {
                     load.push(channel);
                 }
                 if state.is_attended(channel) {
+                    attended.push(channel);
                     read.extend(state.read(channel, fx).map(|message| (channel, message)));
                 }
             }
@@ -430,7 +432,7 @@ impl Inner {
             }
             let ids: Vec<_> = state.instances.iter().map(|i| i.id()).collect();
             let subscriptions: Vec<_> = ids.into_iter().map(|id| (id, state.subscriptions(id))).collect();
-            (load, read, unknown, subscriptions)
+            (load, attended, read, unknown, subscriptions)
         });
         for (instance, wanted) in subscriptions {
             self.subscribe(instance, wanted);
@@ -438,6 +440,7 @@ impl Inner {
         for channel in load {
             self.load(channel, Page::Latest);
         }
+        self.looked_at(&attended);
         for (channel, message) in read {
             self.queue_ack(channel, message);
         }
