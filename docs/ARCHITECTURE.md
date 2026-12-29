@@ -19,6 +19,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | Look | Discord's structure with a Material 3 finish: see [DESIGN.md](DESIGN.md). |
 | UI | GPUI Kit + `gpui-kit-material`, dynamic colour from a seed. Density: super compact, compact, normal, large; chosen by hand, optionally automatic by window width. |
 | GIFs | The instance's own search, Klipy, Giphy (user-supplied keys), favourites and a local folder. |
+| Translations | On this computer, off by default: Mozilla's models for Firefox, downloaded one language at a time, run by a WebAssembly module. See the `translate` crate. |
 | Languages | French and English, detected from the system. |
 | Developer mode | Performance overlay, network inspector, raw data, plugin console. |
 | Out of scope for now | Android. Voice, then video and screen sharing, in the client and in `turbocord-server`, come next: see `docs/ROADMAP.md`. Never: buying Nitro, Quests; these and Activities link to discord.com. |
@@ -40,7 +41,8 @@ crates. When code and this document disagree, fix one of them in the same change
 6. **No telemetry.** Requests only go to: instances the user added, enabled GIF
    providers, media in messages, and GitHub for updates (can be disabled):
    `github.com` for releases, `raw.githubusercontent.com` for the plugin catalogue and
-   for themes imported from a link.
+   for themes imported from a link; `storage.googleapis.com`, where Mozilla publishes its
+   models, when the user downloads a language pack.
 7. **Official Discord gets less.** What it keeps for bots, or asks people to do on
    its own site (bulk deletion, second factor, account deletion), is answered with
    `Error::Unsupported` without a request.
@@ -53,11 +55,12 @@ crates. When code and this document disagree, fix one of them in the same change
 model ──┬── client ── core ──┬── app
         ├── plugin-host ─────┤
         └── server           │
+translate ───────────────────┤
 theme ───── ui ──────────────┤
 update ──────────────────────┘      plugin-sdk ── extensions/*
 ```
 
-`model`, `client`, `core`, `theme`, `plugin-host`, `update` and `server` do not
+`model`, `client`, `core`, `theme`, `plugin-host`, `translate`, `update` and `server` do not
 depend on GPUI and are tested headless. `core` is also tested against the real
 `server` (`crates/core/tests/interop.rs`). `plugin-host` only takes `Key` from `model`.
 
@@ -164,7 +167,8 @@ through `markup::portable`, which writes mentions, channels, roles and custom em
 by their name, and it leaves without the right to notify anyone.
 
 Data directory: `config.toml` (settings, instances, no secrets), `state.json`
-(tabs and panes, last channels, drafts, GIF favourites), `plugins/`, `themes/`, `cache/`
+(tabs and panes, last channels, drafts, GIF favourites), `plugins/`, `themes/`, `translator/`
+(language packs), `cache/`
 (pictures already seen, oldest out first, within the size chosen in the settings).
 
 ### plugin-host and plugin-sdk
@@ -176,6 +180,40 @@ receive only the events their permissions cover and answer with actions and
 decorations that the app draws; they never alter an outgoing message. No WASI,
 memory and time limits per call, nothing runs while idle. Compilation happens in a
 child process (`run_compiler()` first thing in `main`).
+
+### translate
+
+`Translator::ask(texts, languages) -> receiver`, on a thread that starts with the first text
+and ends after a minute without any. Dropping the receiver cancels. `Packs` downloads, checks
+and deletes the models listed in `packs.tsv`; `Language::of` tells the language or `None`.
+
+- **Models**: the ones of Firefox Translations (MPL-2.0, like the engine), from the address where
+  Mozilla publishes them. A pack is one language, both ways with English, through which the
+  others go: 26 to 68 MB. Each file is checked against the SHA-256 of the list before each use.
+  That address is public but meant for Firefox: with many users, copies of our own would be
+  fairer (`PUBLISHER` in `packs.rs`).
+- **Engine**: `fxtranslate`, the same inference rewritten in Rust, built as a WebAssembly module
+  (`engine/`, 167 KB, committed as `engine.wasm`) and run by the wasmtime that the plugins
+  already need. No import, 256 MB at most, stopped after 30 s. A stranger's
+  text can do nothing worse than fail.
+- **Why not** the others, measured on French to English with the same model (10 messages,
+  700 characters, on 4 busy cores of a Xeon at 2.6 GHz):
+
+  | | Time | Memory | |
+  |---|---|---|---|
+  | This one | 2.4-2.7 s | 100 MB | 0.3 s to compile, at the first text |
+  | The same, native, without SIMD | 3.2 s | 65 MB | a panic would end the application |
+  | The same, native, with its C++ | 0.7 s | 66 MB | needs AVX2 or i8mm without checking for them: older PCs and the Apple M1 have neither |
+  | Bergamot of Firefox, WebAssembly | 1.8 s | 300 MB with Node | 5 MB, and needs its 100 KB of JavaScript |
+
+  Once the machine is free, an ordinary message takes 0.1 to 0.2 s, twice that through
+  English. Its translations are those of Bergamot, or better ones since it looks at the whole
+  vocabulary. CTranslate2 and ONNX Runtime were left out without a measure: C++ to build on
+  three systems, for larger models.
+- **Memory**: 100 MB for one direction, 230 MB through English, none after a minute.
+- **Markup**: a sentence goes whole, with `[1]` for what must not change. When something is
+  lost, the parts that have a style are translated apart, then each group of words: what is
+  kept always comes out intact.
 
 ### update
 
@@ -208,6 +246,10 @@ metrics of each density; `ui` turns it into Material 3 components.
   address that is not public once the name is resolved, 1 MB, 20 s.
 - `net::Fetcher` gets the pictures and files of messages: over HTTPS, from public
   addresses, except for the servers the user added.
+- `translate` holds the translations, in memory only (300), and what was chosen for each
+  conversation. Nothing is translated without a button, except in the conversations where the
+  user asked for it, and then only what is on screen. A text to send is replaced in the field:
+  it only leaves with Enter.
 - `background` keeps the core running when the window is closed, with the display given
   back. The icon and the notifications of Linux are its own (D-Bus); `tray-icon` and GPUI
   do it elsewhere.
