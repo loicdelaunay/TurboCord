@@ -57,9 +57,10 @@ const MOST_DECODED: usize = 25;
 
 /// What the task of the call is asked about videos.
 pub(super) enum Ask {
-    Share(Box<Share>),
+    /// For the people of that channel: we may be elsewhere by the time it is read.
+    Share(Key, Box<Share>),
     StopSharing,
-    Camera(Option<(Source, Settings)>),
+    Camera(Option<(Key, Source, Settings)>),
     Watch(Key),
     StopWatching(Key),
     /// What is on screen changed.
@@ -460,12 +461,15 @@ impl Line {
 
 impl Calls {
     pub(super) fn show_order(&mut self, inner: &Arc<Inner>, ask: Ask) {
-        let instance = self.here.as_ref().map(|here| here.call.channel.instance);
+        let channel = self.here.as_ref().map(|here| here.call.channel);
+        let instance = channel.map(|channel| channel.instance);
         match ask {
-            Ask::Share(share) => self.share(inner, *share),
+            Ask::Share(wanted, _) if Some(wanted) != channel => Self::too_late(inner, wanted, true),
+            Ask::Camera(Some((wanted, ..))) if Some(wanted) != channel => Self::too_late(inner, wanted, false),
+            Ask::Share(_, share) => self.share(inner, *share),
             Ask::StopSharing => self.end_video(inner, Which::Screen, None, true),
             Ask::Camera(None) => self.end_video(inner, Which::Camera, None, true),
-            Ask::Camera(Some((source, settings))) => self.turn_on(inner, source, settings),
+            Ask::Camera(Some((_, source, settings))) => self.turn_on(inner, source, settings),
             Ask::Watch(person) if Some(person.instance) == instance => {
                 let stream = Stream { unasked: true, lost: Some(Instant::now()), ..Stream::default() };
                 let theirs = || Theirs { size: None, paused: false, viewers: BTreeSet::new(), stream, decoder: None };
@@ -502,6 +506,13 @@ impl Calls {
     }
 
     // ---- What we show ----
+
+    /// It was asked for in a channel that we left meanwhile.
+    fn too_late(inner: &Arc<Inner>, channel: Key, screen: bool) {
+        let me = inner.state.read().instance(channel.instance).map(|i| i.key(i.me.id));
+        let ended = me.map(|person| Notice::VideoEnded { video: VideoId { person, screen }, why: VideoEnd::NoCall });
+        inner.changes.send([], ended);
+    }
 
     fn share(&mut self, inner: &Arc<Inner>, share: Share) {
         let Share { source, name, settings, sound } = share;

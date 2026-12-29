@@ -73,7 +73,7 @@ pub fn watch(person: Key, cx: &mut App) {
 /// Calls the people of a conversation, and shows ourselves once there.
 pub fn start_with_camera(channel: Key, cx: &mut App) {
     cx.default_global::<Awaited>().0 = Some((channel, Instant::now()));
-    if super::is_in(channel, cx) { follow_call(cx) } else { super::start(channel, cx) }
+    if super::is_in(channel, cx) { follow_call(cx) } else { super::begin(channel, cx) }
 }
 
 /// The call changed: a camera may have been waiting for it.
@@ -110,6 +110,8 @@ pub fn ended(video: VideoId, why: &VideoEnd, cx: &mut App) {
     let lang = cx.lang();
     let text = match why {
         VideoEnd::NothingShared if !me => t::stopped_sharing(lang, name(video.person, cx)),
+        // It ended because we went elsewhere, and not for lack of a call.
+        VideoEnd::NoCall if me => moved(video.screen, lang),
         why => {
             let what = match (me, video.screen) {
                 (true, true) => t::YOUR_SCREEN,
@@ -120,6 +122,27 @@ pub fn ended(video: VideoId, why: &VideoEnd, cx: &mut App) {
         }
     };
     if !me || !background::video_ended(&text, cx) {
+        overlay::toast(text, cx);
+    }
+}
+
+/// What we show, or were about to, is for the people of another channel.
+pub fn moved(screen: bool, lang: Lang) -> String {
+    let what = if screen { t::YOUR_SCREEN } else { t::YOUR_CAMERA };
+    t::ended(lang, what.get(lang), t::MOVED.get(lang))
+}
+
+/// The computer goes to sleep. Whoever opens it again may not be alone, nor think of the call, which
+/// comes back by itself: it takes another click to show something.
+pub fn asleep(cx: &mut App) {
+    given_up(cx);
+    if !cx.core().read(|s| s.videos.shows_something()) {
+        return;
+    }
+    cx.core().stop_sharing();
+    let _ = cx.core().turn_camera(None);
+    let text = cx.t(t::ASLEEP);
+    if !background::video_ended(&text, cx) {
         overlay::toast(text, cx);
     }
 }

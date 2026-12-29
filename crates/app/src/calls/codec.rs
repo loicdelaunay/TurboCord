@@ -9,7 +9,11 @@ use crate::{
 };
 use anyhow::{Context as _, ensure};
 use gpui_kit::{prelude::*, *};
-use turbocord_core::video::openh264::{BUILD, Build, HOST, InstallError, LICENCE, NOTICE, VERSION};
+use std::time::Duration;
+use turbocord_core::{
+    Key,
+    video::openh264::{BUILD, Build, HOST, InstallError, LICENCE, NOTICE, VERSION},
+};
 use turbocord_ui::{
     UiExt,
     controls::{Emphasis, button},
@@ -21,6 +25,8 @@ use turbocord_ui::{
 struct Offer {
     /// What the user wanted when the codec was found missing.
     again: fn(&mut App),
+    /// Where we were then: it is not for the people of another channel.
+    call: Option<Key>,
     failed: Option<SharedString>,
     downloading: Option<Task<()>>,
 }
@@ -37,25 +43,40 @@ pub fn offer(again: fn(&mut App), cx: &mut App) {
         return;
     }
     with_window(cx, move |window, cx| {
-        let view = cx.new(|_| Offer { again, failed: None, downloading: None });
+        let call = call(cx);
+        let view = cx.new(|_| Offer { again, call, failed: None, downloading: None });
         cx.default_global::<Asked>().0 = Some(view.downgrade());
         overlay::dialog(view, window, cx);
     });
 }
 
-/// From Cisco, and nowhere else. What comes is checked before it is kept.
-async fn download(build: Build) -> anyhow::Result<Vec<u8>> {
-    let client = reqwest::Client::builder()
+fn call(cx: &App) -> Option<Key> {
+    cx.core().read(|s| s.call.as_ref().map(|call| call.channel))
+}
+
+/// Without a byte for that long, the download failed.
+const QUIET: Duration = Duration::from_secs(30);
+
+fn client(quiet: Duration) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
         .user_agent(turbocord_core::client::USER_AGENT)
         .referer(false)
-        .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .build()?;
-    let mut answer = client.get(build.url()).send().await?;
+        .connect_timeout(quiet)
+        .read_timeout(quiet)
+}
+
+/// From Cisco, and nowhere else. What comes is checked before it is kept.
+async fn download(build: Build) -> anyhow::Result<Vec<u8>> {
+    fetch(client(QUIET).https_only(true).build()?, &build.url(), build.size as usize).await
+}
+
+async fn fetch(client: reqwest::Client, url: &str, size: usize) -> anyhow::Result<Vec<u8>> {
+    let mut answer = client.get(url).send().await?;
     ensure!(answer.status().is_success(), "{HOST} answers {}", answer.status().as_u16());
-    let mut file = Vec::with_capacity(build.size as usize);
+    let mut file = Vec::with_capacity(size);
     while let Some(part) = answer.chunk().await? {
-        ensure!(file.len() + part.len() <= build.size as usize, "the file is too large");
+        ensure!(file.len() + part.len() <= size, "the file is too large");
         file.extend_from_slice(&part);
     }
     Ok(file)
@@ -79,17 +100,20 @@ impl Offer {
                     Ok(()) => {
                         // The settings say it too.
                         cx.refresh_windows();
-                        let again = this.again;
+                        let (again, wanted) = (this.again, this.call);
                         overlay::toast(cx.t(t::CODEC_READY), cx);
                         with_window(cx, move |window, cx| {
                             overlay::close(window, cx);
-                            again(cx);
+                            if call(cx) == wanted {
+                                again(cx);
+                            }
                         });
                     }
                     Err(error) => {
                         tracing::warn!("no codec: {error:#}");
                         this.failed = Some(match error.downcast_ref::<InstallError>() {
                             Some(InstallError::Damaged) => cx.t(t::CODEC_DAMAGED),
+                            Some(InstallError::Io(why)) => t::codec_unwritten(cx.lang(), why).into(),
                             _ => cx.t(t::CODEC_FAILED),
                         });
                     }
@@ -177,4 +201,29 @@ pub fn remove(cx: &mut App) {
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A line that dies in the middle must not leave the button waiting for ever.
+    #[tokio::test]
+    async fn a_download_that_stops_is_given_up() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut line, _) = listener.accept().unwrap();
+            let _ = line.read(&mut [0; 1024]);
+            line.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nhalf").unwrap();
+            // Until the other side gives up.
+            let _ = line.read(&mut [0; 1]);
+        });
+        let client = client(Duration::from_millis(200)).no_proxy().build().unwrap();
+        let url = format!("http://{address}/");
+        let fetched = fetch(client, &url, 10);
+        let fetched = tokio::time::timeout(Duration::from_secs(60), fetched).await.expect("it waits for ever");
+        assert!(fetched.is_err());
+    }
 }

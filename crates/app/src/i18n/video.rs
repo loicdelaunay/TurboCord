@@ -75,6 +75,7 @@ texts! {
     CODEC_READY = "The video codec is ready." | "Le codec vidéo est prêt.";
     CODEC_DAMAGED = "What was downloaded is not the expected file. Nothing was kept." | "Le fichier reçu n’est pas celui qui était attendu. Rien n’a été gardé.";
     CODEC_FAILED = "The codec could not be downloaded from Cisco. Check your connection, then try again." | "Le codec n’a pas pu être téléchargé chez Cisco. Vérifiez votre connexion, puis réessayez.";
+    codec_unwritten(why) = "The codec was downloaded, but it could not be written on this computer: {why}." | "Le codec a été téléchargé, mais il n’a pas pu être écrit sur cet ordinateur : {why}.";
     NOT_NOW = "Not now" | "Pas maintenant";
     CODEC_CHECKING = "Looking for a codec…" | "Recherche d’un codec…";
     codec_system(name) = "Provided by this computer ({name})." | "Fourni par cet ordinateur ({name}).";
@@ -102,6 +103,8 @@ texts! {
     YOUR_SCREEN = "Your screen" | "Votre écran";
     YOUR_CAMERA = "Your camera" | "Votre caméra";
     THEIR_SCREEN = "Their screen" | "L’écran partagé";
+    MOVED = "You are in another channel now." | "Vous êtes maintenant dans un autre salon.";
+    ASLEEP = "The computer went to sleep: your screen and your camera are not shown any more." | "L’ordinateur s’est mis en veille : votre écran et votre caméra ne sont plus montrés.";
     ended(what, why) = "{what}: {why}" | "{what} : {why}";
     stopped_sharing(name) = "{name} stopped sharing their screen." | "{name} ne partage plus son écran.";
     // Why there is no video.

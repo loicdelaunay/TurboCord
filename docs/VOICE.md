@@ -208,7 +208,7 @@ One process for each video, so that a hostile one can neither stop nor read the 
 
 | System | What it can still do |
 |---|---|
-| Linux | Read its first pipe, write its second one, take memory up to 768 MB, never to be executed. Everything else ends it: seccomp has a list of about twenty calls, none of which opens anything, so that Landlock would forbid nothing more. With a codec of the graphics card (VA-API), also the calls to the devices that it already opened, and an error instead of its end |
+| Linux | Read its first pipe, write its second one, take memory up to 768 MB, never to be executed. Everything else ends it: seccomp has a list of about twenty calls, none of which opens anything, so that Landlock would forbid nothing more. With a codec of the graphics card (VA-API), also the calls to the devices that it already opened, an error instead of its end, and twice that memory, without counting what it shares with the driver |
 | Windows | In an AppContainer without any capability: neither our files nor the network, except this program and Cisco's library, opened to it by name (one line added to the rights of these two files; Windows also keeps a folder named after the container in the profile of the user). In a job of one process and 768 MB; no memory to be executed. Where the container cannot be made, it lowers itself instead: no privilege, the lowest integrity, the same job. It then writes nowhere and starts nothing, but **may still read and use the network** |
 | macOS | `sandbox_init` with nothing allowed but computing. With VideoToolbox, also its services (`com.apple.coremedia.videodecoder`). The function is marked as deprecated, and browsers still use it. **Its memory is not bounded** |
 
@@ -218,7 +218,7 @@ Seen working: Linux with OpenH264, where a test asks the process to read a file,
 
 | | How | Tried |
 |---|---|---|
-| X11 | Our own code: the server says when something was drawn (Damage), and only then is the picture read, through memory shared with it. Windows are read behind others (Composite) | In a virtual screen: moved, hidden, resized, minimized, closed |
+| X11 | Our own code: the server says when something was drawn (Damage), and only then is the picture read, through memory shared with it. Windows are read behind others (Composite), and are known by their number and their program: once a program left, the server gives its numbers to another one | In a virtual screen: moved, hidden, resized, minimized, closed |
 | Wayland | The portal of the desktop, which asks the user, then PipeWire, looked for at that moment only. Pictures come in shared memory, not from the graphics card | Against a portal written for the tests and a real PipeWire 1.0; no desktop |
 | Windows | Graphics Capture (Windows 10 2004), by `moq-video`. Without Media Foundation (editions N), nothing | Compiled only |
 | macOS | ScreenCaptureKit from macOS 13, cameras from 14, by `moq-video`. Older ones only watch | Compiled only |
@@ -247,7 +247,7 @@ Seen working: Linux with OpenH264, where a test asks the process to read a file,
 ## Security
 
 1. A voice token goes only to the instance's own host, or to `*.discord.media` for Discord, always over `wss` there. It opens one session within 60 s, for one user and channel, then only resumes that session. It is the exception of rule 1 of [ARCHITECTURE.md](ARCHITECTURE.md).
-2. Nothing is captured without a click. Muting closes the microphone. What is shared stays visible.
+2. Nothing is captured without a click. Muting closes the microphone. What is shared stays visible, and is for the people of one channel: it stops with the call, when we go or are moved to another channel, and when the computer goes to sleep, while the call itself comes back.
 3. No sound leaves before the DAVE key is ready. Version 0 is refused, whatever the server says. The list of people comes from the MLS group.
 4. **What encryption does not promise**: whoever runs a server can still add a visible participant or answer in someone's place. Only comparing the 30-digit code by another channel shows it. The code changes at each arrival or departure.
 5. The relay enforces Connect, Speak, Video, mute, bitrate and SSRC on each packet. It rebuilds header extensions, forwards no RTCP, and limits joins, op 5, 12 and 31. What a viewer can make it send again is half of what their line carries, whatever they ask, and one whole picture a second; 200 reports a second are read. A sender has one and a half times `video_kbps`. The size of a video is only what its author says: the relay cannot see it, and it is the rate that costs. Without a token, or for a channel that one does not see, nothing says who is there.

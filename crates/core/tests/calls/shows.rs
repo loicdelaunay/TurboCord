@@ -528,3 +528,26 @@ async fn what_the_server_refuses_is_said() {
     let refused = bob.core.turn_camera(Some((Source::Camera(None), Settings::default()))).unwrap_err();
     assert!(matches!(refused, Error::Video(VideoEnd::Forbidden)));
 }
+
+/// A click for the people of one channel, read once we left it for another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_is_for_those_who_were_there() {
+    let world = World::start().await;
+    let alice = world.owner(TONES[0]).await;
+    let lounge = alice.new_voice_channel(world.guild, "Lounge").await;
+    let garden = alice.new_voice_channel(world.guild, "Garden").await;
+    let (source, settings) = (Source::Screen(video::SourceId("screen".into())), Settings::default());
+    let share = Share { source, name: "Screen".into(), settings, sound: None };
+    for _ in 0..10 {
+        alice.join(alice.key(lounge)).await;
+        alice.core.join_call(alice.key(garden)).unwrap();
+        let asked = alice.core.start_sharing(share.clone()).is_ok();
+        // Otherwise the call was already known to be in the garden: too fast for this test.
+        if asked && alice.core.read(|s| s.call.as_ref().is_some_and(|call| call.channel.id == lounge)) {
+            alice.loses_video(VideoEnd::NoCall).await;
+            assert_eq!(alice.eyes.captures(), 0);
+        }
+        alice.core.stop_sharing();
+        alice.join(alice.key(garden)).await;
+    }
+}

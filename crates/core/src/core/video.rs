@@ -125,8 +125,7 @@ impl Core {
         if share.source.is_camera() {
             return Err(VideoEnd::Failed(video::Error::NoSource).into());
         }
-        self.may_share()?;
-        self.show(Ask::Share(Box::new(share)));
+        self.show(Ask::Share(self.may_share()?, Box::new(share)));
         Ok(())
     }
 
@@ -138,18 +137,21 @@ impl Core {
     /// Turns our camera on, or changes it, with [`Source::Camera`]; `None` turns it off. Only on a
     /// click, never kept from one call to the next. Returns at once, as [`Self::start_sharing`].
     pub fn turn_camera(&self, camera: Option<(Source, Settings)>) -> Result<()> {
-        if let Some((source, _)) = &camera {
-            if !source.is_camera() {
-                return Err(VideoEnd::Failed(video::Error::NoSource).into());
-            }
-            self.may_share()?;
-        }
+        let camera = match camera {
+            Some((source, _)) if !source.is_camera() => return Err(VideoEnd::Failed(video::Error::NoSource).into()),
+            Some((source, settings)) => Some((self.may_share()?, source, settings)),
+            None => None,
+        };
         self.show(Ask::Camera(camera));
         Ok(())
     }
 
-    fn may_share(&self) -> Result<()> {
-        self.read(|state| state.sharing_refused()).map_or(Ok(()), |why| Err(why.into()))
+    /// The channel where it would be seen.
+    fn may_share(&self) -> Result<Key> {
+        self.read(|state| match (state.sharing_refused(), &state.call) {
+            (None, Some(call)) => Ok(call.channel),
+            (why, _) => Err(why.unwrap_or(VideoEnd::NoCall).into()),
+        })
     }
 
     /// Looks through a camera without showing it to anybody, to choose one: only on a click, and

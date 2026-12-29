@@ -57,7 +57,8 @@ shapes, state layers, type scale and motion come from Material 3.
   card "Voice connected", green while the others see something. They are not there without the permission.
   Sharing opens a dialog: screens or windows with what they show now, quality, pictures a second, what
   matters on a slow connection, and a switch for the sound. While we share, a red line in the card says
-  what, with a button to stop, whatever the window shows; the icon next to the clock has a green dot,
+  what, with a button to stop. Where the card is not seen, over the settings, in a narrow window or under
+  a video that fills the window, the same line crosses the window. The icon next to the clock has a green dot,
   says it, and stops it too. A red "LIVE" is beside whoever shares their screen, in the sidebar and in
   their tile, and a click on it watches. What they share has a tile of its own, with a button to watch:
   the screens being watched then come in front, as large as possible, and everybody else goes below, in

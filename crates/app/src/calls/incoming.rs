@@ -115,7 +115,8 @@ fn card(shown: Shown, first: bool, cx: &App) -> impl IntoElement + use<> {
         .flex_1()
         .min_w_0()
         .child(div().truncate().type_scale(Type::Title).child(shown.name.clone()))
-        .child(line(shown.detail.clone()))
+        // Two lines, for those who are there to be named in a narrow window.
+        .child(line(shown.detail.clone()).whitespace_normal().line_clamp(2))
         .children(shown.origin.clone().map(line));
     div()
         .id(id("incoming"))
