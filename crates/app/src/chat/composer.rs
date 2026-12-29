@@ -390,6 +390,7 @@ impl Composer {
     /// Back to what was written here. The draft of a channel open twice stays in the
     /// pane where it is written.
     fn restore_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.translating = None;
         let draft = self.channel.map(|channel| {
             let own = self.desk.written(self.pane, channel);
             let taken = own.is_none() && self.desk.elsewhere(self.pane, channel).is_some();
@@ -588,7 +589,8 @@ impl Composer {
         });
         let Some((text, names)) = written else { return };
         (self.mode, self.names) = (Mode::Edit(message), names);
-        (self.suggestions, self.command) = (None, None);
+        // A translation was about the text that goes away: it would come over this one.
+        (self.suggestions, self.command, self.translating) = (None, None, None);
         self.set_text(text, window, cx);
         self.focus(window, cx);
         cx.notify();
@@ -695,18 +697,35 @@ impl Composer {
                 if this.channel != Some(channel) || this.wire(cx) != now {
                     return;
                 }
-                this.translating = Some(match answer {
-                    Ok(text) => {
-                        let after = this.replace(channel, text.trim(), window, cx);
-                        Translating::Done { to, before, after }
-                    }
-                    Err(failure) => Translating::Failed(failure),
-                });
-                cx.notify();
+                this.translated(channel, to, before, answer, window, cx);
             });
         });
         self.suggestions = None;
         self.translating = Some(Translating::Working { to, _task: task });
+        cx.notify();
+    }
+
+    pub(crate) fn translated(
+        &mut self,
+        channel: Key,
+        to: Language,
+        before: String,
+        answer: Result<String, Failure>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.translating = Some(match answer {
+            Ok(text) => {
+                let after = self.replace(channel, text.trim(), window, cx);
+                Translating::Done { to, before, after }
+            }
+            Err(failure) => {
+                if let Some(translations) = translate::shared(cx) {
+                    translations.update(cx, |t, cx| t.failed(&failure, cx));
+                }
+                Translating::Failed(failure)
+            }
+        });
         cx.notify();
     }
 
@@ -721,7 +740,7 @@ impl Composer {
         self.wire(cx)
     }
 
-    fn undo_translation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn undo_translation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let (Some(channel), Some(Translating::Done { before, .. })) = (self.channel, self.translating.take()) {
             self.replace(channel, &before, window, cx);
             self.focus(window, cx);

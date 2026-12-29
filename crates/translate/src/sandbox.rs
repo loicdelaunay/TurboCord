@@ -5,7 +5,7 @@ use crate::packs::{Error, Model, Packs};
 use std::{
     sync::mpsc::{self, RecvTimeoutError},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use wasmtime::{Config, Engine, Instance, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc};
 
@@ -13,11 +13,17 @@ use wasmtime::{Config, Engine, Instance, Memory, Module, Store, StoreLimits, Sto
 const MEMORY: usize = 256 << 20;
 /// To read a model.
 const LOADING: Duration = Duration::from_secs(20);
+/// Before looking whether a call is still wanted. Most end sooner, and what is interrupted
+/// has to be loaded again.
+const SECOND: Duration = Duration::from_secs(1);
 
 pub(crate) struct Sandbox {
     engine: Engine,
     module: Module,
 }
+
+/// Whether nobody waits any more.
+pub(crate) type GivenUp<'a> = dyn Fn() -> bool + Sync + 'a;
 
 /// The address and the length of a model and of its two vocabularies.
 type Load = TypedFunc<(u32, u32, u32, u32, u32, u32), u32>;
@@ -74,7 +80,7 @@ impl Sandbox {
         let (source, source_len) = loaded.give(&packs.read(&model.source)?)?;
         let (target, target_len) = loaded.give(&packs.read(&model.target)?)?;
         let arguments = (weights, weights_len, source, source_len, target, target_len);
-        match loaded.within(LOADING, |store| load.call(store, arguments))? {
+        match loaded.within(LOADING, &|| false, |store| load.call(store, arguments))? {
             0 => Err(wasmtime::Error::msg("this is not a model").into()),
             _ => Ok(loaded),
         }
@@ -84,16 +90,20 @@ impl Sandbox {
 impl Loaded {
     /// Copies something inside.
     fn give(&mut self, content: &[u8]) -> Result<(u32, u32), Stopped> {
+        // The time that ran out for another model is over for this one too.
+        self.store.set_epoch_deadline(1);
         let len = u32::try_from(content.len()).map_err(wasmtime::Error::from)?;
         let at = self.reserve.call(&mut self.store, len)?;
         self.memory.write(&mut self.store, at as usize, content).map_err(wasmtime::Error::from)?;
         Ok((at, len))
     }
 
-    /// Interrupts a call after `limit`. The thread that watches only lives as long as it.
+    /// Interrupts a call after `limit`, or when nobody waits for it any more. The thread that
+    /// watches only lives as long as it.
     fn within<T>(
         &mut self,
         limit: Duration,
+        given_up: &GivenUp<'_>,
         call: impl FnOnce(&mut Store<StoreLimits>) -> wasmtime::Result<T>,
     ) -> Result<T, Stopped> {
         self.store.set_epoch_deadline(1);
@@ -101,11 +111,17 @@ impl Loaded {
         let engine = &self.engine;
         thread::scope(|scope| {
             let watcher = scope.spawn(move || {
-                let late = watch.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
-                if late {
-                    engine.increment_epoch();
+                let end = Instant::now() + limit;
+                loop {
+                    let left = end.saturating_duration_since(Instant::now());
+                    if watch.recv_timeout(left.min(SECOND)) != Err(RecvTimeoutError::Timeout) {
+                        return false;
+                    }
+                    if left <= SECOND || given_up() {
+                        engine.increment_epoch();
+                        return true;
+                    }
                 }
-                late
             });
             let result = call(&mut self.store);
             drop(done);
@@ -116,10 +132,10 @@ impl Loaded {
 
     /// Translates a sentence or a few. After an error the model may be half-way through
     /// something: it must be loaded again.
-    pub fn translate(&mut self, text: &str, limit: Duration) -> Result<String, Stopped> {
+    pub fn translate(&mut self, text: &str, limit: Duration, given_up: &GivenUp<'_>) -> Result<String, Stopped> {
         let given = self.give(text.as_bytes())?;
         let translate = self.translate.clone();
-        let place = self.within(limit, |store| translate.call(store, given))?;
+        let place = self.within(limit, given_up, |store| translate.call(store, given))?;
         let (at, len) = ((place >> 32) as usize, place as u32 as usize);
         let answer = self.memory.data(&self.store).get(at..at.saturating_add(len));
         let answer = answer.ok_or_else(|| wasmtime::Error::msg("an answer out of the memory"))?;
@@ -183,11 +199,11 @@ mod tests {
         let sandbox = Sandbox::new().unwrap();
         assert_eq!(sandbox.module.imports().count(), 0);
         let (mut loaded, load) = sandbox.open().unwrap();
-        assert_eq!(loaded.translate("Bonjour", LOADING).unwrap(), "");
+        assert_eq!(loaded.translate("Bonjour", LOADING, &|| false).unwrap(), "");
         // Not a model.
         let (at, len) = loaded.give(b"nothing").unwrap();
         let (a, b) = (loaded.give(b"").unwrap(), loaded.give(b"").unwrap());
-        let read = loaded.within(LOADING, |store| load.call(store, (at, len, a.0, a.1, b.0, b.1)));
+        let read = loaded.within(LOADING, &|| false, |store| load.call(store, (at, len, a.0, a.1, b.0, b.1)));
         assert!(!matches!(read, Ok(1)));
         // More than its share of the memory.
         let (mut loaded, _) = sandbox.open().unwrap();
@@ -198,10 +214,17 @@ mod tests {
     fn what_never_ends_is_stopped() {
         let sandbox = Sandbox::new().unwrap();
         let endless = Module::new(&sandbox.engine, ENDLESS).unwrap();
+        let (mut other, _) = sandbox.open().unwrap();
         let (mut loaded, _) = sandbox.open().unwrap();
         let instance = Instance::new(&mut loaded.store, &endless, &[]).unwrap();
         let f = instance.get_typed_func::<(), ()>(&mut loaded.store, "f").unwrap();
-        let stopped = loaded.within(Duration::from_millis(20), |store| f.call(store, ()));
+        let stopped = loaded.within(Duration::from_millis(20), &|| false, |store| f.call(store, ()));
         assert!(matches!(stopped, Err(Stopped::TooSlow)));
+        // Nor is what nobody waits for.
+        let start = Instant::now();
+        let stopped = loaded.within(LOADING, &|| true, |store| f.call(store, ()));
+        assert!(stopped.is_err() && start.elapsed() < LOADING / 2);
+        // The other model has its own time.
+        assert_eq!(other.translate("Bonjour", LOADING, &|| false).unwrap(), "");
     }
 }

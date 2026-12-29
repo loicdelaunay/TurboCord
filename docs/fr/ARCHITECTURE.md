@@ -239,7 +239,10 @@ la langue, ou `None`.
 - **Mémoire** : 100 Mo pour un sens, 230 Mo en passant par l'anglais, plus rien après une minute.
 - **Mise en forme** : une phrase part entière, avec `[1]` à la place de ce qui ne doit pas
   changer. Si quelque chose se perd, les parties qui ont un style sont traduites à part, puis
-  chaque groupe de mots : ce qui est gardé ressort toujours intact.
+  chaque groupe de mots : ce qui est gardé ressort toujours intact. Les textes masqués et les
+  liens le sont toujours, pour qu'aucun mot n'en sorte ni n'y entre, et une phrase qui gagnerait
+  une mention ou un lien reste comme elle a été écrite.
+- **Licences** : créditées dans `crates/translate/NOTICE.md`.
 
 ### update
 

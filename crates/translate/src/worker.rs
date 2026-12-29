@@ -4,7 +4,7 @@
 use crate::{
     Language, markup,
     packs::{self, Error, Model, Packs},
-    sandbox::{Loaded, Sandbox, Stopped},
+    sandbox::{GivenUp, Loaded, Sandbox, Stopped},
 };
 use futures::channel::oneshot;
 use parking_lot::{Condvar, Mutex};
@@ -180,7 +180,7 @@ enum Stop {
 
 impl Engine {
     /// `None` when nobody waits for it any more.
-    fn answer(&mut self, ask: &Ask, given_up: &dyn Fn() -> bool) -> Option<Answer> {
+    fn answer(&mut self, ask: &Ask, given_up: &GivenUp<'_>) -> Option<Answer> {
         if ask.texts.iter().map(|t| t.chars().count()).sum::<usize>() > MAX_CHARS {
             return Some(Err(Failure::TooLong));
         }
@@ -202,7 +202,7 @@ impl Engine {
                 if given_up() {
                     return Err(Stop::GivenUp);
                 }
-                text = self.translate(model, &text, end).map_err(Stop::Failed)?;
+                text = self.translate(model, &text, end, given_up).map_err(Stop::Failed)?;
             }
             Ok(text)
         };
@@ -223,7 +223,13 @@ impl Engine {
         })
     }
 
-    fn translate(&mut self, model: &'static Model, text: &str, end: Instant) -> Result<String, Stopped> {
+    fn translate(
+        &mut self,
+        model: &'static Model,
+        text: &str,
+        end: Instant,
+        given_up: &GivenUp<'_>,
+    ) -> Result<String, Stopped> {
         // Out of the list meanwhile: a failure leaves the instance unusable.
         let mut ready = match self.loaded.iter().position(|(m, _)| std::ptr::eq(*m, model)) {
             Some(i) => self.loaded.remove(i).1,
@@ -243,7 +249,7 @@ impl Engine {
             self.loaded.push((model, ready));
             return Err(Stopped::TooSlow);
         }
-        let translated = ready.translate(text, left)?;
+        let translated = ready.translate(text, left, given_up)?;
         self.loaded.push((model, ready));
         Ok(translated)
     }

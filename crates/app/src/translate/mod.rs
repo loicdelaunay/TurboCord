@@ -269,6 +269,9 @@ impl Translations {
         let task = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
+                if let Ok(Err(failure)) = &answer {
+                    this.failed(failure, cx);
+                }
                 let Some(entry) = this.entries.get_mut(&(channel, id)) else { return };
                 entry.shown = match answer {
                     Ok(Ok(done)) => {
@@ -365,9 +368,6 @@ impl Translations {
     pub fn on_screen(&mut self, pane: PaneId, channel: Key, messages: Vec<Snowflake>, cx: &mut Context<Self>) {
         let automatic = self.is_automatic(channel);
         let now = automatic.then_some((channel, messages));
-        if self.screens.get(&pane) == now.as_ref() {
-            return;
-        }
         let asked: Vec<_> = cx.core().read(|s| {
             self.screens.retain(|pane, _| s.tabs().pane(*pane).is_some());
             let me = s.instance(channel.instance).map(|i| i.me.id);

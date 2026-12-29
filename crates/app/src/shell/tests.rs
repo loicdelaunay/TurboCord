@@ -10,6 +10,7 @@ use crate::{
     popups::reverse::{self, Service},
     shared::AppExt,
     shared::Shared,
+    translate,
 };
 use gpui_kit::{
     AppContext, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
@@ -21,6 +22,7 @@ use turbocord_core::{
     client::{Upload, UploadSource},
 };
 use turbocord_server::{Server, admin::Admin, config::Config};
+use turbocord_translate::{Failure, Language, State as Pack};
 
 const PASSWORD: &str = "correct horse battery";
 
@@ -91,6 +93,7 @@ impl<'a> App<'a> {
             let downloads = http::Downloads::new(&core, cache::Cache::new(dir.path().join("pictures"))).unwrap();
             turbocord_ui::Media::init(Arc::new(downloads.clone()), 1 << 20, look::animate(cx), cx);
             files::init(downloads, cx);
+            translate::init(cx);
             bridge::pump(changes, cx);
             window::show(cx, |_| ());
         });
@@ -419,6 +422,67 @@ fn a_long_text_that_did_not_leave_is_a_draft_after_quitting(cx: &mut TestAppCont
 }
 
 /// A picture of one colour, as a file.
+#[gpui_kit::test]
+fn a_translation_is_only_about_the_text_it_replaced(cx: &mut TestAppContext) {
+    let (mut app, [_, right]) = App::side_by_side(cx);
+    let second = app.channels[1];
+    app.write("sent");
+    app.press("enter");
+    app.until(|s| s.messages(second).is_some_and(|w| w.iter().any(|i| !i.is_pending() && i.message.content == "sent")));
+    let sent =
+        app.core.read(|s| s.messages(second).unwrap().iter().find(|i| i.message.content == "sent").unwrap().message.id);
+    let composer = {
+        let shell = app.shell.clone();
+        app.cx.update(|_, cx| shell.read(cx).pane(right).unwrap().read(cx).composer().clone())
+    };
+    let translate = |app: &mut App| {
+        app.cx.update(|window, cx| {
+            let answer = Ok("hallo".into());
+            composer.update(cx, |c, cx| c.translated(second, Language::ENGLISH, "bonjour".into(), answer, window, cx));
+        });
+    };
+    let undo = |app: &mut App| app.cx.update(|window, cx| composer.update(cx, |c, cx| c.undo_translation(window, cx)));
+    app.write("bonjour");
+    translate(&mut app);
+    assert_eq!(app.field(right).0, "hallo");
+    undo(&mut app);
+    assert_eq!(app.field(right).0, "bonjour");
+    translate(&mut app);
+    // The one of the draft must not come over a message being edited.
+    app.cx.update(|window, cx| composer.update(cx, |c, cx| c.edit(second, sent, window, cx)));
+    undo(&mut app);
+    assert_eq!(app.field(right).0, "sent");
+    // Nor the other way round.
+    translate(&mut app);
+    app.cx.update(|window, cx| composer.update(cx, |c, cx| c.reply(second, sent, window, cx)));
+    undo(&mut app);
+    assert_eq!(app.field(right).0, "hallo");
+}
+
+#[gpui_kit::test]
+fn a_damaged_pack_is_offered_again(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    // The right sizes, with nothing in them.
+    let folder = app.dir.path().join("translator");
+    std::fs::create_dir(&folder).unwrap();
+    for file in include_str!("../../../translate/packs.tsv").lines().filter(|l| l.starts_with("fr\t")) {
+        let [_, _, _, _, size, hash, _] = file.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let file = std::fs::File::create(folder.join(format!("{hash}.gz"))).unwrap();
+        file.set_len(size.parse().unwrap()).unwrap();
+    }
+    app.core.update_settings(|s| s.features.translator = true);
+    app.settle();
+    let translations = app.cx.update(|_, cx| translate::shared(cx).unwrap());
+    let french = Language::from_code("fr").unwrap();
+    let state = |app: &mut App| translations.read_with(app.cx, |t, _| t.state(french));
+    assert_eq!(state(&mut app), Pack::Installed);
+    let answer = translations.read_with(app.cx, |t, _| t.draft("Bonjour tout le monde".into(), Language::ENGLISH));
+    let answer = futures::executor::block_on(answer.unwrap());
+    assert_eq!(answer, Err(Failure::Damaged));
+    translations.update(app.cx, |t, cx| t.failed(&Failure::Damaged, cx));
+    assert!(matches!(state(&mut app), Pack::Begun(_)));
+}
+
 fn picture(name: &str) -> Upload {
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::new(300, 200).write_to(&mut png, image::ImageFormat::Png).unwrap();
