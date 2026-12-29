@@ -561,6 +561,7 @@ impl Run {
             let open = self.input.ring().is_some();
             *self.shared.levels.lock() = Levels {
                 microphone: open.then(|| self.microphone.level()),
+                passing: open && self.microphone.is_passing(),
                 sending: self.microphone.is_sending(),
                 sources: self.mixer.levels(),
             };

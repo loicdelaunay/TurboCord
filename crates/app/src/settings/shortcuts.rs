@@ -93,7 +93,7 @@ const GROUPS: &[(Text, &[Line])] = &[
 ];
 
 /// The name printed on the key.
-fn key(name: &str, lang: Lang) -> String {
+pub fn key(name: &str, lang: Lang) -> String {
     let french = lang == Lang::French;
     let mac = cfg!(target_os = "macos");
     match name {

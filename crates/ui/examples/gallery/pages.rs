@@ -13,6 +13,7 @@ use turbocord_ui::icons::Glyph;
 use turbocord_ui::markdown::{self, parse};
 use turbocord_ui::media::Fit;
 use turbocord_ui::message::MessageRow;
+use turbocord_ui::meter::LevelMeter;
 use turbocord_ui::overlay::{
     Banner, BannerKind, Menu, MenuEntry, OverlayPanel, bottom_sheet, confirm_dialog, popup_at, snackbar,
 };
@@ -218,7 +219,15 @@ impl Gallery {
                 .control(segmented("density", "Density", densities, density, on_density, cx))
                 .into_any_element(),
         ];
+        let meter = |id: &'static str, level, counts| {
+            LevelMeter::new(id, "Microphone", level, counts).limit(0.4, "−42 dB").on_change(|_, _, _| ())
+        };
         let behaviour = [
+            SettingRow::new("Microphone")
+                .detail("Silence, then a voice, on both sides of the mark.")
+                .below()
+                .control(div().children([meter("quiet", 0.25, false), meter("loud", 0.7, true)]))
+                .into_any_element(),
             SettingRow::new("Français")
                 .control(switch("french", "Français", french, on_french))
                 .into_any_element(),

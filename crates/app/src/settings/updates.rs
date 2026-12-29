@@ -24,7 +24,7 @@ const MODES: [(&str, Text); 3] = [("automatic", t::AUTOMATIC), ("notify", t::NOT
 impl Updates {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let follow = follow(cx, |_, batch, cx| {
-            if batch.has(Change::Settings) {
+            if batch.has(Change::Settings) || batch.has(Change::Call) {
                 cx.notify();
             }
         });
@@ -71,9 +71,12 @@ impl Updates {
             }
             State::Ready(version) => {
                 let entity = entity.clone();
-                let detail = format!("{}. {}", t::ready(lang, version), t::READY_DETAIL.get(lang));
+                let calling = updates::in_call(cx);
+                let when = if calling { t::READY_CALL } else { t::READY_DETAIL };
+                let detail = format!("{}. {}", t::ready(lang, version), when.get(lang));
                 current.detail(detail).control(
                     button("restart", cx.t(t::RESTART), Emphasis::Filled, cx)
+                        .disabled(calling)
                         .on_click(move |_, _, cx| entity.read(cx).restart(cx)),
                 )
             }

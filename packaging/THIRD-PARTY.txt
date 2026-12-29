@@ -2,8 +2,9 @@ Works of others in TurboCord
 ============================
 
 TurboCord itself is free software under the GPL-3.0: see LICENSE. It contains the works below,
-whose authors ask for their notice to come along with the program. This list covers the sound of
-calls; it is to be completed for the rest of the program.
+whose authors ask for their notice to come along with the program. This list covers the sound and
+the encryption of calls, the translator, the icons and the emoji; it is to be completed for the
+rest of the program.
 
 ================================================================================
 Opus 1.6.1 (libopus), by way of opusic-sys 0.7.9
@@ -169,7 +170,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================================
-Under the MIT licence
+Sound, under the MIT licence: opus, rustfft, realfft, easyfft, earshot, rtrb, pulseaudio
 ================================================================================
 
 opus 0.4.0          Copyright (c) 2016 Tad Hardesty
@@ -218,7 +219,96 @@ THIS SOFTWARE.
 
 
 ================================================================================
-Under the Apache License 2.0: cpal 0.18.2 (Windows and macOS), hound 3.5.1
+davey 0.2.1, commit 7ef629c, for the encryption of calls
+================================================================================
+
+MIT License
+
+Copyright (c) 2025-present Snazzah
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================================
+Translator: fxtranslate, whatlang, whichlang
+================================================================================
+
+engine.wasm contains fxtranslate 0.5.1, © Greg Tatum, a rewrite of the engine of Firefox
+Translations, under the Mozilla Public License 2.0 (https://www.mozilla.org/MPL/2.0/). It is
+unmodified: its source is on https://crates.io/crates/fxtranslate/0.5.1 and
+https://github.com/gregtatum/translations.
+
+The models of Firefox Translations, © Mozilla, are under the same licence
+(https://github.com/mozilla/translations). They do not come with TurboCord: the user downloads
+them from Mozilla.
+
+The language of a text is found by whatlang, © Sergey Potapov
+(https://github.com/greyblake/whatlang-rs), and whichlang, © 2023 Quickwit Inc.
+(https://github.com/quickwit-oss/whichlang), both under the MIT licence:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================================
+Emojibase
+================================================================================
+
+Names, keywords and shortcodes of the emoji come from emojibase-data
+(https://emojibase.dev), © 2017-2019 Miles Johnson, under the MIT licence:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================================
+Under the Apache License 2.0: cpal 0.18.2 (Windows and macOS), hound 3.5.1, Material Symbols (Google)
 ================================================================================
 
 Apache License

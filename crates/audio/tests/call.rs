@@ -440,6 +440,13 @@ fn the_microphone_test_sends_nothing() {
     assert!(person.ear.invented(&[440.0], short) < 0.01);
     let microphone = microphone(person).unwrap();
     assert!((microphone - LEVEL).abs() < 1.0, "{microphone}");
+    // What the test shows: this would be sent, that would not.
+    let levels = person.engine.levels();
+    assert!(levels.passing && !levels.sending);
+    // Once open, it takes 3 decibels less to stay so.
+    let deaf = Activation::Voice { threshold: Some(LEVEL + 6.0) };
+    person.engine.configure(Settings { activation: deaf, ..Synthetic::settings() });
+    wait("silence", Duration::from_secs(2), || !person.engine.levels().passing);
 }
 
 /// Levels are only kept while someone looks: the first look finds nothing yet.

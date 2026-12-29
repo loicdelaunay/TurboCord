@@ -9,6 +9,7 @@
 //! - `plugins`, `updates`, `background`: extensions, new versions, and what goes on
 //!   without a window;
 //! - `player`: what plays on this computer;
+//! - `voice`: the key held to talk, and a computer awake during a call;
 //! - `translate`: translations, made on this computer;
 //! - `dev`: what the developer mode adds;
 //! - `menus`, `dialogs`, `popups`, `settings`, `pages`, `accounts`: one file for each.
@@ -53,6 +54,7 @@ mod testing;
 mod themes;
 mod translate;
 mod updates;
+mod voice;
 
 use futures::StreamExt;
 use gpui_kit::{prelude::*, *};
@@ -219,6 +221,7 @@ fn run(
     updates::init(installation.clone(), restart, &cache, cx);
     translate::init(cx);
     background::init(hidden, cx);
+    voice::init(cx);
     // The new version draws its window, or runs without one: it works.
     let confirm = move |_: &mut App| {
         if let Err(e) = installation.confirm() {

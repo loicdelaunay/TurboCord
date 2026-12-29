@@ -20,6 +20,7 @@ pub mod interact;
 pub mod markdown;
 pub mod media;
 pub mod message;
+pub mod meter;
 pub mod ornament;
 pub mod overlay;
 pub mod page;

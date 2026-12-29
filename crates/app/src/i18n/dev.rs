@@ -4,7 +4,7 @@ texts! {
     TOOLS = "Developer tools" | "Outils de développement";
     TOOLS_DETAIL = "Requests, events and extensions, at the bottom of the window (Ctrl+Shift+I)." | "Requêtes, évènements et extensions, en bas de la fenêtre (Ctrl+Maj+I).";
     OVERLAY = "Performance overlay" | "Mesures de performance";
-    OVERLAY_DETAIL = "Frames, memory, processor and latency, in a corner. Measured once a second while shown (Ctrl+Shift+P)." | "Images, mémoire, processeur et latence, dans un coin. Mesurées chaque seconde tant qu’elles sont affichées (Ctrl+Maj+P).";
+    OVERLAY_DETAIL = "Frames, memory, processor, latency and the call if there is one, in a corner. Measured once a second while shown (Ctrl+Shift+P)." | "Images, mémoire, processeur, latence et appel s’il y en a un, dans un coin. Mesurées chaque seconde tant qu’elles sont affichées (Ctrl+Maj+P).";
     CLOSE = "Close" | "Fermer";
 
     MEMORY = "Memory" | "Mémoire";

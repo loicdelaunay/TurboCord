@@ -72,3 +72,22 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
+
+# The sound of a call, worked out a hundred times a second: twice as fast for 0.4 MB more, see
+# docs/VOICE.md. The crates of the Fourier transform count as much as the others.
+[profile.release.package]
+opusic-sys.opt-level = 2
+neteq.opt-level = 2
+sonora.opt-level = 2
+sonora-aec3.opt-level = 2
+sonora-agc2.opt-level = 2
+sonora-common-audio.opt-level = 2
+sonora-fft.opt-level = 2
+sonora-ns.opt-level = 2
+sonora-simd.opt-level = 2
+nnnoiseless.opt-level = 2
+earshot.opt-level = 2
+rustfft.opt-level = 2
+realfft.opt-level = 2
+easyfft.opt-level = 2
+turbocord-audio.opt-level = 2

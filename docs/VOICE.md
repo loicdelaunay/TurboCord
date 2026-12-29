@@ -136,6 +136,25 @@ A WebSocket at `{endpoint}/tunnel`, on the HTTPS port, carries the same datagram
 10. Packet and MLS readers contain no `unsafe`, never panic (`panic = "abort"` would stop everything) and are fuzzed.
 11. On Discord: real name, only on a click, only the quality the account is entitled to.
 
+## The key to talk, and a computer that stays awake
+
+In the window, any key serves, or the middle and side buttons of the mouse. It is let go with the
+window's focus. While another program is in front, it is followed only if the user turned that on, during a
+call with the microphone open (and on the settings page, to try it). The system is then asked every 15 ms
+for the state of that key: no hook, no log.
+
+| System | How | Tried |
+|---|---|---|
+| Windows | `GetAsyncKeyState`, one key. It says nothing over a program run as an administrator | Compiled only |
+| macOS | `CGEventSourceKeyState`, one key, once the user agreed under Input Monitoring. The system asks when the option is turned on, never before | Compiled only |
+| X11 | `QueryKeymap`, which gives all the keys at once: the bits of ours are read, the rest is dropped. For the mouse, the state of its buttons | In a virtual screen |
+| Wayland | GlobalShortcuts portal (KDE Plasma, GNOME 48, Hyprland): the desktop asks which key, and tells when it is held. Elsewhere, the page says that the key only works in the window | Against a portal written for the tests |
+
+During a call the computer does not go to sleep by itself; its screen may, and the user still can. Linux:
+the session manager of GNOME, else `org.freedesktop.PowerManagement.Inhibit`, else the Inhibit portal,
+else systemd. Windows: `SetThreadExecutionState`. macOS: an activity of `NSProcessInfo`. An update that is
+ready waits for the end of the call to offer a restart.
+
 ## Budget
 
 Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` through PulseAudio 16 and PipeWire 1.0 playing into nothing, its crates at `opt-level = 2`. Server: as released, on loopback, 29 December 2026 (`measure_fifty_people` in its tests).
@@ -159,19 +178,19 @@ Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` thro
 Bandwidth (calculated): 14 Mb/s for 50 people in voice; 43 Mb/s for one 4 Mb/s stream with 10 viewers, 107 with 25.
 Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/s, 80 Mb/s in total; video is refused before voice suffers.
 
-**Levels of optimisation.** With the release profile as it is (`s`, `lto = "fat"`), the limits above are exceeded: 6.5 %, 11 % and 22 to 24 %. Raising chosen crates is enough, contrary to what was first measured: the crates of the Fourier transform and ours must be among them. In microseconds for 10 ms of sound (100 is 1 % of a core), and the size of the example `talk`, all before the effort of the encoder was lowered from 9 to 7:
+**Levels of optimisation.** With everything at `s` and `lto = "fat"`, the limits above are exceeded: 6.5 %, 11 % and 22 to 24 %. Raising chosen crates is enough, contrary to what was first measured: the crates of the Fourier transform and ours must be among them. In microseconds for 10 ms of sound (100 is 1 % of a core), and the size of the example `talk`, all before the effort of the encoder was lowered from 9 to 7:
 
 | Release profile | Microphone, all cleaning | 25 people heard | Size |
 |---|---|---|---|
-| `s`, `fat` (today) | 420 | 1315 | 2.50 MB |
-| `s`, `fat`, these crates at 2 | 208 | 684 | 3.56 MB |
+| `s`, `fat` (before) | 420 | 1315 | 2.50 MB |
+| **`s`, `fat`, these crates at 2** (today) | 208 | 684 | 3.56 MB |
 | `s`, `fat`, these crates at 3 | 208 | 676 | 3.63 MB |
 | all at 2, `fat` | 212 | 672 | 3.18 MB |
 | all at 3, `fat` | 210 | 676 | 3.25 MB |
 | `s`, `thin`, these crates at 3 | 216 | 748 | 3.90 MB |
 | `s`, `off`, these crates at 3 | 304 | 765 | 3.91 MB |
 
-Proposed now that `core` uses the sound, and to be checked on the size of the whole application, which has not been built with it: `opt-level = 2` in `[profile.release.package]` for `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` and `turbocord-audio`; everything else stays at `s`.
+Adopted: `[profile.release.package]` puts `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` and `turbocord-audio` at 2; everything else stays at `s`. On the whole application for Linux, built both ways on 29 December 2026, that is 52.02 MB instead of 51.61, and 15.7 MB instead of 15.5 once compressed with `xz`.
 
 ## Steps
 
@@ -179,8 +198,8 @@ Tests run on loopback, with the real server, two or more `Core`, a synthetic mic
 
 1. **Relay** (built). `rtp`, `server::voice`, states, permissions, moving and disconnecting, limits, Docker and the guide. AFK channels and events in a voice channel are not there. *Done when* unmodified discord.js, current `libdave` and `davey` hear each other through joins, resume, revocation, a commit that everybody refuses, a member who never answers and false op 31; the readers survive fuzzing.
 2. **Connection.** `client::voice`. *Done when* two clients exchange every frame, survive a cut and a null endpoint; a missing key is reported as an error. **Done** for sound, against a small server of its own tests (`crates/client/tests/voice`), then against `turbocord-server` and next to discord.js.
-3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss. **Built** except the computer kept awake and the system permissions: `crates/core/tests/calls` has up to four applications hear one another, through moves, moderators, cuts, a restarted server and 5 % of loss each way.
-4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.** **Built**: moving and disconnecting, the tunnel, hosting (`turbocord-server check`, files and guide). Calls with UDP blocked from the start and midway are in `crates/core/tests/calls`; `scripts/try-network.py` tries them between network namespaces, behind a NAT and on a line that delays, loses and blocks.
+3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss. **Built**; the permissions asked by macOS were never seen: `crates/core/tests/calls` has up to four applications hear one another, through moves, moderators, cuts, a restarted server and 5 % of loss each way.
+4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.** **Built**: moving and disconnecting, the tunnel, the key to talk everywhere, hosting (`turbocord-server check`, files and guide). Calls with UDP blocked from the start and midway are in `crates/core/tests/calls`; `scripts/try-network.py` tries them between network namespaces, behind a NAT and on a line that delays, loses and blocks.
 5. **Calls.** Ringing, answering, refusing, groups, blocked people, answered on another device. *Done when* two accounts call each other, one restarting midway.
 6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane.
 7. **Sending the screen**, then its sound. *Done when* a virtual screen arrives and the rate follows the simulated link.

@@ -136,6 +136,25 @@ Un WebSocket sur `{endpoint}/tunnel`, sur le port HTTPS, transporte les mêmes d
 10. Les lecteurs de paquets et de MLS ne contiennent pas d'`unsafe`, ne paniquent jamais (`panic = "abort"` arrêterait tout) et sont éprouvés avec des données aléatoires.
 11. Sur Discord : vrai nom, seulement sur un clic, seulement la qualité à laquelle le compte a droit.
 
+## La touche pour parler, et un ordinateur qui reste éveillé
+
+Dans la fenêtre, n'importe quelle touche convient, ou les boutons du milieu et des côtés de la souris.
+Elle se relâche quand la fenêtre perd le clavier. Quand un autre programme est devant, elle n'est suivie que si
+l'utilisateur l'a demandé, pendant un appel au micro ouvert (et sur la page des paramètres, pour l'essayer).
+Le système est alors interrogé toutes les 15 ms sur l'état de cette touche : ni crochet (« hook »), ni journal.
+
+| Système | Comment | Essayé |
+|---|---|---|
+| Windows | `GetAsyncKeyState`, une seule touche. Muet devant un programme lancé en administrateur | Seulement compilé |
+| macOS | `CGEventSourceKeyState`, une seule touche, une fois l'accord donné dans « Surveillance de l'entrée ». Le système le demande quand l'option est activée, jamais avant | Seulement compilé |
+| X11 | `QueryKeymap`, qui donne toutes les touches d'un coup : les bits de la nôtre sont lus, le reste est jeté. Pour la souris, l'état de ses boutons | Dans un écran virtuel |
+| Wayland | Portail GlobalShortcuts (KDE Plasma, GNOME 48, Hyprland) : le bureau demande quelle touche, et dit quand elle est maintenue. Ailleurs, la page dit que la touche ne marche que dans la fenêtre | Face à un portail écrit pour les tests |
+
+Pendant un appel, l'ordinateur ne se met pas en veille tout seul ; son écran le peut, et l'utilisateur aussi.
+Linux : le gestionnaire de session de GNOME, sinon `org.freedesktop.PowerManagement.Inhibit`, sinon le portail
+Inhibit, sinon systemd. Windows : `SetThreadExecutionState`. macOS : une activité de `NSProcessInfo`. Une mise
+à jour prête attend la fin de l'appel pour proposer de redémarrer.
+
 ## Budget
 
 Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à travers PulseAudio 16 et PipeWire 1.0 jouant dans le vide, ses crates en `opt-level = 2`. Serveur : tel que publié, en boucle locale, 29 décembre 2026 (`measure_fifty_people` dans ses tests).
@@ -159,19 +178,19 @@ Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à 
 Bande passante (calculée) : 14 Mb/s pour 50 personnes en vocal ; 43 Mb/s pour un partage à 4 Mb/s avec 10 spectateurs, 107 avec 25.
 Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 à 4 Mb/s, 80 Mb/s au total ; la vidéo est refusée avant que la voix n'en souffre.
 
-**Niveaux d'optimisation.** Avec le profil de publication actuel (`s`, `lto = "fat"`), les limites ci-dessus sont dépassées : 6,5 %, 11 % et 22 à 24 %. Il suffit d'augmenter le niveau de crates choisis, contrairement à ce qui avait d'abord été mesuré : ceux de la transformée de Fourier et le nôtre doivent en faire partie. En microsecondes pour 10 ms de son (100 valent 1 % d'un cœur), avec la taille de l'exemple `talk`, le tout avant de baisser l'effort de l'encodeur de 9 à 7 :
+**Niveaux d'optimisation.** Avec tout en `s` et `lto = "fat"`, les limites ci-dessus sont dépassées : 6,5 %, 11 % et 22 à 24 %. Il suffit d'augmenter le niveau de crates choisis, contrairement à ce qui avait d'abord été mesuré : ceux de la transformée de Fourier et le nôtre doivent en faire partie. En microsecondes pour 10 ms de son (100 valent 1 % d'un cœur), avec la taille de l'exemple `talk`, le tout avant de baisser l'effort de l'encodeur de 9 à 7 :
 
 | Profil de publication | Micro, tout le nettoyage | 25 personnes entendues | Taille |
 |---|---|---|---|
-| `s`, `fat` (aujourd'hui) | 420 | 1315 | 2,50 Mo |
-| `s`, `fat`, ces crates en 2 | 208 | 684 | 3,56 Mo |
+| `s`, `fat` (avant) | 420 | 1315 | 2,50 Mo |
+| **`s`, `fat`, ces crates en 2** (aujourd'hui) | 208 | 684 | 3,56 Mo |
 | `s`, `fat`, ces crates en 3 | 208 | 676 | 3,63 Mo |
 | tout en 2, `fat` | 212 | 672 | 3,18 Mo |
 | tout en 3, `fat` | 210 | 676 | 3,25 Mo |
 | `s`, `thin`, ces crates en 3 | 216 | 748 | 3,90 Mo |
 | `s`, `off`, ces crates en 3 | 304 | 765 | 3,91 Mo |
 
-Proposé maintenant que `core` utilise le son, et à vérifier sur la taille de l'application entière, qui n'a pas été construite avec lui : `opt-level = 2` dans `[profile.release.package]` pour `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`.
+Adopté : `[profile.release.package]` met en 2 `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`. Pour l'application entière sous Linux, construite des deux façons le 29 décembre 2026, cela donne 52,02 Mo au lieu de 51,61, et 15,7 Mo au lieu de 15,5 une fois compressée avec `xz`.
 
 ## Étapes
 
@@ -179,8 +198,8 @@ Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, 
 
 1. **Relais** (fait). `rtp`, `server::voice`, états, permissions, déplacer et déconnecter, limites, Docker et le guide. Les salons d'inactivité (AFK) et les évènements dans un salon vocal n'y sont pas. *Terminé quand* discord.js non modifié, la `libdave` actuelle et `davey` s'entendent à travers les arrivées, les reprises, les révocations, un commit que tous refusent, un membre qui ne répond jamais et de fausses op 31 ; et quand les lecteurs résistent aux données aléatoires.
 2. **Connexion.** `client::voice`. *Terminé quand* deux clients échangent toutes leurs trames et survivent à une coupure et à un endpoint nul ; et quand une clé manquante est signalée comme une erreur. **Terminé** pour le son, face à un petit serveur propre à ses tests (`crates/client/tests/voice`), puis face à `turbocord-server` et à côté de discord.js.
-3. **Son et salons.** Appareils, test du micro, seuil de la voix, touche pour parler dans la fenêtre, se couper ou couper une personne, volumes, sons d'arrivée et de départ, ordinateur gardé éveillé, nombre de places, mentions des licences, texte de macOS pour le micro. *Terminé quand* chaque note ressort chez les autres, avec moins de 1 % de son inventé sur un réseau propre et moins de 5 % avec 5 % de pertes. **Fait** sauf l'ordinateur gardé éveillé et les autorisations du système : `crates/core/tests/calls` fait s'entendre jusqu'à quatre applications, à travers les déplacements, les modérateurs, les coupures, un serveur redémarré et 5 % de pertes dans chaque sens.
-4. **Vie réelle.** Déplacer et déconnecter quelqu'un, limites, repli sur le WebSocket, touche globale pour parler là où le système le permet, Docker (`443:443/udp`), pare-feu, guide (l'UDP 443 est peut-être déjà pris par un proxy en HTTP/3). *Terminé quand* un appel marche avec l'UDP bloqué. **Première version publiée : les salons vocaux.** **Fait** : déplacer et déconnecter, le tunnel, l'hébergement (`turbocord-server check`, fichiers et guide). Des appels avec l'UDP bloqué dès le début et en cours de route sont dans `crates/core/tests/calls` ; `scripts/try-network.py` les essaie entre des espaces de noms réseau, derrière un NAT et sur une ligne qui retarde, perd et bloque.
+3. **Son et salons.** Appareils, test du micro, seuil de la voix, touche pour parler dans la fenêtre, se couper ou couper une personne, volumes, sons d'arrivée et de départ, ordinateur gardé éveillé, nombre de places, mentions des licences, texte de macOS pour le micro. *Terminé quand* chaque note ressort chez les autres, avec moins de 1 % de son inventé sur un réseau propre et moins de 5 % avec 5 % de pertes. **Fait** ; les autorisations que demande macOS n'ont jamais été vues : `crates/core/tests/calls` fait s'entendre jusqu'à quatre applications, à travers les déplacements, les modérateurs, les coupures, un serveur redémarré et 5 % de pertes dans chaque sens.
+4. **Vie réelle.** Déplacer et déconnecter quelqu'un, limites, repli sur le WebSocket, touche globale pour parler là où le système le permet, Docker (`443:443/udp`), pare-feu, guide (l'UDP 443 est peut-être déjà pris par un proxy en HTTP/3). *Terminé quand* un appel marche avec l'UDP bloqué. **Première version publiée : les salons vocaux.** **Fait** : déplacer et déconnecter, le tunnel, la touche pour parler partout, l'hébergement (`turbocord-server check`, fichiers et guide). Des appels avec l'UDP bloqué dès le début et en cours de route sont dans `crates/core/tests/calls` ; `scripts/try-network.py` les essaie entre des espaces de noms réseau, derrière un NAT et sur une ligne qui retarde, perd et bloque.
 5. **Appels.** Sonner, répondre, refuser, groupes, personnes bloquées, réponse sur un autre appareil. *Terminé quand* deux comptes s'appellent, l'un des deux redémarrant en cours de route.
 6. **Regarder.** H.264 dans un volet, image complète après une perte, rien de reçu quand c'est caché. *Terminé quand* les images d'un fichier enregistré correspondent à 0 et 2 % de pertes, et qu'une vidéo abîmée n'arrête que son propre volet.
 7. **Envoyer l'écran**, puis son audio. *Terminé quand* un écran virtuel arrive et que le débit suit la liaison simulée.

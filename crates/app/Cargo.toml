@@ -44,6 +44,8 @@ gpui-kit-material.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+# The key held to talk, on X11. The version GPUI uses.
+x11rb = { version = "0.13", default-features = false, features = ["xinput"] }
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
@@ -59,18 +61,32 @@ windows-sys = { version = "0.61", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
+    "Win32_System_Power",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSGraphics"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGEvent",
+    "CGEventSource",
+    "CGEventTypes",
+    "CGRemoteOperation",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSProcessInfo", "NSString"] }
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 turbocord-server = { path = "../server" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

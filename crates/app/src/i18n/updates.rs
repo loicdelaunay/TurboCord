@@ -20,6 +20,7 @@ texts! {
     downloading(version, percent) = "Downloading version {version}: {percent}%" | "Téléchargement de la version {version} : {percent} %";
     ready(version) = "Version {version} is ready" | "La version {version} est prête";
     READY_DETAIL = "It is installed the next time TurboCord starts." | "Elle s’installe au prochain démarrage de TurboCord.";
+    READY_CALL = "Restarting would end your call: it can wait until you hang up." | "Redémarrer mettrait fin à votre appel : cela peut attendre que vous raccrochiez.";
     DOWNLOAD = "Download" | "Télécharger";
     RESTART = "Restart to update" | "Redémarrer pour mettre à jour";
     manual(version) = "Version {version} is available, but has to be installed by hand" | "La version {version} est disponible, mais doit être installée à la main";

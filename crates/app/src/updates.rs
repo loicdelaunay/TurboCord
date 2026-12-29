@@ -248,11 +248,20 @@ impl Updater {
         cx.notify();
     }
 
-    /// Quits, then `main` installs what is ready and starts it.
+    /// Quits, then `main` installs what is ready and starts it. Never during a call: nothing here
+    /// is worth hanging up on someone.
     pub fn restart(&self, cx: &App) {
+        if in_call(cx) {
+            return;
+        }
         self.restart.store(true, Ordering::Release);
         cx.quit();
     }
+}
+
+/// A new version waits for the end of it.
+pub fn in_call(cx: &App) -> bool {
+    cx.core().read(|s| s.call.is_some())
 }
 
 /// How far a download is, from 0 to 100.
@@ -269,7 +278,7 @@ pub fn banner(cx: &App) -> Option<Banner> {
     }
     let lang = cx.lang();
     let (text, action): (String, SharedString) = match &this.state {
-        State::Ready(version) => (t::ready(lang, version), cx.t(t::RESTART)),
+        State::Ready(version) if !in_call(cx) => (t::ready(lang, version), cx.t(t::RESTART)),
         State::Available(update) if !cx.core().read(|s| s.settings.updates.download) => {
             (t::available(lang, &update.version, format::bytes(lang, update.size)), cx.t(t::DOWNLOAD))
         }
