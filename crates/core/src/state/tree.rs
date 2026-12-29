@@ -29,6 +29,11 @@ pub struct ChannelRow {
     pub private: bool,
 }
 
+/// What everybody can do in a channel without a lock. Of a voice channel, seeing it is not enough.
+fn open_to_all(kind: ChannelKind) -> Permissions {
+    if kind.is_voice() { Permissions::VIEW_CHANNEL | Permissions::CONNECT } else { Permissions::VIEW_CHANNEL }
+}
+
 /// A private conversation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Conversation {
@@ -125,7 +130,7 @@ impl State {
             kind,
             badge: instance.channel_badge(c.id),
             muted: instance.channel_settings(c.id).muted,
-            private: !state.permissions_from(everyone, c.id, nobody).contains(Permissions::VIEW_CHANNEL),
+            private: !state.permissions_from(everyone, c.id, nobody).contains(open_to_all(c.kind)),
         };
         let known = |id: Option<Snowflake>| {
             id.filter(|id| state.channels.get(id).is_some_and(|c| c.kind == ChannelKind::Category))

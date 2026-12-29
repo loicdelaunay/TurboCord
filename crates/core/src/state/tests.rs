@@ -255,6 +255,24 @@ fn who_joins_a_call_is_known_by_name() {
 }
 
 #[test]
+fn a_voice_channel_that_not_everybody_can_join_has_a_lock() {
+    let mut world = World::new();
+    let mut locked = |allow: Permissions, deny: Permissions| {
+        world.receive(
+            "CHANNEL_UPDATE",
+            json!({
+                "id": LOUNGE.to_string(), "guild_id": GUILD.to_string(), "type": 2, "name": "Lounge",
+                "permission_overwrites": [{ "id": GUILD.to_string(), "type": 0, "allow": allow, "deny": deny }],
+            }),
+        );
+        let rows = world.state.channel_rows(key(GUILD), false);
+        rows.iter().find(|r| r.key == key(LOUNGE)).unwrap().private
+    };
+    assert!(!locked(Permissions::CONNECT, Permissions::empty()));
+    assert!(locked(Permissions::empty(), Permissions::CONNECT));
+}
+
+#[test]
 fn the_channel_tree_follows_permissions_and_order() {
     let mut world = World::new();
     let names = |world: &World| {

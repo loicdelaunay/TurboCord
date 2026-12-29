@@ -256,8 +256,12 @@ async fn seed(port: &str, server: &str) -> Result<HashMap<String, Snowflake>> {
     let rules = ChannelEdit { permission_overwrites: Some(vec![closed]), ..Default::default() };
     let rules = make("rules", ChannelKind::Text, Some(fun), rules).await?;
     let history = make("history", ChannelKind::Text, Some(fun), plain()).await?;
-    let voice = make("Voice", ChannelKind::Category, None, plain()).await?;
-    let lounge = make("Lounge", ChannelKind::Voice, Some(voice), plain()).await?;
+    // A guild starts with a voice channel too: the others go with it, below everything else.
+    let first = loic.channels(guild.id).await?;
+    let lounge = first.iter().find(|c| c.kind == ChannelKind::Voice).context("no voice channel")?;
+    let (lounge, voice) = (lounge.id, lounge.parent_id.context("alone")?);
+    loic.edit_channel(lounge, &ChannelEdit { name: Some("Lounge".into()), ..Default::default() }).await?;
+    loic.edit_channel(voice, &ChannelEdit { position: Some(100), ..Default::default() }).await?;
     let small = ChannelEdit { user_limit: Some(3), ..Default::default() };
     let small = make("Small table", ChannelKind::Voice, Some(voice), small).await?;
     let shut = Overwrite { deny: Permissions::CONNECT, ..hidden };

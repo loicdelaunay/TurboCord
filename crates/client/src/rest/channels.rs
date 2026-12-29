@@ -142,6 +142,11 @@ impl Rest {
         self.get(format!("/channels/{channel}")).receive("channel").await
     }
 
+    /// Those we can see. Not needed with the gateway, which gives them with the guild.
+    pub async fn channels(&self, guild: Snowflake) -> Result<Vec<Channel>> {
+        self.get(format!("/guilds/{guild}/channels")).receive("channels").await
+    }
+
     pub async fn create_channel(&self, guild: Snowflake, channel: &ChannelEdit) -> Result<Channel> {
         self.post(format!("/guilds/{guild}/channels")).json(channel).receive("channel").await
     }
