@@ -179,7 +179,7 @@ enum End {
 
 impl Count {
     fn receive(&mut self, number: u64, timestamp: u32, at: i64) {
-        self.first.get_or_insert(number);
+        self.first = Some(self.first.map_or(number, |first| first.min(number)));
         self.received += 1;
         let transit = at * i64::from(VIDEO_CLOCK) / 1_000_000 - i64::from(timestamp);
         if let Some(before) = self.transit.replace(transit) {
@@ -328,7 +328,8 @@ impl Watch {
             return None;
         }
         let highest = layer.holes.highest();
-        let came = layer.holes.receive(sequence, now)?;
+        let came =
+            if repaired.is_some() { layer.holes.repair(sequence, now)? } else { layer.holes.receive(sequence, now)? };
         if came.restarted && highest.is_some() {
             layer.empty();
         }
@@ -524,6 +525,8 @@ mod tests {
         /// The longest time without a new picture, in milliseconds.
         frozen: u64,
         packets: u32,
+        /// The last thing said of how they arrive, to other clients.
+        report: rtcp::Report,
     }
 
     /// Pictures for so many seconds, on a line that loses `lost` packets in a hundred each way and
@@ -539,7 +542,7 @@ mod tests {
         let mut draws = Draws(seed);
         let mut line = |now: u64| (draws.next(100) >= lost).then(|| now + 20 + u64::from(draws.next(20)));
         let (mut down, mut up) = (Vec::<(u64, Vec<u8>)>::new(), Vec::<(u64, Vec<u8>)>::new());
-        let mut trial = Trial { given: Vec::new(), made: 0, frozen: 0, packets: 0 };
+        let mut trial = Trial { given: Vec::new(), made: 0, frozen: 0, packets: 0, report: rtcp::Report::default() };
         let (mut whole, mut last, mut buffer) = (true, 0, Vec::new());
         for ms in 0..seconds * 1000 {
             let now = at(ms);
@@ -552,7 +555,9 @@ mod tests {
                 }
             }
             for message in show.tick(now) {
-                message.write(&mut buffer);
+                let mut bytes = Vec::new();
+                message.write(&mut bytes);
+                down.extend(line(ms).map(|arrival| (arrival, bytes)));
             }
             while show.next(now, &mut buffer) {
                 trial.packets += 1;
@@ -561,9 +566,15 @@ mod tests {
             whole |= show.events(now).iter().any(|e| matches!(e, VoiceEvent::KeyframeWanted { .. }));
             let mut ready = Vec::new();
             down.extract_if(.., |(arrival, _)| *arrival <= ms).for_each(|(_, packet)| {
+                if packet[1] == 200 {
+                    return rtcp::read(&packet).for_each(|message| watch.hear(&message, now));
+                }
                 ready.extend(watch.receive(&Packet::read(&packet).unwrap(), now));
             });
             for message in watch.tick(5, Duration::from_millis(60), now, &mut ready) {
+                if let Rtcp::ReceiverReport { reports, .. } = &message {
+                    trial.report = reports[0];
+                }
                 let mut bytes = Vec::new();
                 message.write(&mut bytes);
                 up.extend(line(ms).map(|arrival| (arrival, bytes)));
@@ -596,6 +607,11 @@ mod tests {
         // The last ones are still on their way.
         assert!(trial.given.len() as u32 >= trial.made - 3, "{} of {}", trial.given.len(), trial.made);
         assert!(trial.frozen < 150, "{} ms", trial.frozen);
+        let rtcp::Report { ssrc, lost, highest, jitter, last_sent, .. } = trial.report;
+        // The last packet of a pause leaves twice, and does not count.
+        assert!((trial.packets - 200..=trial.packets).contains(&highest), "{highest} of {}", trial.packets);
+        // Those overtaken when it was written are not there yet.
+        assert!(ssrc == 1000 && lost.abs() <= 8 && last_sent != 0 && jitter < 90 * 25, "{:?}", trial.report);
     }
 
     #[test]

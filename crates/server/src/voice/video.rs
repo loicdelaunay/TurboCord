@@ -448,7 +448,10 @@ impl Videos {
         let layer = source.layers[layer_index].get_or_insert_with(|| Layer::new(now));
         layer.last = now;
         layer.rate.add(packet.payload.len(), now);
-        let came = layer.holes.receive(sequence, now)?;
+        let came = match role {
+            Role::Repair(_) => layer.holes.repair(sequence, now)?,
+            _ => layer.holes.receive(sequence, now)?,
+        };
         if came.restarted {
             layer.whole = None;
         }

@@ -408,3 +408,81 @@ fn ntp() -> u64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     ((since.as_secs() + TO_1970) << 32) + (u64::from(since.subsec_nanos()) << 32) / 1_000_000_000
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use turbocord_rtp::h264;
+
+    const FORMAT: VideoFormat = VideoFormat { width: 1280, height: 720, framerate: 30, bitrate: 2_000_000 };
+
+    fn show(now: Instant) -> Show {
+        let given = NAMES.iter().zip([10, 20]).map(|(name, ssrc)| Stream {
+            rid: (*name).into(),
+            ssrc: Some(ssrc),
+            rtx_ssrc: Some(ssrc + 1),
+            ..Default::default()
+        });
+        let mut show = Show::new(&given.collect::<Vec<_>>(), false, now).unwrap();
+        show.publish(&[FORMAT; 2]);
+        show
+    }
+
+    fn leaving(show: &mut Show, now: Instant) -> usize {
+        let mut out = Vec::new();
+        std::iter::from_fn(|| show.next(now, &mut out).then_some(out.len())).sum()
+    }
+
+    fn payloads(size: usize) -> Vec<Vec<u8>> {
+        h264::split(&[&[0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x65][..], &vec![9; size]].concat(), h264::MAX_PAYLOAD)
+    }
+
+    #[test]
+    fn whatever_the_server_asks_our_line_is_not_filled() {
+        let start = Instant::now();
+        let mut show = show(start);
+        show.add(0, 1, payloads(100_000), true);
+        let (mut sent, mut told) = (0, 0);
+        for ms in 0..5000 {
+            let now = start + Duration::from_millis(ms);
+            for _ in 0..5 {
+                show.hear(&Rtcp::Nack { sender: 1, media: 10, lost: (0..1000).collect() }, now);
+                show.hear(&Rtcp::Pli { sender: 1, media: 10 }, now);
+                show.hear(&Rtcp::Limit { sender: 1, bitrate: ms, media: vec![] }, now);
+            }
+            show.tick(now);
+            sent += leaving(&mut show, now);
+            told += show.events(now).iter().filter(|e| matches!(e, VoiceEvent::KeyframeWanted { .. })).count();
+        }
+        // The picture, and half a megabit each second at most of what is asked again.
+        assert!(sent < 110_000 + 5 * 1_000_000 / 8 && told <= 5, "{sent} bytes, {told} times");
+    }
+
+    #[test]
+    fn nothing_leaves_that_nobody_can_use() {
+        let now = Instant::now();
+        let mut show = show(now);
+        assert!(!show.takes(0, false, now), "nothing whole left yet");
+        assert_eq!(show.events(now), [VoiceEvent::KeyframeWanted { layer: 0 }]);
+        assert!(show.takes(0, true, now));
+        show.add(0, 1, payloads(3000), true);
+        assert!(show.takes(0, false, now) && !show.takes(1, false, now) && !show.takes(2, true, now));
+        // Only the small one is watched.
+        show.want(&Wants { any: Some(100), streams: [(10, 0)].into(), ..Default::default() });
+        assert_eq!(show.taken(), 0b10);
+        assert!(show.events(now).contains(&VoiceEvent::Wanted([false, true])) && !show.takes(0, true, now));
+        show.want(&Wants::default());
+        assert!(!show.takes(0, false, now) && show.takes(0, true, now));
+        // Too much waits: what comes next would be late, except behind a whole picture.
+        show.add(0, 2, payloads(400_000), true);
+        assert!(show.takes(0, false, now));
+        show.add(0, 3, payloads(100_000), false);
+        assert!(!show.takes(0, false, now));
+        assert!(leaving(&mut show, now) < 20_000);
+        show.publish(&[]);
+        assert_eq!((show.taken(), leaving(&mut show, now), show.deadline()), (0, 0, None));
+        assert!(show.announcement(5).streams.is_empty() && show.announcement(5).video_ssrc == 0);
+        // A server that gives no number takes no video.
+        assert!(Show::new(&[], true, now).is_none() && Show::new(&[Stream::default()], true, now).is_none());
+    }
+}

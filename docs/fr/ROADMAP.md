@@ -35,9 +35,9 @@ Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.
 ## 2. La vidéo et le partage d'écran
 
 **Serveur (`turbocord-server`)**
-- [ ] Relais de la caméra et du partage d'écran, sans les réencoder
-- [ ] N'envoyer à chacun que ce qu'il regarde, dans la qualité que sa connexion supporte
-- [ ] Permission « Vidéo », et limites de qualité et de débit réglables
+- [x] Relais de la caméra et du partage d'écran, sans les réencoder (essayé avec des images inventées : l'application n'en fait pas encore)
+- [x] N'envoyer à chacun que ce qu'il regarde, dans la qualité que sa connexion supporte
+- [x] Permission « Vidéo », et limites de qualité et de débit réglables
 
 **Application**
 - [ ] Caméra, partage d'une fenêtre ou de l'écran, avec le son

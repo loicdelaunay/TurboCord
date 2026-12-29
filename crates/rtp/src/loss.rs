@@ -11,8 +11,9 @@ use std::{
 const MOST: u64 = 512;
 /// Behind by more than this, the sender counts from elsewhere.
 const FAR: i16 = 4096;
-/// For packets that only overtook one another.
+/// For packets that only overtook one another: at first, then at most where they often do.
 const FIRST: Duration = Duration::from_millis(10);
+const FIRST_AT_MOST: Duration = Duration::from_millis(40);
 /// Asked again no more often than this, however near the other side is.
 const AGAIN: Duration = Duration::from_millis(40);
 /// Numbers asked for at once.
@@ -26,6 +27,8 @@ pub struct Holes {
     highest: Option<u64>,
     list: VecDeque<Hole>,
     patience: Duration,
+    /// How long to wait before asking the first time.
+    late: Duration,
 }
 
 #[derive(Debug)]
@@ -47,30 +50,45 @@ pub struct Came {
 impl Holes {
     /// What did not come after `patience` is lost.
     pub fn new(patience: Duration) -> Self {
-        Self { first: 0, highest: None, list: VecDeque::new(), patience }
+        Self { first: 0, highest: None, list: VecDeque::new(), patience, late: FIRST }
+    }
+
+    /// A packet sent again. As [`Self::receive`].
+    pub fn repair(&mut self, sequence: u16, now: Instant) -> Option<Came> {
+        self.late = (self.late * 9 / 10).max(FIRST);
+        self.take(sequence, now).map(|(came, _)| came)
     }
 
     /// `None` for what came twice, or too late.
     pub fn receive(&mut self, sequence: u16, now: Instant) -> Option<Came> {
+        let (came, waited) = self.take(sequence, now)?;
+        // It was only late: what comes next may be too.
+        self.late = self.late.max(waited * 5 / 4).min(FIRST_AT_MOST);
+        Some(came)
+    }
+
+    /// Also tells for how long it was missing.
+    fn take(&mut self, sequence: u16, now: Instant) -> Option<(Came, Duration)> {
         let Some(highest) = self.highest else {
             let number = 0x1_0000 + u64::from(sequence);
             (self.first, self.highest) = (number, Some(number));
-            return Some(Came { number, restarted: true });
+            return Some((Came { number, restarted: true }, Duration::ZERO));
         };
         let ahead = sequence.wrapping_sub(highest as u16) as i16;
         if ahead <= 0 && ahead > -FAR {
             let number = highest.checked_add_signed(ahead.into())?;
             if number < self.first && self.first - number <= MOST {
                 // Overtaken by the one we took for the first.
-                let between = (number + 1..self.first).rev();
-                between.for_each(|number| self.list.push_front(Hole { number, since: now, next: now + FIRST }));
+                for number in (number + 1..self.first).rev() {
+                    self.list.push_front(Hole { number, since: now, next: now + self.late });
+                }
                 self.list.truncate(MOST as usize);
                 self.first = number;
-                return Some(Came { number, restarted: false });
+                return Some((Came { number, restarted: false }, Duration::ZERO));
             }
             let place = self.list.iter().position(|hole| hole.number == number)?;
-            self.list.remove(place);
-            return Some(Came { number, restarted: false });
+            let since = self.list.remove(place)?.since;
+            return Some((Came { number, restarted: false }, now.saturating_duration_since(since)));
         }
         let number = highest + u64::from(sequence.wrapping_sub(highest as u16));
         let restarted = number - highest > MOST;
@@ -79,13 +97,13 @@ impl Holes {
             self.first = number;
         }
         for number in highest + 1..if restarted { 0 } else { number } {
-            self.list.push_back(Hole { number, since: now, next: now + FIRST });
+            self.list.push_back(Hole { number, since: now, next: now + self.late });
         }
         while self.list.len() > MOST as usize {
             self.list.pop_front();
         }
         self.highest = Some(number);
-        Some(Came { number, restarted })
+        Some((Came { number, restarted }, Duration::ZERO))
     }
 
     pub fn highest(&self) -> Option<u64> {
@@ -236,7 +254,7 @@ mod tests {
         assert!(holes.due(start, ms(20)).is_empty(), "it may only be late");
         assert_eq!(holes.due(start + ms(10), ms(20)), [65_535, 0, 1]);
         assert!(holes.due(start + ms(20), ms(20)).is_empty());
-        assert_eq!(holes.receive(0, start + ms(30)).unwrap().number, first.number + 2);
+        assert_eq!(holes.repair(0, start + ms(30)).unwrap().number, first.number + 2);
         assert_eq!(
             (holes.receive(0, start), holes.receive(2, start), holes.receive(65_534, start)),
             (None, None, None)
@@ -261,6 +279,27 @@ mod tests {
         assert_eq!(holes.due(now + FIRST, ms(20)), [65_535, 0]);
         assert_eq!(holes.receive(0, now).unwrap().number, second - 1);
         assert_eq!((holes.receive(65_534, now), holes.receive(1, now)), (None, None));
+    }
+
+    #[test]
+    fn a_disordered_network_is_given_more_time() {
+        let start = Instant::now();
+        let mut holes = Holes::new(PATIENCE);
+        holes.receive(0, start);
+        // Each one overtaken by the next, for 16 ms.
+        for i in 0..50u16 {
+            let now = start + ms(u64::from(i) * 20);
+            holes.receive(i * 2 + 2, now);
+            assert!(i == 0 || holes.due(now + ms(15), ms(20)).is_empty(), "{i}");
+            assert!(holes.receive(i * 2 + 1, now + ms(16)).is_some());
+        }
+        // Then real losses, repaired: the first question comes sooner again.
+        for i in 50..80u16 {
+            holes.receive(i * 2 + 2, start);
+            holes.repair(i * 2 + 1, start);
+        }
+        holes.receive(200, start);
+        assert_eq!(holes.next(), Some(start + FIRST));
     }
 
     #[test]

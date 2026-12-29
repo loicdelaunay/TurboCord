@@ -255,6 +255,14 @@ ordinateur derrière un NAT, l'autre au bout d'une ligne qui retarde, perd des p
 l'UDP dès le début ou en cours de route. Il demande `iproute2`, `iptables`, `ethtool` et `curl`, et ne
 touche à rien hors de ses espaces de noms.
 
+`cargo test -p turbocord-server --test server video` fait transporter des écrans et des caméras par
+notre client et notre serveur, sur des lignes qui perdent, retardent et se rétrécissent. Aucune image
+n'est décodée : certaines sont celles de `crates/server/tests/data/clip.h264`, 60 images d'une fractale encodées
+pour cela. Deux de ces tests sont ignorés : `measure_ten_viewers` donne le coût du serveur, de
+préférence compilé en « release » (`SERVER_PROGRAM`), et `another_implementation_shares_and_watches`
+lance le programme que nomme `OTHER_CLIENT`, un autre client avec qui partager et regarder. Il a été
+essayé avec un script autour de `dave.py`, donc de la bibliothèque de Discord lui-même.
+
 `cargo test --release -p turbocord-audio costs -- --ignored --nocapture` donne le coût de chaque
 étape. Les compilations « release » comptent ici : voyez les niveaux d'optimisation dans
 [VOICE.md](VOICE.md#budget).
