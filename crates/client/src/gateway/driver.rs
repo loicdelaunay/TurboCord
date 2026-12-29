@@ -205,7 +205,7 @@ impl Driver {
     async fn connect(&mut self, failures: &mut u32) -> End {
         let address = self.address();
         let connected = tokio::select! {
-            connected = ws::connect(&address, None) => connected,
+            connected = ws::connect(&address, None, ws::MAX_MESSAGE) => connected,
             () = self.events.closed() => return End::Stop(CloseReason::Requested),
         };
         let mut socket = match connected {
@@ -551,6 +551,10 @@ impl Driver {
 
     fn next_command(&self) -> Option<(Opcode, Value)> {
         let mut outbox = self.shared.outbox.lock();
+        // Before the rest: people wait for it.
+        if let Some(voice) = outbox.voice.take() {
+            return Some((Opcode::VoiceStateUpdate, json!(voice)));
+        }
         if std::mem::take(&mut outbox.presence_changed)
             && let Some(presence) = &outbox.presence
         {

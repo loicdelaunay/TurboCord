@@ -42,6 +42,14 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 
   Les trames ne voyagent pas avec les évènements, contrairement à la première version de ce plan : elles arrivent par centaines chaque seconde et mieux vaut les perdre que les recevoir en retard, alors qu'aucun évènement ne doit se perdre. `Receive` est appelé directement depuis le réseau.
 
+  Deux tâches : l'une détient le WebSocket, l'autre tout le reste, pour qu'un WebSocket bloqué ne retienne jamais le son. Ce que fait `client::voice` quand quelque chose va mal :
+
+  - Coupure : il reprend de lui-même, le son continuant pendant ce temps, et abandonne au bout de deux minutes (`Unreachable`), ou de 30 s s'il n'a jamais eu de session. Trois pings perdus de suite : il continue depuis un autre port UDP ; toujours rien après 30 s : `SessionLost`.
+  - Une clé qui n'arrive pas en 10 s, ou une personne illisible pendant une seconde, se voit sur cette personne (`Unreadable`). La connexion rejoint alors le groupe avec un nouveau KeyPackage, après une op 31 s'il s'agissait du son de quelqu'un : au plus une fois toutes les 10 s, puis 20, 40, jusqu'à 10 minutes, car n'importe qui peut envoyer du bruit.
+  - Une op 4 sans clé utilisable, un mode de scellement inconnu, une adresse absurde : `Incompatible`. La version 0 : `Unencrypted`.
+  - Toute personne qui peut nous lire figure dans `People`, même quand le serveur dit qu'elle est partie. Seules les personnes qu'il a annoncées un jour entrent dans le groupe.
+  - Un serveur qui ne répond pas aux pings (U) est mesuré par ses heartbeats. `Measures` contient l'aller-retour, la gigue, les paquets et les octets, les pertes et les trames illisibles ; l'inspecteur montre les opérations et leur taille, jamais leur contenu.
+
 - **`audio`** (nouveau) : appareils derrière un trait (réels, ou synthétiques pour les tests), nettoyage, Opus, un tampon de gigue par personne, volume de 0 à 400 %, limiteur. Un seul thread, qui disparaît à la fin de l'appel. `Engine` reçoit des `Settings` (enregistrés) et des `Controls` (propres à l'appel), dit à un `Host` ce qu'il a encodé et ce qui arrive, et reçoit les autres par un `Playback`. C'est lui qui décide quand la parole commence et finit, et qui ajoute les trames de silence.
 - **`video`** (nouveau, étape 6) : capture, H.264, conversion. `moq-video` reste derrière nos propres types.
 - **`core::call`** : rejoindre, se déplacer, sonner, couper le micro, se reconnecter. L'état montre qui est là, qui parle, depuis quand, et si l'appel est chiffré. Un appel continue fenêtre fermée, et aucune mise à jour ne redémarre l'application pendant ce temps.
@@ -75,7 +83,8 @@ Notre serveur répond à l'opération 4 par les deux évènements, dans cet ordr
 - S'il ne reste qu'une personne : 24 avec epoch 1, puis 21 avec la transition 0.
 - Le groupe MLS est le salon ; pour un partage, `rtc_server_id - 1` (U).
 - Un token attend 60 s, une connexion interrompue 30 s, pendant lesquelles le son continue. Une personne affichée dans un salon sans y être connectée le quitte au bout de 60 s.
-- Reprenez en dessous de 4000 et sur 4015 ; redemandez à la gateway principale sur 4006 et 4009 ; attendez un déplacement sur 4014 ; arrêtez sur 4004, 4016, 4017, 4021 et 4022.
+- Reprenez en dessous de 4000 et sur 4015 ; redemandez à la gateway principale sur 4006 et 4009 ; attendez un déplacement sur 4014 ; arrêtez sur 4004, 4011, 4012, 4016, 4017, 4020, 4021 et 4022. Tout autre code : reprenez. Une coupure entre l'op 1 et l'op 4 perd la session, car aucune des deux n'est dite deux fois.
+- Un serveur qui ferme avec un code lit d'abord jusqu'au bout : s'il part en laissant quelque chose de non lu, le système jette le code et le client reprend.
 
 **UDP**, 443 par défaut (`voice.port`, `voice.address`) :
 `en-tête RTP + CSRC + préambule d'extension de 4 octets (en clair) | extensions + trame DAVE (scellées) | étiquette 16 | compteur u32`
@@ -113,6 +122,7 @@ Mesuré sur un Xeon partagé à 2,6 GHz sans carte son, programmes entiers en `o
 | Du micro au haut-parleur, hors réseau | 80 ms ; 110 ms avec nettoyage | 52 à 79 ; 102 |
 | Client, en parlant | 4 % d'un cœur ; 9 % avec nettoyage | 3,3 % ; 8,1 % avec 3 personnes |
 | Client, 25 personnes qui parlent | 18 % | 14,5 % |
+| Dont la connexion seule, avec une autre personne | | 0,6–0,8 % au niveau `s` ; 2,5 Mo |
 | Après l'appel | 0 % | moins de 0,01 % |
 | Mémoire du client | +20 Mo pour le son, +50 Mo pour la vidéo | 7–16 ; 32–40 |
 | Programme du client | +5 Mo pour le son | non mesuré |
@@ -127,7 +137,7 @@ Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 �
 Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, un micro synthétique (une note par personne) et un relais UDP qui perd, retarde et mélange les paquets à partir d'une graine fixe. La CI vérifie des comptes et des plafonds généreux ; les limites de processeur se mesurent sur une machine connue.
 
 1. **Relais** (fait). `rtp`, `server::voice`, états, permissions, déplacer et déconnecter, limites, Docker et le guide. Le tunnel, les salons d'inactivité (AFK) et les évènements dans un salon vocal n'y sont pas. *Terminé quand* discord.js non modifié, la `libdave` actuelle et `davey` s'entendent à travers les arrivées, les reprises, les révocations, un commit que tous refusent, un membre qui ne répond jamais et de fausses op 31 ; et quand les lecteurs résistent aux données aléatoires.
-2. **Connexion.** `client::voice`. *Terminé quand* deux clients échangent toutes leurs trames et survivent à une coupure et à un endpoint nul ; et quand une clé manquante est signalée comme une erreur.
+2. **Connexion.** `client::voice`. *Terminé quand* deux clients échangent toutes leurs trames et survivent à une coupure et à un endpoint nul ; et quand une clé manquante est signalée comme une erreur. **Terminé** pour le son, face à un petit serveur propre à ses tests (`crates/client/tests/voice`) ; face à `turbocord-server`, cela vient avec l'étape 3.
 3. **Son et salons.** Appareils, test du micro, seuil de la voix, touche pour parler dans la fenêtre, se couper ou couper une personne, volumes, sons d'arrivée et de départ, ordinateur gardé éveillé, nombre de places, mentions des licences, texte de macOS pour le micro. *Terminé quand* chaque note ressort chez les autres, avec moins de 1 % de son inventé sur un réseau propre et moins de 5 % avec 5 % de pertes.
 4. **Vie réelle.** Déplacer et déconnecter quelqu'un, limites, repli sur le WebSocket, touche globale pour parler là où le système le permet, Docker (`443:443/udp`), pare-feu, guide (l'UDP 443 est peut-être déjà pris par un proxy en HTTP/3). *Terminé quand* un appel marche avec l'UDP bloqué. **Première version publiée : les salons vocaux.**
 5. **Appels.** Sonner, répondre, refuser, groupes, personnes bloquées, réponse sur un autre appareil. *Terminé quand* deux comptes s'appellent, l'un des deux redémarrant en cours de route.

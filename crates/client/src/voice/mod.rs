@@ -4,19 +4,37 @@
 //! carries encoded frames, and knows neither a sound card nor a codec. When to connect, and to
 //! what, is decided by `turbocord-core`, from the events of the main gateway.
 //!
-//! Not written yet: these are the types and signatures that `turbocord-core` relies on.
+//! Video, streams and the WebSocket that replaces UDP come later: only their place is there.
 
-#![expect(unused_variables, reason = "bodies are still to come")]
-
-// For the bodies to come.
-use davey as _;
-use turbocord_rtp as _;
+mod driver;
+mod group;
+mod link;
+mod path;
 
 use crate::{Endpoints, Inspector};
-use std::{sync::Arc, time::Duration};
-use tokio::{runtime::Handle, sync::mpsc};
+use driver::Driver;
+use parking_lot::Mutex;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    runtime::Handle,
+    sync::{Notify, mpsc},
+};
 pub use turbocord_model::voice::SpeakingFlags;
 use turbocord_model::{Secret, Snowflake};
+
+/// Events waiting for the application.
+const QUEUE: usize = 64;
+/// Frames of ours waiting to leave: a third of a second, beyond which they are late anyway.
+const FRAMES: usize = 16;
+/// The largest frame of Opus. A larger one would not fit in a datagram.
+const MAX_FRAME: usize = 1275;
 
 /// What to connect to.
 #[derive(Clone, Debug)]
@@ -101,7 +119,7 @@ pub enum VideoUse {
 /// `sequence`.
 pub trait Receive: Send + Sync {
     fn sound(&self, frame: SoundFrame<'_>);
-    fn video(&self, frame: VideoFrame<'_>) {}
+    fn video(&self, _frame: VideoFrame<'_>) {}
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -138,7 +156,42 @@ pub fn connect(
     target: Target,
     options: Options,
 ) -> (VoiceHandle, mpsc::Receiver<VoiceEvent>) {
-    todo!()
+    let (events, receiver) = mpsc::channel(QUEUE);
+    let (frames, sound) = mpsc::channel(FRAMES);
+    let shared = Arc::<Shared>::default();
+    match endpoints.voice(&target.access.endpoint) {
+        Some(address) => {
+            rt.spawn(Driver::new(endpoints, address, target, options, shared.clone(), events, sound).run());
+        }
+        None => _ = events.try_send(VoiceEvent::Closed(Reason::Misplaced)),
+    }
+    (VoiceHandle { sender: Sender { frames, shared } }, receiver)
+}
+
+/// What the application and the connection share.
+#[derive(Default)]
+struct Shared {
+    asked: Mutex<Asked>,
+    wake: Notify,
+    /// Whether a frame of sound could be read by someone. Otherwise it goes no further.
+    sending: AtomicBool,
+    measures: Mutex<Measures>,
+}
+
+/// What the application wants, in its latest state.
+#[derive(Default)]
+struct Asked {
+    speaking: Option<SpeakingFlags>,
+    wants: BTreeMap<Snowflake, Want>,
+    wants_changed: bool,
+    poked: bool,
+    closed: bool,
+}
+
+/// A frame of our sound, on its way to the network.
+struct Frame {
+    timestamp: u32,
+    opus: Vec<u8>,
 }
 
 /// Few, and none is ever lost: the connection waits for them to be taken.
@@ -197,7 +250,8 @@ pub enum PersonState {
     /// Announced by the server, not in the encryption group: neither side hears the other.
     Arriving,
     Ready,
-    /// What they send has not been readable for a second. It is being repaired.
+    /// What they send has not been readable for a second, or their key has not come for ten. It is
+    /// being repaired, and is to be shown as a problem.
     Unreadable,
 }
 
@@ -216,6 +270,9 @@ pub enum Reason {
     Refused(u16),
     /// The server wanted a call without end-to-end encryption.
     Unencrypted,
+    /// The server does not follow the protocol: no way of sealing we know, no key, no address.
+    /// Trying again would give the same.
+    Incompatible,
     /// The endpoint is not of this instance: nothing was sent there.
     Misplaced,
     /// The WebSocket works, but no packet passes, by any route allowed.
@@ -226,36 +283,50 @@ pub enum Reason {
 
 /// Controls a connection. Dropping it hangs up.
 pub struct VoiceHandle {
-    _private: (),
+    sender: Sender,
 }
 
 impl VoiceHandle {
     pub fn sender(&self) -> Sender {
-        todo!()
+        self.sender.clone()
     }
 
-    /// Announces our video, or its end. Only frames of an announced video leave.
-    pub fn publish(&self, format: Option<VideoFormat>) {
-        todo!()
-    }
+    /// Announces our video, or its end. Only frames of an announced video leave. Later: does
+    /// nothing yet.
+    pub fn publish(&self, _format: Option<VideoFormat>) {}
 
     /// Says what to receive of someone. Kept for when they come back.
     pub fn want(&self, user: Snowflake, want: Want) {
-        todo!()
+        self.sender.shared.change(|asked| {
+            let before =
+                if want == Want::default() { asked.wants.remove(&user) } else { asked.wants.insert(user, want) };
+            asked.wants_changed |= before.unwrap_or_default() != want;
+        });
     }
 
-    /// Their video cannot be shown any more. Requests are grouped.
-    pub fn ask_keyframe(&self, user: Snowflake) {
-        todo!()
-    }
+    /// Their video cannot be shown any more. Requests are grouped. Later: does nothing yet.
+    pub fn ask_keyframe(&self, _user: Snowflake) {}
 
     /// To call when the network changed or the computer woke up: checks the connection at once.
     pub fn poke(&self) {
-        todo!()
+        self.sender.shared.change(|asked| asked.poked = true);
     }
 
     pub fn measures(&self) -> Measures {
-        todo!()
+        *self.sender.shared.measures.lock()
+    }
+}
+
+impl Drop for VoiceHandle {
+    fn drop(&mut self) {
+        self.sender.shared.change(|asked| asked.closed = true);
+    }
+}
+
+impl Shared {
+    fn change(&self, f: impl FnOnce(&mut Asked)) {
+        f(&mut self.asked.lock());
+        self.wake.notify_one();
     }
 }
 
@@ -265,26 +336,28 @@ impl VoiceHandle {
 /// while disconnected.
 #[derive(Clone)]
 pub struct Sender {
-    _private: (),
+    frames: mpsc::Sender<Frame>,
+    shared: Arc<Shared>,
 }
 
 impl Sender {
     /// What kind of sound ours is: needed before the first frame, and again when it changes, not
     /// at each word. Said again by itself after a cut.
     pub fn speaking(&self, flags: SpeakingFlags) {
-        todo!()
+        self.shared.change(|asked| asked.speaking = Some(flags));
     }
 
     /// `timestamp` in 1/48000 of a second. What is given is what is sent: the frames of silence
     /// before a pause come from the engine.
     pub fn sound(&self, timestamp: u32, opus: &[u8]) {
-        todo!()
+        if self.shared.sending.load(Ordering::Relaxed) && (1..=MAX_FRAME).contains(&opus.len()) {
+            // Full, the network is late: what is lost here would have come too late.
+            let _ = self.frames.try_send(Frame { timestamp, opus: opus.to_vec() });
+        }
     }
 
-    /// A whole picture. `layer` 0 is the best quality.
-    pub fn video(&self, layer: u8, frame: Picture<'_>) {
-        todo!()
-    }
+    /// A whole picture. `layer` 0 is the best quality. Later: does nothing yet.
+    pub fn video(&self, _layer: u8, _frame: Picture<'_>) {}
 }
 
 /// A picture of ours, encoded.
@@ -327,6 +400,8 @@ impl Default for Want {
 pub struct Measures {
     /// Time a packet takes to go and come back.
     pub latency: Option<Duration>,
+    /// How irregularly the sound of the others arrives, on average.
+    pub jitter: Option<Duration>,
     pub packets_sent: u64,
     pub packets_received: u64,
     /// Never arrived.

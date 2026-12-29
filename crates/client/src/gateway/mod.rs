@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Notify, mpsc};
-use turbocord_model::{self as model, Event, Snowflake};
+use turbocord_model::{self as model, Event, Snowflake, gateway::UpdateVoiceState};
 
 /// Events waiting for the application. When it is full nothing more is read
 /// from the network, while heartbeats go on.
@@ -209,6 +209,7 @@ struct Outbox {
     subscriptions: BTreeMap<Snowflake, GuildSubscription>,
     subscriptions_changed: BTreeSet<Snowflake>,
     members: VecDeque<MemberRequest>,
+    voice: Option<UpdateVoiceState>,
     /// Replaces the current one from the next connection on.
     token: Option<Token>,
     poked: bool,
@@ -272,6 +273,16 @@ impl GatewayHandle {
             }
             out.members.push_back(request);
         });
+    }
+
+    /// Joins a voice channel or a call, moves, mutes or leaves: the whole of our state, each time.
+    /// The answer comes as [`Event::VoiceStateUpdate`] and [`Event::VoiceServerUpdate`].
+    ///
+    /// While the connection is down only the last one waits: to give up joining, ask to leave. It is
+    /// said once: after [`Status::Online`] without a resume we are nowhere, and to come back is to
+    /// ask again.
+    pub fn set_voice_state(&self, state: UpdateVoiceState) {
+        self.change(|out| out.voice = Some(state));
     }
 
     pub fn set_presence(&self, presence: PresenceUpdate) {

@@ -129,6 +129,8 @@ pub trait Inspector: Send + Sync { fn record(&self, entry: Record); fn enabled(&
   (HTTP, HTTPS, SOCKS5) and its certificates apply to both, never to local addresses.
 - Requests wait for rate limits up to 30 s. Messages of a channel leave in order.
 - Files are sent ahead of their message, and deleted if it is refused or given up.
+- `GatewayHandle::set_voice_state` joins, moves, mutes and leaves: the whole of our state, each
+  time. It is said once: a new session is in no channel until asked again.
 - A renewed token (`edit_account`, `enable_totp`...) is in use at once in `Rest`; the
   caller stores it and hands it to `GatewayHandle::set_token`.
 
@@ -147,13 +149,15 @@ pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn vide
 - `Target::guild`, `call` and `stream` name the encryption group; another one is refused. So is a
   call without end-to-end encryption, except in a stage channel of official Discord.
 - `Reason` tells what to do once it is over: `SessionLost` asks the main gateway again, once;
-  `Disconnected` waits for a move for a few seconds; the others stop.
+  `Disconnected` waits for a move for a few seconds; the others stop. Cuts are repaired inside.
+- `Person::state` is per person: a key that is late or lost shows there, not as the end of the call.
+- Nothing leaves while nobody could read it: `Sender::sound` then does nothing.
 - `VOICE_SERVER_UPDATE` with a null endpoint is not its business: `core` drops the handle, and
   connects again when the next one comes.
 
 ### audio: the sound of a call
 
-Like `client::voice`, only types and signatures for now: see [VOICE.md](VOICE.md).
+Only types and signatures for now: see [VOICE.md](VOICE.md).
 
 ```rust
 impl Engine {
