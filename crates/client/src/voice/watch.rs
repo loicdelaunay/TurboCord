@@ -62,6 +62,9 @@ struct Person {
     last: Option<u32>,
     /// Since when a whole picture is awaited, when to ask for it, and how many times it was.
     awaiting: Option<(Instant, u32)>,
+    /// Newer pictures come in this other quality, since then, and none was whole so far: what is
+    /// shown may never go on.
+    turning: Option<(Instant, u32)>,
 }
 
 struct Layer {
@@ -258,10 +261,12 @@ impl Watch {
             self.layers.entry(ssrc).or_insert_with(|| Layer::new(user));
             self.repairs.insert(repair, ssrc);
         }
-        let new = Person { size, ssrcs: Vec::new(), wanted: false, current: None, last: None, awaiting: None };
+        let new =
+            Person { size, ssrcs: Vec::new(), wanted: false, current: None, last: None, awaiting: None, turning: None };
         let person = self.people.entry(user).or_insert(new);
         person.size = size;
         person.current = person.current.filter(|ssrc| ssrcs_only.contains(ssrc));
+        person.turning = person.turning.filter(|(_, ssrc)| ssrcs_only.contains(ssrc));
         person.ssrcs = ssrcs_only;
         self.want(user, wanted, now);
     }
@@ -278,7 +283,7 @@ impl Watch {
         if std::mem::replace(&mut person.wanted, wanted) == wanted {
             return;
         }
-        (person.current, person.last) = (None, None);
+        (person.current, person.last, person.turning) = (None, None, None);
         person.awaiting = wanted.then_some((now + FIRST_ASK, 0));
         for ssrc in &person.ssrcs {
             if let Some(layer) = self.layers.get_mut(ssrc) {
@@ -342,6 +347,10 @@ impl Watch {
         if layer.next.is_some_and(|next| came.number < next) {
             return None;
         }
+        let newer = |last: u32| header.timestamp.wrapping_sub(last).cast_signed() > 0;
+        if person.current.is_some_and(|current| current != ssrc) && person.last.is_some_and(newer) {
+            person.turning.get_or_insert((now, ssrc));
+        }
         layer.bytes += payload.len();
         if h264::begins_whole(payload) {
             layer.coming.get_or_insert((now, now));
@@ -378,6 +387,8 @@ impl Watch {
                     layer.next = Some(last + 1);
                     if let Some(made) = made {
                         person.last = Some(made.timestamp);
+                        // It goes on after all.
+                        (person.awaiting, person.turning) = (None, None);
                         return Some(made);
                     }
                     layer.next = None;
@@ -398,7 +409,7 @@ impl Watch {
             if let Some(made) = made {
                 (layer.next, layer.coming) = (Some(last + 1), None);
                 person.last = Some(made.timestamp);
-                person.awaiting = None;
+                (person.awaiting, person.turning) = (None, None);
                 if let Some(former) = person.current.replace(ssrc).filter(|former| *former != ssrc)
                     && let Some(former) = self.layers.get_mut(&former)
                 {
@@ -445,6 +456,9 @@ impl Watch {
                     out.push(Rtcp::Nack { sender, media: *ssrc, lost: missing });
                 }
             }
+            if person.turning.is_some_and(|(since, _)| since + PATIENCE <= now) {
+                person.awaiting.get_or_insert((now, 0));
+            }
             let coming = |ssrc: &u32| self.layers.get(ssrc).and_then(|layer| layer.coming);
             let arrives = person.ssrcs.iter().filter_map(coming).any(|(since, last)| {
                 now.saturating_duration_since(since) < WHOLE_WITHIN && now.saturating_duration_since(last) < STILL
@@ -454,7 +468,8 @@ impl Watch {
             }
             if let Some((at, count)) = person.awaiting.filter(|(at, _)| *at <= now) {
                 person.awaiting = Some((at.max(now) + if count < SOON { ASK_EVERY } else { ASK_RARELY }, count + 1));
-                let media = person.current.or(person.ssrcs.first().copied());
+                let turning = person.turning.map(|(_, ssrc)| ssrc);
+                let media = turning.or(person.current).or(person.ssrcs.first().copied());
                 out.extend(media.map(|media| Rtcp::Pli { sender, media }));
             }
         }
@@ -479,6 +494,7 @@ impl Watch {
         at((!self.arrivals.is_empty()).then_some(self.report));
         for person in self.people.values().filter(|person| person.wanted) {
             at(person.awaiting.map(|(at, _)| at));
+            at(person.turning.filter(|_| person.awaiting.is_none()).map(|(since, _)| since + PATIENCE));
             for layer in person.ssrcs.iter().filter_map(|ssrc| self.layers.get(ssrc)) {
                 at(layer.holes.next());
                 at(layer.tail.map(|(at, _)| at));
@@ -663,6 +679,62 @@ mod tests {
         assert_eq!((lost, seen), (1, 1));
         // Then there is nothing to do any more, on either side.
         assert_eq!((show.deadline(), watch.deadline()), (None, None));
+    }
+
+    /// The server goes on with the other quality, and the beginning of its first picture is lost: what
+    /// was shown will never go on, and nothing of the other can be shown.
+    #[test]
+    fn a_change_of_quality_that_goes_wrong_freezes_nothing() {
+        for lost in [false, true] {
+            let start = Instant::now();
+            let mut watch = Watch::new(start);
+            let stream = |ssrc| Stream { ssrc: Some(ssrc), rtx_ssrc: Some(ssrc + 1), ..Default::default() };
+            let video = Video { streams: vec![stream(10), stream(20)], ..Default::default() };
+            watch.announce(THEM, &video, true, start);
+            let (mut sequences, mut asked, mut given) = ([0u16; 2], Vec::new(), Vec::new());
+            let mut due = false;
+            for ms in 0..4000 {
+                let now = start + Duration::from_millis(ms);
+                let mut ready = Vec::new();
+                if ms % 33 == 0 {
+                    let number = ms as u32 / 33 + 1;
+                    // The other quality comes after half a second.
+                    let layer = usize::from(number > 15);
+                    let whole = number == 1 || number == 16 || std::mem::take(&mut due);
+                    let packets = h264::split(&picture(number, whole, 3000), h264::MAX_PAYLOAD);
+                    let last = packets.len() - 1;
+                    for (i, payload) in packets.iter().enumerate() {
+                        let sequence = sequences[layer];
+                        sequences[layer] += 1;
+                        if lost && number == 16 && i == 0 {
+                            continue;
+                        }
+                        let ssrc = [10, 20][layer];
+                        let header =
+                            Header { marker: i == last, payload_type: H264, sequence, timestamp: number * 3000, ssrc };
+                        ready.extend(watch.receive(&Packet { header, payload, ..Default::default() }, now));
+                    }
+                }
+                for message in watch.tick(5, Duration::from_millis(60), now, &mut ready) {
+                    if let Rtcp::Pli { media, .. } = message {
+                        asked.push((ms, media));
+                        due = true;
+                    }
+                }
+                for ssrc in ready {
+                    while let Some(complete) = watch.take(ssrc, now) {
+                        given.push((ms, complete.timestamp / 3000));
+                    }
+                }
+            }
+            let frozen = given.windows(2).map(|w| w[1].0 - w[0].0).max().unwrap();
+            if lost {
+                assert!(asked.len() == 1 && asked[0].1 == 20 && frozen < 800, "{asked:?}, frozen {frozen} ms");
+            } else {
+                assert!(asked.is_empty() && frozen < 50, "{asked:?}, frozen {frozen} ms");
+            }
+            assert_eq!(given.last().unwrap().1, 122, "{lost}");
+        }
     }
 
     #[test]

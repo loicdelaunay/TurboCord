@@ -11,6 +11,9 @@ on:
     paths:
       - .github/workflows/release.yml
       - .cargo/config.toml
+      # What is linked, and the version.
+      - Cargo.toml
+      - Cargo.lock
       - packaging/**
       - scripts/build-extensions.sh
       - crates/app/build.rs

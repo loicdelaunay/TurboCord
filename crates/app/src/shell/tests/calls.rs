@@ -290,13 +290,14 @@ fn who_talks_is_drawn_alone(cx: &mut TestAppContext) {
     };
     let (channels, people) = count(&mut app);
     let speaks = |s: &State| s.call.as_ref().is_some_and(|c| c.people.get(&bob).is_some_and(|p| p.speaking));
+    // The state says it a moment before the window hears of it: both the list and the page follow.
     guest.ear.hush(false);
     app.until(speaks);
-    count(&mut app);
+    until(|| count(&mut app).1[&true] >= people[&true] + 2);
     guest.ear.hush(true);
     app.until(|s| !speaks(s));
+    until(|| count(&mut app).1[&true] >= people[&true] + 4);
     let (channels_after, people_after) = count(&mut app);
-    assert!(people_after[&true] >= people[&true] + 4, "{people_after:?} after {people:?}");
     assert_eq!((channels_after, people_after[&false]), (channels, people[&false]));
     let drawn = seen.take();
     assert!(drawn.get("bob in the sidebar").is_some_and(|n| *n >= 2), "{drawn:?}");

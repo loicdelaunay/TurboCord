@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main, "claude/**"]
+  # Only from forks: a branch of ours was checked when it was pushed.
   pull_request:
   schedule:
     # New advisories do not wait for a push.
@@ -24,7 +25,7 @@ env:
 
 jobs:
   lint:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -38,7 +39,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
 
   test:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork)
     strategy:
       fail-fast: false
       matrix:
@@ -66,7 +67,7 @@ jobs:
           done
 
   extensions:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -101,6 +102,7 @@ jobs:
           retention-days: 7
 
   dependencies:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
