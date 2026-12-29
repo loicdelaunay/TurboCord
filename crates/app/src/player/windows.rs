@@ -31,6 +31,7 @@ const SETTLE: Duration = Duration::from_millis(100);
 const CHECK: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(3);
 const MAX_COVER: u32 = 8 << 20;
+const COVER_FILES: &str = "turbocord-cover-";
 /// Times are counted in tenths of microseconds, dates since 1601.
 const TICKS: f64 = 1e7;
 const EPOCH: f64 = 11_644_473_600.0;
@@ -91,7 +92,7 @@ struct Track {
 struct Player {
     id: String,
     session: Session,
-    /// Of the three handlers, to remove them.
+    /// Of the three handlers, to remove them. 0 for none.
     tokens: [i64; 3],
     track: Track,
 }
@@ -108,35 +109,47 @@ impl Drop for Player {
 fn follow(id: String, session: Session, signals: &Sender<Signal>) -> Result<Player> {
     let (media, playback, timeline) = (signals.clone(), signals.clone(), signals.clone());
     let named = id.clone();
-    let tokens = [
-        session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = media.send(Signal::Track(named.clone()));
-            Ok(())
-        }))?,
-        session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = playback.send(Signal::Playback);
-            Ok(())
-        }))?,
-        session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = timeline.send(Signal::Playback);
-            Ok(())
-        }))?,
-    ];
-    Ok(Player { id, session, tokens, track: Track::default() })
+    let mut player = Player { id, session, tokens: [0; 3], track: Track::default() };
+    let session = &player.session;
+    player.tokens[0] = session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+        let _ = media.send(Signal::Track(named.clone()));
+        Ok(())
+    }))?;
+    player.tokens[1] = session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+        let _ = playback.send(Signal::Playback);
+        Ok(())
+    }))?;
+    player.tokens[2] = session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+        let _ = timeline.send(Signal::Playback);
+        Ok(())
+    }))?;
+    Ok(player)
 }
 
 fn all(manager: &Manager, signals: &Sender<Signal>) -> Result<Vec<Player>> {
     let mut players: Vec<Player> = Vec::new();
     for session in manager.GetSessions()?.into_iter().take(MAX_PLAYERS) {
-        let program = session.SourceAppUserModelId()?.to_string_lossy();
+        // One that leaves meanwhile does not hide the others.
+        let Ok(program) = session.SourceAppUserModelId() else { continue };
+        let program = program.to_string_lossy();
         // The same program can have several.
         let before = players.iter().filter(|p| p.id.split_once(' ').is_some_and(|(_, of)| of == program)).count();
-        players.push(follow(format!("{before} {program}"), session, signals)?);
+        players.extend(follow(format!("{before} {program}"), session, signals).ok());
     }
     Ok(players)
 }
 
+/// Covers of a former run: the end of the application does not wait for this thread.
+fn clean() {
+    for file in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        if file.file_name().to_string_lossy().starts_with(COVER_FILES) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
 fn serve(signals: &Sender<Signal>, received: &Receiver<Signal>, tell: &Tell) -> anyhow::Result<()> {
+    clean();
     let manager = within(|done| Manager::RequestAsync()?.when(move |r| _ = done.send(r)))?;
     let coming = signals.clone();
     let token = manager.SessionsChanged(&TypedEventHandler::new(move |_, _| {
@@ -224,7 +237,7 @@ fn read_track(session: &Session, track: &mut Track) -> anyhow::Result<()> {
         Some((hash, _)) if Some(hash) == known => return Ok(()),
         Some((hash, bytes)) => {
             // Pictures are read from files or from the web.
-            let mut file = tempfile::Builder::new().prefix("turbocord-cover-").tempfile()?;
+            let mut file = tempfile::Builder::new().prefix(COVER_FILES).tempfile()?;
             file.write_all(&bytes)?;
             Some((hash, file.into_temp_path()))
         }
