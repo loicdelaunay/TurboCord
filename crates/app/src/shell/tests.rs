@@ -414,7 +414,9 @@ fn a_long_text_that_did_not_leave_is_a_draft_after_quitting(cx: &mut TestAppCont
     app.press("enter");
     app.until(|_| desk.leaving(channel).is_some_and(|l| l.place > 1));
     app.press("m o r e");
-    app.cx.quit();
+    // Not `quit`, which frees the context of the window that `app` still holds.
+    let cx: &mut TestAppContext = app.cx;
+    cx.update(|cx| cx.shutdown());
     let draft = app.core.read(|s| s.draft(channel).map(str::to_owned)).unwrap_or_default();
     assert!(draft.ends_with("word1999\nmore"), "{draft}");
     // The one on its way too: it may well have been waiting for its turn.
