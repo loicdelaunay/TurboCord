@@ -364,6 +364,69 @@ async fn everything_is_read_at_once_and_back() {
 }
 
 #[tokio::test]
+async fn what_comes_while_everything_is_read_stays_unread() {
+    let server = Server::start("home").await;
+    server.write(GENERAL, 100, ANA, "one");
+    let app = App::plain().await;
+    let id = app.join(&server).await;
+    let general = key(id, GENERAL);
+    let unread = |c: &turbocord_core::Core| c.read(|s| s.instance(id).unwrap().is_unread(general.id));
+    let read_all = || {
+        let core = app.core.clone();
+        tokio::spawn(async move { core.read_everything(Duration::from_secs(60)).await })
+    };
+    let _reading = read_all();
+    app.until(|c| !unread(c)).await;
+    // The connection is lost, and nothing else came: still read.
+    let sessions = server.commands(2).len();
+    server.drop_clients();
+    app.until(|_| server.commands(2).len() > sessions).await;
+    app.until(|c| c.read(|s| s.instance(id).unwrap().connection == Connection::Online) && !unread(c)).await;
+    // Written while we were away: nobody saw it.
+    server.write(GENERAL, 200, ANA, "two");
+    server.drop_clients();
+    app.until(|_| server.commands(2).len() > sessions + 1).await;
+    app.until(|c| c.read(|s| s.channel(general).unwrap().last_message_id == Some(Snowflake(200)))).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(unread(&app.core), "a message that came after the button was pressed");
+    app.core.shutdown().await;
+    assert_eq!(
+        (server.count("POST /channels/11/messages/100/ack"), server.count("POST /channels/11/messages/200")),
+        (1, 0)
+    );
+}
+
+#[tokio::test]
+async fn what_is_done_by_hand_wins_over_reading_everything() {
+    let server = Server::start("home").await;
+    server.write(GENERAL, 100, ANA, "one");
+    server.write(GENERAL, 101, ANA, "two");
+    server.write(OTHER, 102, ANA, "three");
+    let app = App::plain().await;
+    let id = app.join(&server).await;
+    let (general, other) = (key(id, GENERAL), key(id, OTHER));
+    server.dispatch("MESSAGE_CREATE", message(OTHER, 102, ANA, "three"));
+    let unread =
+        |c: &turbocord_core::Core| [general, other].map(|k| c.read(|s| s.instance(id).unwrap().is_unread(k.id)));
+    app.until(|c| unread(c) == [true; 2]).await;
+    let core = app.core.clone();
+    let reading = tokio::spawn(async move { core.read_everything(Duration::from_secs(60)).await });
+    app.until(|c| unread(c) == [false; 2]).await;
+    // Another device wants to come back to the second message.
+    server.dispatch("MESSAGE_ACK", json!({ "channel_id": "11", "message_id": "100", "manual": true }));
+    app.until(|c| unread(c) == [true, false]).await;
+    // This one goes to the other channel, up to its end, and leaves.
+    app.show(other).await;
+    app.core.view(|v| v.set_at_bottom(PaneId(0), true));
+    app.core.go(Location::Friends);
+    assert!(app.core.undo_read_everything());
+    reading.await.unwrap().unwrap();
+    assert_eq!(unread(&app.core), [true, false], "seen by hand");
+    app.until(|_| server.count("POST /channels/12/messages/102/ack") == 1).await;
+    assert_eq!(server.count("POST /channels/11/messages/"), 0);
+}
+
+#[tokio::test]
 async fn several_messages_leave_in_turn_until_one_fails() {
     let server = Server::start("home").await;
     let app = App::plain().await;

@@ -94,13 +94,22 @@ impl Inner {
     pub(super) fn read_again(self: &Arc<Self>, instance: InstanceId) {
         let mut acks = self.acks.lock();
         let Some(held) = &mut acks.held else { return };
-        let known: Vec<_> = held.channels.keys().filter(|c| c.instance == instance).copied().collect();
-        held.channels.retain(|c, _| c.instance != instance);
+        let known = held.channels.extract_if(|c, _| c.instance == instance).collect();
         drop(acks);
-        let read = self.update(|state, fx| state.read_many(known, fx));
+        let read = self.update(|state, fx| state.read_as_before(known, fx));
         if let Some(held) = &mut self.acks.lock().held {
             held.channels.extend(read);
         }
+    }
+
+    /// The user looks at these channels, up to their end: they stay read, whatever becomes
+    /// of the others.
+    pub(super) fn looked_at(self: &Arc<Self>, channels: &[Key]) {
+        let mut acks = self.acks.lock();
+        let Some(held) = &mut acks.held else { return };
+        let seen: Vec<_> = channels.iter().filter_map(|c| Some((*c, held.channels.remove(c)?.to))).collect();
+        drop(acks);
+        seen.into_iter().for_each(|(channel, message)| self.queue_ack(channel, message));
     }
 
     async fn tell_everything(self: &Arc<Self>, mut channels: HashMap<Key, Reading>) -> Result<()> {

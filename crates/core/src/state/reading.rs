@@ -2,7 +2,7 @@
 
 use super::{Connection, Fx, Instance, State};
 use crate::Change;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use turbocord_model::{Key, Permissions, ReadState, Snowflake};
 
 /// A channel marked read here.
@@ -73,6 +73,35 @@ impl State {
             self.settle(channels[0].instance, fx);
         }
         read
+    }
+
+    /// A server told its whole state again, which knows nothing of what was read here. What
+    /// was written since stays unread. Returns those it did not know.
+    pub(crate) fn read_as_before(&mut self, read: HashMap<Key, Reading>, fx: &mut Fx) -> HashMap<Key, Reading> {
+        let visible = self.view.visible;
+        let mut kept = HashMap::new();
+        for (channel, mut reading) in read {
+            let Some(instance) = self.instance_mut(channel.instance) else { continue };
+            let Some(last) = instance.channel(channel.id).map(|c| c.last_message_id) else { continue };
+            let before = instance.channel_badge(channel.id);
+            let known = instance.read_state(channel.id);
+            // Another device went as far, or further.
+            if known > reading.to || known == reading.to && before.mentions == 0 {
+                continue;
+            }
+            let since =
+                if last > Some(reading.to) { before.mentions.saturating_sub(reading.former.mention_count) } else { 0 };
+            reading.former.last_message_id = known;
+            reading.former.mention_count = before.mentions - since;
+            let state =
+                ReadState { id: channel.id, last_message_id: reading.to, mention_count: since, ..Default::default() };
+            instance.read_states.insert(channel.id, state);
+            instance.unread_changed(channel.id, before, visible, fx);
+            kept.insert(channel, reading);
+        }
+        let instances: HashSet<_> = kept.keys().map(|c| c.instance).collect();
+        instances.into_iter().for_each(|id| self.settle(id, fx));
+        kept
     }
 
     /// Back to what it was. Returns the channels that are being read, and stay so.
