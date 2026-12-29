@@ -1,5 +1,7 @@
+use crate::run::{self, Shared};
 use crate::{Backend, DeviceId, Error, Result};
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Weak};
 
 /// What the user chose for every call, saved by the application.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -150,10 +152,24 @@ pub enum Cue {
     Disconnected,
 }
 
+/// What was heard, counted since the start.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Measures {
+    /// Of the others, all together, in samples: 48,000 for a second of one person.
+    pub heard: u64,
+    /// The part of it made up to fill what the network lost or delayed.
+    pub invented: u64,
+    /// How long the sound of the others waits against irregular arrivals, in milliseconds.
+    pub delay: u32,
+    /// How many times the speakers were left without sound: this computer was too slow.
+    pub missed: u32,
+}
+
 /// The sound of one call, or of the microphone test: one thread, which goes away with the
-/// devices when this is dropped. No method waits for it.
+/// devices when this is dropped, and another that only opens and closes them. No method waits
+/// for either.
 pub struct Engine {
-    _private: (),
+    shared: Arc<Shared>,
 }
 
 impl Engine {
@@ -165,52 +181,66 @@ impl Engine {
         controls: Controls,
         host: Box<dyn Host>,
     ) -> Result<Self> {
-        todo!()
+        run::start(backend, settings, controls, host).map(|shared| Self { shared })
     }
 
     /// Applies what changed, and only that: the other device is not interrupted.
     pub fn configure(&self, settings: Settings) {
-        todo!()
+        self.shared.order(|orders| orders.settings = Some(settings));
     }
 
     pub fn control(&self, controls: Controls) {
-        todo!()
+        self.shared.order(|orders| orders.controls = Some(controls));
     }
 
     /// For the network side.
     pub fn playback(&self) -> Playback {
-        todo!()
+        Playback { shared: Arc::downgrade(&self.shared) }
     }
 
     /// From 0 to [`crate::MAX_VOLUME`], 1 at first. Remembered for someone who is not there yet.
     pub fn set_volume(&self, source: Source, volume: f32) {
-        todo!()
+        self.shared.order(|orders| orders.volumes.push((source, volume)));
     }
 
     /// To be asked while it is displayed, at the pace of the display.
     pub fn levels(&self) -> Levels {
-        todo!()
+        self.shared.levels()
+    }
+
+    pub fn measures(&self) -> Measures {
+        *self.shared.measures.lock()
     }
 
     pub fn play(&self, cue: Cue) {
-        todo!()
+        self.shared.order(|orders| orders.cues.push(cue));
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shared.order(|orders| orders.over = true);
     }
 }
 
 /// Gives the engine what others say, from any thread. It does nothing once the engine is gone.
 #[derive(Clone)]
 pub struct Playback {
-    _private: (),
+    shared: Weak<Shared>,
 }
 
 impl Playback {
     /// Returns at once. Frames may come late, twice or never. When too many wait, they are dropped.
     pub fn push(&self, frame: Received<'_>) {
-        todo!()
+        if let Some(shared) = self.shared.upgrade() {
+            shared.receive(frame);
+        }
     }
 
     /// They left.
     pub fn forget(&self, source: Source) {
-        todo!()
+        if let Some(shared) = self.shared.upgrade() {
+            shared.order(|orders| orders.gone.push(source));
+        }
     }
 }

@@ -2,7 +2,7 @@
 
 [Français](fr/VOICE.md)
 
-Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`) and the signatures below; nobody can talk yet. **(U)** marks what is known only from unofficial documentation and other clients.
+Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`), the sound (`crates/audio`) and the other signatures below; nobody can talk yet. **(U)** marks what is known only from unofficial documentation and other clients.
 
 ## Decisions
 
@@ -12,7 +12,8 @@ Status: plan of 29 December 2026, corrected after review. Built so far: the pack
 | Encryption | DAVE v1 (end to end) required; the only exception is a stage channel on Discord, shown as "not encrypted" | Discord requires it since March 2026 |
 | DAVE libraries | Client: `davey` at commit 7ef629c, copied in [vendor/davey](../vendor/davey/README.md) until a release follows 0.2.1. Server: about 110 lines on `aws-lc-rs` | 0.2.1 fails our `cargo deny` with 5 advisories; that commit passes |
 | Relay | Our own, inside `turbocord-server`, one UDP port, one blocking thread | One program, no work when nobody talks |
-| Sound | `cpal`, `opus`, `neteq`, `sonora` (echo), `nnnoiseless` (noise) | Measured; only libopus is C |
+| Sound | `opus`, `neteq`, `sonora` (echo), `nnnoiseless` (noise), `earshot` (voices) | Measured; only libopus is C |
+| Devices | `cpal` on Windows and macOS. On Linux, PulseAudio's protocol by ourselves (PipeWire speaks it too), else ALSA, looked for at run time | `cpal` would link ALSA, without which the application would not start; it cannot tell that the server moved us to the sound of our own speakers, and clears 1 MiB at each wake-up |
 | Video | H.264 only at first; codec of the system, else Cisco's OpenH264 downloaded with consent, in a separate process | A stranger's video must not crash or take over the application |
 | Drawing | A new `RenderImage` per picture, a GPUI patch only later | Works today on the three systems |
 | Calls at once | One for the whole application, plus the streams watched | One microphone |
@@ -42,7 +43,7 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 
   Frames do not travel with the events, unlike the first version of this plan: they come by the hundreds each second and are better dropped than late, while no event may be lost. `Receive` is called straight from the network.
 
-- **`audio`** (new): devices behind a trait (real, or synthetic for tests), cleaning, Opus, one jitter buffer per person, volume 0 to 400 %, limiter. One thread, gone when the call ends. `Engine` is given `Settings` (saved) and `Controls` (of this call), tells a `Host` what it encoded and what happens, and receives the others through a `Playback`. It decides when speech starts and ends, and adds the frames of silence.
+- **`audio`** (new): devices behind a trait (real, or synthetic for tests), cleaning, Opus, one jitter buffer per person, volume 0 to 400 %, limiter. One thread at work, and one that only opens devices, since that can take a second; both gone when the call ends. `Engine` is given `Settings` (saved) and `Controls` (of this call), tells a `Host` what it encoded and what happens, and receives the others through a `Playback`. It decides when speech starts and ends, and adds the frames of silence. Being sure of a voice takes up to 100 ms, so a sound that stands out is sent at once and dropped if it is no voice 200 ms later.
 - **`video`** (new, step 6): capture, H.264, conversion. `moq-video` stays behind our own types.
 - **`core::call`**: joining, moving, ringing, muting, reconnecting. The state shows who is there, who speaks, since when, whether it is encrypted. A call goes on with the window closed, and no update restarts the application during one.
 - **`app`** draws and asks. Plugins receive no sound, picture or key.
@@ -103,21 +104,35 @@ A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces c
 
 ## Budget
 
-Measured on a shared 2.6 GHz Xeon without sound card, whole programs at `opt-level = 3`; server on loopback.
+Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` through PulseAudio 16 and PipeWire 1.0 playing into nothing, its crates at `opt-level = 2`. Server: at `opt-level = 3`, on loopback.
 
 | | Limit | Measured |
 |---|---|---|
-| Microphone to speaker, network excluded | 80 ms; 110 ms with cleaning | 52 to 79; 102 |
-| Client, talking | 4 % of a core; 9 % with cleaning | 3.3 %; 8.1 % with 3 people |
-| Client, 25 people talking | 18 % | 14.5 % |
-| After the call | 0 % | under 0.01 % |
-| Client memory | +20 MB sound, +50 MB video | 7–16; 32–40 |
-| Client program | +5 MB for sound | not measured |
+| Microphone to speaker, network excluded | 80 ms; 110 ms with cleaning | 79; 108 |
+| Client, talking | 4 % of a core; 9 % with cleaning | 4.3–4.4 %, slightly over; 7.6 % with 3 people |
+| Client, 25 people talking | 18 % | 15–16 % |
+| Client, muted | – | 1.2 %; nothing when deafened too |
+| After the call | 0 % | no thread left |
+| Sound invented, for a voice | 1 % on a clean network, 5 % with 5 % loss | 0 %; 0.7–1.0 % |
+| Client memory | +20 MB sound, +50 MB video | 7–17; 32–40 |
+| Client program | +5 MB for sound | 3.6 MB for a program with nothing else |
 | Server, 50 people, 3 talking | 15 % of a VPS core, 20 MB | 4.2–4.8 %; memory not measured |
 
 Bandwidth (calculated): 14 Mb/s for 50 people in voice; 43 Mb/s for one 4 Mb/s stream with 10 viewers, 107 with 25.
 Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/s, 80 Mb/s in total; video is refused before voice suffers.
-`opt-level = 3` on chosen crates speeds up libopus but **not** the Rust ones while `lto` is `fat` or `thin`. Before step 3, compare the whole application at level 2 and with `lto = "off"`: size, memory, speed.
+**Levels of optimisation.** With the release profile as it is (`s`, `lto = "fat"`), the limits above are exceeded: 6.5 %, 11 % and 22 to 24 %. Raising chosen crates is enough, contrary to what was first measured: the crates of the Fourier transform and ours must be among them. In microseconds for 10 ms of sound (100 is 1 % of a core), and the size of the example `talk`, all before the effort of the encoder was lowered from 9 to 7:
+
+| Release profile | Microphone, all cleaning | 25 people heard | Size |
+|---|---|---|---|
+| `s`, `fat` (today) | 420 | 1315 | 2.50 MB |
+| `s`, `fat`, these crates at 2 | 208 | 684 | 3.56 MB |
+| `s`, `fat`, these crates at 3 | 208 | 676 | 3.63 MB |
+| all at 2, `fat` | 212 | 672 | 3.18 MB |
+| all at 3, `fat` | 210 | 676 | 3.25 MB |
+| `s`, `thin`, these crates at 3 | 216 | 748 | 3.90 MB |
+| `s`, `off`, these crates at 3 | 304 | 765 | 3.91 MB |
+
+Proposed, once `core` uses the sound, and to be checked on the size of the whole application: `opt-level = 2` in `[profile.release.package]` for `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` and `turbocord-audio`; everything else stays at `s`.
 
 ## Steps
 
@@ -142,9 +157,12 @@ Tests run on loopback, with the real server, two or more `Core`, a synthetic mic
 
 ## Still open
 
-1. macOS: `cpal` does not start below 14.2 and we announce 11. We try to keep 11 with a small
-   corrected copy that looks up two functions at run time; if the CI shows it does not work,
-   the minimum goes up to 14.2.
+1. macOS: `cpal` asks the system for two functions that only exist since 14.2, and we announce 11.
+   Instead of a corrected copy, `crates/audio` defines those two functions itself, and refuses: the
+   linker then asks the system for nothing. Checked on a program linked from Linux, by a test on
+   macOS and when packaging. The CI has macOS 15 only: **nobody has started it on macOS 11 to 14.1**.
+   If it fails there, the minimum goes up to 14.2.
 2. macOS without an Apple certificate probably loses the microphone permission at each update.
+   While it is refused, macOS probably gives silence instead of an error, which we could not tell apart.
 3. Downloading OpenH264 from Cisco adds a host to rule 6 of the architecture, and H.264 has
    patents: to settle before step 6 ships.

@@ -28,7 +28,9 @@ sudo apt install pkg-config clang cmake libxkbcommon-dev libxkbcommon-x11-dev \
 Cette liste fonctionne, mais va peut-être au-delà du strict minimum. Pour l'exécution, la
 machine a besoin de pilotes Vulkan ou OpenGL (`mesa-vulkan-drivers`) et, pour les emojis en
 couleur, d'une police d'emojis (`fonts-noto-color-emoji`). Windows et macOS ne demandent
-rien de plus que leurs compilateurs habituels.
+rien de plus que leurs compilateurs habituels. Le son des appels compile `libopus` avec `cmake` sur
+les trois systèmes, et n'a besoin d'aucune bibliothèque du système, ni pour la compilation, ni au
+démarrage.
 
 ## L'application avec un serveur de démonstration
 
@@ -220,6 +222,26 @@ Aucune mesure n'a été faite avec une vraie carte graphique.
 L'allocateur reste celui du système, qui rend ses pages libres à la fermeture de la fenêtre
 (`malloc_trim`). Préchargés à sa place, sans appel équivalent, mimalloc et jemalloc occupaient
 64 à 66 Mo avec la fenêtre ouverte et en gardaient 59 à 61 Mo une fois celle-ci fermée.
+
+## Le son sans carte son
+
+Les tests de `turbocord-audio` inventent leurs appareils. Pour essayer les vrais, PulseAudio ou
+PipeWire peuvent jouer dans le vide, et l'un de ces haut-parleurs muets peut servir de micro :
+
+```sh
+export XDG_RUNTIME_DIR=$(mktemp -d)
+pulseaudio -n --exit-idle-time=-1 -L module-native-protocol-unix -L "module-null-sink sink_name=speakers" \
+  -L "module-null-sink sink_name=mouth" -L "module-remap-source source_name=microphone master=mouth.monitor" &
+pactl set-default-sink speakers; pactl set-default-source microphone
+
+paplay -d mouth voice.wav &                                          # quelqu'un parle
+cargo run --release -p turbocord-audio --example talk -- 10 people=3  # s'entend trois fois, et dit ce que cela coûte
+cargo run --release -p turbocord-audio --example talk -- 10 in=voice.wav out=result.wav   # avec des fichiers seulement
+```
+
+`cargo test --release -p turbocord-audio costs -- --ignored --nocapture` donne le coût de chaque
+étape. Les compilations « release » comptent ici : voyez les niveaux d'optimisation dans
+[VOICE.md](VOICE.md#budget).
 
 ## Fichiers générés
 

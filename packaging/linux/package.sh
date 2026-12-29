@@ -17,7 +17,7 @@ trap 'rm -rf "$work"' EXIT
 archive="$work/$name"
 mkdir -p "$archive"
 install -m755 "$binary" "$archive/turbocord"
-install -m644 "$packaging/linux/$id.desktop" "$packaging/../LICENSE" "$archive/"
+install -m644 "$packaging/linux/$id.desktop" "$packaging/../LICENSE" "$packaging/THIRD-PARTY.txt" "$archive/"
 install -m644 "$packaging/icon.svg" "$archive/$id.svg"
 tar -C "$work" --owner=0 --group=0 -czf "$out/$name.tar.gz" "$name"
 
@@ -32,10 +32,11 @@ fetch type2-runtime/releases/download/20251108/runtime-x86_64 runtime \
   2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
 app="$work/AppDir"
-mkdir -p "$app/usr/bin" "$app/usr/share/applications" "$app/usr/share/icons/hicolor/scalable/apps"
+mkdir -p "$app/usr/bin" "$app/usr/share/applications" "$app/usr/share/icons/hicolor/scalable/apps" "$app/usr/share/doc/turbocord"
 install -m755 "$binary" "$app/usr/bin/turbocord"
 install -m644 "$packaging/linux/$id.desktop" "$app/usr/share/applications/"
 install -m644 "$packaging/icon.svg" "$app/usr/share/icons/hicolor/scalable/apps/$id.svg"
+install -m644 "$packaging/../LICENSE" "$packaging/THIRD-PARTY.txt" "$app/usr/share/doc/turbocord/"
 ln -s usr/bin/turbocord "$app/AppRun"
 ln -s "usr/share/applications/$id.desktop" "$app/$id.desktop"
 install -m644 "$packaging/icon.png" "$app/$id.png"

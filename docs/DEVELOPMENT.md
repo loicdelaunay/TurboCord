@@ -28,7 +28,8 @@ sudo apt install pkg-config clang cmake libxkbcommon-dev libxkbcommon-x11-dev \
 This list works but may hold more than the strict minimum. To run, a machine needs
 Vulkan or OpenGL drivers (`mesa-vulkan-drivers`) and, for emoji in colour, an emoji
 font (`fonts-noto-color-emoji`). Windows and macOS need nothing besides their usual
-compilers.
+compilers. The sound of calls compiles `libopus` with `cmake` on the three systems, and needs no
+library of the system, neither to be built nor to start.
 
 ## The application with a demo server
 
@@ -211,6 +212,25 @@ extensions. A real graphics card was never measured.
 The allocator stays the one of the system, which gives its free pages back when the window
 closes (`malloc_trim`). Preloaded in its place, without an equivalent call, mimalloc and
 jemalloc used 64 to 66 MB with the window open and kept 59 to 61 MB once it was closed.
+
+## Sound without a sound card
+
+The tests of `turbocord-audio` invent their devices. To try the real ones, PulseAudio or PipeWire can
+play into nothing, and one of these silent speakers can serve as a microphone:
+
+```sh
+export XDG_RUNTIME_DIR=$(mktemp -d)
+pulseaudio -n --exit-idle-time=-1 -L module-native-protocol-unix -L "module-null-sink sink_name=speakers" \
+  -L "module-null-sink sink_name=mouth" -L "module-remap-source source_name=microphone master=mouth.monitor" &
+pactl set-default-sink speakers; pactl set-default-source microphone
+
+paplay -d mouth voice.wav &                                          # someone speaks
+cargo run --release -p turbocord-audio --example talk -- 10 people=3  # hears oneself three times, and what it costs
+cargo run --release -p turbocord-audio --example talk -- 10 in=voice.wav out=result.wav   # with files alone
+```
+
+`cargo test --release -p turbocord-audio costs -- --ignored --nocapture` gives the cost of each step.
+Release builds matter here: see the levels of optimisation in [VOICE.md](VOICE.md#budget).
 
 ## Generated files
 

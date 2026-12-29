@@ -165,29 +165,35 @@ pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn vide
 
 ### audio : le son d'un appel
 
-Comme `client::voice`, seulement des types et des signatures pour l'instant : voir
-[VOICE.md](VOICE.md).
-
 ```rust
 impl Engine {
     pub fn start(backend: Box<dyn Backend>, settings: Settings, controls: Controls, host: Box<dyn Host>) -> Result<Engine>;  // rend la main aussitôt
     pub fn configure(&self, settings: Settings); pub fn control(&self, controls: Controls);   // tout, à chaque fois
     pub fn playback(&self) -> Playback;                                                       // Clone, pour le côté réseau
     pub fn set_volume(&self, source: Source, volume: f32); pub fn levels(&self) -> Levels; pub fn play(&self, cue: Cue);
+    pub fn measures(&self) -> Measures;                                                       // ce qui a été inventé pour combler les trous, les délais
 }
 pub trait Host: Send { fn encoded(&mut self, frame: Encoded<'_>); fn event(&mut self, event: Event); }
-pub trait Backend: Send { .. }                      // system() pour les appareils de l'ordinateur, Synthetic pour les tests
+pub trait Backend: Send { .. }                      // system() pour les appareils de l'ordinateur, Synthetic pour les tests, file::Files
 ```
 
-- Un seul thread, qui disparaît avec les appareils quand `Engine` est abandonné. Les `Settings`
-  sont enregistrés, les `Controls` ne valent que pour un appel : micro coupé (il se ferme), son
-  coupé, touche tenue, test, débit.
+- Un seul thread fait tout le travail, au rythme des haut-parleurs. Un second ne fait qu'ouvrir et
+  fermer les appareils, ce qui peut prendre une seconde. Tous deux disparaissent avec les appareils
+  quand `Engine` est abandonné. Les `Settings` sont enregistrés, les `Controls` ne valent que pour
+  un appel : micro coupé (il se ferme), son coupé (les haut-parleurs aussi), touche tenue, test,
+  débit. Micro et son coupés, un appel n'utilise pas le processeur.
+- Un appareil en panne, débranché ou devenu muet est rouvert ; celui par défaut remplace un appareil
+  choisi qui n'est pas là, jusqu'à son retour. Sous Linux, un flux ne passe jamais de lui-même à un
+  autre micro : ce que le serveur prendrait est souvent ce que jouent les haut-parleurs.
 - Le moteur décide quand la parole commence et finit, et donne les cinq trames de silence qui
   précèdent une pause. `core` se contente de passer chaque `Encoded` à `Sender::sound`, après un
   seul `Sender::speaking` pour tout l'appel.
 - `core` transforme une `SoundFrame` en `Received`, avec comme `Source` la personne et le fait que
   ce soit ou non le son d'un écran : un volume pour chacune.
-- Dans les tests, `Synthetic` joue une note par personne, et une `Ear` dit ce qui en est sorti.
+- Linux : le moteur parle directement à PulseAudio et à PipeWire, ne cherche ALSA que si aucun des
+  deux ne répond, et n'est lié à rien. Windows et macOS : `cpal`.
+- Dans les tests, `Synthetic` joue une note par personne, et une `Ear` dit ce qui en est sorti. Les
+  notes demandent `Synthetic::settings()` : le nettoyage les prend pour du bruit.
 
 ### core : l'application sans sa fenêtre
 

@@ -1,19 +1,27 @@
 //! Sound of a call: devices, cleaning, Opus, one buffer per person against the delays of the
 //! network, mixing. It knows no network: it hands encoded frames to a [`Host`], and is given
 //! those of the others through a [`Playback`].
-//!
-//! Not written yet: these are the types and signatures that `turbocord-core` relies on.
 
-#![expect(unused_variables, reason = "bodies are still to come")]
-
+mod cue;
+mod decoder;
 mod device;
 mod engine;
+pub mod file;
+mod limiter;
+mod microphone;
+mod mixer;
+mod opener;
+mod pace;
+mod port;
+mod resample;
+mod run;
 pub mod synthetic;
+mod system;
 
 pub use device::{Backend, Device, DeviceId, Devices, Format, Input, OpenDevice, Output, system};
 pub use engine::{
-    Activation, Controls, Cue, DeviceState, Encoded, Engine, Event, Host, Levels, Noise, Playback, Received, Settings,
-    Source,
+    Activation, Controls, Cue, DeviceState, Encoded, Engine, Event, Host, Levels, Measures, Noise, Playback, Received,
+    Settings, Source,
 };
 
 /// Samples per second, everywhere past the devices.
@@ -40,3 +48,14 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// 0 is a tone as loud as it can be, and nothing goes above.
+fn decibels(level: f32) -> f32 {
+    (20.0 * level.max(1e-5).log10()).min(0.0)
+}
+
+/// The amplitude of the tone that would be as strong.
+fn loudness(samples: impl ExactSizeIterator<Item = f32>) -> f32 {
+    let count = samples.len().max(1) as f32;
+    (2.0 * samples.map(|sample| sample * sample).sum::<f32>() / count).sqrt()
+}

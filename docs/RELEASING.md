@@ -129,13 +129,15 @@ They are separate from the key above, and not paid for at the moment:
 
 - **macOS**: the app is signed *ad hoc*. The first launch is refused; people allow it
   in **System Settings › Privacy & Security › Open Anyway**. Avoiding that takes an
-  Apple Developer ID and notarization, to add in `packaging/macos/package.sh`.
+  Apple Developer ID and notarization, to add in `packaging/macos/package.sh`. Without
+  it, macOS probably asks for the microphone again after each update.
 - **Windows**: SmartScreen warns about an unknown publisher; **More info › Run
   anyway**. Avoiding that takes a code signing certificate, for the `.exe`, before
   `packaging/windows/package.ps1` packs it.
 
 ## Dependencies
 
+`packaging/THIRD-PARTY.txt` goes along with the application: change it with the versions it names.
 `ci.yml` runs `cargo deny` on each change and every day, because the plugin engine
 compiles untrusted code: a failure of the daily run is a security notice to act upon.
 Actions are pinned by commit; the comment next to each gives the version.
