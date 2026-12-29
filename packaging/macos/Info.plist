@@ -35,6 +35,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>GPL-3.0-only</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>For the calls you join. The microphone is open while you are in a call and not muted, or while you test it.</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 </dict>

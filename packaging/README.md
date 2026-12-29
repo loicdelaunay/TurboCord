@@ -7,7 +7,8 @@ runs all of it; see `docs/RELEASING.md`.
 |---|---|
 | `icon.svg` | The icon, original work. `icons.py` makes the other formats |
 | `linux/` | Desktop entry, archive and AppImage |
-| `macos/` | `Info.plist`, `.app` bundle with an ad hoc signature |
+| `macos/` | `Info.plist`, `.app` bundle with an ad hoc signature, what it may ask for (`entitlements.plist`) |
+| `THIRD-PARTY.txt` | Licences of the works we include, shipped with the application. To be changed along with the versions it names |
 | `windows/` | Archives |
 | `docker/` | Image of the server |
 
@@ -39,3 +40,7 @@ the top of `crates/app/src/main.rs` keeps a console from opening with the window
 The program needs glibc 2.35 (Ubuntu 22.04, Debian 12, Fedora 36 or newer), libxcb,
 libxkbcommon and libxkbcommon-x11, and a Vulkan or OpenGL driver. Desktop systems have
 them. They are not in the AppImage.
+
+Sound needs nothing at start: the application speaks to PulseAudio or PipeWire by itself, and only
+looks for ALSA (`libasound.so.2`) when neither answers. Without any of them, calls say that
+there is no device.

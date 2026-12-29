@@ -139,6 +139,7 @@ Elles n'ont rien à voir avec la clé ci-dessus, et ne sont pas payées pour le 
 - **macOS** : l'application est signée *ad hoc*. Le premier lancement est refusé ; on l'autorise
   dans **Réglages Système › Confidentialité et sécurité › Ouvrir quand même**. Pour l'éviter, il
   faut un Developer ID d'Apple et la notarisation, à ajouter dans `packaging/macos/package.sh`.
+  Sans cela, macOS redemande probablement l'accès au micro après chaque mise à jour.
 - **Windows** : SmartScreen signale un éditeur inconnu ; choisissez **Informations
   complémentaires › Exécuter quand même**. Pour l'éviter, il faut un certificat de signature de
   code, à appliquer au `.exe` avant que `packaging/windows/package.ps1` ne le mette dans
@@ -146,6 +147,8 @@ Elles n'ont rien à voir avec la clé ci-dessus, et ne sont pas payées pour le 
 
 ## Dépendances
 
+`packaging/THIRD-PARTY.txt` accompagne l'application : mettez-le à jour avec les versions qu'il
+nomme.
 `ci.yml` lance `cargo deny` à chaque modification et tous les jours, parce que le moteur des
 extensions compile du code qui n'est pas de confiance : un échec de l'exécution quotidienne est
 une alerte de sécurité à traiter. Les actions sont fixées à un commit précis ; le commentaire à

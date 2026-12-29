@@ -11,6 +11,7 @@ $work = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) ([Gui
 try {
     Copy-Item $Binary (Join-Path $work 'turbocord.exe')
     Copy-Item (Join-Path $PSScriptRoot '../../LICENSE') (Join-Path $work 'LICENSE.txt')
+    Copy-Item (Join-Path $PSScriptRoot '../THIRD-PARTY.txt') $work
     $files = Join-Path $work '*'
     Compress-Archive -Path $files -DestinationPath (Join-Path $Out "TurboCord-$Version-windows-x86_64.zip") -Force
     # Windows' own bsdtar: another tar in PATH may take `C:` for a host name.

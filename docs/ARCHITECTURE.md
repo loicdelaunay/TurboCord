@@ -157,27 +157,34 @@ pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn vide
 
 ### audio: the sound of a call
 
-Only types and signatures for now: see [VOICE.md](VOICE.md).
-
 ```rust
 impl Engine {
     pub fn start(backend: Box<dyn Backend>, settings: Settings, controls: Controls, host: Box<dyn Host>) -> Result<Engine>;  // returns at once
     pub fn configure(&self, settings: Settings); pub fn control(&self, controls: Controls);   // the whole of it, each time
     pub fn playback(&self) -> Playback;                                                       // Clone, for the network side
     pub fn set_volume(&self, source: Source, volume: f32); pub fn levels(&self) -> Levels; pub fn play(&self, cue: Cue);
+    pub fn measures(&self) -> Measures;                                                       // what was invented to fill holes, delays
 }
 pub trait Host: Send { fn encoded(&mut self, frame: Encoded<'_>); fn event(&mut self, event: Event); }
-pub trait Backend: Send { .. }                      // system() for the devices of the computer, Synthetic for tests
+pub trait Backend: Send { .. }                      // system() for the devices of the computer, Synthetic for tests, file::Files
 ```
 
-- One thread, which goes away with the devices when `Engine` is dropped. `Settings` are saved,
-  `Controls` belong to a call: muted (the microphone closes), deafened, key held, test, bitrate.
+- One thread does all the work, at the pace of the speakers. A second one only opens and closes
+  devices, which can take a second. Both go away with the devices when `Engine` is dropped.
+  `Settings` are saved, `Controls` belong to a call: muted (the microphone closes), deafened (so do
+  the speakers), key held, test, bitrate. Muted and deafened, a call uses no processor.
+- A device that fails, disappears or falls silent is opened again; the default one stands for a
+  chosen one that is not there, until it comes back. On Linux a stream never moves to another
+  microphone by itself: what the server would take is often what the speakers play.
 - The engine decides when speech starts and ends, and gives the five frames of silence that come
   before a pause. `core` only passes each `Encoded` to `Sender::sound`, after one
   `Sender::speaking` for the whole call.
 - `core` turns a `SoundFrame` into a `Received`, with the user and whether it is the sound of a
   screen as `Source`: one volume each.
-- `Synthetic` plays one tone per person in tests, and an `Ear` tells what came out.
+- Linux: PulseAudio and PipeWire are spoken to directly, ALSA is looked for only when neither
+  answers, and nothing is linked. Windows and macOS: `cpal`.
+- `Synthetic` plays one tone per person in tests, and an `Ear` tells what came out. Tones need
+  `Synthetic::settings()`: cleaning takes them for noise.
 
 ### core: the application without its window
 

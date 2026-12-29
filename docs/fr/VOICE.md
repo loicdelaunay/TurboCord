@@ -2,7 +2,7 @@
 
 [English](../VOICE.md)
 
-État : plan du 29 décembre 2026, corrigé après relecture. Déjà faits : les paquets (`crates/rtp`), les messages (`turbocord_model::voice`), les signatures ci-dessous, et le serveur pour les salons vocaux (étape 1) ; l'application ne sait pas encore y entrer. **(U)** marque ce qui n'est connu que par une documentation non officielle et par d'autres clients.
+État : plan du 29 décembre 2026, corrigé après relecture. Déjà faits : les paquets (`crates/rtp`), les messages (`turbocord_model::voice`), le serveur pour les salons vocaux (étape 1), la connexion (`client::voice`, étape 2), le son (`crates/audio`) et l'appel qui les réunit (`core::call`) : deux comptes se parlent dans un salon vocal. La fenêtre ne le montre pas encore. **(U)** marque ce qui n'est connu que par une documentation non officielle et par d'autres clients.
 
 ## Décisions
 
@@ -12,7 +12,8 @@
 | Chiffrement | DAVE v1 (de bout en bout) obligatoire ; seule exception, un salon de scène sur Discord, affiché comme « non chiffré » | Discord l'exige depuis mars 2026 |
 | Bibliothèques DAVE | Client : `davey` au commit 7ef629c, copié dans [vendor/davey](../../vendor/davey/README.md) jusqu'à ce qu'une version suive la 0.2.1. Serveur : notre propre service de distribution sur `aws-lc-rs`, qui ne détient aucune clé du groupe | La 0.2.1 échoue à notre `cargo deny` avec 5 avis de sécurité ; ce commit passe |
 | Relais | Le nôtre, dans `turbocord-server`, un port UDP, un thread bloquant | Un seul programme, aucun travail quand personne ne parle |
-| Son | `cpal`, `opus`, `neteq`, `sonora` (écho), `nnnoiseless` (bruit) | Mesuré ; seule libopus est en C |
+| Son | `opus`, `neteq`, `sonora` (écho), `nnnoiseless` (bruit), `earshot` (voix) | Mesuré ; seule libopus est en C |
+| Appareils | `cpal` sous Windows et macOS. Sous Linux, le protocole de PulseAudio par nos soins (PipeWire le parle aussi), sinon ALSA, cherché à l'exécution | `cpal` nous lierait à ALSA, sans lequel l'application ne démarrerait pas ; il ne peut pas dire que le serveur nous a branchés sur le son de nos propres haut-parleurs, et il efface 1 Mio à chaque réveil |
 | Vidéo | H.264 seulement au début ; codec du système, sinon OpenH264 de Cisco téléchargé avec votre accord, dans un processus à part | La vidéo d'un inconnu ne doit ni planter l'application ni en prendre le contrôle |
 | Affichage | Une nouvelle `RenderImage` par image, une modification de GPUI seulement plus tard | Marche dès aujourd'hui sur les trois systèmes |
 | Appels simultanés | Un seul pour toute l'application, plus les partages regardés | Un seul micro |
@@ -50,7 +51,7 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
   - Toute personne qui peut nous lire figure dans `People`, même quand le serveur dit qu'elle est partie. Seules les personnes qu'il a annoncées un jour entrent dans le groupe.
   - Un serveur qui ne répond pas aux pings (U) est mesuré par ses heartbeats. `Measures` contient l'aller-retour, la gigue, les paquets et les octets, les pertes et les trames illisibles ; l'inspecteur montre les opérations et leur taille, jamais leur contenu.
 
-- **`audio`** (nouveau) : appareils derrière un trait (réels, ou synthétiques pour les tests), nettoyage, Opus, un tampon de gigue par personne, volume de 0 à 400 %, limiteur. Un seul thread, qui disparaît à la fin de l'appel. `Engine` reçoit des `Settings` (enregistrés) et des `Controls` (propres à l'appel), dit à un `Host` ce qu'il a encodé et ce qui arrive, et reçoit les autres par un `Playback`. C'est lui qui décide quand la parole commence et finit, et qui ajoute les trames de silence.
+- **`audio`** (nouveau) : appareils derrière un trait (réels, ou synthétiques pour les tests), nettoyage, Opus, un tampon de gigue par personne, volume de 0 à 400 %, limiteur. Un thread qui travaille, et un autre qui ne fait qu'ouvrir les appareils, car cela peut prendre une seconde ; tous deux disparaissent à la fin de l'appel. `Engine` reçoit des `Settings` (enregistrés) et des `Controls` (propres à l'appel), dit à un `Host` ce qu'il a encodé et ce qui arrive, et reçoit les autres par un `Playback`. C'est lui qui décide quand la parole commence et finit, et qui ajoute les trames de silence. Être sûr d'entendre une voix prend jusqu'à 100 ms : un son qui se détache part donc tout de suite, et s'arrête si ce n'est toujours pas une voix 200 ms plus tard.
 - **`video`** (nouveau, étape 6) : capture, H.264, conversion. `moq-video` reste derrière nos propres types.
 - **`core::call`** : rejoindre, se déplacer, sonner, couper le micro, se reconnecter. L'état montre qui est là, qui parle, depuis quand, et si l'appel est chiffré. Un appel continue fenêtre fermée, et aucune mise à jour ne redémarre l'application pendant ce temps.
 - **`app`** dessine et demande. Les extensions ne reçoivent ni son, ni image, ni clé.
@@ -115,22 +116,36 @@ Notre serveur répond à l'opération 4 par les deux évènements, dans cet ordr
 
 ## Budget
 
-Mesuré sur un Xeon partagé à 2,6 GHz sans carte son, programmes entiers en `opt-level = 3` ; serveur tel que publié, en boucle locale, 29 décembre 2026 (`measure_fifty_people` dans ses tests).
+Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à travers PulseAudio 16 et PipeWire 1.0 jouant dans le vide, ses crates en `opt-level = 2`. Serveur : tel que publié, en boucle locale, 29 décembre 2026 (`measure_fifty_people` dans ses tests).
 
 | | Limite | Mesuré |
 |---|---|---|
-| Du micro au haut-parleur, hors réseau | 80 ms ; 110 ms avec nettoyage | 52 à 79 ; 102 |
-| Client, en parlant | 4 % d'un cœur ; 9 % avec nettoyage | 3,3 % ; 8,1 % avec 3 personnes |
-| Client, 25 personnes qui parlent | 18 % | 14,5 % |
+| Du micro au haut-parleur, hors réseau | 80 ms ; 110 ms avec nettoyage | 79 ; 108 |
+| Client, en parlant | 4 % d'un cœur ; 9 % avec nettoyage | 4,3–4,4 %, un peu au-dessus ; 7,6 % avec 3 personnes |
+| Client, 25 personnes qui parlent | 18 % | 15–16 % |
 | Dont la connexion seule, avec une autre personne | | 0,6–0,8 % au niveau `s` ; 2,5 Mo |
-| Après l'appel | 0 % | moins de 0,01 % |
-| Mémoire du client | +20 Mo pour le son, +50 Mo pour la vidéo | 7–16 ; 32–40 |
-| Programme du client | +5 Mo pour le son | non mesuré |
+| Client, micro coupé | – | 1,2 % ; rien si le son est coupé aussi |
+| Après l'appel | 0 % | plus aucun thread |
+| Son inventé, pour une voix | 1 % sur un réseau propre, 5 % avec 5 % de pertes | 0 % ; 0,7–1,0 % |
+| Mémoire du client | +20 Mo pour le son, +50 Mo pour la vidéo | 7–17 ; 32–40 |
+| Programme du client | +5 Mo pour le son | 3,6 Mo pour un programme qui n'a rien d'autre |
 | Serveur, 50 personnes, 3 qui parlent | 15 % d'un cœur de VPS, 20 Mo | 2,6 %, +9 Mo, tout le son arrivé |
 
 Bande passante (calculée) : 14 Mb/s pour 50 personnes en vocal ; 43 Mb/s pour un partage à 4 Mb/s avec 10 spectateurs, 107 avec 25.
 Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 à 4 Mb/s, 80 Mb/s au total ; la vidéo est refusée avant que la voix n'en souffre.
-`opt-level = 3` sur des crates choisis accélère libopus mais **pas** ceux en Rust tant que `lto` vaut `fat` ou `thin`. Avant l'étape 3, comparez l'application entière au niveau 2 et avec `lto = "off"` : taille, mémoire, vitesse.
+**Niveaux d'optimisation.** Avec le profil de publication actuel (`s`, `lto = "fat"`), les limites ci-dessus sont dépassées : 6,5 %, 11 % et 22 à 24 %. Il suffit d'augmenter le niveau de crates choisis, contrairement à ce qui avait d'abord été mesuré : ceux de la transformée de Fourier et le nôtre doivent en faire partie. En microsecondes pour 10 ms de son (100 valent 1 % d'un cœur), avec la taille de l'exemple `talk`, le tout avant de baisser l'effort de l'encodeur de 9 à 7 :
+
+| Profil de publication | Micro, tout le nettoyage | 25 personnes entendues | Taille |
+|---|---|---|---|
+| `s`, `fat` (aujourd'hui) | 420 | 1315 | 2,50 Mo |
+| `s`, `fat`, ces crates en 2 | 208 | 684 | 3,56 Mo |
+| `s`, `fat`, ces crates en 3 | 208 | 676 | 3,63 Mo |
+| tout en 2, `fat` | 212 | 672 | 3,18 Mo |
+| tout en 3, `fat` | 210 | 676 | 3,25 Mo |
+| `s`, `thin`, ces crates en 3 | 216 | 748 | 3,90 Mo |
+| `s`, `off`, ces crates en 3 | 304 | 765 | 3,91 Mo |
+
+Proposé, quand `core` utilisera le son, et à vérifier sur la taille de l'application entière : `opt-level = 2` dans `[profile.release.package]` pour `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`.
 
 ## Étapes
 
@@ -155,9 +170,13 @@ Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, 
 
 ## Encore ouvert
 
-1. macOS : `cpal` ne démarre pas en dessous de 14.2 et nous annonçons 11. Nous essayons de garder 11
-   avec une petite copie corrigée qui cherche deux fonctions à l'exécution ; si la CI montre que
-   cela ne marche pas, le minimum passe à 14.2.
+1. macOS : `cpal` demande au système deux fonctions qui n'existent que depuis 14.2, et nous annonçons
+   11. Au lieu d'une copie corrigée, `crates/audio` définit lui-même ces deux fonctions, qui
+   refusent : l'éditeur de liens ne demande alors plus rien au système. Vérifié sur un programme lié
+   depuis Linux, par un test sous macOS et à l'empaquetage. La CI n'a que macOS 15 : **personne ne
+   l'a démarré de macOS 11 à 14.1**. Si cela échoue, le minimum passe à 14.2.
 2. Sans certificat Apple, macOS perd probablement l'autorisation du micro à chaque mise à jour.
+   Tant qu'elle est refusée, macOS donne probablement du silence au lieu d'une erreur, ce que nous
+   ne pourrions pas distinguer.
 3. Télécharger OpenH264 chez Cisco ajoute un hôte à la règle 6 de l'architecture, et H.264 est
    couvert par des brevets : à régler avant la sortie de l'étape 6.

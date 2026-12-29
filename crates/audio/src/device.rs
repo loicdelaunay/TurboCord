@@ -35,7 +35,8 @@ pub trait Backend: Send {
     /// To be read when the settings are open, not watched.
     fn devices(&mut self) -> Result<Devices>;
 
-    /// `None` is the default device, followed when the user chooses another one. Never what a
+    /// `None` is the default device, followed when the user chooses another one. A device that is
+    /// not there gives [`Error::NoDevice`]: the engine then takes the default one. Never what a
     /// speaker plays: some systems offer it as a microphone, and it would send others to themselves.
     fn open_input(&mut self, device: Option<&DeviceId>, input: Box<dyn Input>) -> Result<Box<dyn OpenDevice>>;
 
@@ -60,9 +61,15 @@ pub trait Output: Send {
 pub trait OpenDevice {
     /// The device really in use, which may not be the one that was asked for.
     fn name(&self) -> &str;
+
+    /// Asked every few seconds: whether another device should be opened instead, because it became
+    /// the default one and the system does not move sound by itself.
+    fn outdated(&mut self) -> bool {
+        false
+    }
 }
 
 /// The devices of this computer. Opens nothing by itself.
 pub fn system() -> Box<dyn Backend> {
-    todo!()
+    Box::new(crate::system::System)
 }
