@@ -71,10 +71,10 @@ type OnValue = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
 /// What a [`ThinSlider`] remembers: where it was drawn.
 #[derive(Default)]
-struct Place(Rc<Cell<Bounds<Pixels>>>);
+pub(crate) struct Place(pub Rc<Cell<Bounds<Pixels>>>);
 
 /// The slider being dragged: nothing to show under the pointer.
-struct Dragged(EntityId);
+pub(crate) struct Dragged(pub EntityId);
 
 impl Render for Dragged {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
