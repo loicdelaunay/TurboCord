@@ -206,7 +206,7 @@ Mesa's software renderer, which alone maps about 100 MB of shared libraries:
 | Started with `--hidden` | 31 MB | 4 MB | 10 ms in 40 s |
 
 The window appears about 0.2 s after the start, or after a click on the icon. The program
-is 42 MB (12 MB once compressed with `xz`), of which about 5 MB are the engine of the
+is 52 MB (16 MB once compressed with `xz`), of which about 5 MB are the engine of the
 extensions. A real graphics card was never measured.
 
 The allocator stays the one of the system, which gives its free pages back when the window

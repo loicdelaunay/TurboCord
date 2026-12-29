@@ -164,19 +164,19 @@ Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à 
 Bande passante (calculée) : 14 Mb/s pour 50 personnes en vocal ; 43 Mb/s pour un partage à 4 Mb/s avec 10 spectateurs, 107 avec 25.
 Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 à 4 Mb/s, 80 Mb/s au total ; la vidéo est refusée avant que la voix n'en souffre.
 
-**Niveaux d'optimisation.** Avec le profil de publication actuel (`s`, `lto = "fat"`), les limites ci-dessus sont dépassées : 6,5 %, 11 % et 22 à 24 %. Il suffit d'augmenter le niveau de crates choisis, contrairement à ce qui avait d'abord été mesuré : ceux de la transformée de Fourier et le nôtre doivent en faire partie. En microsecondes pour 10 ms de son (100 valent 1 % d'un cœur), avec la taille de l'exemple `talk`, le tout avant de baisser l'effort de l'encodeur de 9 à 7 :
+**Niveaux d'optimisation.** Avec tout en `s` et `lto = "fat"`, les limites ci-dessus sont dépassées : 6,5 %, 11 % et 22 à 24 %. Il suffit d'augmenter le niveau de crates choisis, contrairement à ce qui avait d'abord été mesuré : ceux de la transformée de Fourier et le nôtre doivent en faire partie. En microsecondes pour 10 ms de son (100 valent 1 % d'un cœur), avec la taille de l'exemple `talk`, le tout avant de baisser l'effort de l'encodeur de 9 à 7 :
 
 | Profil de publication | Micro, tout le nettoyage | 25 personnes entendues | Taille |
 |---|---|---|---|
-| `s`, `fat` (aujourd'hui) | 420 | 1315 | 2,50 Mo |
-| `s`, `fat`, ces crates en 2 | 208 | 684 | 3,56 Mo |
+| `s`, `fat` (avant) | 420 | 1315 | 2,50 Mo |
+| **`s`, `fat`, ces crates en 2** (aujourd'hui) | 208 | 684 | 3,56 Mo |
 | `s`, `fat`, ces crates en 3 | 208 | 676 | 3,63 Mo |
 | tout en 2, `fat` | 212 | 672 | 3,18 Mo |
 | tout en 3, `fat` | 210 | 676 | 3,25 Mo |
 | `s`, `thin`, ces crates en 3 | 216 | 748 | 3,90 Mo |
 | `s`, `off`, ces crates en 3 | 304 | 765 | 3,91 Mo |
 
-Proposé maintenant que `core` utilise le son, et à vérifier sur la taille de l'application entière, qui n'a pas été construite avec lui : `opt-level = 2` dans `[profile.release.package]` pour `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`.
+Adopté : `[profile.release.package]` met en 2 `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`. Pour l'application entière sous Linux, construite des deux façons le 29 décembre 2026, cela donne 52,02 Mo au lieu de 51,61, et 15,7 Mo au lieu de 15,5 une fois compressée avec `xz`.
 
 ## Étapes
 

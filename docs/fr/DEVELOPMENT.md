@@ -216,7 +216,7 @@ partagées :
 | Démarré avec `--hidden` | 31 Mo | 4 Mo | 10 ms en 40 s |
 
 La fenêtre apparaît environ 0,2 s après le démarrage, ou après un clic sur l'icône. Le programme
-pèse 42 Mo (12 Mo une fois compressé avec `xz`), dont environ 5 Mo pour le moteur des extensions.
+pèse 52 Mo (16 Mo une fois compressé avec `xz`), dont environ 5 Mo pour le moteur des extensions.
 Aucune mesure n'a été faite avec une vraie carte graphique.
 
 L'allocateur reste celui du système, qui rend ses pages libres à la fermeture de la fenêtre

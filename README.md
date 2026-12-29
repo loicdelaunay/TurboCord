@@ -125,7 +125,7 @@ Discord's own two clients, and the five community clients written in Rust that p
 
 | Client | Memory at rest | Processor at rest | Start, until… | Download |
 |---|---|---|---|---|
-| **TurboCord** | 200 MB, of which 61 of its own | 0.4–0.6 % of a core | 0.2 s, window | none yet (program: 42 MB) |
+| **TurboCord** | 200 MB, of which 61 of its own | 0.4–0.6 % of a core | 0.2 s, window | none yet (program: 52 MB) |
 | Discord | 400 MB to 2 GB | 1.1–1.9 % | about 5 s, interface | 165 MB |
 | Discord Phoenix | 58–290 MB | 0.1–0.3 % | under 1 s, window | 231 MB |
 | Dorion | about 370 MB | ? | ? | 5–12 MB, 98–137 on Linux |
