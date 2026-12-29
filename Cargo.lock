@@ -10491,6 +10491,7 @@ dependencies = [
  "davey",
  "flate2",
  "futures",
+ "hyper-util",
  "parking_lot",
  "percent-encoding",
  "rcgen",

@@ -215,7 +215,7 @@ fn delete_account(tx: &mut Tx, user: Snowflake) -> Result<()> {
         "event_users",
         "notes",
         "notification_settings",
-        "past_timeouts",
+        "past_members",
         "read_states",
         "settings_proto",
         "thread_members",

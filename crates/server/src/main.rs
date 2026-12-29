@@ -6,7 +6,7 @@ use std::{
     thread::available_parallelism,
 };
 use tracing_subscriber::EnvFilter;
-use turbocord_server::{Server, admin::Admin, config::Config};
+use turbocord_server::{Server, admin::Admin, check::Verdict, config::Config};
 
 /// Self-hosted chat server for TurboCord.
 #[derive(Parser)]
@@ -33,6 +33,8 @@ enum Command {
     Invite(Invite),
     /// Copy all data into a directory, even while the server runs.
     Backup { directory: PathBuf },
+    /// Say whether voice can work with this configuration, as far as this machine can tell.
+    Check,
 }
 
 #[derive(Args)]
@@ -187,6 +189,15 @@ fn main() -> Result<()> {
         Command::Backup { directory } => {
             Admin::open(config)?.backup(&directory)?;
             println!("Backup written to {}.", directory.display());
+            Ok(())
+        }
+        Command::Check => {
+            let findings = turbocord_server::check::voice(&config);
+            findings.iter().for_each(|finding| println!("{finding}"));
+            let wrong = findings.iter().filter(|f| f.verdict == Verdict::Wrong).count();
+            if wrong > 0 {
+                bail!("{wrong} to correct before voice works");
+            }
             Ok(())
         }
     }

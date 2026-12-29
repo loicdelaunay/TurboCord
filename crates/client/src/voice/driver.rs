@@ -1,4 +1,4 @@
-//! The task that owns a connection: a state machine around a WebSocket and a UDP socket.
+//! The task that owns a connection: a state machine around a WebSocket and the way of the packets.
 //!
 //! The two are cut and repaired apart from one another: a WebSocket that is being resumed does not
 //! stop the sound.
@@ -7,7 +7,8 @@ use super::{
     Frame, Options, Person, PersonState, Reason, Route, Shared, SoundFrame, Status, Target, VoiceEvent, Want,
     group::{Change, Group},
     link::{Link, LinkEvent},
-    path::{self, MAX_DATAGRAM, Path, Track},
+    path::{self, Arrival, MAX_DATAGRAM, Path, Track},
+    tunnel::Way,
 };
 use crate::{Direction, Endpoints, Inspector, Record, inspect::watching, jitter};
 use std::{
@@ -28,8 +29,8 @@ use turbocord_model::{
     },
 };
 use turbocord_rtp::{
-    AUDIO_CLOCK, Header, Kind, Mode, OPUS, Opener, Packet, RENEW_BELOW, SILENCE, Sealer, SessionKey, Side, discovery,
-    is_newer,
+    AUDIO_CLOCK, Header, Kind, Mode, OPUS, Opener, Packet, RENEW_BELOW, Rtcp, SILENCE, Sealer, SessionKey, Side,
+    discovery, is_newer,
 };
 use url::Url;
 
@@ -52,6 +53,10 @@ const GIVE_UP: [Duration; 2] = [Duration::from_secs(30), Duration::from_secs(120
 /// Questions about our address, further and further apart.
 const DISCOVERIES: u32 = 5;
 const FIRST_DISCOVERY: Duration = Duration::from_millis(200);
+/// Of those questions, how many go without an answer before a tunnel is opened: 1.4 s.
+const PATIENCE: u32 = 3;
+/// For the search as a whole where there is a tunnel. Our server waits 20 s.
+const FIND_WITHIN: Duration = Duration::from_secs(15);
 /// Packets that do not come back for this long call for another session.
 const NO_ANSWER: Duration = Duration::from_secs(30);
 
@@ -117,7 +122,7 @@ enum Phase {
     Finding(Finding),
     /// The address was given. It can only be once: a cut here loses the session.
     Choosing {
-        path: Path,
+        path: Box<Path>,
         mode: Mode,
         ours: bool,
     },
@@ -125,19 +130,22 @@ enum Phase {
 }
 
 struct Finding {
-    path: Path,
+    path: Box<Path>,
+    begun: Instant,
     mode: Mode,
     /// The server is one of ours, which counts its packets in its own half.
     ours: bool,
     prove: bool,
     asked: u32,
     next: Instant,
-    /// To be sent once the WebSocket is there.
-    found: Option<ProtocolData>,
+    /// The way that answered, and what to send once the WebSocket is there.
+    found: Option<(Route, ProtocolData)>,
 }
 
 struct Call {
-    path: Path,
+    path: Box<Path>,
+    /// As in [`Finding`].
+    ours: bool,
     sealer: Sealer,
     opener: Opener,
     /// `None` on a stage, where Discord may do without.
@@ -289,7 +297,7 @@ enum Wake {
     Time,
     Link(LinkEvent),
     Frame(Frame),
-    Datagram(usize),
+    Path(Arrival),
 }
 
 impl Driver {
@@ -384,10 +392,10 @@ impl Driver {
             self.show();
             self.stalled |= !self.pending.is_empty() && events.capacity() == 0;
             let deadline = self.deadline();
-            let path = match &self.phase {
+            let path = match &mut self.phase {
                 Phase::New => None,
                 Phase::Finding(Finding { path, .. }) | Phase::Choosing { path, .. } => Some(path),
-                Phase::Talking(call) => Some(&call.path),
+                Phase::Talking(call) => Some(&mut call.path),
             };
             let wake = tokio::select! {
                 biased;
@@ -405,7 +413,7 @@ impl Driver {
                 () = sleep_until(deadline) => Wake::Time,
                 event = next(&mut self.line.link), if self.pending.is_empty() => Wake::Link(event),
                 Some(frame) = self.frames.recv() => Wake::Frame(frame),
-                length = receive(path, &mut buffer) => Wake::Datagram(length),
+                arrival = receive(path, &mut buffer) => Wake::Path(arrival),
             };
             match wake {
                 Wake::Taken => {}
@@ -417,13 +425,13 @@ impl Driver {
                 Wake::Time => self.tick().await?,
                 Wake::Link(event) => self.link_event(event).await?,
                 Wake::Frame(frame) => self.send_sound(frame).await?,
-                Wake::Datagram(length) => {
-                    self.datagram(&mut buffer[..length]).await?;
+                Wake::Path(arrival) => {
+                    self.arrival(arrival, &mut buffer).await?;
                     // Those that came with it, without going round for each.
                     for _ in 1..BATCH {
-                        let Phase::Talking(call) = &self.phase else { break };
-                        let Some(length) = call.path.receive_now(&mut buffer) else { break };
-                        self.datagram(&mut buffer[..length]).await?;
+                        let Phase::Talking(call) = &mut self.phase else { break };
+                        let Some(arrival) = call.path.receive_now(&mut buffer) else { break };
+                        self.arrival(arrival, &mut buffer).await?;
                     }
                 }
             }
@@ -475,15 +483,20 @@ impl Driver {
         }
         match &mut self.phase {
             Phase::Finding(finding) if finding.found.is_none() && finding.next <= now => {
-                if finding.asked == DISCOVERIES {
+                let other_way = finding.path.has_tunnel();
+                if if other_way { now - finding.begun >= FIND_WITHIN } else { finding.asked == DISCOVERIES } {
                     return Err(Reason::NoRoute);
                 }
-                finding.next = now + FIRST_DISCOVERY * 2u32.pow(finding.asked);
+                if other_way && (finding.asked >= PATIENCE || !finding.path.has_udp()) {
+                    finding.path.open_tunnel(now);
+                }
+                finding.next = now + FIRST_DISCOVERY * 2u32.pow(finding.asked.min(if other_way { 3 } else { 4 }));
                 finding.asked += 1;
-                finding.path.discover().await;
+                finding.path.discover(Route::Udp, finding.prove).await;
             }
             Phase::Talking(call) if call.path.deadline() <= now => {
-                call.path.ping(now).await;
+                let report = if call.ours && call.path.is_lost() { call.report() } else { None };
+                call.path.tick(now, report.as_deref()).await;
                 // Without a WebSocket either, it is for the WebSocket to say when it is over.
                 let silent = call.path.silent_since().is_some_and(|since| now - since > NO_ANSWER);
                 if silent && self.line.online.is_some() {
@@ -777,17 +790,16 @@ impl Driver {
         let Some(server) = path::server(&ready.ip, ready.port, self.official).filter(|_| ready.ssrc != 0) else {
             return Err(Reason::Incompatible);
         };
-        // Later: a WebSocket in place of UDP, with the token that `extras` gives.
-        if !self.options.udp {
-            return Err(Reason::NoRoute);
-        }
         let extras = ready.turbocord.as_ref().filter(|_| !self.official);
-        let path = Path::open(server, ready.ssrc).await.map_err(|error| {
+        let token = extras.and_then(|extras| extras.tunnel_token.clone());
+        let way = token.and_then(|token| Way::beside(&self.line.address, token));
+        let path = Path::open(server, ready.ssrc, self.options.udp, way).await.map_err(|error| {
             tracing::debug!(%error, "no way to the voice server");
             Reason::NoRoute
         })?;
         self.phase = Phase::Finding(Finding {
-            path,
+            path: Box::new(path),
+            begun: Instant::now(),
             mode,
             ours: extras.is_some(),
             prove: extras.is_some_and(|extras| extras.proof),
@@ -804,9 +816,10 @@ impl Driver {
         if !ready || self.line.online.is_none() {
             return;
         }
-        let Phase::Finding(finding) = std::mem::replace(&mut self.phase, Phase::New) else { return };
-        let select =
-            SelectProtocol { protocol: "udp".into(), data: finding.found.unwrap_or_default(), codecs: Vec::new() };
+        let Phase::Finding(mut finding) = std::mem::replace(&mut self.phase, Phase::New) else { return };
+        let (route, data) = finding.found.unwrap_or((Route::Udp, ProtocolData::default()));
+        finding.path.choose(route, Instant::now());
+        let select = SelectProtocol { protocol: "udp".into(), data, codecs: Vec::new() };
         self.line.send(&ClientMessage::SelectProtocol(select));
         self.line.deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
         self.phase = Phase::Choosing { path: finding.path, mode: finding.mode, ours: finding.ours };
@@ -834,6 +847,7 @@ impl Driver {
         self.line.deadline = None;
         self.phase = Phase::Talking(Box::new(Call {
             path,
+            ours,
             sealer: Sealer::new(key.clone(), Side::Client),
             // How Discord counts is not known.
             opener: Opener::new(key, ours.then_some(Side::Server)),
@@ -1014,29 +1028,50 @@ impl Driver {
         Ok(())
     }
 
-    async fn datagram(&mut self, datagram: &mut [u8]) -> Outcome {
+    async fn arrival(&mut self, arrival: Arrival, buffer: &mut [u8]) -> Outcome {
+        match arrival {
+            Arrival::Datagram(length, by) => self.datagram(&mut buffer[..length], by).await,
+            Arrival::Tunnel => {
+                if let Phase::Finding(finding) = &self.phase
+                    && finding.path.tunnel_is_open()
+                {
+                    // There is no address to learn, but the answer shows that it works.
+                    finding.path.discover(Route::Tunnel, false).await;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    async fn datagram(&mut self, datagram: &mut [u8], by: Route) -> Outcome {
         let now = Instant::now();
         let kind = Kind::of(datagram);
         match &mut self.phase {
             Phase::Finding(finding) if kind == Some(Kind::Discovery) && finding.found.is_none() => {
                 let answer = discovery::Response::read(datagram).filter(|answer| answer.ssrc == finding.path.ssrc);
                 if let Some(answer) = answer {
-                    finding.found = Some(ProtocolData {
+                    let data = ProtocolData {
                         address: answer.address.to_string(),
                         port: answer.port,
                         mode: finding.mode.name().into(),
                         proof: answer.proof.filter(|_| finding.prove).map(|proof| proof.to_string()),
-                    });
+                    };
+                    finding.found = Some((by, data));
                     self.select();
                 }
             }
             Phase::Talking(call) => match kind {
                 Some(Kind::Ping) => {
-                    if let Some(latency) = call.path.answered(datagram, now) {
+                    if let Some(latency) = call.path.answered(datagram, by, now) {
                         self.shared.measures.lock().latency = Some(latency);
                     }
                 }
-                Some(kind @ (Kind::Rtp | Kind::Rtcp)) => self.packet(kind, datagram, now),
+                Some(Kind::Discovery) => {
+                    if discovery::Response::read(datagram).is_some_and(|answer| answer.ssrc == call.path.ssrc) {
+                        call.path.found(by, now).await;
+                    }
+                }
+                Some(kind @ (Kind::Rtp | Kind::Rtcp)) => self.packet(kind, datagram, by, now),
                 _ => {}
             },
             _ => {}
@@ -1045,11 +1080,11 @@ impl Driver {
     }
 
     /// A packet that claims to come from someone.
-    fn packet(&mut self, kind: Kind, datagram: &mut [u8], now: Instant) {
+    fn packet(&mut self, kind: Kind, datagram: &mut [u8], by: Route, now: Instant) {
         let Phase::Talking(call) = &mut self.phase else { return };
         let size = datagram.len() as u64;
         let Ok(opened) = call.opener.open(datagram) else { return };
-        call.path.heard(now);
+        call.path.heard(by, now);
         {
             let mut measures = self.shared.measures.lock();
             measures.packets_received += 1;
@@ -1135,7 +1170,7 @@ impl Driver {
         let status = match &self.phase {
             Phase::Talking(call) => {
                 if self.line.online.is_some() && call.path.silent_since().is_none() {
-                    Status::Connected { encrypted: call.group.is_some(), route: Route::Udp }
+                    Status::Connected { encrypted: call.group.is_some(), route: call.path.route() }
                 } else {
                     Status::Reconnecting
                 }
@@ -1145,6 +1180,9 @@ impl Driver {
         if status != self.status {
             self.status = status;
             self.pending.push_back(VoiceEvent::Status(status));
+            if let Status::Connected { route, .. } = status {
+                self.shared.measures.lock().route = Some(route);
+            }
         }
         if std::mem::take(&mut self.people_changed) {
             let now = Instant::now();
@@ -1199,7 +1237,16 @@ async fn next(link: &mut Option<Link>) -> LinkEvent {
     }
 }
 
-async fn receive(path: Option<&Path>, buffer: &mut [u8]) -> usize {
+impl Call {
+    /// A sealed packet that says nothing: it only proves where we are.
+    fn report(&mut self) -> Option<Vec<u8>> {
+        let (mut sealed, report) = (Vec::new(), Rtcp::ReceiverReport { ssrc: self.path.ssrc, reports: Vec::new() });
+        let left = self.sealer.left() >= RENEW_BELOW;
+        (left && self.sealer.append(&mut sealed, |out| report.write(out)).is_ok()).then_some(sealed)
+    }
+}
+
+async fn receive(path: Option<&mut Box<Path>>, buffer: &mut [u8]) -> Arrival {
     match path {
         Some(path) => path.receive(buffer).await,
         None => std::future::pending().await,

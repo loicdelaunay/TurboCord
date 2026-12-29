@@ -2,7 +2,7 @@
 
 [English](../VOICE.md)
 
-État : plan du 29 décembre 2026, corrigé après relecture. Déjà faits : les paquets (`crates/rtp`), les messages (`turbocord_model::voice`), le serveur pour les salons vocaux (étape 1), la connexion (`client::voice`, étape 2), le son (`crates/audio`) et l'appel qui les réunit (`core::call`) : deux comptes se parlent dans un salon vocal. La fenêtre ne le montre pas encore. **(U)** marque ce qui n'est connu que par une documentation non officielle et par d'autres clients.
+État : plan du 29 décembre 2026, corrigé après relecture. Déjà faits : les paquets (`crates/rtp`), les messages (`turbocord_model::voice`), le serveur pour les salons vocaux (étape 1), la connexion (`client::voice`, étape 2), le son (`crates/audio`) et l'appel qui les réunit (`core::call`) : deux comptes se parlent dans un salon vocal, y compris là où l'UDP est bloqué (étape 4). **(U)** marque ce qui n'est connu que par une documentation non officielle et par d'autres clients.
 
 ## Décisions
 
@@ -43,9 +43,9 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 
   Les trames ne voyagent pas avec les évènements, contrairement à la première version de ce plan : elles arrivent par centaines chaque seconde et mieux vaut les perdre que les recevoir en retard, alors qu'aucun évènement ne doit se perdre. `Receive` est appelé directement depuis le réseau.
 
-  Deux tâches : l'une détient le WebSocket, l'autre tout le reste, pour qu'un WebSocket bloqué ne retienne jamais le son. Ce que fait `client::voice` quand quelque chose va mal :
+  Deux tâches : l'une détient le WebSocket, l'autre tout le reste, pour qu'un WebSocket bloqué ne retienne jamais le son. Une troisième transporte les paquets tant qu'un tunnel est ouvert. Ce que fait `client::voice` quand quelque chose va mal :
 
-  - Coupure : il reprend de lui-même, le son continuant pendant ce temps, et abandonne au bout de deux minutes (`Unreachable`), ou de 30 s s'il n'a jamais eu de session. Trois pings perdus de suite : il continue depuis un autre port UDP ; toujours rien après 30 s : `SessionLost`.
+  - Coupure : il reprend de lui-même, le son continuant pendant ce temps, et abandonne au bout de deux minutes (`Unreachable`), ou de 30 s s'il n'a jamais eu de session. Trois pings perdus de suite : il continue depuis un autre port UDP, et [par un tunnel](#là-où-ludp-est-bloqué) avec notre serveur ; toujours rien après 30 s : `SessionLost`. Un ping qui suit un doute est accompagné d'un rapport vide et scellé, pour notre serveur seulement : une personne dont le micro est coupé n'envoie rien d'autre qui dise où elle est.
   - Une clé qui n'arrive pas en 10 s, ou une personne illisible pendant une seconde, se voit sur cette personne (`Unreadable`). La connexion rejoint alors le groupe avec un nouveau KeyPackage, après une op 31 s'il s'agissait du son de quelqu'un : au plus une fois toutes les 10 s, puis 20, 40, jusqu'à 10 minutes, car n'importe qui peut envoyer du bruit.
   - Une op 4 sans clé utilisable, un mode de scellement inconnu, une adresse absurde : `Incompatible`. La version 0 : `Unencrypted`.
   - Toute personne qui peut nous lire figure dans `People`, même quand le serveur dit qu'elle est partie. Seules les personnes qu'il a annoncées un jour entrent dans le groupe.
@@ -63,7 +63,7 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
   - Une personne à qui le serveur coupe le micro le garde fermé jusqu'à ce que le serveur dise le contraire, même pendant qu'il est absent.
   - Aller sur une autre instance démarre un autre moteur de son : les numéros des personnes se mélangeraient.
 - **`app`** dessine et demande. Les extensions ne reçoivent ni son, ni image, ni clé.
-- **`server::voice`** : `states` (qui est où, dans le hub), `socket` (WebSocket vocal), `dave` et `mls` (service de chiffrement), `relay`. Il ne décode ni ne mélange jamais. Tout le monde a la vidéo et la détection de la voix dans les nouvelles guildes (`DEFAULT_EVERYONE`), et dans celles qui existaient (`005.sql`).
+- **`server::voice`** : `states` (qui est où, dans le hub), `socket` (WebSocket vocal), `dave` et `mls` (service de chiffrement), `relay`, `tunnel`. Il ne décode ni ne mélange jamais. Tout le monde a la vidéo et la détection de la voix dans les nouvelles guildes (`DEFAULT_EVERYONE`), et dans celles qui existaient (`005.sql`).
 
 ## Entre le client et le serveur
 
@@ -108,8 +108,19 @@ Notre serveur répond à l'opération 4 par les deux évènements, dans cet ordr
 
 **À nous seulement**, utilisé quand l'op 2 l'annonce dans `turbocord: {proof, tunnel_token}`, jamais envoyé à Discord :
 
-- une preuve de 16 octets, différente pour chaque adresse, à la fin du champ d'adresse de la réponse de découverte (les clients doivent s'arrêter au premier zéro, comme documenté), répétée dans l'op 1 sous le nom `data.proof` (en hexadécimal) ;
-- là où l'UDP est bloqué, un WebSocket sur `{endpoint}/tunnel` qui transporte les mêmes datagrammes, découverte comprise, un par message binaire. Son premier message est le texte de `tunnel_token`. Le chemin est choisi avant l'op 1, qui n'est envoyée qu'une fois.
+- une preuve de 16 octets, différente pour chaque adresse, à la fin du champ d'adresse de la réponse de découverte répétée dans l'op 1 sous le nom `data.proof` (en hexadécimal). Seulement pour une question qui la demande, avec un 1 à la place de la preuve : certains clients retirent les zéros à la fin de l'adresse au lieu de s'arrêter au premier ;
+- un tunnel, ci-dessous.
+
+### Là où l'UDP est bloqué
+
+Un WebSocket sur `{endpoint}/tunnel`, sur le port HTTPS, transporte les mêmes datagrammes, scellés de la même façon, découverte comprise, un par message binaire. Son premier message est le texte de `tunnel_token`, qui n'ouvre que le tunnel de cette session. Il y en a un par session : un nouveau ferme l'ancien. Pour le relais, ce n'est qu'une autre adresse : il applique les mêmes règles à chaque paquet, et n'y répond aux pings qu'une fois que les paquets y vont. La découverte y répond `0.0.0.0` et le port 0 : une op 1 avec le port 0 désigne le tunnel.
+
+- **Quand.** En rejoignant : après trois questions sans réponse, 1,4 s, l'UDP étant toujours interrogé ; le premier chemin qui répond est pris, et rien au bout de 15 s donne `NoRoute`. Pendant un appel : notre serveur est interrogé toutes les 2 s au lieu de 5, et trois réponses manquantes ouvrent un tunnel, donc au bout de 5 s au plus. Le serveur envoie là d'où vient le dernier paquet scellé : aucun message ne dit que le chemin a changé, et l'appel, ses clés et ses compteurs restent les mêmes.
+- **Revenir à l'UDP : oui.** Un tunnel livre dans l'ordre : un paquet perdu retarde tous les suivants ; et un ordinateur portable va du bureau à la maison. Depuis le tunnel, l'UDP est interrogé au bout de 30 s, puis deux fois plus rarement à chaque fois, jusqu'à 5 minutes, et aussitôt quand le réseau change ou que l'ordinateur se réveille. Il faut cinq réponses de suite ; le tunnel reste jusqu'à ce que quelque chose revienne par l'UDP. Un UDP qui ne tient pas est redemandé de plus en plus tard, pour que le son n'aille pas de l'un à l'autre.
+- **Le son en retard est abandonné, pas mis en attente.** Ce qui attend plus de 0,2 s quitte la file, le plus ancien d'abord (`rtp::tunnel`). Cela ne suffit pas : le système, et un proxy en chemin, prendraient des secondes de son impossibles à reprendre. Chaque côté envoie donc un ping du WebSocket toutes les 0,1 s de son ; quand l'un d'eux met 0,25 s de plus que d'habitude à revenir, plus rien ne part tant qu'ils ne sont pas tous revenus, puis ce qui est encore frais part.
+- **Limites.** Le son et la vidéo sont comptés par le relais comme en UDP. Un tunnel accepte 1000 messages par seconde et se ferme au-delà, de 2048 octets chacun ; il se ferme après 30 s de silence, et avec l'appel. En ouvrir un compte parmi les connexions de son adresse.
+- **Discord n'en a pas** : `NoRoute` y dit que le réseau bloque la voix.
+- **Avec un proxy dans le système**, que l'UDP contournerait, seul le tunnel sert, dès le début. Sur Discord, `Endpoints::is_behind_proxy` dit que le son n'y passera pas : à annoncer avant de rejoindre.
 
 ## Sécurité
 
@@ -121,7 +132,7 @@ Notre serveur répond à l'opération 4 par les deux évènements, dans cet ordr
 6. Il n'envoie qu'à une adresse de même IP que le WebSocket, ou qui a répété la preuve. Cela vaut aussi quand une adresse change. Les inconnus ne reçoivent que du silence, les compteurs répétés sont rejetés.
 7. Le client n'envoie du son qu'à une adresse qui a répondu à sa découverte, et borne chaque nombre donné par un serveur (heartbeat, taille des listes, taille des images).
 8. Aucun token, aucune `secret_key`, aucun contenu MLS dans les journaux ni l'inspecteur.
-9. L'UDP ne suit pas le proxy du système. Si un proxy est réglé, passez par le WebSocket sur notre serveur ; sur Discord, avertissez avant de vous connecter.
+9. L'UDP ne suit pas le proxy du système. Si un proxy est réglé, seul le tunnel sert sur notre serveur ; sur Discord, avertissez avant de vous connecter.
 10. Les lecteurs de paquets et de MLS ne contiennent pas d'`unsafe`, ne paniquent jamais (`panic = "abort"` arrêterait tout) et sont éprouvés avec des données aléatoires.
 11. Sur Discord : vrai nom, seulement sur un clic, seulement la qualité à laquelle le compte a droit.
 
@@ -141,6 +152,9 @@ Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à 
 | Mémoire du client | +20 Mo pour le son, +50 Mo pour la vidéo | 7–17 ; 32–40 |
 | Programme du client | +5 Mo pour le son | 3,6 Mo pour un programme qui n'a rien d'autre |
 | Serveur, 50 personnes, 3 qui parlent | 15 % d'un cœur de VPS, 20 Mo | 2,6 %, +9 Mo, tout le son arrivé |
+| Serveur, 10 personnes, 3 qui parlent | | en UDP 0,7–0,8 % ; toutes par un tunnel, sans TLS, 2,9–3,9 % |
+
+**Le tunnel** (`measure_ten_people_in_tunnels`, sur la machine partagée) : il ajoute 0,3 ms en boucle locale. Sur une ligne de 40 ms aller-retour qui perd 5 % des paquets dans chaque sens (`scripts/try-network.py`), le son attend 90 à 145 ms avant d'être joué au lieu de 35 à 50 en UDP, et 0,5 à 1,2 % en est inventé au lieu de 5 % : la connexion renvoie ce qui est perdu. À 160 ms aller-retour, il attend 170 à 365 ms, 3 à 5 % des paquets sont abandonnés et 6 à 7 % du son est inventé.
 
 Bande passante (calculée) : 14 Mb/s pour 50 personnes en vocal ; 43 Mb/s pour un partage à 4 Mb/s avec 10 spectateurs, 107 avec 25.
 Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 à 4 Mb/s, 80 Mb/s au total ; la vidéo est refusée avant que la voix n'en souffre.
@@ -163,10 +177,10 @@ Proposé maintenant que `core` utilise le son, et à vérifier sur la taille de 
 
 Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, un micro synthétique (une note par personne) et un relais UDP qui perd, retarde et mélange les paquets à partir d'une graine fixe. La CI vérifie des comptes et des plafonds généreux ; les limites de processeur se mesurent sur une machine connue.
 
-1. **Relais** (fait). `rtp`, `server::voice`, états, permissions, déplacer et déconnecter, limites, Docker et le guide. Le tunnel, les salons d'inactivité (AFK) et les évènements dans un salon vocal n'y sont pas. *Terminé quand* discord.js non modifié, la `libdave` actuelle et `davey` s'entendent à travers les arrivées, les reprises, les révocations, un commit que tous refusent, un membre qui ne répond jamais et de fausses op 31 ; et quand les lecteurs résistent aux données aléatoires.
+1. **Relais** (fait). `rtp`, `server::voice`, états, permissions, déplacer et déconnecter, limites, Docker et le guide. Les salons d'inactivité (AFK) et les évènements dans un salon vocal n'y sont pas. *Terminé quand* discord.js non modifié, la `libdave` actuelle et `davey` s'entendent à travers les arrivées, les reprises, les révocations, un commit que tous refusent, un membre qui ne répond jamais et de fausses op 31 ; et quand les lecteurs résistent aux données aléatoires.
 2. **Connexion.** `client::voice`. *Terminé quand* deux clients échangent toutes leurs trames et survivent à une coupure et à un endpoint nul ; et quand une clé manquante est signalée comme une erreur. **Terminé** pour le son, face à un petit serveur propre à ses tests (`crates/client/tests/voice`), puis face à `turbocord-server` et à côté de discord.js.
 3. **Son et salons.** Appareils, test du micro, seuil de la voix, touche pour parler dans la fenêtre, se couper ou couper une personne, volumes, sons d'arrivée et de départ, ordinateur gardé éveillé, nombre de places, mentions des licences, texte de macOS pour le micro. *Terminé quand* chaque note ressort chez les autres, avec moins de 1 % de son inventé sur un réseau propre et moins de 5 % avec 5 % de pertes. **Fait** sauf la fenêtre, l'ordinateur gardé éveillé et les autorisations du système : `crates/core/tests/calls` fait s'entendre jusqu'à quatre applications, à travers les déplacements, les modérateurs, les coupures, un serveur redémarré et 5 % de pertes dans chaque sens.
-4. **Vie réelle.** Déplacer et déconnecter quelqu'un, limites, repli sur le WebSocket, touche globale pour parler là où le système le permet, Docker (`443:443/udp`), pare-feu, guide (l'UDP 443 est peut-être déjà pris par un proxy en HTTP/3). *Terminé quand* un appel marche avec l'UDP bloqué. **Première version publiée : les salons vocaux.**
+4. **Vie réelle.** Déplacer et déconnecter quelqu'un, limites, repli sur le WebSocket, touche globale pour parler là où le système le permet, Docker (`443:443/udp`), pare-feu, guide (l'UDP 443 est peut-être déjà pris par un proxy en HTTP/3). *Terminé quand* un appel marche avec l'UDP bloqué. **Première version publiée : les salons vocaux.** **Fait** : déplacer et déconnecter, le tunnel, l'hébergement (`turbocord-server check`, fichiers et guide). Des appels avec l'UDP bloqué dès le début et en cours de route sont dans `crates/core/tests/calls` ; `scripts/try-network.py` les essaie entre des espaces de noms réseau, derrière un NAT et sur une ligne qui retarde, perd et bloque.
 5. **Appels.** Sonner, répondre, refuser, groupes, personnes bloquées, réponse sur un autre appareil. *Terminé quand* deux comptes s'appellent, l'un des deux redémarrant en cours de route.
 6. **Regarder.** H.264 dans un volet, image complète après une perte, rien de reçu quand c'est caché. *Terminé quand* les images d'un fichier enregistré correspondent à 0 et 2 % de pertes, et qu'une vidéo abîmée n'arrête que son propre volet.
 7. **Envoyer l'écran**, puis son audio. *Terminé quand* un écran virtuel arrive et que le débit suit la liaison simulée.
@@ -178,7 +192,8 @@ Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, 
 - **Discord, avec un vrai compte de votre choix**, après l'avertissement habituel : rejoindre, être entendu par un client officiel, un appel privé, regarder, puis partager. Aucun test automatique ne contacte Discord. D'ici là, tout cela est annoncé comme non testé.
 - De vrais micros, des casques Bluetooth, l'écho d'une pièce.
 - Windows, macOS, Wayland : permissions, appareils, capture, une vraie carte graphique.
-- Un vrai VPS : charge, IPv6, Docker, UDP depuis d'autres réseaux.
+- Un vrai VPS : charge, IPv6, Docker, UDP depuis d'autres réseaux. L'IPv6 n'a jamais été essayé, même en boucle locale : la machine des tests n'en a pas.
+- Un réseau qui bloque vraiment l'UDP : une entreprise, un hôtel. Certains arrêtent aussi les longs WebSockets.
 
 ## Encore ouvert
 

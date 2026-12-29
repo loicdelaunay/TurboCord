@@ -10,8 +10,8 @@ rent (1 vCPU, 512 MB of memory). Nobody gets in without an invitation.
 messages, roles and permissions, files, reactions, emojis, stickers, polls,
 search, presence, scheduled events, webhooks, directory, audit log, two-factor
 authentication.
-**What it does not do**: bots, link previews. Voice channels are ready here, but the application
-cannot join them yet; video comes later: see the [plan](VOICE.md).
+**What it does not do**: bots, link previews. Voice channels are there; video comes later: see
+the [plan](VOICE.md).
 
 ## 1. What you need
 
@@ -96,6 +96,8 @@ Nothing answers? Read the log: `docker compose logs server`, or
 that HTTPS works. An error there almost always comes from the DNS (step 2) or
 from port 443 (step 3). A line `voice channels are off` says that something else
 already uses port 443 in UDP: see [Voice](#voice).
+
+Every new guild has a voice channel, *General*: join it from two places to try it.
 
 ## 6. Invite people
 
@@ -187,6 +189,7 @@ can also be an environment variable: `TURBOCORD_NAME`, or
 | `user reset-2fa NAME` | Turn two-factor authentication off for someone who lost their codes. |
 | `invite create [--uses N] [--days N] [--guild ID]` | Invitation to register. |
 | `backup DIRECTORY` | Copy all data, even while the server runs. |
+| `check` | Say what is wrong with the voice port and its address. |
 
 `init`, `user add` and `user reset-password` print a generated password; with
 `--password-stdin` they read yours from the standard input instead.
@@ -229,8 +232,11 @@ every address of the container, and publish the port to the local machine only:
       TURBOCORD_ALLOW_PLAIN_HTTP: "true"
       # Where the proxy comes from: here, the networks of Docker.
       TURBOCORD_TRUSTED_PROXIES: '["172.16.0.0/12"]'
+      # Voice goes round the proxy, which may already have 443 in UDP.
+      TURBOCORD_VOICE__PORT: 50000
     ports:
       - "127.0.0.1:3080:3080"
+      - "50000:50000/udp"
 ```
 
 To try it at home without a domain, replace `TURBOCORD_DOMAIN` with
@@ -239,8 +245,43 @@ network, and publish `"3080:3080"`. Everything then travels unencrypted.
 
 ### Voice
 
-Sound does not go through HTTPS but straight to the server, over UDP. Everybody shares one
-port, whatever the number of channels.
+Sound goes straight to the server over **UDP**, on one port whatever the number of channels: 443
+unless told otherwise. With the installation above, nothing is to be configured. Three things have
+to be true:
+
+1. **UDP 443 is open** in the firewall of the VPS (`sudo ufw allow 443/udp`) *and* in the panel of
+   the hosting provider, where TCP and UDP are often two separate rules.
+2. **Nothing else holds that port.** A proxy with HTTP/3 does: see below.
+3. **The domain leads to the VPS itself**, not to a service such as Cloudflare.
+
+The server says what it can see of this by itself:
+
+```sh
+docker compose exec server turbocord-server check
+# or
+sudo turbocord-server --config /etc/turbocord/turbocord-server.toml check
+```
+
+```
+ok     UDP port 443 is held by the server, which is running
+ok     packets go to 203.0.113.7, an address of this machine
+look   a firewall cannot be seen from here: UDP 443 must be open on this machine and at its host. …
+```
+
+`WRONG` is to be corrected, `look` is for you to judge. It asks nobody but the DNS. A firewall can
+only be seen from outside: join a voice channel from another network, such as a phone's shared
+connection, then read the log. A line `voice: someone goes through HTTPS, … and nobody was ever
+reached over UDP` means that the port is closed.
+
+**Networks that block UDP**, in some companies and hotels, still work: after a second and a half
+without an answer, or up to five during a call, the application goes through a WebSocket on the
+HTTPS port (`/voice/tunnel`), as encrypted as before and with the same limits. The sound is then
+less steady: over HTTPS, one lost packet delays the next ones, and what is more than 0.2 s late is
+dropped. The application comes back to UDP by itself. That is a rescue: with the port closed for
+everybody, everybody hears worse, and each person costs the processor
+[about five times more](VOICE.md#budget).
+
+#### Settings
 
 ```toml
 [voice]
@@ -252,14 +293,11 @@ people_per_channel = 25
 total_mbps = 80
 ```
 
-- **Behind a reverse proxy** too, clients come to this UDP port directly: open it on the machine,
-  and publish it if the server is in a container (`"443:443/udp"`). A proxy that offers HTTP/3
-  (Caddy does) already uses 443 in UDP: choose another number for `port`, the same one
-  everywhere. `trusted_proxies` has to be right: people whose packets do not come from the same
-  address as their HTTPS connection lose the sound when their network changes, and hear nothing at
-  all with other applications.
+- **Another port**: with Docker, a line `TURBOCORD_VOICE__PORT=50000` in `.env`; otherwise `port`.
+  Open the same number in UDP in the firewalls. Applications learn it from the server.
 - **When the domain does not lead to the server itself**, because it goes through a service such as
-  Cloudflare, give the address of the server in `address`.
+  Cloudflare, give the address of the server in `address`. The address of the VPS is then visible
+  to your members.
 - **Bandwidth** is what runs out first. Three people talking at once take about 3 Mb/s in a channel
   of 10, 7 in a channel of 25, 14 with 50 (calculated). Processor and memory hardly count: see
   the [measures](VOICE.md#budget).
@@ -267,8 +305,51 @@ total_mbps = 80
   of everyone in the channel, which weighs more and more as it grows.
 - Someone who arrives in a full channel gets no answer, as on Discord.
 - `enabled = false` closes the port, and voice channels can no longer be created.
+- **Buffers of the system.** The server asks for 1 MB, and most systems give 200 kB: enough for
+  voice. [`turbocord-sysctl.conf`](../deploy/turbocord-sysctl.conf) raises the limit, for the videos to come.
 
 A restart ends the calls: clients come back by themselves.
+
+#### Voice behind a reverse proxy
+
+A reverse proxy only passes HTTPS on. Voice packets go round it: open the UDP port on the machine,
+and publish it if the server is in a container. **443 in UDP may already belong to the proxy**, for
+HTTP/3. Either leave it to the proxy and choose another number, which is the simplest:
+
+```toml
+[voice]
+port = 50000
+```
+
+or turn HTTP/3 off there, and voice keeps 443, which more networks let through:
+
+- Caddy, at the top of the `Caddyfile`: `{ servers { protocols h1 h2 } }`, on several lines;
+- nginx: remove the lines `listen … quic`;
+- Traefik: remove `http3` from the entry point, and publish `443:443/udp` for this server only.
+
+`trusted_proxies` has to be right: people whose packets do not come from the same address as their
+HTTPS connection lose the sound when their network changes, and hear nothing at all with other
+applications. With nginx, WebSockets have to be allowed explicitly:
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; "" close; }
+
+server {
+    listen 443 ssl;
+    server_name chat.example.org;
+    # ssl_certificate …; ssl_certificate_key …;
+    client_max_body_size 25m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+```
 
 ### Data directory
 

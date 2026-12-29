@@ -57,12 +57,12 @@ impl Tx<'_> {
         if joined == 0 {
             return Ok(false);
         }
-        // Leaving and coming back does not end a timeout.
-        let sql = "DELETE FROM past_timeouts WHERE guild_id = ? AND user_id = ? RETURNING until";
-        if let Some(until) = self.one(sql, [id.db(), user.db()], |r| r.uint(0))? {
-            let sql = "UPDATE members SET timeout_until = ? WHERE guild_id = ? AND user_id = ?";
-            self.run(sql, [until.db(), id.db(), user.db()])?;
-        }
+        // Leaving and coming back ends neither a timeout nor the silence of voice channels.
+        let sql = "UPDATE members SET (timeout_until, mute, deaf) = (nullif(p.until, 0), p.mute, p.deaf)
+                   FROM past_members p WHERE p.guild_id = ?1 AND p.user_id = ?2
+                   AND members.guild_id = ?1 AND members.user_id = ?2";
+        self.run(sql, [id.db(), user.db()])?;
+        self.run("DELETE FROM past_members WHERE guild_id = ? AND user_id = ?", [id.db(), user.db()])?;
         self.touch(id);
         super::settings::restrict_joined(self, user, id)?;
         let state = GuildState::load(self, id)?.map(Arc::new).ok_or(Error::UNKNOWN_GUILD)?;
@@ -88,10 +88,11 @@ impl Tx<'_> {
     }
 
     pub fn remove_member(&mut self, guild: &GuildState, user: Snowflake) -> Result<()> {
-        self.run("DELETE FROM past_timeouts WHERE until <= ?", [now_ms().db()])?;
+        self.run("DELETE FROM past_members WHERE until <= ? AND NOT (mute OR deaf)", [now_ms().db()])?;
         self.run(
-            "INSERT OR REPLACE INTO past_timeouts SELECT guild_id, user_id, timeout_until FROM members
-             WHERE guild_id = ? AND user_id = ? AND timeout_until > ?",
+            "INSERT OR REPLACE INTO past_members (guild_id, user_id, until, mute, deaf)
+             SELECT guild_id, user_id, coalesce(timeout_until, 0), mute, deaf FROM members
+             WHERE guild_id = ? AND user_id = ? AND (timeout_until > ? OR mute OR deaf)",
             [guild.id.db(), user.db(), now_ms().db()],
         )?;
         self.run("DELETE FROM members WHERE guild_id = ? AND user_id = ?", [guild.id.db(), user.db()])?;

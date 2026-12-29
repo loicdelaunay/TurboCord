@@ -2,7 +2,7 @@
 
 [Français](fr/VOICE.md)
 
-Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`), the server for voice channels (step 1), the connection (`client::voice`, step 2), the sound (`crates/audio`) and the call that joins them (`core::call`): two accounts talk in a voice channel. The window does not show it yet. **(U)** marks what is known only from unofficial documentation and other clients.
+Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`), the server for voice channels (step 1), the connection (`client::voice`, step 2), the sound (`crates/audio`) and the call that joins them (`core::call`): two accounts talk in a voice channel, also where UDP is blocked (step 4). **(U)** marks what is known only from unofficial documentation and other clients.
 
 ## Decisions
 
@@ -43,9 +43,9 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 
   Frames do not travel with the events, unlike the first version of this plan: they come by the hundreds each second and are better dropped than late, while no event may be lost. `Receive` is called straight from the network.
 
-  Two tasks: one owns the WebSocket, the other everything else, so that a stuck WebSocket never holds the sound back. What `client::voice` does when things go wrong:
+  Two tasks: one owns the WebSocket, the other everything else, so that a stuck WebSocket never holds the sound back. A third one carries the packets while a tunnel is open. What `client::voice` does when things go wrong:
 
-  - Cut: it resumes by itself, the sound going on meanwhile, and gives up after two minutes (`Unreachable`), or 30 s without a first session. Pings lost three times in a row: it goes on from another UDP port; still nothing after 30 s: `SessionLost`.
+  - Cut: it resumes by itself, the sound going on meanwhile, and gives up after two minutes (`Unreachable`), or 30 s without a first session. Pings lost three times in a row: it goes on from another UDP port, and [through a tunnel](#where-udp-is-blocked) with our server; still nothing after 30 s: `SessionLost`. A ping after a doubt comes with an empty sealed report, for our server only: someone muted sends nothing else that would tell where they are now.
   - A key that does not come within 10 s, or someone who cannot be read for a second, is shown on that person (`Unreadable`). The connection then joins the group again, with another key package, after op 31 if it was someone's sound: at most once every 10 s, then 20, 40, up to 10 minutes, since anybody can send noise.
   - An op 4 without a usable key, an unknown sealing mode, a senseless address: `Incompatible`. Version 0: `Unencrypted`.
   - Whoever can read us is in `People`, even when the server says that they left. Only people it once announced are let into the group.
@@ -63,7 +63,7 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
   - Someone silenced by the server stays so, microphone closed, until the server says otherwise, even while it is away.
   - Going to another instance starts another sound engine: the numbers of people would be mixed up.
 - **`app`** draws and asks. Plugins receive no sound, picture or key.
-- **`server::voice`**: `states` (who is where, in the hub), `socket` (voice WebSocket), `dave` and `mls` (encryption service), `relay`. It never decodes or mixes. Everyone has Video and voice activity in new guilds (`DEFAULT_EVERYONE`), and in those that existed (`005.sql`).
+- **`server::voice`**: `states` (who is where, in the hub), `socket` (voice WebSocket), `dave` and `mls` (encryption service), `relay`, `tunnel`. It never decodes or mixes. Everyone has Video and voice activity in new guilds (`DEFAULT_EVERYONE`), and in those that existed (`005.sql`).
 
 ## Between client and server
 
@@ -108,8 +108,19 @@ Our server answers operation 4 with both events, in that order. The same state s
 
 **Ours only**, used when op 2 announces it in `turbocord: {proof, tunnel_token}`, never sent to Discord:
 
-- a proof of 16 bytes, different for each address, at the end of the address field of the discovery answer (clients must stop at the first zero, as documented), repeated in op 1 as `data.proof` (hexadecimal);
-- where UDP is blocked, a WebSocket at `{endpoint}/tunnel` that carries the same datagrams, discovery included, one per binary message. Its first message is the text of `tunnel_token`. The route is chosen before op 1, which is only sent once.
+- a proof of 16 bytes, different for each address, at the end of the address field of the discovery answer repeated in op 1 as `data.proof` (hexadecimal). Only for a request that asks for it, with a 1 where the proof goes: some clients trim the zeros at the end of the address instead of stopping at the first one;
+- a tunnel, below.
+
+### Where UDP is blocked
+
+A WebSocket at `{endpoint}/tunnel`, on the HTTPS port, carries the same datagrams, sealed the same way, discovery included, one per binary message. Its first message is the text of `tunnel_token`, which opens the tunnel of that session only. There is one per session: a newer one closes the former. It is only another address for the relay, which applies the same rules to each packet; pings are answered there only once the packets go there. Discovery answers `0.0.0.0` and port 0: an op 1 with port 0 means the tunnel.
+
+- **When.** Joining: after three questions without an answer, 1.4 s, while UDP goes on being asked; the first way that answers is taken, and nothing after 15 s is `NoRoute`. During a call: our server is asked every 2 s instead of 5, and three answers missing open a tunnel, thus after 5 s at most. The server sends wherever the last sealed packet came from: no message says that the way changed, and the call, its keys and its counters stay the same.
+- **Coming back to UDP: yes.** A tunnel delivers in order, so that one lost packet delays all those behind it, and a laptop goes from an office to a home. From the tunnel, UDP is asked after 30 s, then twice as rarely each time, up to 5 minutes, and at once when the network changes or the computer wakes up. Five answers in a row are needed; the tunnel stays until something comes back by UDP. A UDP that does not hold is asked again later and later, for the sound not to go back and forth.
+- **Late sound is dropped, not queued.** What waits more than 0.2 s leaves the queue, the oldest first (`rtp::tunnel`). That is not enough: the system, and a proxy on the way, would take seconds of sound that cannot be taken back. So each side sends a ping of the WebSocket every 0.1 s of sound; when one takes 0.25 s more than usual to come back, nothing more leaves until all have, then what is still fresh does.
+- **Limits.** Sound and video are counted by the relay as over UDP. A tunnel takes 1000 messages a second and closes beyond, 2048 bytes each; it closes after 30 s of silence, and with the call. Opening one counts with the connections of its address.
+- **Discord has none**: there, `NoRoute` says that the network blocks voice.
+- **With a proxy in the system**, which UDP would go round, only the tunnel is used, from the start. On Discord, `Endpoints::is_behind_proxy` tells that the sound will not go through it: to be said before joining.
 
 ## Security
 
@@ -121,7 +132,7 @@ Our server answers operation 4 with both events, in that order. The same state s
 6. It only sends to an address with the same IP as the WebSocket, or that repeated the proof. This also holds when an address changes. Strangers get silence, repeated counters are dropped.
 7. The client sends sound only to an address that answered its discovery, and bounds every number a server gives (heartbeat, list sizes, picture size).
 8. No token, `secret_key` or MLS content in logs or the inspector.
-9. UDP does not follow the system proxy. With a proxy set, use the WebSocket on our server; on Discord, warn before connecting.
+9. UDP does not follow the system proxy. With a proxy set, only the tunnel is used on our server; on Discord, warn before connecting.
 10. Packet and MLS readers contain no `unsafe`, never panic (`panic = "abort"` would stop everything) and are fuzzed.
 11. On Discord: real name, only on a click, only the quality the account is entitled to.
 
@@ -141,6 +152,9 @@ Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` thro
 | Client memory | +20 MB sound, +50 MB video | 7–17; 32–40 |
 | Client program | +5 MB for sound | 3.6 MB for a program with nothing else |
 | Server, 50 people, 3 talking | 15 % of a VPS core, 20 MB | 2.6 %, +9 MB, all the sound delivered |
+| Server, 10 people, 3 talking | | by UDP 0.7–0.8 %; all of them by a tunnel, without TLS, 2.9–3.9 % |
+
+**The tunnel** (`measure_ten_people_in_tunnels`, on the shared machine): it adds 0.3 ms on loopback. On a line of 40 ms there and back that loses 5 % of the packets each way (`scripts/try-network.py`), the sound waits 90 to 145 ms before it is played instead of 35 to 50 by UDP, and 0.5 to 1.2 % of it is invented instead of 5 %: the connection sends again what is lost. At 160 ms there and back it waits 170 to 365 ms, 3 to 5 % of the packets are dropped and 6 to 7 % of the sound is invented.
 
 Bandwidth (calculated): 14 Mb/s for 50 people in voice; 43 Mb/s for one 4 Mb/s stream with 10 viewers, 107 with 25.
 Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/s, 80 Mb/s in total; video is refused before voice suffers.
@@ -163,10 +177,10 @@ Proposed now that `core` uses the sound, and to be checked on the size of the wh
 
 Tests run on loopback, with the real server, two or more `Core`, a synthetic microphone (one tone per person) and a UDP forwarder that loses, delays and reorders from a fixed seed. CI checks counts and generous ceilings; CPU limits are measured on one known machine.
 
-1. **Relay** (built). `rtp`, `server::voice`, states, permissions, moving and disconnecting, limits, Docker and the guide. The tunnel, AFK channels and events in a voice channel are not there. *Done when* unmodified discord.js, current `libdave` and `davey` hear each other through joins, resume, revocation, a commit that everybody refuses, a member who never answers and false op 31; the readers survive fuzzing.
+1. **Relay** (built). `rtp`, `server::voice`, states, permissions, moving and disconnecting, limits, Docker and the guide. AFK channels and events in a voice channel are not there. *Done when* unmodified discord.js, current `libdave` and `davey` hear each other through joins, resume, revocation, a commit that everybody refuses, a member who never answers and false op 31; the readers survive fuzzing.
 2. **Connection.** `client::voice`. *Done when* two clients exchange every frame, survive a cut and a null endpoint; a missing key is reported as an error. **Done** for sound, against a small server of its own tests (`crates/client/tests/voice`), then against `turbocord-server` and next to discord.js.
 3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss. **Built** except the window, the computer kept awake and the system permissions: `crates/core/tests/calls` has up to four applications hear one another, through moves, moderators, cuts, a restarted server and 5 % of loss each way.
-4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.**
+4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.** **Built**: moving and disconnecting, the tunnel, hosting (`turbocord-server check`, files and guide). Calls with UDP blocked from the start and midway are in `crates/core/tests/calls`; `scripts/try-network.py` tries them between network namespaces, behind a NAT and on a line that delays, loses and blocks.
 5. **Calls.** Ringing, answering, refusing, groups, blocked people, answered on another device. *Done when* two accounts call each other, one restarting midway.
 6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane.
 7. **Sending the screen**, then its sound. *Done when* a virtual screen arrives and the rate follows the simulated link.
@@ -178,7 +192,8 @@ Tests run on loopback, with the real server, two or more `Core`, a synthetic mic
 - **Discord, with a real account of your choice**, after the usual warning: joining, being heard by an official client, a private call, watching, then sharing. No automated test contacts Discord. Until then these are announced as untested.
 - Real microphones, Bluetooth headsets, echo in a room.
 - Windows, macOS, Wayland: permissions, devices, capture, a real graphics card.
-- A real VPS: load, IPv6, Docker, UDP from other networks.
+- A real VPS: load, IPv6, Docker, UDP from other networks. IPv6 was never tried, not even on loopback: the machine that ran the tests has none.
+- A network that really blocks UDP: a company, a hotel. Some also stop long WebSockets.
 
 ## Still open
 

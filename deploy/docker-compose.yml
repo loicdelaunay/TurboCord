@@ -14,12 +14,15 @@ services:
       TURBOCORD_DOMAIN: ${TURBOCORD_DOMAIN:?set the DNS name of the server}
       # Told to the certificate authority (optional).
       TURBOCORD_ACME__EMAIL: ${TURBOCORD_ACME__EMAIL:-}
+      # UDP port of voice.
+      TURBOCORD_VOICE__PORT: ${TURBOCORD_VOICE__PORT:-443}
     ports:
       - "80:80"
       - "443:443"
-      # Voice. If a proxy with HTTP/3 already has it, choose another number, here on both
-      # sides and in TURBOCORD_VOICE__PORT.
-      - "443:443/udp"
+      # Voice: a line of its own, for UDP. If something else already has this port, such as a
+      # proxy with HTTP/3, choose another one in .env: TURBOCORD_VOICE__PORT=50000. The number is
+      # the same on both sides, since the server tells it to the applications.
+      - "${TURBOCORD_VOICE__PORT:-443}:${TURBOCORD_VOICE__PORT:-443}/udp"
     volumes:
       - data:/data
     # Each connection takes one, and 1024 are quickly held.

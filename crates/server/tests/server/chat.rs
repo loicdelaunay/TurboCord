@@ -15,7 +15,7 @@ async fn two_people_talk() {
     let (alice, bob, guild, channel) = pair(&server).await;
     let (mut a, mut b) = (alice.connect().await, bob.connect().await);
     assert_eq!(b.ready["guilds"][0]["id"], guild);
-    assert_eq!(b.ready["guilds"][0]["channels"].as_array().unwrap().len(), 2);
+    assert_eq!(b.ready["guilds"][0]["channels"].as_array().unwrap().len(), 4);
 
     alice.post(&format!("/channels/{channel}/typing"), json!({})).await.ok();
     assert_eq!(b.expect("TYPING_START").await["user_id"], alice.id);

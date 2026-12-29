@@ -43,14 +43,18 @@ impl FromStr for Proof {
     }
 }
 
-/// The question, from a client that was given `ssrc`.
-pub fn request(ssrc: u32) -> [u8; SIZE] {
-    packet(1, ssrc)
+/// The question, from a client that was given `ssrc`. `prove` asks for a [`Proof`] with the
+/// answer, where a zero is expected: for our server only.
+pub fn request(ssrc: u32, prove: bool) -> [u8; SIZE] {
+    let mut out = packet(1, ssrc);
+    out[PROOF] = prove.into();
+    out
 }
 
-/// The SSRC of whoever asks.
-pub fn read_request(datagram: &[u8]) -> Option<u32> {
-    read(1, datagram)
+/// The SSRC of whoever asks, and whether they want a proof. Without asking they get none: some
+/// clients only trim the zeros at the end of the address, and would take it for a part of it.
+pub fn read_request(datagram: &[u8]) -> Option<(u32, bool)> {
+    Some((read(1, datagram)?, datagram.get(PROOF) == Some(&1)))
 }
 
 fn packet(kind: u16, ssrc: u32) -> [u8; SIZE] {
@@ -109,8 +113,9 @@ mod tests {
     fn a_request_is_the_documented_one() {
         let mut expected = [0; 74];
         expected[..8].copy_from_slice(&[0, 1, 0, 70, 0, 0, 0x32, 0x47]);
-        assert_eq!(request(12871), expected);
-        assert_eq!(read_request(&expected), Some(12871));
+        assert_eq!(request(12871, false), expected);
+        assert_eq!(read_request(&expected), Some((12871, false)));
+        assert_eq!(read_request(&request(12871, true)), Some((12871, true)));
         assert_eq!(read_request(&expected[..73]), None);
         assert_eq!(Response::read(&expected), None);
     }

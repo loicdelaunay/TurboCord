@@ -181,7 +181,7 @@ fn ready(app: &App, session: &Session, hello: &Identify, address: IpAddr) -> Ser
         port: app.voice.relay.as_ref().map_or(0, |r| r.port),
         modes: Mode::ALL.iter().map(|m| m.name().to_owned()).collect(),
         streams: (0..MAX_LAYERS).zip(&hello.streams).map(given).collect(),
-        turbocord: Some(Extras { proof: true, tunnel_token: None }),
+        turbocord: Some(Extras { proof: true, tunnel_token: Some(session.tunnel.clone()) }),
     })
 }
 

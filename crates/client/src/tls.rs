@@ -1,4 +1,8 @@
-use crate::{Error, Result, endpoints::is_local};
+use crate::{
+    Error, Result,
+    endpoints::{is_encrypted, is_local},
+};
+use hyper_util::client::proxy::matcher::Matcher;
 use rustls::ClientConfig;
 use rustls_platform_verifier::BuilderVerifierExt;
 use std::sync::{Arc, OnceLock};
@@ -21,6 +25,13 @@ fn config() -> Result<Arc<ClientConfig>> {
         .map_err(failed)?
         .with_no_client_auth();
     Ok(CONFIG.get_or_init(|| Arc::new(config)).clone())
+}
+
+/// Whether what goes to that server goes through a proxy of the system.
+pub(crate) fn is_behind_proxy(server: &Url) -> bool {
+    let scheme = if is_encrypted(server) { "https" } else { "http" };
+    let address = format!("{scheme}://{}", server.authority()).parse();
+    !is_local(server) && address.is_ok_and(|address| Matcher::from_system().intercept(&address).is_some())
 }
 
 pub(crate) const HTTP1: &[&str] = &["http/1.1"];

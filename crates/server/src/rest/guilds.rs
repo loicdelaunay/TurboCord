@@ -70,7 +70,7 @@ async fn create(State(app): State<Arc<App>>, me: Login, In(new): In<NewGuild>) -
     .await
 }
 
-/// The guild with its default role, a category and a first channel.
+/// The guild with its default role, and a first channel of each kind in a category of its own.
 pub fn create_guild(tx: &mut Tx, owner: Snowflake, name: &str) -> Result<Snowflake> {
     let ids = &tx.app.ids;
     let (id, category, channel) = (ids.next(), ids.next(), ids.next());
@@ -85,6 +85,12 @@ pub fn create_guild(tx: &mut Tx, owner: Snowflake, name: &str) -> Result<Snowfla
     let insert = "INSERT INTO channels (id, guild_id, kind, name, parent_id) VALUES (?, ?, ?, ?, ?)";
     tx.run(insert, (category.db(), id.db(), ChannelKind::Category.code(), "Text", None::<i64>))?;
     tx.run(insert, (channel.db(), id.db(), ChannelKind::Text.code(), "general", category.db()))?;
+    // Not `app.voice`: this also serves on the command line, where nothing listens.
+    if tx.app.config.voice.enabled {
+        let (category, voice) = (tx.app.ids.next(), tx.app.ids.next());
+        tx.run(insert, (category.db(), id.db(), ChannelKind::Category.code(), "Voice", None::<i64>))?;
+        tx.run(insert, (voice.db(), id.db(), ChannelKind::Voice.code(), "General", category.db()))?;
+    }
     tx.run(
         "INSERT INTO members (guild_id, user_id, joined_at) VALUES (?, ?, ?)",
         [id.db(), owner.db(), now_ms().db()],

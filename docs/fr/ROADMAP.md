@@ -18,6 +18,7 @@ Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.
 - [x] Permissions : se connecter, parler, couper le micro ou le son des autres, priorité
 - [x] Limites réglables : débit, nombre de personnes par salon et pour tout le serveur
 - [x] Port UDP à ouvrir : Docker, systemd, pare-feu, et le guide d'hébergement
+- [x] La voix par HTTPS là où un réseau bloque l'UDP
 
 **Application**
 - [ ] Rejoindre un salon vocal sur Discord et sur votre serveur, chacun par sa propre

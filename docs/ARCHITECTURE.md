@@ -87,7 +87,8 @@ Tokens inside messages are `Secret`, keys `SecretKey`: printing an event never s
 ### rtp: the packets of a call
 
 Everything both sides read and write over UDP, without network or clock: `Kind::of` tells a
-datagram apart, then `discovery`, `ping`, `Packet` with its `Extensions`, `rtcp`, `Ssrcs`.
+datagram apart, then `discovery`, `ping`, `Packet` with its `Extensions`, `rtcp`, `Ssrcs`. Where UDP
+is blocked, `tunnel::Queue` says what may leave through a WebSocket, and drops what is late.
 
 ```rust
 pub enum Mode { Aes256Gcm, XChaCha20Poly1305 }      // Mode::choose(&ready.modes)
@@ -134,7 +135,7 @@ pub trait Inspector: Send + Sync { fn record(&self, entry: Record); fn enabled(&
 - A renewed token (`edit_account`, `enable_totp`...) is in use at once in `Rest`; the
   caller stores it and hands it to `GatewayHandle::set_token`.
 
-`voice` is one connection to a voice server: WebSocket, UDP, encryption, resume. A channel, a
+`voice` is one connection to a voice server: WebSocket, UDP or the tunnel that replaces it, encryption, resume. A channel, a
 private call, a stream sent and a stream watched are the same type. It knows neither a sound card
 nor a codec, and nothing of the main gateway.
 
@@ -154,6 +155,8 @@ pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn vide
 - Nothing leaves while nobody could read it: `Sender::sound` then does nothing.
 - `VOICE_SERVER_UPDATE` with a null endpoint is not its business: `core` drops the handle, and
   connects again when the next one comes.
+- Which way the packets go is its own business, and may change during a call: `Status::Connected`
+  and `Measures::route` tell. `Reason::NoRoute`: the network blocks UDP, and there is no tunnel.
 
 ### audio: the sound of a call
 
@@ -414,6 +417,7 @@ axum and SQLite (WAL, one writer, three readers) in one binary; schema in
   while the writer is held, like the rest, and are judged again each time their guild changes. A
   thread waits for the packets (`voice::relay`) and never for a database: the other side writes
   permissions in its table. `voice::dave` decides on the encryption without network or clock.
+  `voice::tunnel` is another way to the relay, never another set of rules.
   Locks go from the writer to the hub, the calls, then the relay, never backwards.
 - Every action on a guild goes through `Tx::audit` or `Tx::audit_change`, kept 90 days.
 - A sensitive action calls `Ctx::require_mfa`. Tickets and proofs are signed, not stored.

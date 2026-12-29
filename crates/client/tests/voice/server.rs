@@ -6,7 +6,7 @@ use futures::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     net::SocketAddr,
     sync::Arc,
     time::Duration,
@@ -16,7 +16,7 @@ use tokio::{
     sync::mpsc,
 };
 use tokio_tungstenite::{
-    accept_hdr_async,
+    WebSocketStream, accept_hdr_async,
     tungstenite::{
         Message,
         handshake::server::{ErrorResponse, Request, Response},
@@ -42,6 +42,10 @@ pub struct Knobs {
     /// Who receives damaged commits.
     pub damaged: HashSet<u64>,
     pub network: Network,
+    /// Whether anything passes by UDP, and through a tunnel, which is only offered to those who
+    /// come while it does.
+    pub udp: bool,
+    pub tunnel: bool,
     /// How long to wait for operation 23.
     pub patience: Duration,
 }
@@ -126,6 +130,10 @@ pub struct Room {
     /// Addresses that the network forgot.
     pub blocked: HashSet<SocketAddr>,
     pub connections: u32,
+    /// Datagrams received by UDP.
+    pub datagrams: u32,
+    /// The tunnels, under addresses that nobody has.
+    tunnels: HashMap<SocketAddr, mpsc::UnboundedSender<Vec<u8>>>,
 }
 
 #[derive(Clone)]
@@ -389,7 +397,10 @@ impl Room {
                     "modes": ["aead_aes256_gcm_rtpsize", "aead_xchacha20_poly1305_rtpsize"],
                     "turbocord": { "proof": true },
                 });
-                let ready = merge(ready, &self.knobs.ready);
+                let mut ready = merge(ready, &self.knobs.ready);
+                if self.knobs.tunnel {
+                    ready["turbocord"]["tunnel_token"] = json!(format!("hush-tunnel-{ssrc}"));
+                }
                 self.peer(*me).unwrap().json(2, &ready);
             }
             1 => self.select(*me, d, merge)?,
@@ -415,10 +426,13 @@ impl Room {
         let sender = self.group.external_sender();
         let others = self.others(me);
         let speaking: Vec<Value> = self.peers.iter().filter_map(|p| p.speaking.clone()).collect();
+        let address = self.peer(me).unwrap().address;
+        let tunneled = address.is_some_and(|address| self.tunnels.contains_key(&address));
         let peer = self.peer(me).unwrap();
         assert!(peer.seal.is_none(), "selected twice");
         assert_eq!(d["protocol"], "udp");
-        let proof = ours.then(|| discovery::Proof([7; 16]).to_string());
+        // There is nothing to prove through a tunnel.
+        let proof = (ours && !tunneled).then(|| discovery::Proof([7; 16]).to_string());
         assert_eq!(d["data"]["proof"], json!(proof), "the proof of the discovery");
         let address = format!("{}:{}", d["data"]["address"].as_str().unwrap(), d["data"]["port"]);
         assert_eq!(peer.address, address.parse().ok(), "as discovery told it");
@@ -443,10 +457,11 @@ impl Room {
     fn datagram(&mut self, datagram: &mut [u8], from: SocketAddr) -> Vec<(SocketAddr, Vec<u8>)> {
         match Kind::of(datagram) {
             Some(Kind::Discovery) => {
-                let ssrc = discovery::read_request(datagram).unwrap();
+                let (ssrc, prove) = discovery::read_request(datagram).unwrap();
+                assert!(!prove || self.knobs.ready.get("turbocord") != Some(&Value::Null), "asked of a stranger");
                 let Some(peer) = self.peers.iter_mut().find(|p| p.ssrc == ssrc) else { return vec![] };
                 peer.address = Some(from);
-                let proof = Some(discovery::Proof([7; 16]));
+                let proof = prove.then_some(discovery::Proof([7; 16]));
                 let answer = discovery::Response { ssrc, address: from.ip(), port: from.port(), proof };
                 vec![(from, answer.to_bytes().to_vec())]
             }
@@ -501,6 +516,8 @@ impl Server {
             refusing: false,
             damaged: HashSet::new(),
             network: Network::bad(0, (0, 0)),
+            udp: true,
+            tunnel: false,
             patience: Duration::from_secs(2),
         };
         let room = Room {
@@ -520,6 +537,8 @@ impl Server {
             closed: vec![],
             blocked: HashSet::new(),
             connections: 0,
+            datagrams: 0,
+            tunnels: HashMap::new(),
         };
         let server =
             Self { port: listener.local_addr().unwrap().port(), room: Arc::new(Mutex::new(room)), udp: udp.clone() };
@@ -536,7 +555,10 @@ impl Server {
         tokio::spawn(async move {
             let mut buffer = [0; 2048];
             while let Ok((length, from)) = this.udp.recv_from(&mut buffer).await {
-                this.receive(buffer[..length].to_vec(), from);
+                this.room.lock().datagrams += 1;
+                if this.room.lock().knobs.udp {
+                    this.receive(buffer[..length].to_vec(), from);
+                }
             }
         });
         server
@@ -581,6 +603,13 @@ impl Server {
             if room.blocked.contains(&to) {
                 return;
             }
+            if let Some(tunnel) = room.tunnels.get(&to) {
+                let _ = tunnel.send(datagram);
+                return;
+            }
+            if !room.knobs.udp {
+                return;
+            }
             room.knobs.network.carry()
         };
         let udp = self.udp.clone();
@@ -596,11 +625,16 @@ impl Server {
     }
 
     async fn serve(self, stream: TcpStream) {
+        let mut through = false;
         let check = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
-            assert_eq!(request.uri().to_string(), "/voice?v=8");
+            through = request.uri() == "/voice/tunnel";
+            assert!(through || request.uri() == "/voice?v=8", "{}", request.uri());
             Ok(response)
         };
         let Ok(mut socket) = accept_hdr_async(stream, check).await else { return };
+        if through {
+            return self.carry(socket).await;
+        }
         let (out, mut outgoing) = mpsc::unbounded_channel();
         let hello = json!({ "op": 8, "d": { "v": 8, "heartbeat_interval": self.room.lock().knobs.heartbeat } });
         socket.send(Message::text(hello.to_string())).await.unwrap();
@@ -645,6 +679,29 @@ impl Server {
         if code == Some(1000) {
             room.gone(me);
         }
+    }
+
+    async fn carry(self, mut socket: WebSocketStream<TcpStream>) {
+        let token = socket.next().await.unwrap().unwrap();
+        let ssrc = token.to_text().unwrap().strip_prefix("hush-tunnel-").unwrap().parse::<u32>().unwrap();
+        // Of a range kept for nothing.
+        let here = SocketAddr::from((0xF000_0000u32.to_be_bytes(), ssrc as u16));
+        let (out, mut outgoing) = mpsc::unbounded_channel();
+        self.room.lock().tunnels.insert(here, out);
+        while self.room.lock().knobs.tunnel {
+            tokio::select! {
+                Some(datagram) = outgoing.recv() => {
+                    let _ = socket.send(Message::binary(datagram)).await;
+                }
+                message = socket.next() => match message {
+                    Some(Ok(Message::Binary(datagram))) => self.receive(datagram.to_vec(), here),
+                    Some(Ok(Message::Ping(_))) => {}
+                    _ => break,
+                },
+                () = tokio::time::sleep(Duration::from_millis(50)) => {}
+            }
+        }
+        self.room.lock().tunnels.remove(&here);
     }
 
     fn dave(&self, me: u64, bytes: &[u8]) {

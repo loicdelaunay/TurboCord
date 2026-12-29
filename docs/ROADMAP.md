@@ -18,6 +18,7 @@ How it will be done, in which order and with what limits: [the plan](VOICE.md).
 - [x] Permissions: connecting, speaking, muting and deafening others, priority
 - [x] Limits to set: bitrate, number of people in a channel and on the whole server
 - [x] A UDP port to open: Docker, systemd, firewall, and the hosting guide
+- [x] Voice through HTTPS where a network blocks UDP
 
 **Application**
 - [ ] Joining a voice channel on Discord and on your own server, each over its own

@@ -52,6 +52,15 @@ impl Way {
         assert!(hello.heartbeat_interval > 5_000);
         socket
     }
+
+    pub async fn open_tunnel(&self, token: &str) -> Socket {
+        let (mut socket, _) = connect_async(format!("ws://{}/tunnel", self.endpoint)).await.unwrap();
+        if let MaybeTlsStream::Plain(stream) = socket.get_ref() {
+            stream.set_nodelay(true).unwrap();
+        }
+        socket.send(Message::text(token)).await.unwrap();
+        socket
+    }
 }
 
 /// The next message, which must be in JSON. `None` once the connection is closed.
@@ -145,6 +154,8 @@ pub struct Seen {
     pub resumed: u32,
     pub replayed: u32,
     pub sent: u32,
+    /// Between someone else's mouth and here, for each frame heard.
+    pub delays: Vec<Duration>,
     pub closed: Option<u16>,
 }
 
@@ -156,6 +167,8 @@ pub enum Order {
     Cut(Duration),
     /// Another UDP socket, as when a router forgets the first one.
     Rebind,
+    /// Goes through a tunnel from now on, or by UDP again.
+    Tunnel(bool),
     HangUp,
 }
 
@@ -163,14 +176,21 @@ pub struct Caller {
     pub user: u64,
     pub way: Way,
     pub ssrc: u32,
+    /// Of the tunnel.
+    pub token: String,
     seen: Arc<Mutex<Seen>>,
     orders: mpsc::UnboundedSender<Order>,
 }
+
+/// When each frame was said, by whom and with its number: everybody is in this process.
+static SAID: Mutex<BTreeMap<(u64, u32), Instant>> = Mutex::new(BTreeMap::new());
 
 struct Running {
     way: Way,
     socket: Option<Socket>,
     udp: UdpSocket,
+    tunnel: Option<Socket>,
+    token: String,
     server: SocketAddr,
     ssrc: u32,
     sealer: Sealer,
@@ -200,14 +220,32 @@ impl Caller {
     }
 
     pub async fn connect(way: Way, mode: Mode, manner: Manner) -> Self {
+        Self::connect_by(way, mode, manner, false).await
+    }
+
+    /// Someone who never sends anything over UDP.
+    pub async fn tunneled(way: Way) -> Self {
+        Self::connect_by(way, Mode::Aes256Gcm, Manner::Honest, true).await
+    }
+
+    async fn connect_by(way: Way, mode: Mode, manner: Manner, tunneled: bool) -> Self {
         let mut socket = way.open().await;
         send(&mut socket, ClientMessage::Identify(way.identify())).await;
         let Some((ServerMessage::Ready(ready), None)) = next_json(&mut socket).await else { panic!("not ready") };
         assert_eq!(Mode::choose(&ready.modes), Some(Mode::Aes256Gcm));
         let server = SocketAddr::new(ready.ip.parse().unwrap(), ready.port);
         let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let found = discover(&udp, server, ready.ssrc).await;
-        assert_eq!(found.port, udp.local_addr().unwrap().port());
+        let token = ready.turbocord.unwrap().tunnel_token.unwrap().expose().to_owned();
+        let mut tunnel = None;
+        let found = if tunneled {
+            let tunnel = tunnel.insert(way.open_tunnel(&token).await);
+            tunnel.send(Message::binary(discovery::request(ready.ssrc, false).to_vec())).await.unwrap();
+            let Some(Ok(Message::Binary(answer))) = tunnel.next().await else { panic!("no answer") };
+            discovery::Response::read(&answer).unwrap()
+        } else {
+            discover(&udp, server, ready.ssrc).await
+        };
+        assert_eq!(found.port, if tunneled { 0 } else { udp.local_addr().unwrap().port() });
         let data = ProtocolData {
             address: found.address.to_string(),
             port: found.port,
@@ -226,6 +264,8 @@ impl Caller {
         let mut running = Running {
             socket: Some(socket),
             udp,
+            tunnel,
+            token: token.clone(),
             server,
             ssrc: ready.ssrc,
             sealer: Sealer::new(key.clone(), Side::Client),
@@ -246,7 +286,7 @@ impl Caller {
         running.send_package().await;
         let (orders, received) = mpsc::unbounded_channel();
         tokio::spawn(running.run(received));
-        Self { user: way.user, way, ssrc: ready.ssrc, seen, orders }
+        Self { user: way.user, way, ssrc: ready.ssrc, token, seen, orders }
     }
 
     pub fn order(&self, order: Order) {
@@ -283,7 +323,7 @@ impl Caller {
 }
 
 pub async fn discover(udp: &UdpSocket, server: SocketAddr, ssrc: u32) -> discovery::Response {
-    udp.send_to(&discovery::request(ssrc), server).await.unwrap();
+    udp.send_to(&discovery::request(ssrc, true), server).await.unwrap();
     let mut buffer = [0; 200];
     let (length, _) = timeout(Duration::from_secs(5), udp.recv_from(&mut buffer)).await.expect("no answer").unwrap();
     let answer = discovery::Response::read(&buffer[..length]).unwrap();
@@ -369,7 +409,21 @@ impl Running {
                     None => std::future::pending().await,
                 }
             };
+            let through = async {
+                match &mut self.tunnel {
+                    Some(tunnel) => tunnel.next().await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
+                message = through => match message {
+                    Some(Ok(Message::Binary(datagram))) => self.receive(&mut Vec::from(datagram)),
+                    Some(Ok(Message::Ping(_))) => {}
+                    other => {
+                        assert!(matches!(other, Some(Ok(Message::Close(_))) | None), "{other:?}");
+                        self.tunnel = None;
+                    }
+                },
                 order = orders.recv() => match order {
                     None | Some(Order::HangUp) => {
                         if let Some(mut socket) = self.socket.take() {
@@ -383,6 +437,8 @@ impl Running {
                     }
                     Some(Order::Manner(manner)) => self.manner = manner,
                     Some(Order::Rebind) => self.udp = UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+                    Some(Order::Tunnel(true)) => self.tunnel = Some(self.way.open_tunnel(&self.token).await),
+                    Some(Order::Tunnel(false)) => self.tunnel = None,
                     Some(Order::Cut(pause)) => {
                         // Without a word, as when the network goes.
                         self.socket = None;
@@ -545,6 +601,7 @@ impl Running {
         let number = self.seen.lock().sent;
         self.seen.lock().sent += 1;
         let sound = frame(self.way.user, number);
+        SAID.lock().insert((self.way.user, number), Instant::now());
         let Ok(payload) = self.dave.encrypt_opus(&sound) else { return };
         assert_ne!(*payload, sound);
         self.sequence = self.sequence.wrapping_add(1);
@@ -559,7 +616,10 @@ impl Running {
         let packet = Packet { header, extensions, payload: &payload };
         let mut out = Vec::new();
         self.sealer.append(&mut out, |out| packet.write(out)).unwrap();
-        self.udp.send_to(&out, self.server).await.unwrap();
+        match &mut self.tunnel {
+            Some(tunnel) => tunnel.send(Message::binary(out)).await.unwrap(),
+            None => _ = self.udp.send_to(&out, self.server).await.unwrap(),
+        }
     }
 
     fn receive(&mut self, datagram: &mut [u8]) {
@@ -578,6 +638,8 @@ impl Running {
                 assert_eq!(sound, frame(from, number));
                 assert_eq!(packet.header.timestamp, number * 960);
                 seen.heard.entry(from).or_default().push(number);
+                let said = SAID.lock().get(&(from, number)).copied();
+                seen.delays.extend(said.map(|at| at.elapsed()));
             }
             Err(_) => seen.undecryptable += 1,
         }

@@ -3,6 +3,7 @@
 
 mod app;
 mod auth;
+pub mod check;
 pub mod config;
 mod db;
 mod error;

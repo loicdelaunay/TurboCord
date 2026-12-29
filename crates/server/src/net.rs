@@ -28,7 +28,7 @@ use rustls_acme::{
 use std::{
     collections::HashMap,
     io::{self, IoSlice},
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
     path::Path,
     pin::Pin,
     sync::Arc,
@@ -90,12 +90,35 @@ fn client_address(peer: IpAddr, headers: &HeaderMap, config: &Config) -> IpAddr 
     address
 }
 
+/// Every address means both families: Windows only gives IPv6 unless asked.
+pub fn listen_on(address: SocketAddr, kind: socket2::Type) -> io::Result<socket2::Socket> {
+    let socket = socket2::Socket::new(socket2::Domain::for_address(address), kind, None)?;
+    if address.ip() == IpAddr::from(Ipv6Addr::UNSPECIFIED) {
+        socket.set_only_v6(false)?;
+    }
+    if kind == socket2::Type::STREAM {
+        // A server that starts again finds its port still kept for its former connections. On
+        // Windows this option means something else: anybody could take the port.
+        #[cfg(unix)]
+        socket.set_reuse_address(true)?;
+        socket.bind(&address.into())?;
+        socket.listen(1024)?;
+    } else {
+        socket.bind(&address.into())?;
+    }
+    Ok(socket)
+}
+
+fn listen_for_http(address: SocketAddr) -> io::Result<TcpListener> {
+    listen_on(address, socket2::Type::STREAM).map(TcpListener::from)
+}
+
 pub fn listen(config: &Config) -> Result<TcpListener> {
     let address = config.bind_address();
-    let bound = TcpListener::bind(address).or_else(|e| {
+    let bound = listen_for_http(address).or_else(|e| {
         // No IPv6 on this machine.
         if config.bind.is_none() && address.is_ipv6() {
-            TcpListener::bind((Ipv4Addr::UNSPECIFIED, address.port()))
+            listen_for_http((Ipv4Addr::UNSPECIFIED, address.port()).into())
         } else {
             Err(e)
         }
@@ -128,7 +151,7 @@ pub fn listen_for_redirects(config: &Config) -> Result<Option<TcpListener>> {
         return Ok(None);
     }
     let address = config.redirect_bind.unwrap_or(SocketAddr::new(config.bind_address().ip(), 80));
-    let bound = TcpListener::bind(address).or_else(|_| TcpListener::bind((Ipv4Addr::UNSPECIFIED, address.port())));
+    let bound = listen_for_http(address).or_else(|_| listen_for_http((Ipv4Addr::UNSPECIFIED, address.port()).into()));
     match bound {
         Ok(l) => {
             l.set_nonblocking(true)?;
@@ -311,6 +334,8 @@ where
             Ok(peer) => peer.ip().to_canonical(),
             Err(e) => return Box::pin(async { Err(e) }),
         };
+        // What is written leaves at once: sound goes there where UDP is blocked.
+        let _ = stream.set_nodelay(true);
         let trusted = self.app.config.trusted_proxies.iter().any(|net| net.contains(&peer));
         let seat = if trusted { None } else { self.seats.take(address_key(peer)) };
         if seat.is_none() && !trusted {

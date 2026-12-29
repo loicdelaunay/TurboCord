@@ -1,5 +1,5 @@
 //! What a call sends over UDP, for the client and for the server: discovery and ping, RTP and
-//! its header extensions, RTCP, and the seal around them.
+//! its header extensions, RTCP, the seal around them, and what waits where UDP is blocked.
 //!
 //! No network and no clock here. Everything read comes from strangers: readers answer `None` or
 //! an error, never panic, and never build more than a few times what they were given.
@@ -22,6 +22,7 @@ pub mod rtcp;
 mod seal;
 mod sequence;
 mod ssrc;
+pub mod tunnel;
 
 pub use extensions::{AudioLevel, Extensions, PlayoutDelay, Rid};
 pub use packet::{Header, Packet, read_repair, write_repair};
@@ -78,7 +79,7 @@ mod tests {
 
     #[test]
     fn datagrams_are_told_apart_without_a_key() {
-        assert_eq!(Kind::of(&discovery::request(1)), Some(Kind::Discovery));
+        assert_eq!(Kind::of(&discovery::request(1, false)), Some(Kind::Discovery));
         assert_eq!(Kind::of(&ping::request(1)), Some(Kind::Ping));
         let mut rtp = [0; 40];
         rtp[..2].copy_from_slice(&[0x80, 0x78]);

@@ -1,5 +1,6 @@
 //! Voice: who is in which channel ([`states`]), the WebSocket of each call ([`socket`]), the
-//! changes of its encryption ([`dave`], [`mls`]) and the packets themselves ([`relay`]).
+//! changes of its encryption ([`dave`], [`mls`]), the packets themselves ([`relay`]) and the
+//! WebSocket that carries them where UDP is blocked ([`tunnel`]).
 //!
 //! The server never decodes, mixes nor decrypts what people say. All of it lives in memory: a
 //! restart ends the calls, and clients join again. See `docs/VOICE.md`.
@@ -12,8 +13,10 @@ mod relay;
 pub mod session;
 pub mod socket;
 pub mod states;
+pub mod tunnel;
 
-pub use relay::{Relay, Rules};
+use relay::MAX_DATAGRAM;
+pub use relay::{Bound, Relay, Rules, SOCKET_BUFFER, bind};
 
 use crate::{
     app::App,
@@ -223,6 +226,18 @@ impl Voice {
             relay.moved(session);
         }
         Ok((session.clone(), epoch))
+    }
+
+    /// Opens the way that a token of [`Session::tunnel`] is for.
+    fn tunnel(&self, token: &str) -> Option<(Arc<Relay>, Arc<tunnel::Tunnel>)> {
+        let (relay, wanted) = (self.relay.as_ref()?, ticket_id(token));
+        // Held to the end: a call that ends meanwhile would leave a tunnel behind.
+        let calls = self.calls.lock();
+        let session = calls.tickets.values().find_map(|ticket| match &ticket.state {
+            State::Open(session) => (ticket_id(session.tunnel.expose()) == wanted).then_some(session),
+            _ => None,
+        })?;
+        Some((relay.clone(), relay.open_tunnel(session.ssrcs)?))
     }
 
     /// Ends a connection that will not come back. Returns its ticket, to see later whether its

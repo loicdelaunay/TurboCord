@@ -5,8 +5,8 @@
 //! The other side of this module, the WebSockets, changes the table under its lock. The thread
 //! never waits for anything else, and does nothing while nobody talks.
 
-use super::session::Session;
-use crate::{id::random, limit::address_key};
+use super::{session::Session, tunnel::Tunnel};
+use crate::{id::random, limit::address_key, net::listen_on};
 use anyhow::{Context, Result};
 use aws_lc_rs::hmac;
 use parking_lot::Mutex;
@@ -33,9 +33,9 @@ use turbocord_rtp::{
 };
 
 /// Longer than what goes through any usual network in one piece.
-const MAX_DATAGRAM: usize = 2048;
+pub const MAX_DATAGRAM: usize = 2048;
 /// For the pictures of a video, which come as hundreds of packets at once. The system may give less.
-const SOCKET_BUFFER: usize = 1 << 20;
+pub const SOCKET_BUFFER: usize = 1 << 20;
 /// Of the packets of sound, besides the sound: 100 per second at most, with everything around.
 const SOUND_OVERHEAD: u64 = 100 * 80;
 /// 1080p at 30 pictures per second, and the packets sent again.
@@ -91,6 +91,24 @@ impl Budget {
     }
 }
 
+/// Where packets come from, and go to.
+#[derive(Clone)]
+enum Place {
+    Udp(SocketAddr),
+    /// The WebSocket of someone whose network blocks UDP.
+    Tunnel(Arc<Tunnel>),
+}
+
+impl PartialEq for Place {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Udp(a), Self::Udp(b)) => a == b,
+            (Self::Tunnel(a), Self::Tunnel(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
 struct Peer {
     session: Arc<Session>,
     room: Snowflake,
@@ -99,7 +117,9 @@ struct Peer {
     /// Where its last discovery came from.
     asked: Option<SocketAddr>,
     /// Where it receives.
-    address: Option<SocketAddr>,
+    place: Option<Place>,
+    /// Opened with the token of this call. At most one.
+    tunnel: Option<Arc<Tunnel>>,
     /// Once the way to seal was chosen.
     ways: Option<(Opener, Sealer)>,
     rules: Rules,
@@ -117,17 +137,43 @@ struct Table {
     peers: HashMap<u32, Peer>,
     rooms: HashMap<Snowflake, Vec<u32>>,
     by_address: HashMap<SocketAddr, u32>,
+    /// Someone of a call was heard over UDP, or it was already said that nobody was.
+    reached: bool,
     /// Everything that leaves. Video is what stops when it runs out.
     total: Budget,
 }
 
 /// What goes out, built under the lock and sent after it.
 #[derive(Default)]
-struct Outbox {
+pub struct Outbox {
     bytes: Vec<u8>,
     packets: Vec<(SocketAddr, Range<usize>)>,
+    tunneled: Vec<(Arc<Tunnel>, Range<usize>)>,
     /// The packet being relayed, in clear.
     packet: Vec<u8>,
+}
+
+/// A socket for the packets, and what the system gave.
+pub struct Bound {
+    pub socket: UdpSocket,
+    pub ipv6: bool,
+    /// Bytes kept until they are read.
+    pub buffer: usize,
+}
+
+pub fn bind(address: SocketAddr) -> io::Result<Bound> {
+    let open = |address| listen_on(address, socket2::Type::DGRAM);
+    let socket = open(address).or_else(|e| {
+        // No IPv6 on this machine.
+        let everywhere = address.ip() == IpAddr::from(Ipv6Addr::UNSPECIFIED);
+        if everywhere { open((Ipv4Addr::UNSPECIFIED, address.port()).into()) } else { Err(e) }
+    })?;
+    let _ = socket.set_recv_buffer_size(SOCKET_BUFFER);
+    let _ = socket.set_send_buffer_size(SOCKET_BUFFER);
+    // Linux says twice what was asked: it counts what it needs itself.
+    let buffer = socket.recv_buffer_size()? / if cfg!(target_os = "linux") { 2 } else { 1 };
+    let socket = UdpSocket::from(socket);
+    Ok(Bound { ipv6: socket.local_addr()?.is_ipv6(), socket, buffer })
 }
 
 pub struct Relay {
@@ -142,18 +188,7 @@ pub struct Relay {
 impl Relay {
     /// `total` is in bits per second.
     pub fn bind(address: SocketAddr, total: u64) -> Result<Arc<Self>> {
-        let bound = listen(address).or_else(|e| {
-            // No IPv6 on this machine.
-            if address.ip() == IpAddr::from(Ipv6Addr::UNSPECIFIED) {
-                UdpSocket::bind((Ipv4Addr::UNSPECIFIED, address.port()))
-            } else {
-                Err(e)
-            }
-        });
-        let socket = bound.with_context(|| format!("cannot listen on {address} (UDP)"))?;
-        let options = socket2::SockRef::from(&socket);
-        let _ = options.set_recv_buffer_size(SOCKET_BUFFER);
-        let _ = options.set_send_buffer_size(SOCKET_BUFFER);
+        let socket = bind(address).with_context(|| format!("cannot listen on {address} (UDP)"))?.socket;
         let relay = Arc::new(Self {
             port: socket.local_addr()?.port(),
             socket,
@@ -161,6 +196,7 @@ impl Relay {
                 peers: HashMap::new(),
                 rooms: HashMap::new(),
                 by_address: HashMap::new(),
+                reached: false,
                 total: Budget::new(total / 8, Instant::now()),
             }),
             proofs: hmac::Key::new(hmac::HMAC_SHA256, &random::<32>()),
@@ -179,9 +215,12 @@ impl Relay {
         self.socket.local_addr().is_ok_and(|a| a.is_ipv6())
     }
 
-    /// Ends the thread.
+    /// Ends the thread, and the tunnels.
     pub fn stop(&self) {
         self.stopping.store(true, Relaxed);
+        for peer in self.table.lock().peers.values() {
+            peer.tunnel.iter().for_each(|tunnel| tunnel.close());
+        }
         // It only looks when something comes.
         if let Ok(own) = self.socket.local_addr() {
             let ip = match own.ip() {
@@ -207,7 +246,8 @@ impl Relay {
             room: session.room,
             network: session.address(),
             asked: None,
-            address: None,
+            place: None,
+            tunnel: None,
             ways: None,
             rules,
             equipped: false,
@@ -221,7 +261,8 @@ impl Relay {
     }
 
     /// Lets someone talk and hear, sealing with `key`. `proof` is what the discovery from
-    /// `declared` answered, if they repeated it. Returns whether it is known where they receive.
+    /// `declared` answered, if they repeated it. No port means their tunnel. Returns whether it is
+    /// known where they receive.
     pub fn open(&self, ssrcs: Ssrcs, key: SessionKey, declared: Option<(IpAddr, u16)>, proof: Option<Proof>) -> bool {
         let mut table = self.table.lock();
         let id = ssrcs.sound();
@@ -232,24 +273,24 @@ impl Relay {
                 declared.is_some_and(|(ip, port)| (ip.to_canonical(), port) == (from.ip().to_canonical(), from.port()));
             here && proof.is_some_and(|p| self.checks(id, *from, p))
         };
-        let address = peer.asked.filter(|from| peer.admits(from) || proven(from));
+        let tunnel = peer.tunnel.clone().filter(|_| declared.is_some_and(|(_, port)| port == 0));
+        let asked = || peer.asked.filter(|from| admits(peer.network, from) || proven(from)).map(Place::Udp);
+        let place = tunnel.map(Place::Tunnel).or_else(asked);
         let room = peer.room;
         table.rooms.entry(room).or_default().push(id);
-        if let Some(address) = address {
-            table.place(id, address);
+        let known = place.is_some();
+        if let Some(place) = place {
+            table.place(id, place);
         }
-        address.is_some()
+        known
     }
 
     pub fn remove(&self, ssrcs: Ssrcs) {
         let mut table = self.table.lock();
         let id = ssrcs.sound();
         let Some(peer) = table.peers.remove(&id) else { return };
-        if let Some(address) = peer.address
-            && table.by_address.get(&address) == Some(&id)
-        {
-            table.by_address.remove(&address);
-        }
+        peer.tunnel.iter().for_each(|tunnel| tunnel.close());
+        table.leave_address(id, peer.place.as_ref());
         if let Some(room) = table.rooms.get_mut(&peer.room) {
             room.retain(|other| *other != id);
             if room.is_empty() {
@@ -288,6 +329,45 @@ impl Relay {
         if let Some(peer) = self.table.lock().peers.get_mut(&session.ssrcs.sound()) {
             peer.network = session.address();
         }
+    }
+
+    /// Another way to the same call, for the one it was given to. It takes the place of the former
+    /// one, and nothing goes through it until something comes from there.
+    pub fn open_tunnel(&self, ssrcs: Ssrcs) -> Option<Arc<Tunnel>> {
+        let mut table = self.table.lock();
+        let peer = table.peers.get_mut(&ssrcs.sound())?;
+        let tunnel = Arc::new(Tunnel::new(ssrcs.sound()));
+        if let Some(former) = peer.tunnel.replace(tunnel.clone()) {
+            former.close();
+            if peer.place == Some(Place::Tunnel(former)) {
+                peer.place = None;
+            }
+        }
+        if !std::mem::replace(&mut table.reached, true) {
+            tracing::warn!(
+                "voice: someone goes through HTTPS, with more delay, and nobody was ever reached over UDP. If it is so \
+                 for everybody, port {} is closed in a firewall: `turbocord-server check` tells more",
+                self.port
+            );
+        }
+        Some(tunnel)
+    }
+
+    /// The WebSocket is gone. Their next packet tells where they are.
+    pub fn leave_tunnel(&self, tunnel: &Arc<Tunnel>) {
+        let mut table = self.table.lock();
+        let Some(peer) = table.peers.get_mut(&tunnel.owner) else { return };
+        if peer.tunnel.as_ref().is_some_and(|own| Arc::ptr_eq(own, tunnel)) {
+            peer.tunnel = None;
+        }
+        let place = Place::Tunnel(tunnel.clone());
+        peer.place.take_if(|own| *own == place);
+    }
+
+    /// A datagram that came through a tunnel.
+    pub fn receive_through(&self, tunnel: &Arc<Tunnel>, datagram: &mut [u8], out: &mut Outbox) {
+        self.receive(datagram, &Place::Tunnel(tunnel.clone()), out);
+        self.send(out);
     }
 
     fn signed(ssrc: u32, address: SocketAddr) -> [u8; 22] {
@@ -334,30 +414,57 @@ impl Relay {
                 }
             };
             failures = 0;
-            self.receive(&mut buffer[..length], from, &mut outbox);
-            self.send(&outbox);
-            outbox.bytes.clear();
-            outbox.packets.clear();
+            self.receive(&mut buffer[..length], &Place::Udp(from), &mut outbox);
+            self.send(&mut outbox);
         }
     }
 
+    /// Sends what was prepared, and empties it.
+    fn send(&self, out: &mut Outbox) {
+        for (tunnel, range) in out.tunneled.drain(..) {
+            tunnel.send(out.bytes.get(range).unwrap_or_default());
+        }
+        if !out.packets.is_empty() {
+            self.send_packets(out);
+        }
+        out.bytes.clear();
+        out.packets.clear();
+    }
+
     /// Strangers get no answer, and no answer is longer than the question.
-    fn receive(&self, datagram: &mut [u8], from: SocketAddr, out: &mut Outbox) {
+    fn receive(&self, datagram: &mut [u8], from: &Place, out: &mut Outbox) {
         match Kind::of(datagram) {
             Some(Kind::Discovery) => {
-                let Some(ssrc) = discovery::read_request(datagram) else { return };
-                let mut table = self.table.lock();
-                let Some(peer) = table.peers.get_mut(&ssrc) else { return };
-                peer.asked = Some(from);
-                drop(table);
-                let proof = Some(self.proof(ssrc, from));
-                let answer = discovery::Response { ssrc, address: from.ip(), port: from.port(), proof };
+                let Some((ssrc, prove)) = discovery::read_request(datagram) else { return };
+                // There is no address in a tunnel, and nothing to prove: it had the token.
+                let mut answer =
+                    discovery::Response { ssrc, address: Ipv4Addr::UNSPECIFIED.into(), port: 0, proof: None };
+                match from {
+                    Place::Udp(address) => {
+                        let mut table = self.table.lock();
+                        let Some(peer) = table.peers.get_mut(&ssrc) else { return };
+                        peer.asked = Some(*address);
+                        table.reached = true;
+                        drop(table);
+                        (answer.address, answer.port) = (address.ip(), address.port());
+                        answer.proof = prove.then(|| self.proof(ssrc, *address));
+                    }
+                    Place::Tunnel(tunnel) if tunnel.owner != ssrc => return,
+                    Place::Tunnel(_) => {}
+                }
                 out.add(from, &answer.to_bytes());
             }
             Some(Kind::Ping) => {
-                if self.table.lock().by_address.contains_key(&from)
-                    && let Some(answer) = ping::answer(datagram)
-                {
+                // Only where their packets are sent: an answer tells that they arrive.
+                let table = self.table.lock();
+                let known = match from {
+                    Place::Udp(address) => table.by_address.contains_key(address),
+                    Place::Tunnel(tunnel) => {
+                        table.peers.get(&tunnel.owner).is_some_and(|p| p.place.as_ref() == Some(from))
+                    }
+                };
+                drop(table);
+                if known && let Some(answer) = ping::answer(datagram) {
                     out.add(from, &answer);
                 }
             }
@@ -381,7 +488,7 @@ impl Relay {
     /// One call to the system for all: most of the cost of a call is there. What does not leave at
     /// once is lost, since sound that is late is worth nothing.
     #[cfg(target_os = "linux")]
-    fn send(&self, out: &Outbox) {
+    fn send_packets(&self, out: &Outbox) {
         use rustix::net::{MMsgHdr, SendAncillaryBuffer, SendFlags, SocketAddrAny, sendmmsg};
         let slice = |range: &Range<usize>| [io::IoSlice::new(out.bytes.get(range.clone()).unwrap_or_default())];
         let to: Vec<SocketAddrAny> = out.packets.iter().map(|(to, _)| (*to).into()).collect();
@@ -402,21 +509,11 @@ impl Relay {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn send(&self, out: &Outbox) {
+    fn send_packets(&self, out: &Outbox) {
         for (to, range) in &out.packets {
             let _ = self.socket.send_to(out.bytes.get(range.clone()).unwrap_or_default(), to);
         }
     }
-}
-
-/// On every address means both families: Windows only gives IPv6 unless asked.
-fn listen(address: SocketAddr) -> io::Result<UdpSocket> {
-    let socket = socket2::Socket::new(socket2::Domain::for_address(address), socket2::Type::DGRAM, None)?;
-    if address.ip() == IpAddr::from(Ipv6Addr::UNSPECIFIED) {
-        socket.set_only_v6(false)?;
-    }
-    socket.bind(&address.into())?;
-    Ok(socket.into())
 }
 
 /// Half as much again as the channel allows, since an encoder only keeps to it on average.
@@ -425,46 +522,74 @@ fn sound_rate(bitrate: u32) -> u64 {
 }
 
 impl Outbox {
-    fn add(&mut self, to: SocketAddr, datagram: &[u8]) {
+    fn add(&mut self, to: &Place, datagram: &[u8]) {
         let start = self.bytes.len();
         self.bytes.extend(datagram);
-        self.packets.push((to, start..self.bytes.len()));
+        self.address(to, start);
+    }
+
+    /// What was written since `start` is for them.
+    fn address(&mut self, to: &Place, start: usize) {
+        let range = start..self.bytes.len();
+        match to {
+            Place::Udp(address) => self.packets.push((*address, range)),
+            Place::Tunnel(tunnel) => self.tunneled.push((tunnel.clone(), range)),
+        }
     }
 }
 
+/// Whether an address is of the network from which someone's WebSocket comes.
+fn admits(network: IpAddr, address: &SocketAddr) -> bool {
+    address_key(address.ip()) == network
+}
+
 impl Peer {
-    fn admits(&self, address: &SocketAddr) -> bool {
-        address_key(address.ip()) == self.network
+    /// Whether they may be found there because a good packet comes from it. A tunnel is theirs.
+    fn may_be_at(&self, place: &Place) -> bool {
+        match place {
+            Place::Udp(address) => admits(self.network, address),
+            Place::Tunnel(tunnel) => self.tunnel.as_ref().is_some_and(|own| Arc::ptr_eq(own, tunnel)),
+        }
     }
 }
 
 impl Table {
-    /// Sends what is for `id` to `address` from now on.
-    fn place(&mut self, id: u32, address: SocketAddr) {
+    /// Sends what is for `id` there from now on.
+    fn place(&mut self, id: u32, place: Place) {
         let Some(peer) = self.peers.get_mut(&id) else { return };
-        if let Some(old) = peer.address.replace(address)
-            && self.by_address.get(&old) == Some(&id)
-        {
-            self.by_address.remove(&old);
+        let former = peer.place.replace(place.clone());
+        self.leave_address(id, former.as_ref());
+        if let Place::Udp(address) = place {
+            self.by_address.insert(address, id);
         }
-        self.by_address.insert(address, id);
+    }
+
+    fn leave_address(&mut self, id: u32, place: Option<&Place>) {
+        if let Some(Place::Udp(address)) = place
+            && self.by_address.get(address) == Some(&id)
+        {
+            self.by_address.remove(address);
+        }
     }
 
     /// Opens what the owner of `ssrc` sealed, and follows them if they moved.
-    fn enter<'a>(&mut self, ssrc: u32, datagram: &'a mut [u8], from: SocketAddr) -> Option<(u32, Opened<'a>)> {
+    fn enter<'a>(&mut self, ssrc: u32, datagram: &'a mut [u8], from: &Place) -> Option<(u32, Opened<'a>)> {
         let id = Ssrcs::of(ssrc).sound();
+        if matches!(from, Place::Tunnel(tunnel) if tunnel.owner != id) {
+            return None;
+        }
         let peer = self.peers.get_mut(&id)?;
         let opened = peer.ways.as_mut()?.0.open(datagram).ok()?;
         if opened.counter >= (1 << 31) - RENEW_BELOW {
             peer.session.end(close::SESSION_INVALID);
         }
-        if peer.address != Some(from) && opened.newest && peer.admits(&from) {
-            self.place(id, from);
+        if peer.place.as_ref() != Some(from) && opened.newest && peer.may_be_at(from) {
+            self.place(id, from.clone());
         }
         Some((id, opened))
     }
 
-    fn relay(&mut self, datagram: &mut [u8], from: SocketAddr, now: Instant, out: &mut Outbox) -> Option<()> {
+    fn relay(&mut self, datagram: &mut [u8], from: &Place, now: Instant, out: &mut Outbox) -> Option<()> {
         let ssrc = Header::read(datagram)?.ssrc;
         let (id, opened) = self.enter(ssrc, datagram, from)?;
         let packet = Packet::read(opened.packet)?;
@@ -498,17 +623,17 @@ impl Table {
         }
         for other in room.iter().filter(|other| **other != id) {
             let Some(peer) = self.peers.get_mut(other) else { continue };
-            let (Some(address), Some((_, sealer))) = (peer.address, &mut peer.ways) else { continue };
+            let (Some(place), Some((_, sealer))) = (&peer.place, &mut peer.ways) else { continue };
             let useful = if is_sound { peer.rules.hears } else { peer.watches };
             if !peer.equipped || !useful || peer.wants.quality(ssrc) == 0 {
                 continue;
             }
             let start = out.bytes.len();
-            let Outbox { bytes, packets, packet } = out;
+            let Outbox { bytes, packet, .. } = out;
             if sealer.append(bytes, |bytes| bytes.extend(&*packet)).is_err() {
                 continue;
             }
-            packets.push((address, start..bytes.len()));
+            out.address(place, start);
             if sealer.left() < RENEW_BELOW {
                 peer.session.end(close::SESSION_INVALID);
             }
@@ -556,7 +681,7 @@ mod tests {
 
     impl Caller {
         fn discover(&self) -> discovery::Response {
-            self.socket.send(&discovery::request(self.session.ssrcs.sound())).unwrap();
+            self.socket.send(&discovery::request(self.session.ssrcs.sound(), true)).unwrap();
             let mut buffer = [0; 100];
             let length = self.socket.recv(&mut buffer).unwrap();
             discovery::Response::read(&buffer[..length]).unwrap()
@@ -602,7 +727,7 @@ mod tests {
         let found = b.discover();
         let place = Some((found.address, found.port));
         let other = UdpSocket::bind("127.0.0.1:0").unwrap();
-        other.send_to(&discovery::request(b.session.ssrcs.sound()), ("127.0.0.1", relay.port)).unwrap();
+        other.send_to(&discovery::request(b.session.ssrcs.sound(), true), ("127.0.0.1", relay.port)).unwrap();
         let mut buffer = [0; 100];
         other.recv(&mut buffer).unwrap();
         assert!(!b.enter(&relay, place, found.proof), "someone else asked since");

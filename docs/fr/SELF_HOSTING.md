@@ -11,8 +11,8 @@ invitation.
 groupe, rôles et permissions, fichiers, réactions, emojis, autocollants,
 sondages, recherche, présence, évènements programmés, webhooks, annuaire, journal
 d'audit, double authentification.
-**Ce qu'il ne fait pas** : bots, aperçu des liens. Les salons vocaux sont prêts ici, mais
-l'application ne sait pas encore y entrer ; la vidéo viendra ensuite : voir le [plan](VOICE.md).
+**Ce qu'il ne fait pas** : bots, aperçu des liens. Les salons vocaux sont là ; la vidéo viendra
+ensuite : voir le [plan](VOICE.md).
 
 ## 1. Ce qu'il faut
 
@@ -98,6 +98,9 @@ Rien ne répond ? Regardez le journal : `docker compose logs server`, ou
 signifie que HTTPS fonctionne. Une erreur à cet endroit vient presque toujours
 du DNS (étape 2) ou du port 443 (étape 3). Une ligne `voice channels are off`
 indique qu'autre chose occupe déjà le port 443 en UDP : voir [La voix](#la-voix).
+
+Chaque nouveau serveur de discussion a un salon vocal, *General* : entrez-y depuis deux endroits
+pour essayer.
 
 ## 6. Inviter
 
@@ -191,6 +194,7 @@ pour `file_mb` dans `[limits]`. Les variables d'environnement l'emportent.
 | `user reset-2fa NOM` | Retire la double authentification à qui a perdu ses codes. |
 | `invite create [--uses N] [--days N] [--guild ID]` | Invitation à s'inscrire. |
 | `backup DOSSIER` | Copie toutes les données, même pendant que le serveur tourne. |
+| `check` | Dit ce qui ne va pas avec le port de la voix et son adresse. |
 
 `init`, `user add` et `user reset-password` affichent un mot de passe tiré au hasard ; avec
 `--password-stdin`, ils lisent le vôtre sur l'entrée standard.
@@ -233,8 +237,11 @@ du conteneur, et ne publiez le port que pour la machine :
       TURBOCORD_ALLOW_PLAIN_HTTP: "true"
       # D'où vient le proxy : ici, les réseaux de Docker.
       TURBOCORD_TRUSTED_PROXIES: '["172.16.0.0/12"]'
+      # La voix passe à côté du proxy, qui a peut-être déjà le 443 en UDP.
+      TURBOCORD_VOICE__PORT: 50000
     ports:
       - "127.0.0.1:3080:3080"
+      - "50000:50000/udp"
 ```
 
 Pour essayer chez vous sans domaine, remplacez `TURBOCORD_DOMAIN` par
@@ -243,8 +250,44 @@ publiez `"3080:3080"`. Tout circule alors sans chiffrement.
 
 ### La voix
 
-Le son ne passe pas par HTTPS : il va droit au serveur, en UDP. Tout le monde partage un seul
-port, quel que soit le nombre de salons.
+Le son va droit au serveur en **UDP**, sur un seul port quel que soit le nombre de salons : le 443,
+sauf indication contraire. Avec l'installation décrite plus haut, il n'y a rien à régler. Trois
+choses doivent être vraies :
+
+1. **Le port 443 est ouvert en UDP** dans le pare-feu du VPS (`sudo ufw allow 443/udp`) *et* dans
+   l'interface de l'hébergeur, où TCP et UDP sont souvent deux règles séparées.
+2. **Rien d'autre n'occupe ce port.** C'est le cas d'un proxy avec HTTP/3 : voir plus bas.
+3. **Le domaine mène au VPS lui-même**, pas à un service comme Cloudflare.
+
+Le serveur dit ce qu'il peut en voir seul :
+
+```sh
+docker compose exec server turbocord-server check
+# ou
+sudo turbocord-server --config /etc/turbocord/turbocord-server.toml check
+```
+
+```
+ok     UDP port 443 is held by the server, which is running
+ok     packets go to 203.0.113.7, an address of this machine
+look   a firewall cannot be seen from here: UDP 443 must be open on this machine and at its host. …
+```
+
+`WRONG` est à corriger, `look` est à vous d'en juger. La commande n'interroge personne d'autre que
+le DNS. Un pare-feu ne se voit que de l'extérieur : entrez dans un salon vocal depuis un autre
+réseau, par exemple le partage de connexion d'un téléphone, puis lisez le journal. Une ligne
+`voice: someone goes through HTTPS, … and nobody was ever reached over UDP` veut dire que le port
+est fermé.
+
+**Les réseaux qui bloquent l'UDP**, dans certaines entreprises et certains hôtels, fonctionnent
+quand même : après une seconde et demie sans réponse, ou jusqu'à cinq pendant un appel,
+l'application passe par un WebSocket sur le port HTTPS (`/voice/tunnel`), aussi chiffré qu'avant et
+avec les mêmes limites. Le son est alors moins régulier : en HTTPS, un paquet perdu retarde les
+suivants, et ce qui a plus de 0,2 s de retard est abandonné. L'application revient d'elle-même à
+l'UDP. C'est un secours : si le port est fermé pour tout le monde, tout le monde entend moins bien,
+et chaque personne coûte [environ cinq fois plus](VOICE.md#budget) au processeur.
+
+#### Réglages
 
 ```toml
 [voice]
@@ -256,14 +299,11 @@ people_per_channel = 25
 total_mbps = 80
 ```
 
-- **Derrière un reverse proxy** aussi, les clients viennent directement sur ce port UDP :
-  ouvrez-le sur la machine, et publiez-le si le serveur est dans un conteneur
-  (`"443:443/udp"`). Un proxy qui propose HTTP/3 (c'est le cas de Caddy) occupe déjà le 443 en
-  UDP : choisissez un autre numéro pour `port`, le même partout. `trusted_proxies` doit être
-  juste : une personne dont les paquets n'arrivent pas de la même adresse que sa connexion HTTPS
-  perd le son quand son réseau change, et n'entend rien du tout avec une autre application.
+- **Un autre port** : avec Docker, une ligne `TURBOCORD_VOICE__PORT=50000` dans `.env` ; sinon
+  `port`. Ouvrez le même numéro en UDP dans les pare-feu. Les applications l'apprennent du serveur.
 - **Quand le domaine ne mène pas au serveur lui-même**, parce qu'il passe par un service comme
-  Cloudflare, donnez l'adresse du serveur dans `address`.
+  Cloudflare, donnez l'adresse du serveur dans `address`. Vos membres peuvent alors voir l'adresse
+  du VPS.
 - **Le débit** est ce qui manque en premier. Trois personnes qui parlent en même temps prennent
   environ 3 Mb/s dans un salon de 10, 7 dans un salon de 25, 14 à 50 (calculé). Le processeur et
   la mémoire comptent à peine : voir les [mesures](VOICE.md#budget).
@@ -271,8 +311,54 @@ total_mbps = 80
   clés de tout le salon, ce qui pèse de plus en plus quand il grandit.
 - Une personne qui arrive dans un salon plein ne reçoit pas de réponse, comme sur Discord.
 - `enabled = false` ferme le port, et on ne peut plus créer de salon vocal.
+- **Les tampons du système.** Le serveur demande 1 Mo, et la plupart des systèmes en donnent
+  200 ko : assez pour la voix. [`turbocord-sysctl.conf`](../../deploy/turbocord-sysctl.conf) relève
+  la limite, pour les vidéos à venir.
 
 Un redémarrage met fin aux appels : les clients reviennent d'eux-mêmes.
+
+#### La voix derrière un reverse proxy
+
+Un reverse proxy ne transmet que HTTPS. Les paquets de la voix passent à côté : ouvrez le port UDP
+sur la machine, et publiez-le si le serveur est dans un conteneur. **Le 443 en UDP appartient
+peut-être déjà au proxy**, pour HTTP/3. Le plus simple est de le lui laisser et de choisir un autre
+numéro :
+
+```toml
+[voice]
+port = 50000
+```
+
+Vous pouvez aussi y couper HTTP/3 ; la voix garde alors le 443, que davantage de réseaux laissent
+passer :
+
+- Caddy, en haut du `Caddyfile` : `{ servers { protocols h1 h2 } }`, sur plusieurs lignes ;
+- nginx : enlevez les lignes `listen … quic` ;
+- Traefik : enlevez `http3` du point d'entrée, et ne publiez `443:443/udp` que pour ce serveur.
+
+`trusted_proxies` doit être juste : une personne dont les paquets n'arrivent pas de la même adresse
+que sa connexion HTTPS perd le son quand son réseau change, et n'entend rien du tout avec une autre
+application. Avec nginx, les WebSockets doivent être permis explicitement :
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; "" close; }
+
+server {
+    listen 443 ssl;
+    server_name chat.exemple.fr;
+    # ssl_certificate …; ssl_certificate_key …;
+    client_max_body_size 25m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+```
 
 ### Dossier des données
 
