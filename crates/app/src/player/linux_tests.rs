@@ -180,6 +180,67 @@ async fn a_player_that_never_stops_talking_is_read_now_and_then() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_crowd_that_shouts_as_we_arrive_is_heard() {
+    let Some(bus) = Bus::start() else { return };
+    let player = bus.player("Tunes").await;
+    for i in 0..100 {
+        player.bus.request_name(format!("org.mpris.MediaPlayer2.tunes.instance{i}")).await.unwrap();
+    }
+    let loud = bus.player("Loud").await;
+    let shouting = tokio::spawn(async move { while loud.set("Volume", 0.3.into()).await.is_ok() {} });
+    let mut heard = bus.listen().await;
+    heard.until("both", |all| all.len() == 2).await;
+    shouting.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_player_that_comes_and_goes_is_read_now_and_then() {
+    let Some(bus) = Bus::start() else { return };
+    let player = bus.player("Tunes").await;
+    let mut heard = bus.listen().await;
+    heard.until("the player", |all| all.len() == 1).await;
+    let start = Instant::now();
+    for _ in 0..300 {
+        player.bus.release_name("org.mpris.MediaPlayer2.Tunes").await.unwrap();
+        player.bus.request_name("org.mpris.MediaPlayer2.Tunes").await.unwrap();
+    }
+    player.set("Volume", 0.75.into()).await.unwrap();
+    heard.until("it is there to stay", |all| all.len() == 1 && all[0].volume == Some(0.75)).await;
+    let most = 3 + (start.elapsed().as_millis() / SETTLE.as_millis()) as usize;
+    assert!(player.reads() <= most, "read {} times", player.reads());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_had_no_room_comes_as_another_leaves() {
+    let Some(bus) = Bus::start() else { return };
+    let mut players = Vec::new();
+    for i in 0..=MAX_PLAYERS {
+        players.push(bus.player(&format!("Tunes{i}")).await);
+    }
+    let mut heard = bus.listen().await;
+    heard.until("as many as it can", |all| all.len() == MAX_PLAYERS).await;
+    let there = |all: &[Playing], player: &Fake| {
+        all.iter().any(|p| Some(&*p.id) == player.bus.unique_name().map(|n| n.as_str()))
+    };
+    let late = players.iter().position(|p| !there(&heard.last, p)).unwrap();
+    let late = players.swap_remove(late);
+    players.swap_remove(0).bus.close().await.unwrap();
+    heard.until("the last one", |all| there(all, &late)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_player_that_says_far_too_much_is_not_read() {
+    let Some(bus) = Bus::start() else { return };
+    let player = bus.player("Tunes").await;
+    let mut heard = bus.listen().await;
+    heard.until("the player", |all| all.len() == 1).await;
+    player.set("Cover", vec![0u8; MAX_ANSWER].into()).await.unwrap();
+    heard.until("nothing", <[_]>::is_empty).await;
+    player.set("Cover", vec![0u8; 100].into()).await.unwrap();
+    heard.until("the player again", |all| all.len() == 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn listening_stops_when_nobody_wants_it() {
     let Some(bus) = Bus::start() else { return };
     let _player = bus.player("Tunes").await;
