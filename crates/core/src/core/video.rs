@@ -1,28 +1,48 @@
-//! Screens and cameras in the call: ours, and those of the others. Beside `core::call`, whose task
-//! holds the call they belong to.
-//!
-//! Only the contract is there. What is asked is checked, and nothing goes further: no button leads
-//! here before steps 6 to 8 of `docs/VOICE.md`.
+//! Screens and cameras in the call: ours, and those of the others. What is asked for is checked
+//! here, then handed to the task that holds the call: the rest is in `core::shows`. The pictures
+//! come back through [`VideoFeed`], without passing through the state.
 
-use super::Core;
+use super::{Core, Inner, call::Order, shows::Ask};
 use crate::{
     Error, Key, Result,
-    state::{VideoEnd, VideoId},
+    state::{Share, VideoEnd, VideoId},
 };
-use std::{path::Path, sync::Arc, time::Duration};
-use tokio::sync::oneshot;
-use turbocord_video::{self as video, Backend, Codecs, Image, Offers, OpenH264, Settings, Source, System};
+use parking_lot::Mutex;
+use std::{
+    collections::HashMap,
+    io,
+    path::Path,
+    sync::{Arc, Weak},
+    time::Duration,
+};
+use tokio::sync::{Notify, oneshot};
+use turbocord_audio::share::{Heard, Listener, Sharing, Why};
+use turbocord_video::{
+    self as video, Backend, Codecs, Image, Offers, OpenH264, Settings, Source, System, openh264::InstallError,
+};
 
 /// Some systems ask the user first, others never answer.
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The devices of the computer, with this program as their decoder.
-pub(super) fn system(data_dir: &Path) -> Arc<dyn Backend> {
-    Arc::new(System::new(video::this_program(), OpenH264::new(data_dir.join(CODECS))))
+pub(super) fn system(codec: &OpenH264) -> Arc<dyn Backend> {
+    Arc::new(System::new(video::this_program(), codec.clone()))
 }
 
 /// Where the codec of Cisco goes, in the data directory.
 pub const CODECS: &str = "codecs";
+
+pub(super) fn codec(data_dir: &Path) -> OpenH264 {
+    OpenH264::new(data_dir.join(CODECS))
+}
+
+/// Records what the computer plays, or invents it in tests. May take a second. What it gives stops
+/// when it is dropped.
+pub type SharedSounds = Arc<dyn Fn(Heard, u32, Box<dyn Listener>) -> Result<Box<dyn Send>, Why> + Send + Sync>;
+
+pub(super) fn shared_sounds() -> SharedSounds {
+    Arc::new(|heard, bitrate, listener| Ok(Box::new(Sharing::start(heard, bitrate, listener)?)))
+}
 
 impl Core {
     // ---- What this computer can do ----
@@ -56,36 +76,75 @@ impl Core {
         found.map_err(|error| VideoEnd::from(error).into())
     }
 
+    /// The codec that Cisco publishes, downloaded or not. Downloading it is for the application, once
+    /// the user agreed.
+    pub fn codec(&self) -> &OpenH264 {
+        &self.0.codec
+    }
+
+    /// Keeps the codec that was downloaded. The videos that waited for one start.
+    pub async fn install_codec(&self, packed: Vec<u8>) -> Result<(), InstallError> {
+        let codec = self.0.codec.clone();
+        self.0.rt.spawn_blocking(move || codec.install(&packed)).await.map_err(io::Error::other)??;
+        self.show(Ask::Retry);
+        Ok(())
+    }
+
+    /// Deletes it. The videos that used it stop first, ours for good.
+    pub async fn remove_codec(&self) -> io::Result<()> {
+        let (done, released) = oneshot::channel();
+        self.show(Ask::Release(done));
+        let codec = self.0.codec.clone();
+        let removed = self.0.rt.spawn(async move {
+            let _ = released.await;
+            // The processes that used it take a moment to be gone, and Windows refuses until then.
+            for _ in 0..20 {
+                if codec.remove().is_ok() {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            codec.remove()
+        });
+        let removed = removed.await.map_err(io::Error::other)?;
+        self.show(Ask::Retry);
+        removed
+    }
+
+    fn show(&self, ask: Ask) {
+        self.0.order(Order::Show(ask));
+    }
+
     // ---- What we show ----
 
     /// Shares a screen or a window with the call where we are, instead of what was shared. Only on a
     /// click. The settings are lowered to [`crate::state::Instance::allowed_video`]. Returns at once:
     /// what follows is in [`crate::state::Videos::screen`], or a [`crate::Notice::VideoEnded`].
-    pub fn start_sharing(&self, source: Source, _settings: Settings) -> Result<()> {
-        if source.is_camera() {
+    pub fn start_sharing(&self, share: Share) -> Result<()> {
+        if share.source.is_camera() {
             return Err(VideoEnd::Failed(video::Error::NoSource).into());
         }
         self.may_share()?;
-        todo!("step 7 of docs/VOICE.md")
+        self.show(Ask::Share(Box::new(share)));
+        Ok(())
     }
 
     /// The call goes on.
     pub fn stop_sharing(&self) {
-        if self.read(|state| state.videos.screen.is_some()) {
-            todo!("step 7 of docs/VOICE.md")
-        }
+        self.show(Ask::StopSharing);
     }
 
     /// Turns our camera on, or changes it, with [`Source::Camera`]; `None` turns it off. Only on a
     /// click, never kept from one call to the next. Returns at once, as [`Self::start_sharing`].
     pub fn turn_camera(&self, camera: Option<(Source, Settings)>) -> Result<()> {
-        match camera {
-            None if self.read(|state| state.videos.camera.is_none()) => return Ok(()),
-            Some((source, _)) if !source.is_camera() => return Err(VideoEnd::Failed(video::Error::NoSource).into()),
-            Some(_) => self.may_share()?,
-            None => {}
+        if let Some((source, _)) = &camera {
+            if !source.is_camera() {
+                return Err(VideoEnd::Failed(video::Error::NoSource).into());
+            }
+            self.may_share()?;
         }
-        todo!("step 8 of docs/VOICE.md")
+        self.show(Ask::Camera(camera));
+        Ok(())
     }
 
     fn may_share(&self) -> Result<()> {
@@ -94,19 +153,18 @@ impl Core {
 
     // ---- What the others show ----
 
-    /// Watches what someone of our call shares. Joins their stream, whether it is on screen or not.
-    /// Returns at once: what follows is in [`crate::state::Videos::watched`].
+    /// Watches what someone of our call shares. Joins their stream, whether it is on screen or not:
+    /// its sound is then heard. Returns at once: what follows is in [`crate::state::Videos::watched`].
     pub fn watch(&self, person: Key) -> Result<()> {
         if let Some(why) = self.read(|state| state.watching_refused(person)) {
             return Err(why.into());
         }
-        todo!("step 6 of docs/VOICE.md")
+        self.show(Ask::Watch(person));
+        Ok(())
     }
 
     pub fn stop_watching(&self, person: Key) {
-        if self.read(|state| state.videos.watched.contains_key(&person)) {
-            todo!("step 6 of docs/VOICE.md")
-        }
+        self.show(Ask::StopWatching(person));
     }
 
     /// The pictures of a video, ours included, for as long as the feed is kept: without one, nothing
@@ -114,7 +172,7 @@ impl Core {
     ///
     /// One feed for each video: another one ends the former. Panes that show the same video share
     /// its view.
-    pub fn video(&self, video: VideoId, _size: (u32, u32)) -> Result<VideoFeed> {
+    pub fn video(&self, video: VideoId, size: (u32, u32)) -> Result<VideoFeed> {
         let known = self.read(|state| {
             let (videos, ours) =
                 (&state.videos, state.instance(video.person.instance).is_some_and(|i| i.me.id == video.person.id));
@@ -128,23 +186,137 @@ impl Core {
         if !known {
             return Err(Error::Video(VideoEnd::NothingShared));
         }
-        todo!("step 6 of docs/VOICE.md")
+        let feed = self.0.feeds.open(video, size);
+        self.show(Ask::Look);
+        Ok(VideoFeed { feed, video, inner: Arc::downgrade(&self.0) })
     }
 }
 
 /// Pictures of one video, for the view that draws them. Outside of [`crate::Change`], which would
 /// wake every view thirty times a second.
-pub struct VideoFeed(());
+pub struct VideoFeed {
+    feed: Arc<Feed>,
+    video: VideoId,
+    inner: Weak<Inner>,
+}
 
 impl VideoFeed {
     /// The last picture not taken yet, or the next one, from any executor. Those that came in
     /// between are lost. `None` once the video is over.
     pub async fn next(&mut self) -> Option<Image> {
-        todo!("step 6 of docs/VOICE.md")
+        loop {
+            {
+                let slot = &mut *self.feed.slot.lock();
+                if let Some(image) = slot.image.take() {
+                    return Some(image);
+                }
+                if slot.closed {
+                    return None;
+                }
+            }
+            self.feed.wake.notified().await;
+        }
     }
 
     /// It is drawn larger or smaller, or not any more: `None` stops everything until the next size.
-    pub fn resize(&self, _size: Option<(u32, u32)>) {
-        todo!("step 6 of docs/VOICE.md")
+    pub fn resize(&self, size: Option<(u32, u32)>) {
+        if std::mem::replace(&mut self.feed.slot.lock().size, size) != size {
+            self.look();
+        }
+    }
+
+    fn look(&self) {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.order(Order::Show(Ask::Look));
+        }
+    }
+}
+
+impl Drop for VideoFeed {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.feeds.leave(self.video, &self.feed);
+            inner.order(Order::Show(Ask::Look));
+        }
+    }
+}
+
+/// The videos on screen. Written by those who decode, without the state.
+#[derive(Default)]
+pub(super) struct Feeds(Mutex<HashMap<VideoId, Arc<Feed>>>);
+
+#[derive(Default)]
+struct Feed {
+    slot: Mutex<Slot>,
+    wake: Notify,
+}
+
+#[derive(Default)]
+struct Slot {
+    /// The last one only: a view that is late skips those before.
+    image: Option<Image>,
+    size: Option<(u32, u32)>,
+    closed: bool,
+}
+
+/// Tells one feed of a video from the next.
+#[derive(Clone)]
+pub(super) struct Look {
+    feed: Arc<Feed>,
+    /// `None` while it is hidden.
+    pub size: Option<(u32, u32)>,
+}
+
+impl PartialEq for Look {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.feed, &other.feed)
+    }
+}
+
+impl Feeds {
+    fn open(&self, video: VideoId, size: (u32, u32)) -> Arc<Feed> {
+        let feed = Arc::new(Feed { slot: Mutex::new(Slot { size: Some(size), ..Slot::default() }), ..Feed::default() });
+        let former = self.0.lock().insert(video, feed.clone());
+        former.into_iter().for_each(|former| former.close());
+        feed
+    }
+
+    fn leave(&self, video: VideoId, feed: &Arc<Feed>) {
+        let feeds = &mut *self.0.lock();
+        if feeds.get(&video).is_some_and(|known| Arc::ptr_eq(known, feed)) {
+            feeds.remove(&video);
+        }
+    }
+
+    pub fn close(&self, video: VideoId) {
+        let feed = self.0.lock().remove(&video);
+        feed.into_iter().for_each(|feed| feed.close());
+    }
+
+    pub fn close_all(&self) {
+        let feeds = std::mem::take(&mut *self.0.lock());
+        feeds.values().for_each(|feed| feed.close());
+    }
+
+    pub fn put(&self, video: VideoId, image: Image) {
+        let feed = self.0.lock().get(&video).cloned();
+        let Some(feed) = feed else { return };
+        let former = feed.slot.lock().image.replace(image);
+        feed.wake.notify_one();
+        // Megabytes: not while the lock is held.
+        drop(former);
+    }
+
+    pub fn look(&self, video: VideoId) -> Option<Look> {
+        let feed = self.0.lock().get(&video).cloned()?;
+        let size = feed.slot.lock().size;
+        Some(Look { feed, size })
+    }
+}
+
+impl Feed {
+    fn close(&self) {
+        self.slot.lock().closed = true;
+        self.wake.notify_one();
     }
 }

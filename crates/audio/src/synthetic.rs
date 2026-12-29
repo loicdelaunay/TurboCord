@@ -5,6 +5,7 @@ use crate::{
     Activation, Backend, Device, DeviceId, Devices, Error, FRAME, Format, Input, Noise, OpenDevice, Output, Result,
     SAMPLE_RATE, Settings, decibels,
     pace::{self, Ask},
+    share::{Encoder, Listener, Why},
 };
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -124,6 +125,21 @@ impl Ear {
             self.world.pulled.fetch_add(1, Relaxed);
         }
     }
+}
+
+/// What [`crate::share::Sharing`] would record on a computer that plays one tone.
+pub fn share(tone: f32, bitrate: u32, listener: Box<dyn Listener>) -> Result<Box<dyn Send>, Why> {
+    let mut encoder = Encoder::new(bitrate, listener).map_err(|error| Error::Other(error.to_string()))?;
+    let (sound, mut at) = (Sound::Tone(tone), 0u64);
+    let step = move |ask| {
+        if ask == Ask::Tick {
+            let samples: [f32; PERIOD] = std::array::from_fn(|index| LOUDNESS * sound.at(at + index as u64));
+            at += PERIOD as u64;
+            encoder.heard(Format { channels: 1, rate: SAMPLE_RATE }, &samples);
+        }
+        true
+    };
+    Ok(Box::new(pace::paced("Synthetic computer".into(), step)?))
 }
 
 /// One more device open, until dropped.

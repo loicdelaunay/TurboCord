@@ -3,6 +3,7 @@
 use super::{Instance, State};
 use crate::Key;
 use std::collections::{BTreeMap, BTreeSet};
+use turbocord_audio::share::{Heard, Why};
 use turbocord_model::{Permissions, Snowflake, gateway::VideoLimits};
 use turbocord_video::{Error, Format, Missing, Settings, Source};
 
@@ -27,17 +28,56 @@ pub struct Videos {
     pub watched: BTreeMap<Key, Watched>,
     /// The cameras of the others, which need no request, with their size once known.
     pub cameras: BTreeMap<Key, Option<(u32, u32)>>,
+    /// Those of the others that cannot be shown here, and why. Their sound goes on. Tried again when
+    /// a codec is downloaded, or with another [`crate::Core::video`].
+    pub failed: BTreeMap<VideoId, Error>,
+}
+
+impl Videos {
+    /// Whether anything of ours is seen by the others, or is about to be.
+    pub fn shows_something(&self) -> bool {
+        self.screen.is_some() || self.camera.is_some()
+    }
+}
+
+/// What to share, as chosen by the user.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Share {
+    pub source: Source,
+    /// What it was called when it was chosen, to say later what is being shared.
+    pub name: String,
+    pub settings: Settings,
+    /// The sound to send with it, never that of the call.
+    pub sound: Option<Heard>,
+}
+
+/// The sound that goes with a shared screen.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub enum ShareSound {
+    /// Not asked.
+    #[default]
+    Off,
+    /// Sent, or about to be.
+    On,
+    /// The pictures go alone.
+    Impossible(Why),
 }
 
 /// A video of ours.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Sent {
     pub source: Source,
+    /// Of the screen or window, as it was chosen. Empty for a camera, and for what the desktop has
+    /// the user choose.
+    pub name: String,
     pub status: VideoStatus,
     /// What is really sent, the best quality first. Empty until the source is open.
     pub formats: Vec<Format>,
     /// Who watches our screen, as the server says. Nobody tells it of a camera.
     pub viewers: BTreeSet<Snowflake>,
+    pub sound: ShareSound,
+    /// The network carries much less than what this would need: fewer pictures, or smaller ones.
+    pub slow: bool,
 }
 
 /// The stream of someone.

@@ -4,13 +4,16 @@
 //! One task owns all of it and takes orders one at a time: those of the user, what the gateways say
 //! about us, and what the engine tells. It does not know whether there is a window.
 
-use super::{Core, Inner};
+use super::{
+    Core, Inner,
+    shows::{Ask, Shows, StreamName, StreamSignal},
+};
 use crate::{
     Change, Error, InstanceId, Key, Notice, PersonSound, Result,
     clock::now_ms,
     devtools::Probe,
     disk::File,
-    state::{Call, CallEnd, CallStatus, Connection, InCall, Sound, State},
+    state::{Call, CallEnd, CallStatus, Connection, InCall, Sound, State, VideoEnd},
 };
 use parking_lot::Mutex;
 use std::{
@@ -29,32 +32,33 @@ use turbocord_audio::{
     self as audio, Backend, Controls, Cue, Devices, Encoded, Engine, Host, Levels, Received, Source,
 };
 use turbocord_client::voice::{
-    self, Access, Options, Reason, Receive, Sender, SoundFrame, SpeakingFlags, Status, Target, VoiceEvent, VoiceHandle,
-    Want,
+    self, Access, Options, Reason, Receive, Sender, SoundFrame, SpeakingFlags, Status, Target, VideoFormat, VideoFrame,
+    VideoUse, VoiceEvent, VoiceHandle, Want,
 };
 use turbocord_model::{
     Event, Secret, Snowflake, VoiceState,
-    gateway::{UpdateVoiceState, VoiceServerUpdate},
+    gateway::{StreamKey, UpdateVoiceState, VoiceServerUpdate},
     voice::close,
 };
+use turbocord_video::Watching;
 
 /// For the main gateway to answer. A full channel gets no answer at all.
-const ANSWER: Duration = Duration::from_secs(10);
+pub(super) const ANSWER: Duration = Duration::from_secs(10);
 /// For its answer to what we no longer want, before asking for something else. Answers do not say
 /// what they answer: two questions at once would be mixed up.
 const ECHO: Duration = Duration::from_secs(2);
 /// For what it already sent to arrive.
 const IN_FLIGHT: Duration = Duration::from_millis(500);
 /// For it to say where we were moved, once the voice server let go of us.
-const MOVE: Duration = Duration::from_secs(5);
+pub(super) const MOVE: Duration = Duration::from_secs(5);
 /// For another voice server, once told that the former one went away.
-const REPLACEMENT: Duration = Duration::from_secs(60);
+pub(super) const REPLACEMENT: Duration = Duration::from_secs(60);
 /// Without a connection for that long, we have left.
 const LOST: Duration = Duration::from_secs(300);
 /// How many times in a row a lost session is asked for again.
-const MOST_AGAIN: u32 = 3;
+pub(super) const MOST_AGAIN: u32 = 3;
 /// A connection that lasted this long was a good one: the next failure is a new one.
-const STABLE: Duration = Duration::from_secs(30);
+pub(super) const STABLE: Duration = Duration::from_secs(30);
 /// Of the last sound, before the devices close.
 const FAREWELL: Duration = Duration::from_millis(900);
 /// Some sound servers never answer.
@@ -81,6 +85,8 @@ pub(super) enum Order {
     Gateway(InstanceId, Signal),
     /// From the engine of that number.
     Engine(u64, audio::Event),
+    /// About videos.
+    Show(Ask),
 }
 
 /// What the main gateway of an instance says that matters to a call.
@@ -92,6 +98,10 @@ pub(super) enum Signal {
     /// Our own place, on this device or another one.
     Place(Box<VoiceState>),
     Server(VoiceServerUpdate),
+    /// About a shared screen.
+    Stream(StreamSignal),
+    /// The place of someone else, or what they show.
+    People,
     /// Channels changed.
     Channels,
     /// The user went offline, or removed the account.
@@ -104,9 +114,10 @@ impl Signal {
         Some(match event {
             Event::Ready(ready) => Self::Session(Secret::new(ready.session_id.clone())),
             Event::VoiceStateUpdate(state) if Some(state.user_id) == me => Self::Place(Box::new(state.clone())),
+            Event::VoiceStateUpdate(_) => Self::People,
             Event::VoiceServerUpdate(update) => Self::Server(update.clone()),
             Event::GuildDelete(_) | Event::ChannelDelete(_) | Event::ChannelUpdate(_) => Self::Channels,
-            _ => return None,
+            event => Self::Stream(StreamSignal::of(event)?),
         })
     }
 }
@@ -116,14 +127,13 @@ impl Signal {
 pub(super) struct Live {
     engine: Option<Arc<Engine>>,
     line: Option<Arc<VoiceHandle>>,
+    streams: Vec<Arc<VoiceHandle>>,
 }
 
 impl Live {
     /// The network changed, or the computer woke up.
     pub fn poke(&self) {
-        if let Some(line) = &self.line {
-            line.poke();
-        }
+        self.line.iter().chain(&self.streams).for_each(|line| line.poke());
     }
 }
 
@@ -300,6 +310,7 @@ pub(super) async fn run(inner: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<
         talking: false,
         testing: false,
         ringing_until: None,
+        shows: Shows::default(),
     };
     loop {
         let deadline = calls.deadline();
@@ -310,6 +321,7 @@ pub(super) async fn run(inner: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<
                 None => return,
             },
             event = next(events) => Wake::Line(event),
+            (stream, event) = calls.shows.next() => Wake::Stream(stream, event),
             () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => Wake::Time,
         };
         let Some(inner) = calls.inner.upgrade() else { return };
@@ -323,6 +335,7 @@ pub(super) async fn run(inner: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<
             Wake::Line(Some(event)) => calls.line_event(&inner, event),
             // It always says why it ends: this is for a runtime that is closing.
             Wake::Line(None) => calls.closed(&inner, Reason::Unreachable),
+            Wake::Stream(stream, event) => calls.stream_event(&inner, stream, event),
             Wake::Time => calls.time(&inner),
         }
         calls.settle(&inner);
@@ -336,6 +349,7 @@ pub(super) async fn run(inner: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<
 enum Wake {
     Order(Order),
     Line(Option<VoiceEvent>),
+    Stream(StreamName, Option<VoiceEvent>),
     Time,
 }
 
@@ -346,17 +360,17 @@ async fn next(events: Option<&mut mpsc::Receiver<VoiceEvent>>) -> Option<VoiceEv
     }
 }
 
-struct Calls {
+pub(super) struct Calls {
     inner: Weak<Inner>,
     /// How each main gateway names our connection: it tells our places from those of other devices.
-    sessions: HashMap<InstanceId, Secret>,
-    here: Option<Here>,
+    pub(super) sessions: HashMap<InstanceId, Secret>,
+    pub(super) here: Option<Here>,
     /// What each main gateway was last asked and has not answered yet, by when it should have. No
     /// channel is to leave.
     asked: HashMap<InstanceId, (Option<Snowflake>, Instant)>,
-    sound: Option<Running>,
-    /// Numbers the engines.
-    numbers: u64,
+    pub(super) sound: Option<Running>,
+    /// Numbers the engines, the captures and the decoders.
+    pub(super) numbers: u64,
     devices: Sound,
     /// Those whom the engine plays now.
     heard: BTreeSet<Snowflake>,
@@ -364,17 +378,18 @@ struct Calls {
     testing: bool,
     /// When what rings here has rung for too long.
     ringing_until: Option<Instant>,
+    pub(super) shows: Shows,
 }
 
 /// The call, from the moment it is wanted.
-struct Here {
+pub(super) struct Here {
     /// As shown.
-    call: Call,
+    pub call: Call,
     /// Our place, once the server confirmed it.
     place: Option<VoiceState>,
     /// Not allowed to talk, and to hear, as last said by the server. Still true while it is away.
     silenced: (bool, bool),
-    line: Option<Line>,
+    pub line: Option<Line>,
     /// Where to connect, received before our place.
     offer: Option<Offer>,
     /// By when the main gateway must have said something, and what it means otherwise.
@@ -385,8 +400,8 @@ struct Here {
     again: u32,
     /// Without a connection since.
     lost: Option<Instant>,
-    /// Muted and deafened, as last told to the server.
-    told: (bool, bool),
+    /// Muted, deafened, and whether our camera is on, as last told to the server.
+    told: (bool, bool, bool),
     /// The others are to be called once we are there.
     ring: bool,
 }
@@ -397,11 +412,22 @@ struct Offer {
 }
 
 /// A voice connection.
-struct Line {
-    handle: Arc<VoiceHandle>,
-    events: mpsc::Receiver<VoiceEvent>,
-    ears: Arc<Ears>,
-    connected: Option<Instant>,
+pub(super) struct Line {
+    pub handle: Arc<VoiceHandle>,
+    pub events: mpsc::Receiver<VoiceEvent>,
+    pub ears: Arc<Ears>,
+    pub connected: Option<Instant>,
+    /// Of our video, as last said there.
+    pub published: Vec<VideoFormat>,
+    /// The cameras on screen, and how.
+    pub seen: BTreeMap<Snowflake, Want>,
+}
+
+impl Line {
+    pub fn new(handle: VoiceHandle, events: mpsc::Receiver<VoiceEvent>, ears: Arc<Ears>) -> Self {
+        let handle = Arc::new(handle);
+        Self { handle, events, ears, connected: None, published: Vec::new(), seen: BTreeMap::new() }
+    }
 }
 
 impl Drop for Line {
@@ -411,25 +437,27 @@ impl Drop for Line {
 }
 
 /// The sound engine, and what it was last told.
-struct Running {
+pub(super) struct Running {
     number: u64,
-    engine: Arc<Engine>,
+    pub engine: Arc<Engine>,
     /// Where our frames go.
     mouth: Arc<Mutex<Option<Sender>>>,
     settings: audio::Settings,
     controls: Controls,
     /// Numbers of people only mean something on one instance.
     instance: Option<InstanceId>,
-    volumes: BTreeMap<Snowflake, f32>,
+    volumes: BTreeMap<Source, f32>,
     /// Nothing needs it any more: it only finishes the last sound.
     until: Option<Instant>,
 }
 
-/// Gives the engine what the network receives.
-struct Ears {
-    playback: audio::Playback,
+/// Gives the engine and the decoders what the network receives.
+pub(super) struct Ears {
+    pub playback: audio::Playback,
     /// Some frames may still come from a connection that was replaced.
-    closed: AtomicBool,
+    pub closed: AtomicBool,
+    /// Who decodes the videos on screen.
+    pub pictures: Mutex<HashMap<Snowflake, Arc<dyn Watching>>>,
 }
 
 impl Receive for Ears {
@@ -442,6 +470,14 @@ impl Receive for Ears {
                 timestamp: frame.timestamp,
                 data: frame.data,
             });
+        }
+    }
+
+    fn video(&self, frame: VideoFrame<'_>) {
+        let watching = self.pictures.lock().get(&frame.user).cloned();
+        if let Some(watching) = watching {
+            let VideoFrame { user: _, timestamp, keyframe, data } = frame;
+            watching.push(turbocord_video::Received { timestamp, keyframe, data });
         }
     }
 }
@@ -489,7 +525,7 @@ impl Here {
             unasked: false,
             again: 0,
             lost: Some(Instant::now()),
-            told: (false, false),
+            told: (false, false, false),
             ring: false,
         }
     }
@@ -500,6 +536,16 @@ impl Here {
             Some(guild) => update.guild_id == Some(guild.id),
             None => update.guild_id.is_none() && update.channel_id.is_none_or(|c| c == self.call.channel.id),
         }
+    }
+
+    /// Whether the server knows that we are there, and nothing else is being asked.
+    pub fn is_placed(&self) -> bool {
+        self.place.is_some() && !self.unasked && self.expected.is_none()
+    }
+
+    /// Names what someone shares in this call.
+    pub fn stream_key(&self, user: Snowflake) -> StreamKey {
+        StreamKey { guild: self.call.guild.map(|guild| guild.id), channel: self.call.channel.id, user }
     }
 
     /// Why someone put us out: in a private call there are no moderators.
@@ -516,13 +562,17 @@ impl Here {
 }
 
 impl Calls {
-    fn deadline(&self) -> Option<Instant> {
+    fn deadline(&mut self) -> Option<Instant> {
+        let videos = self.shows.deadline();
         let here = self.here.as_ref();
         let expected = here.and_then(|here| here.expected.as_ref()).map(|(at, _)| *at);
         let lost = here.and_then(|here| here.lost).map(|since| since + LOST);
         let farewell = self.sound.as_ref().and_then(|sound| sound.until);
         let echo = here.filter(|here| here.unasked).and_then(|here| self.asked.get(&here.call.channel.instance));
-        [expected, lost, farewell, echo.map(|(_, until)| *until), self.ringing_until].into_iter().flatten().min()
+        [expected, lost, farewell, echo.map(|(_, until)| *until), self.ringing_until, videos]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn time(&mut self, inner: &Arc<Inner>) {
@@ -530,6 +580,7 @@ impl Calls {
         if self.sound.as_ref().is_some_and(|sound| sound.until.is_some_and(|until| until <= now)) {
             self.silence(inner);
         }
+        self.show_time(inner);
         let Some(here) = &mut self.here else { return };
         let instance = here.call.channel.instance;
         if here.unasked && self.asked.get(&instance).is_some_and(|(_, until)| *until <= now) {
@@ -559,6 +610,7 @@ impl Calls {
                     self.engine_event(event);
                 }
             }
+            Order::Show(ask) => self.show_order(inner, ask),
         }
     }
 
@@ -572,6 +624,8 @@ impl Calls {
                     call.speaking = on;
                 }
             }
+            // The sound of a screen is not someone who speaks.
+            audio::Event::Speaking { source: Some(source), .. } if source.screen => {}
             audio::Event::Speaking { source: Some(source), on } => {
                 let user = Snowflake(source.person);
                 if on {
@@ -589,11 +643,11 @@ impl Calls {
     // ---- The main gateway ----
 
     fn join(&mut self, inner: &Arc<Inner>, channel: Key, guild: Option<Key>, ring: bool) {
+        if self.here.as_ref().is_some_and(|here| here.call.channel == channel) {
+            return;
+        }
+        self.end_videos(inner, None);
         if let Some(former) = self.here.take() {
-            if former.call.channel == channel {
-                self.here = Some(former);
-                return;
-            }
             self.forget_people(&former.call);
             if former.call.channel.instance != channel.instance {
                 self.leave(inner, &former);
@@ -637,7 +691,7 @@ impl Calls {
                 let ours = self.sessions.get(&instance).is_some_and(|s| s.expose() == state.session_id);
                 ours && channel.is_none() && state.channel_id.is_none()
             }
-            Signal::Resumed | Signal::Channels => false,
+            Signal::Resumed | Signal::Channels | Signal::Stream(_) | Signal::People => false,
         };
         if answered {
             self.asked.remove(&instance);
@@ -648,13 +702,13 @@ impl Calls {
     /// Tells the server where we are, and whether we are muted.
     fn announce(&mut self, inner: &Arc<Inner>) {
         let Some(here) = &mut self.here else { return };
-        here.told = switches(&inner.state.read());
+        here.told = switches(&inner.state.read(), &self.shows);
         let state = UpdateVoiceState {
             guild_id: here.call.guild.map(|guild| guild.id),
             channel_id: Some(here.call.channel.id),
             self_mute: here.told.0,
             self_deaf: here.told.1,
-            self_video: false,
+            self_video: here.told.2,
         };
         Self::tell(inner, here.call.channel.instance, state);
     }
@@ -683,7 +737,8 @@ impl Calls {
                 // The server forgot our place. The sound goes on until it says where to connect.
                 here.place = None;
                 here.offer = None;
-                self.look(inner);
+                self.shows.forgotten();
+                self.look_for_channel(inner);
                 self.ask(inner);
             }
             Signal::Resumed if here.unasked => self.ask(inner),
@@ -701,13 +756,16 @@ impl Calls {
                 self.connect(inner);
             }
             Signal::Server(_) => {}
-            Signal::Channels => self.look(inner),
+            Signal::Stream(signal) => self.stream_signal(inner, instance, signal),
+            // What waits for them is looked at after each order.
+            Signal::People => {}
+            Signal::Channels => self.look_for_channel(inner),
             Signal::Closed => self.end(inner, None, false),
         }
     }
 
     /// Whether the channel or the conversation of the call is still there.
-    fn look(&mut self, inner: &Arc<Inner>) {
+    fn look_for_channel(&mut self, inner: &Arc<Inner>) {
         let Some(here) = &self.here else { return };
         let channel = here.call.channel;
         let there = inner.state.read().instance(channel.instance).is_some_and(|i| i.has_channel(channel.id));
@@ -732,7 +790,12 @@ impl Calls {
             _ if !ours => {}
             Some(channel) if channel == here.call.channel.id => {
                 here.silenced = silenced(&state);
+                let hidden = here.told.2 && !state.self_video;
                 here.place = Some(state);
+                // An answer to what was said before our camera was on looks the same.
+                if hidden && let Some(why) = inner.state.read().sharing_refused() {
+                    self.stop_camera(inner, why);
+                }
                 self.connect(inner);
             }
             // Moved by someone. The server to connect to comes next.
@@ -745,6 +808,9 @@ impl Calls {
                     told: here.told,
                     ..Here::new(channel, guild)
                 };
+                // Other people are there: it takes another click to show them something.
+                self.end_videos(inner, Some(VideoEnd::NoCall));
+                let Some(here) = &mut self.here else { return };
                 let former = std::mem::replace(here, moved);
                 self.forget_people(&former.call);
             }
@@ -760,6 +826,7 @@ impl Calls {
 
     /// Ends the call, and says why unless it was asked. `leaving` tells the server too.
     fn end(&mut self, inner: &Arc<Inner>, why: Option<CallEnd>, leaving: bool) {
+        self.end_videos(inner, None);
         let Some(here) = self.here.take() else { return };
         let channel = here.call.channel;
         self.forget_people(&here.call);
@@ -793,16 +860,22 @@ impl Calls {
         }
         // The new connection only tells who is there: not that nobody is.
         for user in std::mem::take(&mut here.call.people).keys() {
-            sound.forget(*user);
+            sound.forget(*user, false);
         }
         here.call.code = None;
-        let ears = Arc::new(Ears { playback: sound.engine.playback(), closed: AtomicBool::new(false) });
+        let ears = Arc::new(Ears {
+            playback: sound.engine.playback(),
+            closed: AtomicBool::new(false),
+            pictures: Mutex::default(),
+        });
         let (channel, access) = (here.call.channel.id, Access { user, session, token, endpoint });
         let target = match here.call.guild {
             Some(guild) => Target::guild(guild.id, channel, access),
             None => Target::call(channel, access),
         };
         let options = Options {
+            // Said once and for all: a camera may come later, ours or not.
+            video: VideoUse::Camera,
             inspector: Some(Arc::new(Probe { tools: inner.tools.clone(), instance })),
             ..Options::new(ears.clone())
         };
@@ -814,7 +887,8 @@ impl Calls {
             }
         }
         *sound.mouth.lock() = Some(handle.sender());
-        here.line = Some(Line { handle: Arc::new(handle), events, ears, connected: None });
+        self.shows.joined(handle.sender());
+        here.line = Some(Line::new(handle, events, ears));
     }
 
     fn line_event(&mut self, inner: &Arc<Inner>, event: VoiceEvent) {
@@ -838,6 +912,7 @@ impl Calls {
                 here.call.status = CallStatus::Reconnecting;
             }
             VoiceEvent::People(people) => {
+                self.shows.line_event(VoiceEvent::People(people.clone()));
                 let known = std::mem::take(&mut here.call.people);
                 let now = people.iter().map(|person| {
                     (person.user, InCall { state: person.state, speaking: self.heard.contains(&person.user) })
@@ -848,7 +923,7 @@ impl Calls {
                 // Those who were there before us did not just come.
                 let settled = here.line.as_ref().is_some_and(|line| line.connected.is_some_and(is_past));
                 if let Some(sound) = &self.sound {
-                    gone.iter().for_each(|user| sound.forget(*user));
+                    gone.iter().for_each(|user| sound.forget(*user, false));
                 }
                 if settled && came {
                     self.play(inner, Cue::Joined);
@@ -858,11 +933,11 @@ impl Calls {
             }
             VoiceEvent::Code(code) => here.call.code = code,
             VoiceEvent::Closed(reason) => self.closed(inner, reason),
-            // Who speaks is told by the engine, from what is heard. The rest is for video.
-            VoiceEvent::Speaking { .. }
-            | VoiceEvent::KeyframeWanted { .. }
-            | VoiceEvent::Bitrate(_)
-            | VoiceEvent::Wanted(_) => {}
+            // Who speaks is told by the engine, from what is heard.
+            VoiceEvent::Speaking { .. } => {}
+            event @ (VoiceEvent::KeyframeWanted { .. } | VoiceEvent::Bitrate(_) | VoiceEvent::Wanted(_)) => {
+                self.shows.line_event(event);
+            }
         }
     }
 
@@ -921,6 +996,7 @@ impl Calls {
 
     /// Has the engine, the connection and the server follow what is wanted now.
     fn settle(&mut self, inner: &Arc<Inner>) {
+        self.settle_shows(inner);
         self.ringing_until = inner.update(|state, fx| state.expire_rings(fx)).map(Instant::from_std);
         self.call_others(inner);
         let (settings, muted, bitrate, volumes, silent, ring) = {
@@ -930,9 +1006,13 @@ impl Calls {
             let theirs = || settings.people.iter().filter(|p| channel.is_some_and(|c| c.instance == p.person.instance));
             (
                 settings.sound.clone(),
-                switches(&state),
+                switches(&state, &self.shows),
                 channel.and_then(|channel| state.channel(channel)).and_then(|channel| channel.bitrate),
-                theirs().map(|p| (p.person.id, p.volume)).collect::<BTreeMap<_, _>>(),
+                theirs()
+                    .flat_map(|p| {
+                        [(false, p.volume), (true, p.stream)].map(|(screen, v)| (source(p.person.id, screen), v))
+                    })
+                    .collect::<BTreeMap<_, _>>(),
                 theirs().filter(|p| p.muted).map(|p| p.person.id).collect::<Vec<_>>(),
                 state.telephone(),
             )
@@ -944,9 +1024,12 @@ impl Calls {
             inner.state.read().instance(instance).is_some_and(|i| i.connection == Connection::Online)
         };
         if self.here.as_ref().is_some_and(|here| here.place.is_some() && here.told != muted && online(here)) {
+            let before = self.here.as_ref().map(|here| (here.told.0, here.told.1));
             self.announce(inner);
-            let cue = if muted.0 { Cue::Muted } else { Cue::Unmuted };
-            self.play(inner, cue);
+            if before != Some((muted.0, muted.1)) {
+                let cue = if muted.0 { Cue::Muted } else { Cue::Unmuted };
+                self.play(inner, cue);
+            }
         }
         self.devices.testing = self.testing;
         if self.here.is_none() && !self.testing && ring.is_none() {
@@ -986,20 +1069,21 @@ impl Calls {
             sound.engine.control(controls);
             sound.controls = controls;
         }
-        for (user, volume) in &volumes {
-            if sound.volumes.get(user) != Some(volume) {
-                sound.set_volume(*user, *volume);
+        for (source, volume) in &volumes {
+            if sound.volumes.get(source) != Some(volume) {
+                sound.engine.set_volume(*source, *volume);
             }
         }
-        for user in sound.volumes.keys().filter(|user| !volumes.contains_key(user)) {
-            sound.set_volume(*user, 1.0);
+        for source in sound.volumes.keys().filter(|source| !volumes.contains_key(source)) {
+            sound.engine.set_volume(*source, 1.0);
         }
         sound.volumes = volumes;
         if let Some(here) = &self.here
             && let Some(line) = &here.line
         {
             for user in here.call.people.keys() {
-                line.handle.want(*user, if silent.contains(user) { SILENT } else { Want::default() });
+                let seen = line.seen.get(user).copied().unwrap_or_default();
+                line.handle.want(*user, Want { sound: !silent.contains(user), ..seen });
             }
         }
         // It may have been waiting for the engine.
@@ -1081,7 +1165,7 @@ impl Calls {
     fn forget_people(&self, call: &Call) {
         if let Some(sound) = &self.sound {
             *sound.mouth.lock() = None;
-            call.people.keys().for_each(|user| sound.forget(*user));
+            call.people.keys().for_each(|user| sound.forget(*user, false));
         }
     }
 
@@ -1092,42 +1176,43 @@ impl Calls {
             let live = &mut *inner.live.lock();
             live.engine = self.sound.as_ref().map(|sound| sound.engine.clone());
             live.line = self.here.as_ref().and_then(|here| here.line.as_ref()).map(|line| line.handle.clone());
+            live.streams = self.shows.handles().cloned().collect();
         }
         let call = self.here.as_ref().map(|here| &here.call);
+        let videos = self.shows.videos(call.map(|call| call.channel.instance));
         inner.update(|state, fx| {
-            if state.call.as_ref() != call || state.sound != self.devices {
-                // Without a window, only that there is a call matters.
-                if state.view.visible || state.call.is_some() != call.is_some() {
+            if state.call.as_ref() != call || state.sound != self.devices || state.videos != videos {
+                // Without a window, only that there is a call matters, and that we show something.
+                let begins = state.call.is_some() != call.is_some()
+                    || state.videos.shows_something() != videos.shows_something();
+                if state.view.visible || begins {
                     fx.changes.insert(Change::Call);
                 }
                 state.call = call.cloned();
                 state.sound = self.devices.clone();
+                state.videos = videos;
             }
         });
     }
 }
 
-/// What someone can send. Which one it is, they say themselves.
-fn sources(user: Snowflake) -> [Source; 2] {
-    [false, true].map(|screen| Source { person: user.0, screen })
+/// The voice of someone, or the sound of the screen that they share.
+fn source(user: Snowflake, screen: bool) -> Source {
+    Source { person: user.0, screen }
 }
 
 impl Running {
-    fn forget(&self, user: Snowflake) {
-        sources(user).into_iter().for_each(|source| self.engine.playback().forget(source));
-    }
-
-    fn set_volume(&self, user: Snowflake, volume: f32) {
-        sources(user).into_iter().for_each(|source| self.engine.set_volume(source, volume));
+    pub fn forget(&self, user: Snowflake, screen: bool) {
+        self.engine.playback().forget(source(user, screen));
     }
 }
 
 /// Nothing of someone.
 const SILENT: Want = Want { sound: false, video: 0, pixels: 0 };
 
-/// Whether the server is to be told that we are muted, and deafened.
-fn switches(state: &State) -> (bool, bool) {
-    (state.saved.muted || state.saved.deafened, state.saved.deafened)
+/// Whether the server is to be told that we are muted, deafened, and that our camera is on.
+fn switches(state: &State, shows: &Shows) -> (bool, bool, bool) {
+    (state.saved.muted || state.saved.deafened, state.saved.deafened, shows.has_camera())
 }
 
 /// Whether the server lets nobody hear us, and us hear nobody.

@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::{collections::BTreeSet, path::PathBuf};
 use turbocord_client::Endpoints;
 use turbocord_model::Snowflake;
+use turbocord_video::Content;
 
 /// A choice stored under a readable name.
 macro_rules! choice {
@@ -72,6 +73,7 @@ settings! {
         extensions: ExtensionSettings = ExtensionSettings::default(),
         features: FeatureSettings = FeatureSettings::default(),
         voice: VoiceSettings = VoiceSettings::default(),
+        video: VideoSettings = VideoSettings::default(),
     }
 
     NotificationSettings {
@@ -148,6 +150,22 @@ settings! {
         people: Vec<PersonSound> = Vec::new(),
     }
 
+    /// How to show something in a call. What was shared is not kept, nor that the camera was on:
+    /// both take a click each time.
+    VideoSettings {
+        /// Of a shared screen: how many lines at most, and pictures a second. Lowered to what the
+        /// server allows.
+        screen_height: u32 = 720,
+        screen_framerate: u32 = 30,
+        /// When the network is too slow, smaller pictures rather than fewer.
+        screen_motion: bool = false,
+        screen_cursor: bool = true,
+        /// Sends the sound of the computer, or of the program, with it.
+        screen_sound: bool = false,
+        /// `None` for the default one of the system.
+        camera: Option<turbocord_video::SourceId> = None,
+    }
+
     ExtensionSettings {
         /// The list of extensions that comes with TurboCord.
         own_list: bool = true,
@@ -176,11 +194,45 @@ pub struct PersonSound {
     pub volume: f32,
     #[serde(default)]
     pub muted: bool,
+    /// The same as `volume`, for the sound of the screen that they share.
+    #[serde(default = "as_it_is")]
+    pub stream: f32,
+}
+
+fn as_it_is() -> f32 {
+    1.0
 }
 
 impl PersonSound {
     fn unchanged(person: Key) -> Self {
-        Self { person, volume: 1.0, muted: false }
+        Self { person, volume: 1.0, muted: false, stream: 1.0 }
+    }
+}
+
+impl VideoSettings {
+    /// How to capture a screen or a window. The size is that of an ordinary screen of that height.
+    pub fn screen(&self) -> turbocord_video::Settings {
+        let height = self.screen_height.clamp(144, 2160);
+        turbocord_video::Settings {
+            width: height * 16 / 9,
+            height,
+            framerate: self.screen_framerate,
+            content: if self.screen_motion { Content::Motion } else { Content::Detail },
+            layers: 1,
+            cursor: self.screen_cursor,
+        }
+    }
+
+    /// How to capture a camera. The best that the server takes, in two qualities.
+    pub fn camera(&self) -> turbocord_video::Settings {
+        turbocord_video::Settings {
+            width: 1280,
+            height: 720,
+            framerate: 30,
+            content: Content::Motion,
+            layers: turbocord_video::MAX_LAYERS as u8,
+            cursor: false,
+        }
     }
 }
 
@@ -195,8 +247,9 @@ impl VoiceSettings {
 
     /// Chooses how to hear someone, from now on.
     pub fn hear(&mut self, mut sound: PersonSound) {
-        sound.volume =
-            if sound.volume.is_finite() { sound.volume.clamp(0.0, turbocord_audio::MAX_VOLUME) } else { 1.0 };
+        for volume in [&mut sound.volume, &mut sound.stream] {
+            *volume = if volume.is_finite() { volume.clamp(0.0, turbocord_audio::MAX_VOLUME) } else { 1.0 };
+        }
         self.people.retain(|p| p.person != sound.person);
         if sound != PersonSound::unchanged(sound.person) {
             self.people.push(sound);
@@ -400,7 +453,12 @@ mod tests {
         });
         let voice = &mut config.settings.voice;
         voice.sound.input = Some(turbocord_audio::DeviceId("a card".into()));
-        voice.hear(PersonSound { person: Key::new(InstanceId(1), Snowflake(5)), volume: 1.25, muted: true });
+        voice.hear(PersonSound {
+            person: Key::new(InstanceId(1), Snowflake(5)),
+            volume: 1.25,
+            muted: true,
+            stream: 0.5,
+        });
         use turbocord_audio::Activation::{PushToTalk, Voice};
         for activation in [Voice { threshold: None }, Voice { threshold: Some(-42.5) }, PushToTalk { release: 200 }] {
             config.settings.voice.sound.activation = activation;
@@ -414,7 +472,7 @@ mod tests {
     fn how_people_are_heard_belongs_to_one_instance() {
         let mut voice = VoiceSettings::default();
         let [here, there] = [1, 2].map(|instance| Key::new(InstanceId(instance), Snowflake(5)));
-        let sound = |person, volume| PersonSound { person, volume, muted: false };
+        let sound = |person, volume| PersonSound { person, volume, muted: false, stream: 1.0 };
         voice.hear(sound(here, 0.5));
         voice.hear(sound(here, 1.5));
         assert_eq!((voice.heard(here).volume, voice.heard(there).volume), (1.5, 1.0));

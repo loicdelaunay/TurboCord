@@ -185,7 +185,6 @@ impl Network {
     }
 
     /// How many bits per second pass, towards the server and towards the clients. 0 for no limit.
-    #[allow(dead_code, reason = "the tests of videos use it")]
     pub fn narrow(&self, up: u64, down: u64) {
         self.shared.faults.lock().rates = [up, down];
     }

@@ -6,13 +6,14 @@ mod instances;
 mod messages;
 mod places;
 mod read_all;
+mod shows;
 mod video;
 
 pub use call::{Backends, CallMeasures};
 pub use instances::{LoginSession, LoginStep, QrStep};
 pub use messages::{Outgoing, Unfinished};
 pub use places::Forum;
-pub use video::{CODECS, VideoFeed};
+pub use video::{CODECS, SharedSounds, VideoFeed};
 
 use crate::{
     Change, ChangeReceiver, Error, Hooks, InstanceId, Key, Language, Notice, Result, SecretStore, Settings, State,
@@ -52,14 +53,21 @@ pub struct CoreConfig {
     pub backends: Backends,
     /// Where pictures come from, and what decodes them.
     pub video: Arc<dyn turbocord_video::Backend>,
+    /// Records the sound that goes with a shared screen.
+    pub shared_sounds: SharedSounds,
+    /// The codec that the user may download, for the same `video`.
+    pub codec: turbocord_video::OpenH264,
 }
 
 impl CoreConfig {
     /// Uses the keyring of the system.
     pub fn new(data_dir: impl Into<PathBuf>, locale: impl Into<String>) -> Self {
         let data_dir = data_dir.into();
+        let codec = video::codec(&data_dir);
         Self {
-            video: video::system(&data_dir),
+            video: video::system(&codec),
+            shared_sounds: video::shared_sounds(),
+            codec,
             data_dir,
             runtime: None,
             locale: locale.into(),
@@ -106,6 +114,10 @@ pub(crate) struct Inner {
     http: OnceLock<reqwest::Client>,
     backends: Backends,
     video: Arc<dyn turbocord_video::Backend>,
+    shared_sounds: SharedSounds,
+    codec: turbocord_video::OpenH264,
+    /// The videos on screen.
+    feeds: Arc<video::Feeds>,
     /// Held while the sound system is asked for its devices.
     asking_devices: Arc<tokio::sync::Mutex<()>>,
     /// To the task that holds the call.
@@ -171,6 +183,9 @@ impl Core {
             http: OnceLock::new(),
             backends: config.backends,
             video: config.video,
+            shared_sounds: config.shared_sounds,
+            codec: config.codec,
+            feeds: Arc::default(),
             asking_devices: Arc::default(),
             calls,
             live: Mutex::default(),

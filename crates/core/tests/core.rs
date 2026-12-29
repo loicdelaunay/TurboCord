@@ -1031,7 +1031,7 @@ async fn a_call_only_follows_its_own_server_and_session() {
 #[tokio::test]
 async fn nothing_is_shown_nor_watched_outside_of_a_call() {
     use turbocord_core::{
-        state::{VideoEnd, VideoId},
+        state::{Share, VideoEnd, VideoId},
         video::{self, Settings, Source},
     };
     let app = App::plain().await;
@@ -1040,7 +1040,8 @@ async fn nothing_is_shown_nor_watched_outside_of_a_call() {
         Err(Error::Video(why)) => why,
         other => panic!("{other:?}"),
     };
-    assert_eq!(why(app.core.start_sharing(Source::Chooser, Settings::default())), VideoEnd::NoCall);
+    let share = Share { source: Source::Chooser, name: String::new(), settings: Settings::default(), sound: None };
+    assert_eq!(why(app.core.start_sharing(share)), VideoEnd::NoCall);
     assert_eq!(why(app.core.turn_camera(Some((Source::Camera(None), Settings::default())))), VideoEnd::NoCall);
     assert_eq!(why(app.core.watch(person)), VideoEnd::NoCall);
     let feed = app.core.video(VideoId { person, screen: true }, (100, 100));
@@ -1049,8 +1050,9 @@ async fn nothing_is_shown_nor_watched_outside_of_a_call() {
     app.core.stop_sharing();
     app.core.stop_watching(person);
     app.core.turn_camera(None).unwrap();
-    // The devices of the computer are not there yet: that is said, too.
-    let offers = app.core.video_offers().await;
-    assert_eq!(why(offers.map(|_| ())), VideoEnd::Failed(video::Error::Unsupported));
+    // What this computer can show depends on it, but it always answers, and says why when it cannot.
+    if let Err(error) = app.core.video_offers().await {
+        assert!(matches!(why(Err(error)), VideoEnd::Failed(e) if e != video::Error::NoAnswer));
+    }
     app.core.video_codecs().await.unwrap();
 }

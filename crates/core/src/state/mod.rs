@@ -24,7 +24,7 @@ pub(crate) use reading::Reading;
 pub use ringing::{Incoming, PrivateCall};
 pub use switcher::{Completion, Found, FoundKind};
 pub use tree::{ChannelRow, Conversation, Friend, FriendList, PostOrder, RailItem, RailView, RowKind, SlowMode};
-pub use video::{Sent, VideoEnd, VideoId, VideoStatus, Videos, Watched};
+pub use video::{Sent, Share, ShareSound, VideoEnd, VideoId, VideoStatus, Videos, Watched};
 pub use window::{
     Delivery, Edit, Item, LoadFailure, Loading, MAX_GHOSTS, MAX_MESSAGES, MAX_RECENT, PAGE, SendFailure, Transfer,
     Window,

@@ -35,13 +35,17 @@ struct Clock {
 
 static CLOCK: Mutex<Clock> = Mutex::new(Clock { slots: Vec::new(), running: false });
 
-struct Paced {
+pub struct Paced {
     name: String,
     slot: Slot,
 }
 
 /// Stops when `step` says so, or when what is returned is dropped.
 pub fn start(name: String, step: impl FnMut(Ask) -> bool + Send + 'static) -> Result<Box<dyn OpenDevice>> {
+    Ok(Box::new(paced(name, step)?))
+}
+
+pub fn paced(name: String, step: impl FnMut(Ask) -> bool + Send + 'static) -> Result<Paced> {
     let slot: Slot = Arc::new(Mutex::new(Some(Box::new(step))));
     let mut clock = CLOCK.lock();
     if !clock.running {
@@ -52,7 +56,7 @@ pub fn start(name: String, step: impl FnMut(Ask) -> bool + Send + 'static) -> Re
         clock.running = true;
     }
     clock.slots.push(slot.clone());
-    Ok(Box::new(Paced { name, slot }))
+    Ok(Paced { name, slot })
 }
 
 /// Ends with the last device.

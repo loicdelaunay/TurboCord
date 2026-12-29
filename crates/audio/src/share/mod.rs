@@ -79,7 +79,7 @@ const QUIET: f32 = 1e-4;
 const ENDING: u8 = 5;
 
 /// From what a device gives, whatever its format, to frames ready to leave.
-struct Encoder {
+pub(crate) struct Encoder {
     listener: Box<dyn Listener>,
     encoder: opus::Encoder,
     rate: u32,
@@ -95,7 +95,7 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn new(bitrate: u32, listener: Box<dyn Listener>) -> Result<Self, opus::Error> {
+    pub fn new(bitrate: u32, listener: Box<dyn Listener>) -> Result<Self, opus::Error> {
         let mut encoder = opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Audio)?;
         encoder.set_bitrate(opus::Bitrate::Bits(bitrate as i32))?;
         Ok(Self {

@@ -27,11 +27,11 @@ pub use changes::{Change, ChangeReceiver, Changes, Form, Notice};
 pub use config::{
     Animations, Appearance, ChatSettings, Density, ExtensionList, ExtensionSettings, FeatureSettings, GifSettings,
     InstanceConfig, Language, NotificationSettings, PersonSound, RailEntry, RailFolder, RailSection, Saved, Settings,
-    UpdateSettings, VoiceSettings,
+    UpdateSettings, VideoSettings, VoiceSettings,
 };
 pub use core::{
-    Backends, CODECS, CallMeasures, Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, Unfinished,
-    VideoFeed, WeakCore,
+    Backends, CODECS, CallMeasures, Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, SharedSounds,
+    Unfinished, VideoFeed, WeakCore,
 };
 pub use error::{Error, Result};
 pub use hooks::{DeleteDecision, Hooks, NoHooks};

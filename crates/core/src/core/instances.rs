@@ -575,7 +575,7 @@ impl Inner {
             event => self.update(|state, fx| state.apply(id, event, fx)),
         }
         // Once the state says it too.
-        if let Some(signal) = signal {
+        if let Some(signal) = signal.filter(|s| !s.is_for_a_call() || self.state.read().call.is_some()) {
             self.order(Order::Gateway(id, signal));
         }
         if rings {

@@ -6,6 +6,7 @@
 
 mod network;
 mod private;
+mod shows;
 
 use network::Network;
 use parking_lot::Mutex;
@@ -65,6 +66,8 @@ struct Person {
     changes: Mutex<ChangeReceiver>,
     notices: Mutex<Vec<Notice>>,
     ears: Arc<Mutex<Vec<Ear>>>,
+    /// Their screen, their camera, and what decodes the videos of the others.
+    eyes: shows::Eyes,
     /// Their first account.
     id: InstanceId,
     /// Of the system, which outlives the application.
@@ -144,10 +147,12 @@ impl World {
             opened.lock().push(ear);
             Box::new(devices)
         });
+        let eyes = shows::Eyes::default();
+        eyes.give(&mut config);
         let (core, changes) = Core::start(config, Arc::new(NoHooks)).await.unwrap();
         core.update_settings(|settings| settings.voice.sound = Synthetic::settings());
         let (changes, notices) = (Mutex::new(changes), Mutex::default());
-        Person { core, changes, notices, ears, id: InstanceId(0), keyring }
+        Person { core, changes, notices, ears, eyes, id: InstanceId(0), keyring }
     }
 
     async fn owner(&self, tone: f32) -> Person {
@@ -400,15 +405,15 @@ async fn everybody_hears_the_others_and_not_themselves() {
 
     // Volumes, for one person and not the others.
     let person = alice.key(bob.me());
-    alice.core.hear_person(PersonSound { person, volume: 2.0, muted: false });
+    alice.core.hear_person(PersonSound { person, volume: 2.0, muted: false, stream: 1.0 });
     alice.hears_at(b, -6.0).await;
     alice.hears_at(c, -12.0).await;
-    alice.core.hear_person(PersonSound { person, volume: 9.0, muted: false });
+    alice.core.hear_person(PersonSound { person, volume: 9.0, muted: false, stream: 1.0 });
     assert_eq!(alice.core.read(|s| s.settings.voice.heard(person).volume), 4.0);
-    alice.core.hear_person(PersonSound { person, volume: 1.0, muted: true });
+    alice.core.hear_person(PersonSound { person, volume: 1.0, muted: true, stream: 1.0 });
     alice.keeps_hearing(&[c]).await;
     carol.keeps_hearing(&[a, b]).await;
-    alice.core.hear_person(PersonSound { person, volume: 1.0, muted: false });
+    alice.core.hear_person(PersonSound { person, volume: 1.0, muted: false, stream: 1.0 });
     assert!(alice.core.read(|s| s.settings.voice.people.is_empty()));
     alice.keeps_hearing(&[b, c]).await;
 
@@ -812,7 +817,7 @@ async fn two_servers_with_the_same_numbers() {
     let other = alice.join_server(&second, "alice").await;
     assert_ne!(other, alice.id);
     let (here, there) = (alice.key(lounge), Key::new(other, lounge));
-    alice.core.hear_person(PersonSound { person: here.with(bob.me()), volume: 0.5, muted: false });
+    alice.core.hear_person(PersonSound { person: here.with(bob.me()), volume: 0.5, muted: false, stream: 1.0 });
     alice.join(here).await;
     alice.with(&[bob.me()]).await;
     alice.hears_at(b, -18.0).await;

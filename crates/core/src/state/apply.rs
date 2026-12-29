@@ -337,7 +337,6 @@ impl State {
             | Event::WebhooksUpdate(_)
             // For `core::call`.
             | Event::VoiceServerUpdate(_)
-            // Streams are still to come: see docs/VOICE.md.
             | Event::StreamCreate(_)
             | Event::StreamServerUpdate(_)
             | Event::StreamUpdate(_)
