@@ -48,7 +48,8 @@ fn is_safe(meta: &Metadata) -> bool {
 }
 
 pub fn init() {
-    let filter = EnvFilter::try_from_env("TURBOCORD_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
+    // `neteq` calls errors the few packets it does without at the start of a call.
+    let filter = EnvFilter::try_from_env("TURBOCORD_LOG").unwrap_or_else(|_| EnvFilter::new("warn,neteq=off"));
     let lines = fmt::layer().with_ansi(false).with_writer(|| Output).with_filter(filter_fn(is_safe));
     tracing_subscriber::registry().with(filter).with(lines).init();
 }

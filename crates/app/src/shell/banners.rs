@@ -15,9 +15,14 @@ use turbocord_core::{
 };
 use turbocord_ui::overlay::{Banner, BannerKind};
 
+/// The user knows that nothing keeps the passwords here: said once, however often the window opens.
+struct KeyringSeen;
+
+impl Global for KeyringSeen {}
+
 pub struct Banners {
-    /// The user knows that nothing keeps the passwords here.
-    keyring_seen: bool,
+    /// A new version waits for the end of a call.
+    calling: bool,
     _follow: Subscription,
 }
 
@@ -61,9 +66,9 @@ fn shown(state: &State) -> impl Iterator<Item = &Instance> {
 
 impl Banners {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let follow = follow(cx, |_, batch, cx| {
-            // A new version waits for the end of a call.
-            let call = batch.has(Change::Call);
+        let follow = follow(cx, |this: &mut Self, batch, cx| {
+            let calling = crate::updates::in_call(cx);
+            let call = std::mem::replace(&mut this.calling, calling) != calling;
             if batch.instances() || batch.has(Change::Tabs) || batch.has(Change::Secrets) || call {
                 cx.notify();
             }
@@ -72,7 +77,7 @@ impl Banners {
             Some(updater) => Subscription::join(follow, cx.observe(&updater, |_, _, cx| cx.notify())),
             None => follow,
         };
-        Self { keyring_seen: false, _follow: follow }
+        Self { calling: crate::updates::in_call(cx), _follow: follow }
     }
 }
 
@@ -101,9 +106,9 @@ impl Render for Banners {
             }
         });
         let banners: Vec<_> = banners.collect();
-        let keyring = (no_keyring && !self.keyring_seen).then(|| {
-            Banner::new("keyring", BannerKind::Info, cx.t(t::KEYRING)).on_dismiss(cx.listener(|this, _, _, cx| {
-                this.keyring_seen = true;
+        let keyring = (no_keyring && !cx.has_global::<KeyringSeen>()).then(|| {
+            Banner::new("keyring", BannerKind::Info, cx.t(t::KEYRING)).on_dismiss(cx.listener(|_, _, _, cx| {
+                cx.set_global(KeyringSeen);
                 cx.notify();
             }))
         });

@@ -298,12 +298,16 @@ impl RenderOnce for Menu {
                         change(usual, window, cx);
                     })
                 };
-                let button = (slides.value != usual).then(|| {
+                // Its place is always there: the slider must not shrink under the pointer.
+                let button = div().flex_none().size(px(height)).when(slides.value != usual, |d| {
                     let reset = reset.clone();
-                    IconBtn::new(("reset", i), Glyph::Undo, slides.reset.clone())
-                        .size(height)
-                        .icon_size(m.icon_small.min(height - 4.0))
-                        .on_click(move |_, window, cx| reset(window, cx))
+                    let button = IconBtn::new(("reset", i), Glyph::Undo, slides.reset.clone());
+                    d.child(
+                        button
+                            .size(height)
+                            .icon_size(m.icon_small.min(height - 4.0))
+                            .on_click(move |_, window, cx| reset(window, cx)),
+                    )
                 });
                 let bar = ThinSlider::new(("slider", i), label, slides.value, said)
                     .step(slides.step)
@@ -314,7 +318,7 @@ impl RenderOnce for Menu {
                     })
                     .usual(usual, move |window, cx| reset(window, cx));
                 let bar = div().flex().flex_none().items_center().gap(px(m.gap)).h(px(height)).child(bar);
-                slider = Some(bar.children(button).mx(px(4.0 + m.gap.max(6.0))));
+                slider = Some(bar.child(button).mx(px(4.0 + m.gap.max(6.0))));
             }
             rows.push(if entry.disabled {
                 row.opacity(state::DISABLED_CONTENT).into_any_element()

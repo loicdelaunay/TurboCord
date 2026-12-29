@@ -46,7 +46,8 @@ mod tests {
 
     #[test]
     fn the_dot_says_what_waits() {
-        let draw = |mentions, unread| draw(Look { lang: Lang::English, mentions, unread, silent: false }).2;
+        let draw =
+            |mentions, unread| draw(Look { lang: Lang::English, mentions, unread, silent: false, calling: None }).2;
         let corner = |icon: &[u8]| {
             let at = ((SIDE - 15) * SIDE + SIDE - 15) as usize * 4;
             [icon[at], icon[at + 1], icon[at + 2]]

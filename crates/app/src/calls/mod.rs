@@ -11,16 +11,18 @@ pub use panel::CallPanel;
 pub use person::{Look, PersonView, accept, names_of};
 
 use crate::{
-    errors,
-    i18n::{Lang, Translate, calls as t},
-    overlay,
-    shared::{AppExt, act},
+    background, errors,
+    i18n::{Lang, Text, Translate, calls as t},
+    interface,
+    overlay::{self, Confirm},
+    shared::{AppExt, act, with_window},
     shell,
+    voice::talk::TalkKey,
 };
 use gpui_kit::{App, SharedString};
 use turbocord_core::{
     Error, Key, Snowflake, State,
-    audio::{self, DeviceState},
+    audio::{self, Activation, DeviceState},
     client::MemberEdit,
     state::CallEnd,
 };
@@ -28,6 +30,30 @@ use turbocord_model::{ChannelKind, Permissions, VoiceState};
 
 /// Joins a voice channel, leaving the one where we were. What is known to prevent it is said.
 pub fn join(channel: Key, cx: &mut App) {
+    if !goes_around_proxy(channel, cx) || obstacle(channel, cx).is_some() {
+        return enter(channel, cx);
+    }
+    let question =
+        Confirm { title: cx.t(t::PROXY), text: cx.t(t::PROXY_DETAIL), action: cx.t(t::JOIN_ANYWAY), danger: false };
+    with_window(cx, move |window, cx| {
+        overlay::confirm(question, window, cx, move |_, cx| {
+            interface::update(cx, |i| i.direct_calls_told = true);
+            enter(channel, cx);
+        });
+    });
+}
+
+/// Whether the sound would show an address that the user hides behind a proxy, without knowing it.
+/// The calls of our own server follow the proxy.
+fn goes_around_proxy(channel: Key, cx: &App) -> bool {
+    !interface::read(cx.core()).direct_calls_told
+        && cx.core().read(|s| {
+            let endpoints = s.instance(channel.instance).map(|i| &i.config.endpoints);
+            endpoints.is_some_and(|e| e.quirks.official && e.is_behind_proxy())
+        })
+}
+
+fn enter(channel: Key, cx: &mut App) {
     let Err(e) = cx.core().join_call(channel) else { return };
     // Its own page says it already.
     let shown = shell::active_channel(cx) == Some(channel) && obstacle(channel, cx).is_some();
@@ -105,12 +131,17 @@ pub fn count(state: &State, channel: Key) -> Option<SharedString> {
 
 /// The call ended without us asking for it.
 pub fn ended(channel: Key, why: &CallEnd, cx: &mut App) {
-    let name = cx.core().read(|s| s.channel(channel).map(|_| s.channel_name(channel)));
+    let gone = matches!(why, CallEnd::Gone);
+    // One that is gone may still be known for a moment, or not any more: said in the same way.
+    let name = cx.core().read(|s| s.channel(channel).filter(|_| !gone).map(|_| s.channel_name(channel)));
     let why = end(why, cx.lang());
     let text = match name {
         Some(name) => t::ended(cx.lang(), name, why),
         None => why,
     };
+    if background::call_ended(&text, cx) {
+        return;
+    }
     // Whatever happened may be over: a full channel empties, a connection comes back.
     let again = cx.core().read(|s| s.call_refused(channel).is_none());
     if again {
@@ -151,13 +182,26 @@ pub fn sound(error: &audio::Error, lang: Lang) -> String {
     text.get(lang).to_owned()
 }
 
-/// What our own devices prevent during a call.
-fn device_trouble(state: &State, lang: Lang) -> Option<SharedString> {
+/// The key without which we are not heard, or that there is none. `None` when no key is needed.
+fn key_to_hold(state: &State, lang: Lang) -> Option<Result<String, Text>> {
+    let voice = &state.settings.voice;
+    let needed = matches!(voice.sound.activation, Activation::PushToTalk { .. });
+    let key = || voice.talk_key.as_deref().and_then(TalkKey::parse);
+    needed.then(|| key().map(|key| key.label(lang)).ok_or(t::NO_KEY))
+}
+
+/// What our own side prevents during a call.
+fn own_trouble(state: &State, lang: Lang) -> Option<SharedString> {
     let trouble = |device: &DeviceState, name: fn(Lang, String) -> String| match device {
         DeviceState::Failed(error) => Some(name(lang, sound(error, lang)).into()),
         DeviceState::Closed | DeviceState::Open(_) => None,
     };
-    trouble(&state.sound.microphone, t::microphone).or_else(|| trouble(&state.sound.speakers, t::speakers))
+    trouble(&state.sound.microphone, t::microphone).or_else(|| trouble(&state.sound.speakers, t::speakers)).or_else(
+        || match key_to_hold(state, lang) {
+            Some(Err(why)) if !state.saved.muted && !state.saved.deafened => Some(why.get(lang).into()),
+            _ => None,
+        },
+    )
 }
 
 #[cfg(test)]

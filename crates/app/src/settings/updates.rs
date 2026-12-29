@@ -16,6 +16,7 @@ use turbocord_ui::{
 use turbocord_update::{Manual, Unmanaged};
 
 pub struct Updates {
+    calling: bool,
     _follow: Subscription,
 }
 
@@ -23,8 +24,10 @@ const MODES: [(&str, Text); 3] = [("automatic", t::AUTOMATIC), ("notify", t::NOT
 
 impl Updates {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let follow = follow(cx, |_, batch, cx| {
-            if batch.has(Change::Settings) || batch.has(Change::Call) {
+        let follow = follow(cx, |this: &mut Self, batch, cx| {
+            // Who talks in a call changes nothing here.
+            let calling = updates::in_call(cx);
+            if std::mem::replace(&mut this.calling, calling) != calling || batch.has(Change::Settings) {
                 cx.notify();
             }
         });
@@ -32,7 +35,7 @@ impl Updates {
             Some(updater) => Subscription::join(follow, cx.observe(&updater, |_, _, cx| cx.notify())),
             None => follow,
         };
-        Self { _follow: follow }
+        Self { calling: updates::in_call(cx), _follow: follow }
     }
 
     /// What is known, and the button that goes with it.

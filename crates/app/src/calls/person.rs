@@ -229,9 +229,20 @@ impl Render for PersonView {
             Look::Line(indent) => person.indent(indent),
             Look::Tile(size) => person.tile(size),
         };
-        let held = DraggedPerson { guild, user, from: channel.id, name: shown.name, avatar: shown.avatar };
+        let held = DraggedPerson {
+            guild,
+            user,
+            from: channel.id,
+            name: shown.name,
+            avatar: shown.avatar,
+            grip: Point::default(),
+        };
         let place = div().id("place").debug_selector(move || format!("person-{user}")).size_full().child(person);
-        let place = if shown.movable { place.on_drag(held, |held, _, _, cx| cx.new(|_| held.clone())) } else { place };
+        let place = if shown.movable {
+            place.on_drag(held, |held, grip, _, cx| cx.new(|_| DraggedPerson { grip, ..held.clone() }))
+        } else {
+            place
+        };
         accept(place, channel, guild)
     }
 }
@@ -244,6 +255,8 @@ pub struct DraggedPerson {
     from: Snowflake,
     name: SharedString,
     avatar: Option<Source>,
+    /// Where the pointer took them, from the corner of what showed them.
+    grip: Point<Pixels>,
 }
 
 impl DraggedPerson {
@@ -257,7 +270,7 @@ impl DraggedPerson {
 impl Render for DraggedPerson {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *cx.ui().metrics();
-        div()
+        let label = div()
             .flex()
             .items_center()
             .gap(px(m.gap))
@@ -270,7 +283,10 @@ impl Render for DraggedPerson {
             .font_family(cx.ui().font_family())
             .type_scale(Type::Body)
             .child(Avatar::new("avatar", self.name.clone(), m.avatar_list * 0.75).image(self.avatar.clone()))
-            .child(self.name.clone())
+            .child(self.name.clone());
+        // Under the pointer: a tile is much larger than this.
+        let corner = self.grip - point(px(m.gap * 2.0), px(m.channel_row / 2.0));
+        div().flex().pl(corner.x.max(px(0.0))).pt(corner.y.max(px(0.0))).child(label)
     }
 }
 

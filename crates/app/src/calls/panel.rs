@@ -1,7 +1,7 @@
 //! "Voice connected", above our name: where we talk, for how long, and the way out. It is there
 //! whatever the window shows, as long as the call lasts.
 
-use super::{code, device_trouble};
+use super::{code, own_trouble};
 use crate::{
     bridge::follow,
     format,
@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui_kit::{prelude::*, *};
 use std::time::Duration;
-use turbocord_core::{Change, Key, Location, State, clock, state::CallStatus};
+use turbocord_core::{Change, Key, Location, State, client::voice::Route, clock, state::CallStatus};
 use turbocord_ui::{
     UiExt,
     base::{IconBtn, Tone, tip},
@@ -45,7 +45,7 @@ fn shown(state: &State, lang: Lang) -> Option<Shown> {
         origin,
         encrypted: call.encrypted,
         since: call.since.filter(|_| state.settings.features.call_timer),
-        trouble: device_trouble(state, lang),
+        trouble: own_trouble(state, lang),
     })
 }
 
@@ -56,6 +56,21 @@ pub fn status(status: CallStatus) -> (Text, ColorRole) {
         CallStatus::Connected => (t::CONNECTED, ColorRole::SUCCESS),
         CallStatus::Reconnecting => (t::RECONNECTING, ColorRole::ERROR),
     }
+}
+
+/// How good the connection is, and what is not usual about it.
+fn connection(cx: &App) -> String {
+    let status = cx.core().read(|s| s.call.as_ref().map(|call| call.status));
+    let network = cx.core().call_measures().network.unwrap_or_default();
+    let mut said = match (status, network.latency) {
+        (Some(CallStatus::Connected), Some(latency)) => t::round_trip(cx.lang(), latency.as_millis().max(1)),
+        (status, _) => cx.t(self::status(status.unwrap_or(CallStatus::Joining)).0).to_string(),
+    };
+    if network.route == Some(Route::Tunnel) {
+        said.push('\n');
+        said.push_str(&cx.t(t::TUNNEL));
+    }
+    said
 }
 
 pub struct CallPanel {
@@ -79,11 +94,22 @@ impl CallPanel {
         this
     }
 
+    /// What the timer counts from.
+    #[cfg(test)]
+    pub fn counted_from(&self, cx: &App) -> Option<u64> {
+        self.timer.read(cx).since
+    }
+
+    /// As if the panel was drawn before the call was announced.
+    #[cfg(test)]
+    pub fn draw_early(&mut self, cx: &mut Context<Self>) {
+        self.timer.update(cx, |timer, _| timer.since = None);
+        cx.notify();
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let shown = cx.core().read(|s| shown(s, cx.lang()));
         if shown != self.shown {
-            let since = shown.as_ref().and_then(|s| s.since);
-            self.timer.update(cx, |timer, cx| timer.set(since, cx));
             // Kept as it is drawn.
             cx.notify();
         }
@@ -94,6 +120,9 @@ impl Render for CallPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Again: the language may be another one.
         self.shown = cx.core().read(|s| shown(s, cx.lang()));
+        // Drawn before the change was announced, it would never hear of it.
+        let since = self.shown.as_ref().and_then(|s| s.since);
+        self.timer.update(cx, |timer, cx| timer.set(since, cx));
         let Some(shown) = self.shown.clone() else { return div() };
         let m = *cx.ui().metrics();
         let channel = shown.channel;
@@ -107,6 +136,9 @@ impl Render for CallPanel {
             .gap(px(m.gap * 0.5))
             .child(
                 div()
+                    .id("status")
+                    // Asked when it is read: it changes all the time.
+                    .tooltip(|window, cx| tip(connection(cx))(window, cx))
                     .flex()
                     .flex_1()
                     .min_w_0()

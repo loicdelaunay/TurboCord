@@ -13,7 +13,8 @@ mod system;
 
 use crate::{
     bridge::Batch,
-    i18n::{Lang, Text, Translate, background as t},
+    calls,
+    i18n::{Lang, Text, Translate, background as t, calls as calls_text},
     interface, overlay,
     shared::{AppExt, Shared},
     shell::window,
@@ -45,23 +46,37 @@ pub(crate) enum Signal {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Command {
     Open,
+    /// This one and the next are only there during a call.
+    Microphone,
+    HangUp,
     Silence,
     CheckUpdates,
     Quit,
 }
 
 impl Command {
-    pub const ALL: [Self; 4] = [Self::Open, Self::Silence, Self::CheckUpdates, Self::Quit];
+    pub const ALL: [Self; 6] =
+        [Self::Open, Self::Microphone, Self::HangUp, Self::Silence, Self::CheckUpdates, Self::Quit];
 
-    pub const fn label(self) -> Text {
+    pub const fn label(self, look: Look) -> Text {
         match self {
             Self::Open => t::OPEN,
+            Self::Microphone if matches!(look.calling, Some(true)) => calls_text::UNMUTE,
+            Self::Microphone => calls_text::MUTE,
+            Self::HangUp => calls_text::LEAVE,
             Self::Silence => t::SILENCE,
             Self::CheckUpdates => t::CHECK_UPDATES,
             Self::Quit => t::QUIT,
         }
     }
+
+    pub const fn is_possible(self, look: Look) -> bool {
+        !matches!(self, Self::Microphone | Self::HangUp) || look.calling.is_some()
+    }
 }
+
+/// The tag of what is notified about our call: the last one only.
+const CALL: &str = "call";
 
 /// What the icon says.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -70,6 +85,8 @@ pub(crate) struct Look {
     pub mentions: u32,
     pub unread: bool,
     pub silent: bool,
+    /// During a call, whether our microphone is off.
+    pub calling: Option<bool>,
 }
 
 pub struct Background {
@@ -88,11 +105,11 @@ pub struct Background {
 impl Global for Background {}
 
 fn look(cx: &App) -> Look {
-    let (badge, silent) = cx.core().read(|s| {
+    let (badge, silent, calling) = cx.core().read(|s| {
         let badge = if s.settings.notifications.badge { s.total_badge() } else { Badge::default() };
-        (badge, !s.settings.notifications.enabled)
+        (badge, !s.settings.notifications.enabled, s.call.as_ref().map(|_| s.saved.muted || s.saved.deafened))
     });
-    Look { lang: cx.lang(), mentions: badge.mentions, unread: badge.unread, silent }
+    Look { lang: cx.lang(), mentions: badge.mentions, unread: badge.unread, silent, calling }
 }
 
 /// `hidden`: the display was not even opened.
@@ -117,7 +134,12 @@ pub fn init(hidden: bool, cx: &mut App) {
         let mine = |c: &Change| {
             matches!(
                 c,
-                Change::Unread(_) | Change::Guilds | Change::PrivateChannels | Change::Settings | Change::Instances
+                Change::Unread(_)
+                    | Change::Guilds
+                    | Change::PrivateChannels
+                    | Change::Settings
+                    | Change::Instances
+                    | Change::Call
             )
         };
         if batch.any(mine) {
@@ -157,6 +179,11 @@ fn receive(signal: Signal, cx: &mut App) {
 fn run(command: Command, cx: &mut App) {
     match command {
         Command::Open => window::show(cx, |_| ()),
+        Command::Microphone => calls::toggle_microphone(cx),
+        Command::HangUp => {
+            cx.core().leave_call();
+            system::dismiss(CALL, cx);
+        }
         Command::Silence => {
             cx.core().update_settings(|s| s.notifications.enabled = !s.notifications.enabled);
         }
@@ -190,8 +217,37 @@ pub fn closing(window: &mut Window, cx: &mut App) -> bool {
         interface::update(cx, |i| i.background_told = true);
         notify::plain("background".into(), cx.t(t::STILL_TITLE).into(), cx.t(t::STILL_TRAY).into(), cx);
     }
+    still_calling(cx);
     leave(cx);
     true
+}
+
+/// Each time: a microphone must not stay open without the user knowing.
+fn still_calling(cx: &App) {
+    let call = cx.core().read(|s| {
+        let channel = s.call.as_ref()?.channel;
+        Some((s.channel_name(channel), s.saved.muted || s.saved.deafened))
+    });
+    if let Some((channel, muted)) = call {
+        let text = if muted { t::still_there_muted(cx.lang(), channel) } else { t::still_there(cx.lang(), channel) };
+        notify::plain(CALL.into(), cx.t(t::CALL_GOES_ON).into(), text, cx);
+    }
+}
+
+/// The call ended without us. Said by the system when there is no window to say it.
+pub fn call_ended(text: &str, cx: &App) -> bool {
+    let unseen = cx.shared().window.is_none();
+    if unseen {
+        notify::plain(CALL.into(), cx.t(t::CALL_OVER).into(), text.to_owned(), cx);
+    }
+    unseen
+}
+
+/// The window is back: it says all this itself.
+pub fn seen(cx: &App) {
+    if cx.has_global::<Background>() {
+        system::dismiss(CALL, cx);
+    }
 }
 
 /// Without an icon, staying there unseen would be a surprise: asked once.
@@ -217,6 +273,7 @@ impl Render for Keep {
             if keep {
                 overlay::close(window, cx);
                 window::remember(window, cx);
+                still_calling(cx);
                 leave(cx);
                 window.remove_window();
             } else {
@@ -225,7 +282,11 @@ impl Render for Keep {
             }
         }
         dialog("keep", cx.t(t::KEEP_TITLE), |window, cx| _ = overlay::close(window, cx))
-            .supporting_text(cx.t(t::KEEP_TEXT))
+            .supporting_text(if cx.core().read(|s| s.call.is_some()) {
+                SharedString::from(format!("{} {}", cx.t(t::KEEP_TEXT), cx.t(t::KEEP_CALL)))
+            } else {
+                cx.t(t::KEEP_TEXT)
+            })
             .action(
                 button("stop", cx.t(t::STOP), Emphasis::Text, cx).on_click(|_, window, cx| choose(false, window, cx)),
             )
@@ -321,4 +382,23 @@ pub fn with_display(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_call_adds_to_the_menu() {
+        let look = |calling| Look { lang: Lang::English, mentions: 0, unread: false, silent: false, calling };
+        let shown = |calling| {
+            let possible = Command::ALL.into_iter().filter(|c| c.is_possible(look(calling)));
+            possible.map(|c| c.label(look(calling)).get(Lang::English)).collect::<Vec<_>>()
+        };
+        let usual = ["Open TurboCord", "Mute notifications", "Check for updates", "Quit TurboCord"];
+        assert_eq!(shown(None), usual);
+        assert_eq!(shown(Some(false))[..3], ["Open TurboCord", "Mute", "Leave the call"]);
+        assert_eq!(shown(Some(true))[1], "Unmute");
+    }
 }

@@ -48,7 +48,10 @@ fn open(cx: &mut App, ready: impl FnOnce(&mut App) + 'static) {
         if let Some(main) = &mut cx.global_mut::<Shared>().window {
             main.shell = shell.downgrade();
         }
-        window.on_next_frame(|_, cx| ready(cx));
+        window.on_next_frame(|_, cx| {
+            crate::background::seen(cx);
+            ready(cx);
+        });
         shell
     });
     cx.spawn(async move |cx: &mut AsyncApp| {

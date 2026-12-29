@@ -18,6 +18,8 @@ pub struct Interface {
     pub picture_search: Option<crate::popups::reverse::Service>,
     /// The user knows that such a search shows a private picture to the service.
     pub private_search_told: bool,
+    /// The user knows that the sound of Discord does not go through the proxy of the system.
+    pub direct_calls_told: bool,
     /// The user knows that closing the window does not quit.
     pub background_told: bool,
     /// The Material You theme takes the colour of the system at each start.

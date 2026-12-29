@@ -134,6 +134,13 @@ fn a_click_joins_and_another_one_moves(cx: &mut TestAppContext) {
     app.click(&row(garden), Modifiers::none());
     app.connected(garden);
     assert!(!app.cx.update(|_, cx| overlay::is_open(cx)));
+    let panel = app.shell.read_with(app.cx, |shell, _| shell.call.clone());
+    let since = app.core.read(|s| s.call.as_ref().unwrap().since);
+    assert!(since.is_some());
+    assert_eq!(panel.read_with(app.cx, |panel, cx| panel.counted_from(cx)), since);
+    panel.update(app.cx, |panel, cx| panel.draw_early(cx));
+    app.settle();
+    assert_eq!(panel.read_with(app.cx, |panel, cx| panel.counted_from(cx)), since);
     // The panel stays with the call wherever one goes.
     app.core.go(Location::Channel(app.channels[1]));
     assert!(app.bounds("call-panel").is_some());

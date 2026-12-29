@@ -19,6 +19,15 @@ texts! {
     MUTED_FOR_ALL = "A moderator muted you here" | "Un modérateur a coupé votre micro ici";
     DEAFENED_FOR_ALL = "A moderator deafened you here" | "Un modérateur a coupé votre son ici";
 
+    hold(key) = "Hold {key} to talk" | "Maintenez {key} pour parler";
+    NO_KEY = "Push to talk is on without a key: choose one in the voice settings, or nobody will hear you." | "« Appuyer pour parler » est activé sans touche : choisissez-en une dans les paramètres de voix, sinon personne ne vous entendra.";
+    VOICE_SETTINGS = "Voice settings" | "Paramètres de voix";
+    round_trip(ms) = "Round trip: {ms} ms" | "Aller-retour : {ms} ms";
+    TUNNEL = "This network blocks the usual way of calls (UDP): the sound takes the one of web pages, with more delay." | "Ce réseau bloque le chemin habituel des appels (UDP) : le son prend celui des pages web, avec plus de délai.";
+    PROXY = "This call does not go through your proxy" | "Cet appel ne passe pas par votre proxy";
+    PROXY_DETAIL = "Your system has a proxy, and the calls of Discord cannot follow it: Discord’s voice server will see your own address. The others in the call will not." | "Votre système a un proxy, et les appels de Discord ne peuvent pas le suivre : le serveur vocal de Discord verra votre propre adresse. Les autres personnes de l’appel, non.";
+    JOIN_ANYWAY = "Join anyway" | "Rejoindre quand même";
+
     ENCRYPTED = "End-to-end encrypted" | "Chiffré de bout en bout";
     NOT_ENCRYPTED = "Not encrypted end to end" | "Non chiffré de bout en bout";
     CODE_DETAIL = "Read these digits to the others another way than here: if they have the same, nobody else can hear this call." | "Lisez ces chiffres aux autres autrement qu’ici : s’ils ont les mêmes, personne d’autre ne peut entendre cet appel.";

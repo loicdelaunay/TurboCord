@@ -15,6 +15,11 @@ texts! {
     STILL_TRAY = "Its icon is next to the clock. Settings › Window and start-up changes what closing the window does." | "Son icône est près de l’horloge. Paramètres › Fenêtre et démarrage change ce que fait la fermeture de la fenêtre.";
     KEEP_TITLE = "Keep TurboCord connected?" | "Garder TurboCord connecté ?";
     KEEP_TEXT = "It can go on receiving messages without its window. This desktop shows no icon for such applications: start TurboCord again to find its window. Ctrl+Q quits for good." | "Il peut continuer à recevoir les messages sans sa fenêtre. Ce bureau n’affiche pas d’icône pour ces applications : relancez TurboCord pour retrouver sa fenêtre. Ctrl+Q le quitte pour de bon.";
+    KEEP_CALL = "Your call goes on too, with your microphone." | "Votre appel continue aussi, avec votre micro.";
+    CALL_GOES_ON = "Your call goes on" | "Votre appel continue";
+    CALL_OVER = "Your call is over" | "Votre appel est terminé";
+    still_there(channel) = "You are still in {channel}, and your microphone is on. Open TurboCord to leave." | "Vous êtes toujours dans {channel}, et votre micro est ouvert. Ouvrez TurboCord pour quitter l’appel.";
+    still_there_muted(channel) = "You are still in {channel}. Your microphone is off." | "Vous êtes toujours dans {channel}. Votre micro est coupé.";
     KEEP = "Keep connected" | "Garder connecté";
     STOP = "Quit" | "Quitter";
 

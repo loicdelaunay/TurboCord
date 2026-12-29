@@ -35,7 +35,7 @@ impl Tray {
     fn new(look: Look) -> anyhow::Result<Self> {
         let menu = Menu::new();
         let silence =
-            CheckMenuItem::with_id("silence", Command::Silence.label().get(look.lang), true, look.silent, None);
+            CheckMenuItem::with_id("silence", Command::Silence.label(look).get(look.lang), true, look.silent, None);
         let mut entries = Vec::new();
         for command in Command::ALL {
             if command == Command::CheckUpdates {
@@ -45,7 +45,8 @@ impl Tray {
                 menu.append(&silence)?;
                 continue;
             }
-            let entry = MenuItem::with_id(id(command), command.label().get(look.lang), true, None);
+            let entry =
+                MenuItem::with_id(id(command), command.label(look).get(look.lang), command.is_possible(look), None);
             menu.append(&entry)?;
             entries.push((command, entry));
         }
@@ -72,10 +73,11 @@ impl Tray {
         };
         let _ = self.icon.set_tooltip(Some(text));
         self.silence.set_checked(look.silent);
-        if former.lang != look.lang {
-            self.silence.set_text(Command::Silence.label().get(look.lang));
+        if (former.lang, former.calling) != (look.lang, look.calling) {
+            self.silence.set_text(Command::Silence.label(look).get(look.lang));
             for (command, entry) in &self.entries {
-                entry.set_text(command.label().get(look.lang));
+                entry.set_text(command.label(look).get(look.lang));
+                entry.set_enabled(command.is_possible(look));
             }
         }
     }
@@ -84,6 +86,8 @@ impl Tray {
 const fn id(command: Command) -> &'static str {
     match command {
         Command::Open => "open",
+        Command::Microphone => "microphone",
+        Command::HangUp => "hang-up",
         Command::Silence => "silence",
         Command::CheckUpdates => "updates",
         Command::Quit => "quit",

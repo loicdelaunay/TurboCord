@@ -178,7 +178,8 @@ fn owned<'a>(value: impl Into<Variant<'a>>) -> Option<OwnedVariant> {
 impl Menu {
     fn ids() -> impl Iterator<Item = i32> {
         let entries = 1..=Command::ALL.len() as i32;
-        entries.flat_map(|id| (id == 3).then_some(SEPARATOR).into_iter().chain([id]))
+        let separated = |id| Self::command(id) == Some(Command::CheckUpdates);
+        entries.flat_map(move |id| separated(id).then_some(SEPARATOR).into_iter().chain([id]))
     }
 
     fn command(id: i32) -> Option<Command> {
@@ -194,7 +195,8 @@ impl Menu {
             found.push(("type", owned("separator")));
         } else if let Some(command) = Self::command(id) {
             // An underscore announces a shortcut.
-            found.push(("label", owned(command.label().get(look.lang).replace('_', "__"))));
+            found.push(("label", owned(command.label(look).get(look.lang).replace('_', "__"))));
+            found.push(("visible", owned(command.is_possible(look))));
             if command == Command::Silence {
                 found.push(("toggle-type", owned("checkmark")));
                 found.push(("toggle-state", owned(i32::from(look.silent))));
@@ -454,7 +456,7 @@ async fn serve(
                     let emitter = item.signal_emitter();
                     Item::new_icon(emitter).await?;
                     Item::new_tool_tip(emitter).await?;
-                    if (former.silent, former.lang) != (new.silent, new.lang) {
+                    if (former.silent, former.lang, former.calling) != (new.silent, new.lang, new.calling) {
                         Menu::layout_updated(menu.signal_emitter(), 1, 0).await?;
                         let changed = {
                             let entries = menu.get().await;
@@ -554,7 +556,7 @@ mod tests {
     #[test]
     fn the_menu_has_every_command() {
         let shown: Vec<_> = Menu::ids().collect();
-        assert_eq!(shown, [1, 2, SEPARATOR, 3, 4]);
+        assert_eq!(shown, [1, 2, 3, 4, SEPARATOR, 5, 6]);
         assert_eq!(shown.iter().filter_map(|id| Menu::command(*id)).collect::<Vec<_>>(), Command::ALL);
         assert_eq!(Menu::command(0), None);
     }

@@ -86,6 +86,7 @@ texts! {
     MOUSE_BACK = "Back button of the mouse" | "Bouton Précédent de la souris";
     MOUSE_FORWARD = "Forward button of the mouse" | "Bouton Suivant de la souris";
 
+    ROUTE = "Call: way" | "Appel : chemin";
     ROUND_TRIP = "Call: round trip" | "Appel : aller-retour";
     JITTER = "Call: jitter" | "Appel : gigue";
     LOSS = "Call: lost" | "Appel : perdu";

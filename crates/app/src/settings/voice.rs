@@ -3,7 +3,7 @@
 use super::chat::toggle;
 use crate::{
     bridge::follow,
-    i18n::{Lang, Text, Translate, sound as t},
+    i18n::{Lang, Text, Translate, features, sound as t},
     overlay,
     shared::{AppExt, sleep},
     voice::{
@@ -21,6 +21,7 @@ use std::time::Duration;
 use turbocord_core::{
     Change, Settings,
     audio::{self, Activation, Device, DeviceId, DeviceState, Devices, Noise},
+    state::Sound,
 };
 use turbocord_ui::{
     UiExt,
@@ -56,6 +57,8 @@ pub struct Voice {
     release: Entity<SliderState>,
     /// The way to talk that is not chosen now, for it to come back as it was.
     other: Activation,
+    /// How the devices are, as last drawn.
+    sound: Sound,
     _looking: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -87,8 +90,9 @@ impl Voice {
             })
         };
         let mut subscriptions = vec![
-            follow(cx, |_, batch, cx| {
-                if batch.has(Change::Settings) || batch.has(Change::Call) {
+            follow(cx, |this: &mut Self, batch, cx| {
+                // Who talks in a call changes nothing here.
+                if batch.has(Change::Settings) || cx.core().read(|s| s.sound != this.sound) {
                     cx.notify();
                 }
             }),
@@ -125,6 +129,7 @@ impl Voice {
             output_volume,
             release,
             other,
+            sound: Sound::default(),
             _looking: Self::look(cx),
             _subscriptions: subscriptions,
         }
@@ -238,7 +243,7 @@ impl Voice {
         state: &Entity<SliderState>,
         title: Text,
         detail: Option<Text>,
-        format: fn(f32) -> SharedString,
+        format: impl Fn(f32) -> SharedString + Clone + 'static,
         narrow: bool,
         cx: &App,
     ) -> AnyElement {
@@ -415,10 +420,12 @@ fn with_problem(row: SettingRow, problem: Option<String>, cx: &App) -> AnyElemen
 impl Render for Voice {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (settings, state) = cx.core().read(|s| (s.settings.voice.clone(), s.sound.clone()));
+        self.sound = state.clone();
         let sound = &settings.sound;
         let narrow = window.bounds().size.width < px(NARROW);
         let m = *cx.ui().metrics();
-        let volume = |value: f32| SharedString::from(format!("{value:.0} %"));
+        let lang = cx.lang();
+        let volume = move |value: f32| SharedString::from(features::percent(lang, value.round()));
         let devices = [
             self.device(true, sound, &state.microphone, narrow, cx),
             self.level(&self.input_volume, t::MICROPHONE_VOLUME, None, volume, narrow, cx),

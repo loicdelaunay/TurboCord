@@ -8,6 +8,7 @@ use crate::{
 };
 use gpui_kit::{prelude::*, *};
 use std::time::{Duration, Instant};
+use turbocord_core::client::voice::Route;
 use turbocord_ui::devtools::PerfOverlay;
 
 const STEP: Duration = Duration::from_secs(1);
@@ -97,6 +98,11 @@ impl Overlay {
         let mut lines: Vec<(Text, String)> = Vec::new();
         let ms = |time: Option<Duration>| time.map_or("…".into(), |t| format!("{:.0} ms", t.as_secs_f32() * 1000.0));
         if let Some(network) = measures.network {
+            let route = network.route.map_or("…", |route| match route {
+                Route::Udp => "UDP",
+                Route::Tunnel => "WebSocket",
+            });
+            lines.push((sound::ROUTE, route.into()));
             lines.push((sound::ROUND_TRIP, ms(network.latency)));
             lines.push((sound::JITTER, ms(network.jitter)));
             let expected = network.packets_received + network.packets_lost;

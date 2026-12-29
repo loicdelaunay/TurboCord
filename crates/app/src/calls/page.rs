@@ -1,6 +1,6 @@
 //! The page of a voice channel: who is there, and our own controls once we are too.
 
-use super::{Look, PersonView, code, join, obstacle, panel, person, toggle_microphone, toggle_sound};
+use super::{Look, PersonView, code, join, key_to_hold, obstacle, panel, person, toggle_microphone, toggle_sound};
 use crate::{
     bridge::{Batch, follow},
     i18n::{Translate, calls as t},
@@ -38,6 +38,8 @@ struct Controls {
     encrypted: Option<bool>,
     muted: bool,
     deafened: bool,
+    /// What to hold to be heard.
+    key: Option<SharedString>,
     /// Why it cannot be joined.
     obstacle: Option<SharedString>,
 }
@@ -51,30 +53,32 @@ enum Arrangement {
     Lines(usize),
 }
 
-/// The largest tiles that all fit, or lines. Tiles that would be too small give way to lines, which
-/// scroll when they are many.
+/// The largest tiles that all fit, or lines. In a narrow pane they are nearly square. Tiles that would
+/// be too small give way to lines, which scroll when they are many.
 fn arrange(people: usize, room: Size<Pixels>, m: &Metrics) -> Arrangement {
-    const SHAPE: f32 = 16.0 / 10.0;
+    const SHAPES: [f32; 2] = [16.0 / 10.0, 1.1];
     const LARGEST: f32 = 440.0;
     let (width, height) = (f32::from(room.width), f32::from(room.height));
     // The picture, the name, and what may be wrong.
     let least = (m.avatar_list * 2.2 + 52.0 * m.text_scale).max(88.0);
-    let mut best = (0.0, 1);
-    for columns in 1..=people.clamp(1, 12) {
-        let rows = people.div_ceil(columns).max(1);
-        let wide = (width - m.gap * (columns - 1) as f32) / columns as f32;
-        let high = (height - m.gap * (rows - 1) as f32) / rows as f32;
-        let side = wide.min(high * SHAPE).min(LARGEST);
-        if side > best.0 {
-            best = (side, columns);
+    for shape in SHAPES {
+        let mut best = (0.0, 1);
+        for columns in 1..=people.clamp(1, 12) {
+            let rows = people.div_ceil(columns).max(1);
+            let wide = (width - m.gap * (columns - 1) as f32) / columns as f32;
+            let high = (height - m.gap * (rows - 1) as f32) / rows as f32;
+            let side = wide.min(high * shape).min(LARGEST);
+            if side > best.0 {
+                best = (side, columns);
+            }
+        }
+        let (side, columns) = best;
+        if side / shape >= least {
+            return Arrangement::Tiles(columns, size(px(side.floor()), px((side / shape).floor())));
         }
     }
-    let (side, columns) = best;
-    if side / SHAPE < least {
-        let line = m.sidebar_width * 0.9;
-        return Arrangement::Lines((((width + m.gap) / (line + m.gap)) as usize).clamp(1, people.max(1)));
-    }
-    Arrangement::Tiles(columns, size(px(side.floor()), px((side / SHAPE).floor())))
+    let line = m.sidebar_width * 0.9;
+    Arrangement::Lines((((width + m.gap) / (line + m.gap)) as usize).clamp(1, people.max(1)))
 }
 
 impl VoicePage {
@@ -115,7 +119,7 @@ impl VoicePage {
 
     /// The page is only drawn again for what is around the people. They look after themselves.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (channel, obstacle) = (self.channel, obstacle(self.channel, cx));
+        let (channel, obstacle, lang) = (self.channel, obstacle(self.channel, cx), cx.lang());
         let (guild, people, controls) = cx.core().read(|s| {
             let call = s.call.as_ref().filter(|call| call.channel == channel);
             let controls = Controls {
@@ -123,6 +127,7 @@ impl VoicePage {
                 encrypted: call.and_then(|call| call.encrypted),
                 muted: s.saved.muted || s.saved.deafened,
                 deafened: s.saved.deafened,
+                key: key_to_hold(s, lang).and_then(Result::ok).map(|key| t::hold(lang, key).into()),
                 obstacle: obstacle.filter(|_| call.is_none()),
             };
             (s.guild_of(channel), person::everybody(s, channel), controls)
@@ -195,9 +200,14 @@ impl VoicePage {
         let (sound, sound_label) =
             if controls.deafened { (Glyph::HeadphonesOff, t::UNDEAFEN) } else { (Glyph::Headphones, t::DEAFEN) };
         let (label, role) = panel::status(status);
-        // Once connected, the buttons say it.
-        let said = (status != CallStatus::Connected)
-            .then(|| div().type_scale(Type::Label).text_color(color(role)).child(cx.t(label)));
+        // Once connected, the buttons say it, but not that a key is needed.
+        let said = match (status, &controls.key) {
+            (CallStatus::Connected, Some(key)) if !controls.muted => Some((ColorRole::ON_SURFACE_VARIANT, key.clone())),
+            (CallStatus::Connected, _) => None,
+            _ => Some((role, cx.t(label))),
+        };
+        let said =
+            said.map(|(role, said)| div().text_center().type_scale(Type::Label).text_color(color(role)).child(said));
         // On its side of the buttons.
         let words = f32::from(self.room.width) > 420.0 * m.text_scale + side * 4.0;
         let lock = controls.encrypted.map(|encrypted| {
@@ -275,5 +285,33 @@ impl Render for VoicePage {
                 ),
             )
             .child(below)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn people_always_fit() {
+        let m = Metrics::default();
+        for people in 1..40 {
+            for (width, height) in [(1200.0, 700.0), (400.0, 620.0), (320.0, 200.0), (900.0, 90.0), (90.0, 900.0)] {
+                let room = size(px(width), px(height));
+                match arrange(people, room, &m) {
+                    Arrangement::Tiles(columns, tile) => {
+                        let rows = people.div_ceil(columns) as f32;
+                        let wide = f32::from(tile.width) * columns as f32 + m.gap * (columns - 1) as f32;
+                        let high = f32::from(tile.height) * rows + m.gap * (rows - 1.0);
+                        assert!(wide <= width && high <= height, "{people} in {room:?}: {columns} of {tile:?}");
+                    }
+                    Arrangement::Lines(columns) => assert!((1..=people).contains(&columns)),
+                }
+            }
+        }
+        let narrow = size(px(400.0), px(620.0));
+        assert!(matches!(arrange(5, narrow, &m), Arrangement::Tiles(2, _)), "a small window has room for five");
+        assert!(matches!(arrange(30, narrow, &m), Arrangement::Lines(1)));
     }
 }

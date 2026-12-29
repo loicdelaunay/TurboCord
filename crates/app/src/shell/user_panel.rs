@@ -4,7 +4,7 @@ use crate::{
     bridge::follow,
     calls,
     i18n::{Translate, calls as calls_text, shell as t},
-    images, menus,
+    images, menus, overlay,
     people::presence,
     settings,
     shared::AppExt,
@@ -17,6 +17,7 @@ use turbocord_ui::{
     avatar::Avatar,
     base::{IconBtn, Tone},
     icons::Glyph,
+    overlay::MenuEntry,
     theme::{ColorRole, Type, TypeExt, color, tint},
 };
 
@@ -49,7 +50,7 @@ impl Sound {
         }
     }
 
-    fn buttons(self, cx: &App) -> [IconBtn; 2] {
+    fn buttons(self, cx: &App) -> [Div; 2] {
         let m = cx.ui().metrics();
         let button = |id, (on, off): (Glyph, Glyph), pressed: bool, forced: bool, label| {
             let glyph = if pressed || forced { off } else { on };
@@ -72,6 +73,16 @@ impl Sound {
             button("sound", (Glyph::Headphones, Glyph::HeadphonesOff), self.deafened, self.unhearing, sound)
                 .on_click(|_, _, cx| calls::toggle_sound(cx)),
         ]
+        .map(|button| {
+            // As on Discord, a right click leads to the devices.
+            div().flex_none().child(button).on_mouse_down(MouseButton::Right, |e, window, cx| {
+                cx.stop_propagation();
+                overlay::menu(e.position, window, cx, |_, cx| {
+                    let open = |window: &mut Window, cx: &mut App| settings::open(settings::Page::Voice, window, cx);
+                    vec![MenuEntry::new(cx.t(calls_text::VOICE_SETTINGS), open).icon(Glyph::Settings)]
+                });
+            })
+        })
     }
 }
 
