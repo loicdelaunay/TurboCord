@@ -19,15 +19,36 @@ pub fn usage() -> Option<Usage> {
         let line = status.lines().find_map(|l| l.strip_prefix(name))?;
         Some(line.trim_start_matches(':').split_whitespace().next()?.parse::<u64>().ok()? * 1024)
     };
-    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let cpu = time_spent(&std::fs::read_to_string("/proc/self/stat").ok()?)?;
+    Some(Usage { resident: field("VmRSS")?, private: field("RssAnon"), cpu })
+}
+
+/// Of a process or a thread, from its `stat`.
+#[cfg(target_os = "linux")]
+fn time_spent(stat: &str) -> Option<Duration> {
     // The name, between parentheses, may contain anything.
     let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
     let ticks = fields.next()?.parse::<u64>().ok()? + fields.next()?.parse::<u64>().ok()?;
     #[allow(unsafe_code)]
     // SAFETY: reads a constant of the system.
     let frequency = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-    let cpu = Duration::from_millis(ticks * 1000 / u64::try_from(frequency).ok().filter(|f| *f > 0)?);
-    Some(Usage { resident: field("VmRSS")?, private: field("RssAnon"), cpu })
+    Some(Duration::from_millis(ticks * 1000 / u64::try_from(frequency).ok().filter(|f| *f > 0)?))
+}
+
+/// Processor time of the thread of that name, since it started.
+#[cfg(target_os = "linux")]
+pub fn thread_time(name: &str) -> Option<Duration> {
+    std::fs::read_dir("/proc/self/task").ok()?.flatten().find_map(|thread| {
+        let path = thread.path();
+        let named = std::fs::read_to_string(path.join("comm")).is_ok_and(|comm| comm.trim_end() == name);
+        named.then(|| time_spent(&std::fs::read_to_string(path.join("stat")).ok()?)).flatten()
+    })
+}
+
+/// Only Linux names threads where anybody can read it.
+#[cfg(not(target_os = "linux"))]
+pub fn thread_time(_: &str) -> Option<Duration> {
+    None
 }
 
 #[cfg(windows)]
@@ -95,5 +116,22 @@ mod tests {
             std::hint::black_box(0);
         }
         assert!(usage().unwrap().cpu > before.cpu);
+    }
+
+    #[test]
+    fn threads_are_known_by_their_name() {
+        assert_eq!(thread_time("nobody-here"), None);
+        let busy = || {
+            // Others run on this machine: our turn may take time.
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_secs(20) {
+                if thread_time("busy-thread").unwrap() >= Duration::from_millis(20) {
+                    return true;
+                }
+            }
+            false
+        };
+        let thread = std::thread::Builder::new().name("busy-thread".into()).spawn(busy).unwrap();
+        assert!(thread.join().unwrap());
     }
 }
