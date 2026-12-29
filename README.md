@@ -31,7 +31,6 @@ Your Discord guilds and your own server, in the same window.**
 - Full formatting: highlighted code, spoilers, quotes, lists, mentions
 - Slash commands, bot buttons and menus, quick switcher with <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIFs from several sources: Discord, KLIPY and GIPHY (with your own free key), your favourites and a folder on your computer
-- Voice channels, encrypted from end to end: push to talk, noise and echo removed, a volume for each person up to 400 %, and the call goes on without the window. Tried between accounts of our own server, never on Discord itself yet
 - 🔭 Private calls, then video and screen sharing, on Discord and on your own server ([what is planned](docs/ROADMAP.md))
 
 ### 🎁 Built in, each with its own switch
@@ -53,6 +52,15 @@ Your Discord guilds and your own server, in the same window.**
 - Discord **and** independent servers connected at the same time, in the same guild bar
 - A badge shows where each guild comes from, and each action always goes to the right server
 - Several accounts at once
+
+### 🎙️ Voice channels
+<img src="docs/images/voice.webp" alt="A voice channel with five people, a green ring around those who talk, and the timer of the call above the name">
+
+- One click to join. A green ring shows who talks, and a timer how long you have been there
+- Encrypted from end to end: not even your own server can listen
+- Push to talk, noise and echo removed, a volume for each person up to 400 %
+- The call goes on when you close the window. On your own server, it also finds its way where a network blocks voice
+- Tried between accounts of our own server, never on Discord itself yet
 
 ### 🗂️ Real tabs
 - Open a channel in a new tab with a middle click

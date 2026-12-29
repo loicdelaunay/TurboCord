@@ -31,7 +31,6 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - Mise en forme complète : code coloré, spoilers, citations, listes, mentions
 - Commandes slash, boutons et menus des bots, accès rapide avec <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIF de plusieurs sources : Discord, KLIPY et GIPHY (avec votre propre clé gratuite), vos favoris et un dossier de votre ordinateur
-- Salons vocaux, chiffrés de bout en bout : touche pour parler, bruit et écho supprimés, un volume pour chaque personne jusqu'à 400 %, et l'appel continue sans la fenêtre. Essayés entre comptes de notre propre serveur, jamais encore sur Discord même
 - 🔭 Appels privés, puis vidéo et partage d'écran, sur Discord et sur votre propre serveur ([ce qui est prévu](ROADMAP.md))
 
 ### 🎁 Intégré, chaque fonction avec son interrupteur
@@ -53,6 +52,15 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - Discord **et** des serveurs indépendants connectés en même temps, dans la même barre de guildes
 - Un badge montre d'où vient chaque guilde, et chaque action part toujours vers le bon serveur
 - Plusieurs comptes à la fois
+
+### 🎙️ Les salons vocaux
+<img src="images/voice.webp" alt="Un salon vocal avec cinq personnes, un cercle vert autour de celles qui parlent, et la durée de l’appel au-dessus du nom">
+
+- Un clic pour rejoindre. Un cercle vert montre qui parle, et un compteur depuis combien de temps vous y êtes
+- Chiffrés de bout en bout : même votre propre serveur ne peut pas écouter
+- Appuyer pour parler, bruit et écho supprimés, un volume pour chaque personne jusqu'à 400 %
+- L'appel continue quand vous fermez la fenêtre. Sur votre propre serveur, il trouve aussi son chemin là où un réseau bloque le vocal
+- Essayés entre des comptes de notre propre serveur, jamais encore sur Discord lui-même
 
 ### 🗂️ De vrais onglets
 - Ouvrez un salon dans un nouvel onglet avec un clic du milieu

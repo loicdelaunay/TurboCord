@@ -554,7 +554,9 @@ impl Server {
         let this = server.clone();
         tokio::spawn(async move {
             let mut buffer = [0; 2048];
-            while let Ok((length, from)) = this.udp.recv_from(&mut buffer).await {
+            loop {
+                // Windows reports here that a former client is gone.
+                let Ok((length, from)) = this.udp.recv_from(&mut buffer).await else { continue };
                 this.room.lock().datagrams += 1;
                 if this.room.lock().knobs.udp {
                     this.receive(buffer[..length].to_vec(), from);
