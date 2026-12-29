@@ -135,7 +135,10 @@ async fn everything_goes_through_the_proxy() {
 #[tokio::test]
 #[ignore = "run by the test above, in another process"]
 async fn behind_a_proxy() {
+    // The sound of a call would go round it by UDP. A server of this computer has none.
+    assert!(!endpoints("http://127.0.0.1:9", "ws://127.0.0.1:9/").is_behind_proxy());
     let endpoints = endpoints(&format!("https://{API}"), &format!("wss://{GATEWAY}/"));
+    assert!(endpoints.is_behind_proxy());
     let token = Token::new(TOKEN).unwrap();
     let rest = Rest::new(endpoints.clone(), Some(token.clone()), RestOptions::default()).unwrap();
     // Elsewhere the system alone says which authorities it trusts, and ours is not

@@ -4,12 +4,14 @@
 //! carries encoded frames, and knows neither a sound card nor a codec. When to connect, and to
 //! what, is decided by `turbocord-core`, from the events of the main gateway.
 //!
-//! Video, streams and the WebSocket that replaces UDP come later: only their place is there.
+//! Where UDP is blocked, the packets go through another WebSocket of our own server. Video and
+//! streams come later: only their place is there.
 
 mod driver;
 mod group;
 mod link;
 mod path;
+mod tunnel;
 
 use crate::{Endpoints, Inspector};
 use driver::Driver;
@@ -86,7 +88,7 @@ pub struct Options {
     pub receiver: Arc<dyn Receive>,
     pub video: VideoUse,
     /// `false` never leaves by UDP, which ignores the proxy of the system: only the tunnel of our
-    /// own server is then possible.
+    /// own server is then possible. So it is there by itself when the system has a proxy.
     pub udp: bool,
     pub inspector: Option<Arc<dyn Inspector>>,
 }
@@ -154,13 +156,15 @@ pub fn connect(
     rt: &Handle,
     endpoints: &Endpoints,
     target: Target,
-    options: Options,
+    mut options: Options,
 ) -> (VoiceHandle, mpsc::Receiver<VoiceEvent>) {
     let (events, receiver) = mpsc::channel(QUEUE);
     let (frames, sound) = mpsc::channel(FRAMES);
     let shared = Arc::<Shared>::default();
     match endpoints.voice(&target.access.endpoint) {
         Some(address) => {
+            // Nothing else is possible on Discord: see `Endpoints::is_behind_proxy`.
+            options.udp &= endpoints.quirks.official || !endpoints.is_behind_proxy();
             rt.spawn(Driver::new(endpoints, address, target, options, shared.clone(), events, sound).run());
         }
         None => _ = events.try_send(VoiceEvent::Closed(Reason::Misplaced)),
@@ -398,6 +402,8 @@ impl Default for Want {
 /// Measures of a connection, kept through cuts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Measures {
+    /// The way of the packets, as last known.
+    pub route: Option<Route>,
     /// Time a packet takes to go and come back.
     pub latency: Option<Duration>,
     /// How irregularly the sound of the others arrives, on average.

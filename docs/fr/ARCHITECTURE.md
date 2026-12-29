@@ -97,7 +97,8 @@ chiffrement). Les tokens des messages sont des `Secret`, les clés des `SecretKe
 
 Tout ce que les deux côtés lisent et écrivent en UDP, sans réseau ni horloge : `Kind::of`
 reconnaît un datagramme, puis viennent `discovery`, `ping`, `Packet` avec ses `Extensions`,
-`rtcp` et `Ssrcs`.
+`rtcp` et `Ssrcs`. Là où l'UDP est bloqué, `tunnel::Queue` dit ce qui peut partir par un WebSocket,
+et abandonne ce qui est en retard.
 
 ```rust
 pub enum Mode { Aes256Gcm, XChaCha20Poly1305 }      // Mode::choose(&ready.modes)
@@ -147,7 +148,7 @@ pub trait Inspector: Send + Sync { fn record(&self, entry: Record); fn enabled(&
 - Un token renouvelé (`edit_account`, `enable_totp`...) sert aussitôt dans `Rest` ;
   l'appelant l'enregistre et le transmet à `GatewayHandle::set_token`.
 
-`voice` est une connexion à un serveur vocal : WebSocket, UDP, chiffrement, reprise. Un salon, un
+`voice` est une connexion à un serveur vocal : WebSocket, UDP ou le tunnel qui le remplace, chiffrement, reprise. Un salon, un
 appel privé, un partage envoyé et un partage regardé sont du même type. Il ne connaît ni carte son
 ni codec, et rien de la gateway principale.
 
@@ -169,6 +170,9 @@ pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn vide
 - Rien ne part tant que personne ne pourrait le lire : `Sender::sound` ne fait alors rien.
 - Un `VOICE_SERVER_UPDATE` dont l'endpoint est nul ne le regarde pas : `core` abandonne le
   handle, et se connecte de nouveau quand arrive le suivant.
+- Le chemin des paquets ne regarde que lui, et peut changer pendant un appel : `Status::Connected`
+  et `Measures::route` le disent. `Reason::NoRoute` : le réseau bloque l'UDP, et il n'y a pas de
+  tunnel.
 
 ### audio : le son d'un appel
 
@@ -451,7 +455,8 @@ axum et SQLite (WAL, un écrivain, trois lecteurs) dans un seul binaire ; le sch
   (`voice::states`) changent pendant que l'écrivain est retenu, comme le reste, et sont jugées de
   nouveau chaque fois que leur guilde change. Un thread attend les paquets (`voice::relay`) et
   jamais une base de données : l'autre côté écrit les permissions dans sa table. `voice::dave`
-  décide du chiffrement sans réseau ni horloge. Les verrous se prennent dans l'ordre : l'écrivain,
+  décide du chiffrement sans réseau ni horloge. `voice::tunnel` est un autre chemin vers le relais,
+  jamais d'autres règles. Les verrous se prennent dans l'ordre : l'écrivain,
   le hub, les appels, puis le relais, jamais à rebours.
 - Toute action sur une guilde passe par `Tx::audit` ou `Tx::audit_change`, conservée 90 jours.
 - Une action sensible appelle `Ctx::require_mfa`. Les tickets et les preuves sont signés, pas

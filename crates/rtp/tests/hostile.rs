@@ -78,7 +78,7 @@ fn examples() -> Vec<Vec<u8>> {
         compound,
         written(Rtcp::ReceiverReport { ssrc: 9, reports }),
         written(Rtcp::Feedback(rtcp::Feedback::new(1, 2, 3, &arrivals).0)),
-        discovery::request(7).to_vec(),
+        discovery::request(7, true).to_vec(),
         answer.to_bytes().to_vec(),
         ping::request(3).to_vec(),
     ]

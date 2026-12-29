@@ -719,10 +719,53 @@ async fn without_a_way_through_it_says_so() {
     let start = Instant::now();
     assert_eq!(Client::join(&server, 101).over().await, Reason::NoRoute);
     assert!(start.elapsed() < Duration::from_secs(10));
-    // Without UDP, on purpose: there is no other way yet.
+    // Without UDP, on purpose, where there is no other way.
     let client = Client::new(&server.endpoints(), target(&server, 102), |o| o.udp = false);
     assert_eq!(client.over().await, Reason::NoRoute);
     assert_eq!(server.room.lock().count(102, 1), 0);
+}
+
+/// Behind a proxy, UDP would show what the proxy hides: nothing leaves that way, even when the
+/// tunnel is cut.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_tunnel_is_used_when_udp_may_not_be() {
+    const TUNNELED: Status = Status::Connected { encrypted: true, route: Route::Tunnel };
+    let server = Server::new().await;
+    server.set(|k| k.tunnel = true);
+    let mut clients = [101, 102].map(|user| Client::new(&server.endpoints(), target(&server, user), |o| o.udp = false));
+    for cut in [false, true] {
+        if cut {
+            server.set(|k| k.tunnel = false);
+            for client in &mut clients {
+                client.until("cut", |c| c.status == Some(Status::Reconnecting)).await;
+            }
+            server.set(|k| k.tunnel = true);
+        }
+        for (client, other) in clients.iter_mut().zip([102, 101]) {
+            let ready = |c: &Client| c.status == Some(TUNNELED) && c.people.get(&other) == Some(&PersonState::Ready);
+            client.until("together", |c| ready(c) && c.speaking.contains(&other)).await;
+        }
+        let [a, b] = &mut clients;
+        all_heard(&mut [a, b], 50).await;
+        assert_eq!(a.handle.measures().route, Some(Route::Tunnel));
+    }
+    let room = server.room.lock();
+    assert_eq!((room.datagrams, room.count(101, 0), room.count(101, 1)), (0, 1, 1), "the same session");
+}
+
+/// The server offers a tunnel, and something on the way stops it too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tunnel_that_does_not_hold_is_no_way_either() {
+    let server = Server::new().await;
+    server.set(|k| (k.udp, k.tunnel) = (false, true));
+    let client = Client::join(&server, 101);
+    wait_for("the offer", || server.room.lock().count(101, 0) == 1).await;
+    server.set(|k| k.tunnel = false);
+    let start = Instant::now();
+    assert_eq!(client.over().await, Reason::NoRoute);
+    // It was tried more than once, and not for ever.
+    assert!((3..12).contains(&(server.room.lock().connections - 1)), "{}", server.room.lock().connections);
+    assert!((Duration::from_secs(12)..Duration::from_secs(20)).contains(&start.elapsed()), "{:?}", start.elapsed());
 }
 
 /// A router that forgets us, another network: the packets leave from another port.

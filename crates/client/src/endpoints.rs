@@ -76,6 +76,12 @@ impl Endpoints {
         host_and_port(&self.api)
     }
 
+    /// Whether the system has a proxy for this instance. The sound of a call does not follow it,
+    /// except through the tunnel of our own server: on Discord, to be said before joining.
+    pub fn is_behind_proxy(&self) -> bool {
+        crate::tls::is_behind_proxy(&self.gateway)
+    }
+
     /// The WebSocket of a call, from the endpoint a server just gave, without a scheme. `None` when
     /// it is not of this instance: the token of the call must not go there.
     pub(crate) fn voice(&self, endpoint: &str) -> Option<Url> {

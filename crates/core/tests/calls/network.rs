@@ -6,7 +6,7 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc,
-        atomic::{AtomicU16, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -29,6 +29,8 @@ struct Shared {
     /// Raised at each cut. Odd while it lasts.
     cuts: watch::Sender<u32>,
     faults: Mutex<Faults>,
+    /// Only what goes over UDP is lost: a firewall that knows nothing but the web.
+    blocked: AtomicBool,
     forwarded: AtomicU64,
     /// Where the server listens to packets, and where we do.
     server: AtomicU16,
@@ -62,6 +64,7 @@ impl Network {
         let shared = Arc::new(Shared {
             cuts: watch::Sender::new(0),
             faults: Mutex::new(Faults { noise: 0x9E37_79B9_7F4A_7C15, ..Faults::default() }),
+            blocked: AtomicBool::new(false),
             forwarded: AtomicU64::new(0),
             server: AtomicU16::new(0),
             ours: packets.local_addr().unwrap().port(),
@@ -86,6 +89,8 @@ impl Network {
                     return;
                 }
                 let Ok(server) = TcpStream::connect(("127.0.0.1", server)).await else { return };
+                // Sound may go this way: nothing is to wait for more here.
+                let _ = (client.set_nodelay(true), server.set_nodelay(true));
                 let ((from_client, to_client), (from_server, to_server)) = (client.into_split(), server.into_split());
                 tokio::select! {
                     _ = async { tokio::join!(copy(from_client, to_server, None), copy(from_server, to_client, Some(shared))) } => {}
@@ -136,7 +141,7 @@ impl Network {
             let (chance, wait) = (faults.next() % 1000, faults.next());
             (chance < faults.lost, wait % (faults.delay + 1))
         };
-        if lost || *self.shared.cuts.borrow() % 2 == 1 {
+        if lost || self.shared.blocked.load(Relaxed) || *self.shared.cuts.borrow() % 2 == 1 {
             return;
         }
         self.shared.forwarded.fetch_add(1, Relaxed);
@@ -152,6 +157,11 @@ impl Network {
     pub fn disturb(&self, lost: u64, delay: u64) {
         let faults = &mut *self.shared.faults.lock();
         (faults.lost, faults.delay) = (lost * 10, delay);
+    }
+
+    /// UDP passes no more, or again. The web does not change.
+    pub fn block_packets(&self, blocked: bool) {
+        self.shared.blocked.store(blocked, Relaxed);
     }
 
     /// Nothing passes any more, or everything again.

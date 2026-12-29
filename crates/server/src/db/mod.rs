@@ -20,6 +20,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("003.sql"),
     include_str!("004.sql"),
     include_str!("005.sql"),
+    include_str!("006.sql"),
 ];
 const READERS: usize = 3;
 
@@ -234,6 +235,26 @@ mod tests {
         let found: (u32, u32) = db.reader().query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         let added = turbocord_model::Permissions::STREAM | turbocord_model::Permissions::USE_VAD;
         assert_eq!(found, (1024 | added.bits() as u32, 1024));
+    }
+
+    #[test]
+    fn timeouts_of_those_who_left_are_kept_with_their_silence() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let old = connect(&path, OpenFlags::default()).unwrap();
+        MIGRATIONS[..5].iter().for_each(|sql| old.execute_batch(sql).unwrap());
+        old.execute_batch(
+            "PRAGMA user_version = 5; INSERT INTO users (id, username, password) VALUES (1, 'ana', 'x');
+             INSERT INTO guilds (id, name, owner_id) VALUES (2, 'Home', 1);
+             INSERT INTO past_timeouts VALUES (2, 1, 99);",
+        )
+        .unwrap();
+        drop(old);
+        let db = Db::open(&path).unwrap();
+        let sql = "SELECT guild_id, user_id, until, mute, deaf FROM past_members";
+        let read = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?));
+        let kept: (u32, u32, u32, u32, u32) = db.reader().query_row(sql, [], read).unwrap();
+        assert_eq!(kept, (2, 1, 99, 0, 0));
     }
 
     #[test]

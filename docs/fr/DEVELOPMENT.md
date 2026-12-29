@@ -243,6 +243,11 @@ cargo run --release -p turbocord-audio --example talk -- 10 in=voice.wav out=res
 applications et le vrai serveur, dans le temps qu'ils prennent. Un de ces tests, ignoré, rejoint un
 appel avec autre chose : un bot, ou un autre client.
 
+`scripts/try-network.py`, en root, lance ce même test entre des espaces de noms réseau : un
+ordinateur derrière un NAT, l'autre au bout d'une ligne qui retarde, perd des paquets, ou bloque
+l'UDP dès le début ou en cours de route. Il demande `iproute2`, `iptables`, `ethtool` et `curl`, et ne
+touche à rien hors de ses espaces de noms.
+
 `cargo test --release -p turbocord-audio costs -- --ignored --nocapture` donne le coût de chaque
 étape. Les compilations « release » comptent ici : voyez les niveaux d'optimisation dans
 [VOICE.md](VOICE.md#budget).

@@ -481,7 +481,7 @@ async fn strangers_get_nothing_and_change_nothing() {
         state >> 8
     };
     stranger.send_to(&ping::request(1), server).await.unwrap();
-    stranger.send_to(&turbocord_rtp::discovery::request(4242), server).await.unwrap();
+    stranger.send_to(&turbocord_rtp::discovery::request(4242, true), server).await.unwrap();
     for i in 0..20_000u32 {
         let length = random() as usize % 200;
         let mut junk: Vec<u8> = (0..length).map(|_| random() as u8).collect();
@@ -507,6 +507,106 @@ async fn strangers_get_nothing_and_change_nothing() {
     a.order(Order::Rebind);
     a.order(Order::Talk(1));
     b.until("the first packet from there", |s| s.heard[&a.user].len() == 11).await;
+    all_hear(&[&a, &b], 10).await;
+}
+
+/// Where UDP is blocked: the same packets, by the same rules, through a WebSocket.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_is_only_another_way_to_the_same_call() {
+    let mut p = Party::of(start(), 4).await;
+    let a = p.join(0).await;
+    let way = p.ask(1).await;
+    let b = Caller::tunneled(way).await;
+    together(&[&a, &b]).await;
+    all_hear(&[&a, &b], 30).await;
+    // From one way to the other, without anything lost.
+    a.order(Order::Tunnel(true));
+    all_hear(&[&a, &b], 20).await;
+    a.order(Order::Tunnel(false));
+    // Until something comes from there, what they are sent goes to the tunnel, which is gone.
+    a.order(Order::Talk(1));
+    b.until("the first packet from there", |s| s.heard[&a.user].len() == 51).await;
+    all_hear(&[&a, &b], 20).await;
+    let way = p.ask(2).await;
+    let c = Caller::tunneled(way).await;
+    together(&[&a, &b, &c]).await;
+    all_hear(&[&a, &b, &c], 20).await;
+
+    // The same rights as over UDP.
+    p.moderate(0, 1, json!({"mute": true})).await.ok();
+    p.state(1, 1).await;
+    let before = (a.heard(b.user), c.heard(b.user));
+    b.order(Order::Talk(20));
+    a.order(Order::Talk(20));
+    b.until("what the others say", |s| s.heard[&a.user].len() == 111).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!((a.heard(b.user), c.heard(b.user)), before);
+    p.moderate(0, 1, json!({"mute": false, "deaf": true})).await.ok();
+    while p.state(1, 1).await["deaf"] != json!(true) {}
+    let before = b.heard(a.user);
+    a.order(Order::Talk(20));
+    b.order(Order::Talk(20));
+    c.until("both", |s| s.heard[&a.user].len() == 60 && s.heard[&b.user].len() == 40).await;
+    assert_eq!(b.heard(a.user), before);
+    for caller in [&a, &b, &c] {
+        caller.seen(|s| assert_eq!((s.undecryptable, s.resets), (0, 0), "{}", caller.user));
+    }
+}
+
+/// Without the token of a call that goes on, a tunnel leads nowhere. With it, only to one's own place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_gives_nothing_to_a_stranger() {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let mut p = Party::of(start(), 3).await;
+    let (a, b) = (p.join(0).await, p.join(1).await);
+    together(&[&a, &b]).await;
+    for token in ["", "x", &"0".repeat(64), &a.way.token, &a.way.session] {
+        assert_eq!(closed(&mut a.way.open_tunnel(token).await).await, close::AUTHENTICATION_FAILED, "{token}");
+    }
+    // What is too long to be a packet, and what comes before any token.
+    let mut odd = a.way.open_tunnel(&"0".repeat(5000)).await;
+    assert_ne!(closed(&mut odd).await, close::AUTHENTICATION_FAILED);
+
+    let way = p.ask(2).await;
+    let mut socket = way.open().await;
+    send(&mut socket, ClientMessage::Identify(way.identify())).await;
+    let Some((ServerMessage::Ready(ready), _)) = next_json(&mut socket).await else { panic!() };
+    let token = ready.turbocord.unwrap().tunnel_token.unwrap();
+    let mut own = way.open_tunnel(token.expose()).await;
+    // Neither the place of someone else, nor what they receive, nor an answer before being in the call.
+    let own_request = turbocord_rtp::discovery::request(ready.ssrc, false).to_vec();
+    let mut forged = vec![0x80, 0x78];
+    forged.extend([0; 6]);
+    forged.extend(a.ssrc.to_be_bytes());
+    forged.extend([0; 60]);
+    let others = turbocord_rtp::discovery::request(a.ssrc, true).to_vec();
+    for junk in [others, ping::request(1).to_vec(), forged, vec![], vec![7; 1500], own_request] {
+        own.send(Message::binary(junk)).await.unwrap();
+    }
+    let answer = timeout(Duration::from_secs(5), own.next()).await.unwrap().unwrap().unwrap().into_data();
+    let found = turbocord_rtp::discovery::Response::read(&answer).unwrap();
+    assert_eq!((found.ssrc, found.address.is_unspecified(), found.port, found.proof), (ready.ssrc, true, 0, None));
+    all_hear(&[&a, &b], 10).await;
+    // Nothing but what measures the way.
+    while let Ok(heard) = timeout(Duration::from_millis(200), own.next()).await {
+        assert!(matches!(heard, Some(Ok(Message::Ping(_)))), "it heard something: {heard:?}");
+    }
+    // One each: the newest.
+    let mut second = way.open_tunnel(token.expose()).await;
+    assert_eq!(closed(&mut own).await, 1000);
+    // It goes with the call, and its token too.
+    p.update(2, None, false, false).await;
+    assert_eq!(closed(&mut second).await, 1000);
+    assert_eq!(closed(&mut way.open_tunnel(token.expose()).await).await, close::AUTHENTICATION_FAILED);
+    // Whoever sends without end is put out, and nobody else notices.
+    let mut noisy = b.way.open_tunnel(&b.token).await;
+    for _ in 0..3000 {
+        if noisy.send(Message::binary(vec![9; 100])).await.is_err() {
+            break;
+        }
+    }
+    assert!(matches!(closed(&mut noisy).await, close::RATE_LIMITED | 0));
     all_hear(&[&a, &b], 10).await;
 }
 
@@ -565,13 +665,27 @@ async fn damaged_messages_only_hurt_their_author() {
     all_hear(&[&a, &b], 10).await;
 }
 
-/// What 50 people cost, 3 of them talking: `cargo test -p turbocord-server --test server measure --
-/// --ignored --nocapture`, with `SERVER_PROGRAM` naming a program built for release. Processor
-/// time is that of the server alone, on Linux.
+/// `cargo test -p turbocord-server --test server measure_fifty -- --ignored --nocapture`, with
+/// `SERVER_PROGRAM` naming a program built for release.
 #[cfg(target_os = "linux")]
 #[ignore = "a measure, for a quiet machine"]
 #[tokio::test(flavor = "multi_thread")]
 async fn measure_fifty_people() {
+    measure::<50>(false).await;
+}
+
+/// The same with 10, by UDP then through tunnels.
+#[cfg(target_os = "linux")]
+#[ignore = "a measure, for a quiet machine"]
+#[tokio::test(flavor = "multi_thread")]
+async fn measure_ten_people_in_tunnels() {
+    measure::<10>(false).await;
+    measure::<10>(true).await;
+}
+
+/// What that many people cost, 3 of them talking. Processor time is that of the server alone.
+#[cfg(target_os = "linux")]
+async fn measure<const PEOPLE: usize>(tunneled: bool) {
     use std::{
         fs,
         process::{Child, Command},
@@ -584,7 +698,6 @@ async fn measure_fifty_people() {
             let _ = self.0.wait();
         }
     }
-    const PEOPLE: usize = 50;
     const SECONDS: u64 = 20;
     let program = std::env::var("SERVER_PROGRAM").unwrap_or(env!("CARGO_BIN_EXE_turbocord-server").into());
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -646,7 +759,11 @@ async fn measure_fifty_people() {
     let before = spent();
     let mut callers = Vec::new();
     for (one, gateway) in people.iter().zip(&mut gateways) {
-        callers.push(Caller::join(one, gateway, &guild, &voice).await);
+        let way = ask(one, gateway, &guild, &voice).await;
+        callers.push(match tunneled {
+            true => Caller::tunneled(way).await,
+            false => Caller::connect(way, Mode::Aes256Gcm, Manner::Honest).await,
+        });
     }
     let all: Vec<_> = callers.iter().collect();
     together(&all).await;
@@ -676,6 +793,10 @@ async fn measure_fifty_people() {
         status("VmHWM")
     );
     println!("{:.2} % of the sound arrived", arrived * 100.);
+    let mut delays: Vec<_> = all.iter().flat_map(|c| c.seen(|s| s.delays.clone())).collect();
+    delays.sort();
+    let part = |hundredth: usize| delays[(delays.len() - 1) * hundredth / 100];
+    println!("tunnels: {tunneled}; delay {:?} for half, {:?} for 99 %, {:?} at most", part(50), part(99), part(100));
 }
 
 /// Whoever changes what they say of themselves all the time wears out neither the others nor what
@@ -741,4 +862,46 @@ async fn nobody_is_shown_in_two_guilds() {
     ask(&p.people[0], &mut p.gateways[0], &second, &other).await;
     let state = p.state(1, 0).await;
     assert_eq!((&state["channel_id"], &state["guild_id"]), (&json!(null), &json!(p.guild)));
+}
+
+/// Leaving and coming back does not end what a moderator decided, no more than a timeout.
+#[tokio::test(flavor = "multi_thread")]
+async fn silence_waits_for_those_who_left() {
+    let mut p = Party::of(start(), 2).await;
+    let member = format!("/guilds/{}/members/{}", p.guild, p.people[1].id);
+    p.ask(1).await;
+    for (decided, leaves) in [((true, false), true), ((false, true), false), ((false, false), true)] {
+        let _ = p.moderate(0, 1, json!({"mute": decided.0, "deaf": decided.1})).await.ok();
+        if leaves {
+            p.people[1].delete(&format!("/users/@me/guilds/{}", p.guild)).await.ok();
+        } else {
+            p.people[0].delete(&member).await.ok();
+        }
+        assert_eq!(p.people[0].get(&member).await.status, 404);
+        p.people[0].invite(&p.voice, &p.people[1]).await;
+        while p.state(0, 1).await["channel_id"] != json!(null) {}
+        p.ask(1).await;
+        let back = p.state(0, 1).await;
+        assert_eq!((&back["mute"], &back["deaf"]), (&json!(decided.0), &json!(decided.1)));
+        assert_eq!(p.people[0].get(&member).await.ok()["communication_disabled_until"], json!(null));
+    }
+}
+
+/// A new guild can be talked in at once, unless voice is off.
+#[tokio::test]
+async fn a_new_guild_has_a_channel_to_talk() {
+    for enabled in [true, false] {
+        let server = TestServer::with(|c| (c.voice.port, c.voice.enabled) = (Some(0), enabled));
+        let alice = server.user("alice").await;
+        let (guild, text) = alice.guild("Home").await;
+        let channels = alice.get(&format!("/guilds/{guild}/channels")).await.ok();
+        let kinds: Vec<_> = channels.as_array().unwrap().iter().map(|c| (&c["name"], &c["type"])).collect();
+        let expected = json!([["Text", 4], ["general", 0], ["Voice", 4], ["General", 2]]);
+        let expected = expected.as_array().unwrap().iter().map(|c| (&c[0], &c[1]));
+        assert_eq!(kinds, expected.take(if enabled { 4 } else { 2 }).collect::<Vec<_>>());
+        assert_eq!(channels[1]["id"], json!(text));
+        if enabled {
+            assert_eq!(channels[3]["parent_id"], channels[2]["id"]);
+        }
+    }
 }

@@ -2,13 +2,16 @@
 //! ask again after a cut.
 
 use super::dave::Outgoing;
-use crate::error::Result;
+use crate::{
+    error::Result,
+    id::{hex, random},
+};
 use axum::extract::ws::Message;
 use parking_lot::Mutex;
 use std::{collections::VecDeque, net::IpAddr, sync::atomic::AtomicBool};
 use tokio::sync::Notify;
 use turbocord_model::{
-    Snowflake,
+    Secret, Snowflake,
     voice::{ServerMessage, close},
 };
 use turbocord_rtp::Ssrcs;
@@ -22,6 +25,8 @@ pub struct Session {
     /// The channel, which is also the encryption group.
     pub room: Snowflake,
     pub ssrcs: Ssrcs,
+    /// Opens the WebSocket that replaces UDP, for this connection only.
+    pub tunnel: Secret,
     pub wake: Notify,
     /// The way to seal packets was chosen: they are in the call.
     pub selected: AtomicBool,
@@ -71,7 +76,15 @@ impl Session {
             ending: None,
             address,
         };
-        Self { user, room, ssrcs, wake: Notify::new(), selected: AtomicBool::new(false), state: Mutex::new(state) }
+        Self {
+            user,
+            room,
+            ssrcs,
+            tunnel: Secret::new(hex(&random::<32>())),
+            wake: Notify::new(),
+            selected: AtomicBool::new(false),
+            state: Mutex::new(state),
+        }
     }
 
     /// Adds a message to send, which takes the next number.

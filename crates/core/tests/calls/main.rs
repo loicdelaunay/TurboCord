@@ -16,7 +16,11 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{sync::oneshot, task::JoinHandle, time::sleep};
+use tokio::{
+    sync::oneshot,
+    task::JoinHandle,
+    time::{Instant, sleep},
+};
 use turbocord_core::{
     ChangeReceiver, Core, CoreConfig, Error, InstanceId, Key, LoginStep, MemoryStore, NoHooks, Notice, PersonSound,
     State,
@@ -24,7 +28,10 @@ use turbocord_core::{
         DeviceState,
         synthetic::{Ear, Synthetic},
     },
-    client::{ChannelEdit, MemberEdit, Password, RoleEdit, auth, voice::PersonState},
+    client::{
+        ChannelEdit, MemberEdit, Password, RoleEdit, auth,
+        voice::{PersonState, Route},
+    },
     state::{Call, CallEnd, CallStatus, Connection},
 };
 use turbocord_model::{ChannelKind, Permissions, Snowflake, VoiceState};
@@ -222,6 +229,19 @@ impl Person {
             })
         })
         .await;
+    }
+
+    /// Waits for the packets to go that way, with an answer.
+    async fn goes_by(&self, route: Route) {
+        let expected = Some(route);
+        for _ in 0..3000 {
+            let connected = self.call().is_some_and(|call| call.status == CallStatus::Connected);
+            if connected && self.core.call_measures().network.is_some_and(|network| network.route == expected) {
+                return;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        panic!("never by {route:?}: {:?}, {:?}", self.call(), self.core.call_measures().network);
     }
 
     /// Of the last sound card opened: a test of the settings may have opened others.
@@ -585,6 +605,94 @@ async fn four_people_on_a_poor_network() {
     }
 }
 
+/// A network that only knows the web, for one of the two and from the start.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_udp_the_sound_goes_through_the_web() {
+    let world = World::start().await;
+    let [a, b, c, _] = TONES;
+    let (alice, bob) = (world.owner(a).await, world.guest("bob", b).await);
+    let lounge = alice.new_voice_channel(world.guild, "Lounge").await;
+    alice.join(alice.key(lounge)).await;
+    alice.goes_by(Route::Udp).await;
+    world.network.block_packets(true);
+    let start = Instant::now();
+    bob.join(bob.key(lounge)).await;
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+    bob.goes_by(Route::Tunnel).await;
+    // Hers was open: it takes a few seconds to see that it does not hold any more.
+    alice.goes_by(Route::Tunnel).await;
+    for (person, other, tone) in [(&alice, &bob, b), (&bob, &alice, a)] {
+        person.with(&[other.me()]).await;
+        person.keeps_hearing(&[tone]).await;
+        assert_eq!(person.call().unwrap().encrypted, Some(true));
+    }
+    // The same rights: silenced by a moderator, by oneself, then moved.
+    let edit = |edit: MemberEdit| alice.core.edit_member(alice.key(world.guild), bob.me(), edit, String::new());
+    edit(MemberEdit { mute: Some(true), ..Default::default() }).await.unwrap();
+    alice.keeps_hearing(&[]).await;
+    edit(MemberEdit { mute: Some(false), ..Default::default() }).await.unwrap();
+    alice.keeps_hearing(&[b]).await;
+    let attic = alice.new_voice_channel(world.guild, "Attic").await;
+    edit(MemberEdit { channel_id: Some(Some(attic)), ..Default::default() }).await.unwrap();
+    bob.until("moved", |s| s.call.as_ref().is_some_and(|call| call.channel.id == attic)).await;
+    alice.keeps_hearing(&[]).await;
+    let carol = world.guest("carol", c).await;
+    carol.join(carol.key(attic)).await;
+    bob.with(&[carol.me()]).await;
+    bob.keeps_hearing(&[c]).await;
+    carol.keeps_hearing(&[b]).await;
+    bob.goes_by(Route::Tunnel).await;
+    bob.core.leave_call();
+    carol.with(&[]).await;
+}
+
+/// UDP stops in the middle of a call, then the web too for a while, then everything passes again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_goes_on_when_udp_stops() {
+    let world = World::start().await;
+    let [a, b, ..] = TONES;
+    let (alice, bob) = (world.owner(a).await, world.guest("bob", b).await);
+    let lounge = alice.new_voice_channel(world.guild, "Lounge").await;
+    alice.join(alice.key(lounge)).await;
+    bob.join(bob.key(lounge)).await;
+    // Muted, she sends nothing that would tell where she is.
+    alice.core.mute_self(true);
+    alice.keeps_hearing(&[b]).await;
+    let (since, code) = (alice.call().unwrap().since, alice.call().unwrap().code);
+
+    world.network.block_packets(true);
+    let start = Instant::now();
+    alice.goes_by(Route::Tunnel).await;
+    bob.goes_by(Route::Tunnel).await;
+    alice.hears(&[b]).await;
+    // Seen in five seconds at most.
+    assert!(start.elapsed() < Duration::from_secs(12), "{:?}", start.elapsed());
+    alice.keeps_hearing(&[b]).await;
+    alice.core.mute_self(false);
+    bob.keeps_hearing(&[a]).await;
+    let call = alice.call().unwrap();
+    assert_eq!((call.since, call.code), (since, code), "the same call, the same connection");
+
+    // The tunnel itself is cut.
+    world.network.cut(true);
+    alice.until("cut", |s| s.call.as_ref().is_some_and(|c| c.status == CallStatus::Reconnecting)).await;
+    sleep(Duration::from_secs(1)).await;
+    world.network.cut(false);
+    alice.goes_by(Route::Tunnel).await;
+    for (person, other, tone) in [(&alice, &bob, b), (&bob, &alice, a)] {
+        person.with(&[other.me()]).await;
+        person.keeps_hearing(&[tone]).await;
+    }
+
+    // Another network, as the computer notices when it wakes up. The sound does not stop.
+    world.network.block_packets(false);
+    alice.core.network_changed();
+    alice.goes_by(Route::Udp).await;
+    alice.keeps_hearing(&[b]).await;
+    bob.keeps_hearing(&[a]).await;
+    assert_eq!((alice.call().unwrap().since, alice.ended(), bob.ended()), (since, None, None));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cut_network_then_a_restarted_server() {
     let mut world = World::start().await;
@@ -832,22 +940,28 @@ async fn haste_leaves_nobody_behind() {
 }
 
 /// Our application in a call with another one, to be run by hand: it joins `CALL_CHANNEL` of
-/// `CALL_SERVER` as `CALL_USER`, sends the first tone, and says which ones it hears until it is
-/// alone again.
+/// `CALL_SERVER` as `CALL_USER`, sends the first tone, or number `CALL_TONE`, and says which ones it
+/// hears until it is alone again, or for `CALL_SECONDS`. Also by which way the packets go: see
+/// `scripts/try-network.py`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a server and someone in the channel"]
 async fn another_implementation() {
     let given = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
     let world = World::open(tempfile::tempdir().unwrap(), false).await;
-    let mut person = world.person("by-hand", TONES[0]).await;
+    let number = |name: &str| std::env::var(name).ok().map(|value| value.parse::<usize>().unwrap());
+    let mut person = world.person("by-hand", TONES[number("CALL_TONE").unwrap_or(0)]).await;
     let endpoints = person.core.discover(&given("CALL_SERVER")).await.unwrap();
     let step = person.core.log_in(endpoints).unwrap().password(&given("CALL_USER"), &given("CALL_PASSWORD")).await;
     let LoginStep::Done(id) = step.unwrap() else { panic!("a second factor") };
     person.id = id;
     person.ready(id).await;
+    let asked = Instant::now();
     person.join(person.key(Snowflake(given("CALL_CHANNEL").parse().unwrap()))).await;
+    println!("\nat 0.0 s: connected in {:.1} s", asked.elapsed().as_secs_f32());
     let (mut told, mut code, mut met, mut alone) = (Vec::new(), None, false, 0);
-    while alone < 3 {
+    let (start, mut route, mut second) = (Instant::now(), None, 0);
+    let until = number("CALL_SECONDS").map(|seconds| Duration::from_secs(seconds as u64));
+    while until.map_or(alone < 3, |until| start.elapsed() < until) {
         sleep(Duration::from_millis(50)).await;
         let call = person.call().expect("still in the call");
         met |= !call.people.is_empty();
@@ -862,6 +976,23 @@ async fn another_implementation() {
         if heard != told && heard == TONES.into_iter().filter(|tone| person.level(*tone) > HEARD).collect::<Vec<_>>() {
             told = heard;
             println!("\nhears {}", told.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "));
+        }
+        let measures = person.core.call_measures();
+        let (network, sound) = (measures.network.unwrap_or_default(), measures.sound.unwrap_or_default());
+        if network.route != route || start.elapsed().as_secs() / 5 != second {
+            (route, second) = (network.route, start.elapsed().as_secs() / 5);
+            let ms = |time: Option<Duration>| time.map_or(-1.0, |time| time.as_secs_f64() * 1000.0);
+            println!(
+                "at {:.1} s: {route:?}, answer {:.0} ms, jitter {:.0} ms, held {} ms, received {}, lost {}, invented {:.1} %, {:?}",
+                start.elapsed().as_secs_f32(),
+                ms(network.latency),
+                ms(network.jitter),
+                sound.delay,
+                network.packets_received,
+                network.packets_lost,
+                sound.invented as f64 * 100.0 / sound.heard.max(1) as f64,
+                person.call().map(|call| call.status),
+            );
         }
     }
     let unreadable = person.core.call_measures().network.unwrap().unreadable;

@@ -88,6 +88,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/gateway/", get(gateway::connect))
         .route("/voice", get(voice::socket::connect))
         .route("/voice/", get(voice::socket::connect))
+        .route("/voice/tunnel", get(voice::tunnel::connect))
         .merge(instance::discovery())
         .merge(media::router().layer(middleware::from_fn_with_state(app.clone(), limit_media)))
         .nest("/api", api)

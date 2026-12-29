@@ -87,8 +87,10 @@ pub enum CallEnd {
     /// With the code of the voice server.
     #[error("the voice server refused: {0}")]
     Refused(u16),
-    /// The server answers, but UDP does not pass.
-    #[error("no packet passes to the voice server")]
+    /// The server answers, but UDP does not pass, and there is no other way: Discord has none, nor
+    /// does a server of ours whose proxy stops the tunnel. To be said plainly: the network is to
+    /// blame, and another one would do.
+    #[error("this network blocks voice: no UDP packet passes to the voice server")]
     NoRoute,
     #[error("the connection was lost")]
     Lost,
