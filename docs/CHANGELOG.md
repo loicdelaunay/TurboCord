@@ -25,8 +25,8 @@ The first version to download. It is a young program: please read what has not b
 - It was used by hand on Linux only. On Windows and macOS it is tested automatically.
 - Voice and video were tried with invented sounds and pictures, never with a real microphone or
   camera.
-- On Ubuntu 22.04 without a graphics card, as in a virtual machine, the window stays black: start it
-  with `VK_ICD_FILENAMES=/dev/null` before its name.
+- On Linux without a graphics card, as in some virtual machines, the window may stay black with
+  older drivers. This was seen with those of Ubuntu 22.04, and not with those of 24.04.
 
 **Which file**
 - Windows: `TurboCord-0.1.0-windows-x86_64.zip`. Extract it, start `turbocord.exe`; if Windows

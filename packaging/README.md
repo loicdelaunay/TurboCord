@@ -46,9 +46,11 @@ The program needs glibc 2.35 (Ubuntu 22.04, Debian 12, Fedora 36 or newer), libx
 libxkbcommon and libxkbcommon-x11, and a Vulkan or OpenGL driver. Desktop systems have
 them. They are not in the AppImage.
 
-Without a graphics card, Mesa draws in software. Its Vulkan driver of Ubuntu 22.04 (Mesa 23.2) shows
-a black window, whereas its OpenGL one works: `VK_ICD_FILENAMES=/dev/null turbocord` chooses the
-latter. Mesa 25.2 works with both; the versions between them were not tried.
+Without a graphics card, Mesa draws in software. Under X11, the version of Ubuntu 22.04 (Mesa 23.2)
+then shows a black window: it sends pictures of 24 bits, and the X server refuses them (`BadMatch`)
+since windows of GPUI have 32, for transparency. OpenGL does no better there. Mesa 25.2 sends the
+right ones; the versions between them, and Wayland, were not tried. Hence `release.yml` builds on
+Ubuntu 22.04 and starts the result on 24.04.
 
 Sound needs nothing at start: the application speaks to PulseAudio or PipeWire by itself, and only
 looks for ALSA (`libasound.so.2`) when neither answers. Without any of them, calls say that

@@ -29,6 +29,7 @@ try() {
     fi
     [ "${seen:-0}" -lt 15 ] || break
   done
+  cat "$work/$name.log"
   if [ "$(uname)" = Darwin ]; then
     screencapture -x "$pictures/$name.png" || echo "no picture of the screen"
   else
@@ -39,7 +40,6 @@ try() {
       exit 1
     fi
   fi
-  cat "$work/$name.log"
   if [ "${seen:-0}" -lt 15 ] || ! kill -0 "$pid" 2>/dev/null; then
     echo "error: $name did not open a window, or did not stay" >&2
     exit 1
