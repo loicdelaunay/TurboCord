@@ -190,15 +190,21 @@ fn wait(what: &str, limit: Duration, condition: impl Fn() -> bool) {
     }
 }
 
+/// Lets that much be played.
+fn listen(person: &Person, during: Duration) {
+    let until = person.ear.time() + during;
+    wait("the sound", 20 * during, || person.ear.time() >= until);
+}
+
 const BAD: Weather = Weather { loss: 5, jitter: 10.0 };
 
 /// Lets some time pass during which this computer kept up with the sound, to judge what was played
 /// then. One busy with something else makes holes of its own, which say nothing of the engine.
 fn undisturbed(people: &[Person], during: Duration) {
     let missed = || people.iter().map(|person| person.engine.measures().missed).sum::<u32>();
-    for _ in 0..30 {
+    for _ in 0..100 {
         let before = missed();
-        thread::sleep(during);
+        listen(&people[0], during);
         // Told a little later than it happens.
         thread::sleep(Duration::from_millis(50));
         if missed() == before {
@@ -209,18 +215,27 @@ fn undisturbed(people: &[Person], during: Duration) {
 }
 
 /// Checks the share of the sound made up while waiting, for each person. A computer busy with
-/// something else is late by itself, and that counts too: the tests of the mixer check the
-/// same without a real clock.
+/// something else is late by itself, and that counts too: it gets a few chances, and the tests of
+/// the mixer check the same without a real clock.
 fn check_invented(people: &[Person], during: Duration, most: f32) {
-    let before: Vec<_> = people.iter().map(|person| person.engine.measures()).collect();
-    thread::sleep(during);
-    people.iter().zip(before).for_each(|(person, before)| {
-        let after = person.engine.measures();
-        let share = (after.invented - before.invented) as f32 / (after.heard - before.heard) as f32;
-        let missed = after.missed - before.missed;
-        println!("invented {:.2} %, waits {} ms, too late {missed} times", 100.0 * share, after.delay);
-        assert!(share < if missed == 0 { most } else { 2.0 * most }, "{share} of the sound is invented");
-    });
+    for chance in 1.. {
+        let before: Vec<_> = people.iter().map(|person| person.engine.measures()).collect();
+        listen(&people[0], during);
+        let mut disturbed = false;
+        let mut worst = 0f32;
+        for (person, before) in people.iter().zip(before) {
+            let after = person.engine.measures();
+            let share = (after.invented - before.invented) as f32 / (after.heard - before.heard) as f32;
+            let missed = after.missed - before.missed;
+            println!("invented {:.2} %, waits {} ms, too late {missed} times", 100.0 * share, after.delay);
+            disturbed |= missed > 0;
+            worst = worst.max(share);
+        }
+        if worst < most {
+            return;
+        }
+        assert!(disturbed && chance < 6, "{worst} of the sound is invented");
+    }
 }
 
 /// Whether each one hears the tones of all the others, and them alone.
@@ -241,10 +256,10 @@ fn check_tones(people: &[Person], during: Duration, most: f32) {
 fn each_tone_comes_out_at_the_others() {
     let _turn = turn();
     let people = call(3, Weather::default());
-    thread::sleep(Duration::from_secs(2));
+    listen(&people[0], Duration::from_secs(2));
     let during = Duration::from_secs(4);
     check_invented(&people, during, 0.01);
-    let during = Duration::from_secs(1);
+    let during = Duration::from_millis(400);
     undisturbed(&people, during);
     check_tones(&people, during, 0.01);
 }
@@ -254,7 +269,7 @@ fn a_bad_network_leaves_tones_clean() {
     let _turn = turn();
     let people = call(2, BAD);
     let during = Duration::from_secs(8);
-    thread::sleep(Duration::from_secs(2) + during);
+    listen(&people[0], Duration::from_secs(2) + during);
     check_tones(&people, during, 0.05);
 }
 
@@ -272,7 +287,7 @@ fn a_bad_network_is_hardly_heard_on_voices() {
             })
             .collect()
     });
-    thread::sleep(Duration::from_secs(2));
+    listen(&people[0], Duration::from_secs(2));
     let during = Duration::from_secs(8);
     check_invented(&people, during, 0.05);
     for person in &people {
@@ -288,9 +303,9 @@ fn volumes_silence_and_the_limit() {
     let _turn = turn();
     let people = call(2, Weather::default());
     let (one, other) = (&people[0], Source { person: 1, screen: false });
-    let short = Duration::from_millis(500);
+    let short = Duration::from_millis(300);
     let level = |expected: f32| {
-        thread::sleep(Duration::from_millis(700));
+        listen(one, Duration::from_millis(700));
         undisturbed(&people, short);
         let level = one.ear.level(TONES[1], short);
         assert!((level - expected).abs() < 1.0, "{level} instead of {expected}");
@@ -305,7 +320,7 @@ fn volumes_silence_and_the_limit() {
     assert!(peak < 0.9, "{peak}");
     assert!(one.ear.invented(&[TONES[1]], short) < 0.01);
     one.engine.set_volume(other, 0.0);
-    thread::sleep(Duration::from_millis(1200));
+    listen(one, Duration::from_millis(1200));
     assert!(one.ear.played(short).iter().all(|sample| *sample == 0.0));
     // A volume that is not a number is no volume.
     one.engine.set_volume(other, f32::NAN);
@@ -322,7 +337,7 @@ fn muting_closes_the_microphone_and_sleeping_costs_nothing() {
     one.engine.control(Controls { muted: true, ..Default::default() });
     wait("closing", Duration::from_secs(2), || !one.ear.open().0);
     let count = one.frames();
-    thread::sleep(Duration::from_millis(600));
+    listen(two, Duration::from_millis(600));
     assert_eq!(one.frames(), count, "sent while muted");
     {
         let diary = one.diary.lock().unwrap();
@@ -347,7 +362,7 @@ fn muting_closes_the_microphone_and_sleeping_costs_nothing() {
 
     one.engine.control(Controls { muted: false, ..Default::default() });
     wait("both again", Duration::from_secs(2), || one.ear.open() == (true, true));
-    thread::sleep(Duration::from_millis(1500));
+    listen(two, Duration::from_millis(1500));
     assert!((two.ear.level(TONES[0], Duration::from_millis(300)) - LEVEL).abs() < 1.0);
     assert!((one.ear.level(TONES[1], Duration::from_millis(300)) - LEVEL).abs() < 1.0);
 }
@@ -375,7 +390,7 @@ fn devices_come_back_after_being_pulled_out() {
     let people = call(2, Weather::default());
     let one = &people[0];
     wait("devices", Duration::from_secs(2), || one.ear.open() == (true, true));
-    thread::sleep(Duration::from_millis(500));
+    listen(one, Duration::from_millis(500));
     one.ear.unplug(true);
     wait("the loss", Duration::from_secs(3), || {
         let events = one.events();
@@ -385,7 +400,7 @@ fn devices_come_back_after_being_pulled_out() {
     assert_eq!(one.ear.open(), (false, false));
     one.ear.unplug(false);
     wait("the return", Duration::from_secs(8), || one.ear.open() == (true, true));
-    thread::sleep(Duration::from_millis(1500));
+    listen(one, Duration::from_millis(1500));
     let short = Duration::from_millis(500);
     assert!((one.ear.level(TONES[1], short) - LEVEL).abs() < 1.0);
     assert!((people[1].ear.level(TONES[0], short) - LEVEL).abs() < 1.0);
@@ -400,11 +415,12 @@ fn a_chosen_device_that_is_not_there_is_replaced() {
     let settings = Settings { input: missing.clone(), output: missing, ..Synthetic::settings() };
     let person = Person::new(0, Some(440.0), None, settings);
     wait("devices", Duration::from_secs(2), || person.ear.open() == (true, true));
-    assert!(person.events().contains(&Event::Input(DeviceState::Open(real.inputs[0].name.clone()))));
+    let opened = Event::Input(DeviceState::Open(real.inputs[0].name.clone()));
+    wait("its name", Duration::from_secs(2), || person.events().contains(&opened));
     // Choosing a microphone leaves the speakers alone.
     let played = person.events().len();
     person.engine.configure(Settings { input: Some(real.inputs[0].id.clone()), ..Synthetic::settings() });
-    thread::sleep(Duration::from_millis(500));
+    listen(&person, Duration::from_millis(500));
     assert!(person.ear.open().0);
     assert!(person.events().len() > played || person.ear.open().1);
 }
@@ -417,7 +433,7 @@ fn without_a_microphone_one_still_listens() {
     let speaks = Person::new(1, Some(TONES[1]), Some(sender), Synthetic::settings());
     let everybody = vec![deaf.engine.playback(), speaks.engine.playback()];
     thread::spawn(move || network(frames, everybody, Weather::default()));
-    thread::sleep(Duration::from_secs(2));
+    listen(&deaf, Duration::from_secs(2));
     assert!((deaf.ear.level(TONES[1], Duration::from_millis(500)) - LEVEL).abs() < 1.0);
     assert!(deaf.events().contains(&Event::Input(DeviceState::Failed(Error::NoDevice))));
 }
@@ -429,10 +445,10 @@ fn the_microphone_test_sends_nothing() {
     let person = &people[0];
     wait("speech", Duration::from_secs(5), || person.frames() > 5);
     person.engine.control(Controls { monitor: true, ..Default::default() });
-    thread::sleep(Duration::from_millis(500));
+    listen(person, Duration::from_millis(500));
     let count = person.frames();
-    let short = Duration::from_millis(500);
-    thread::sleep(Duration::from_millis(500));
+    let short = Duration::from_millis(300);
+    listen(person, Duration::from_millis(500));
     undisturbed(&people, short);
     assert_eq!(person.frames(), count);
     let level = person.ear.level(440.0, short);
@@ -462,17 +478,17 @@ fn a_key_or_a_threshold_decides_what_leaves() {
     let keyed = Settings { activation: Activation::PushToTalk { release: 100 }, ..Synthetic::settings() };
     let person = Person::new(0, Some(440.0), None, keyed);
     wait("the microphone", Duration::from_secs(2), || person.ear.open().0);
-    thread::sleep(Duration::from_millis(300));
+    listen(&person, Duration::from_millis(300));
     assert_eq!(person.frames(), 0);
     let held = Controls { muted: false, talking: true, ..Default::default() };
     person.engine.control(held);
-    let since = Instant::now();
-    thread::sleep(Duration::from_millis(500));
+    let since = person.ear.time();
+    listen(&person, Duration::from_millis(500));
     assert!(microphone(&person).is_some());
     person.engine.control(Controls { talking: false, ..held });
     // Then 100 ms before closing. One frame for each 20 ms, and those of silence.
-    let expected = (since.elapsed().as_millis() / 20 + 5) as usize;
-    thread::sleep(Duration::from_millis(500));
+    let expected = ((person.ear.time() - since).as_millis() / 20 + 5) as usize;
+    listen(&person, Duration::from_millis(500));
     let count = person.frames();
     assert!(count.abs_diff(expected) < 13, "{count} frames instead of {expected}");
     let spoke = |on| Event::Speaking { source: None, on };
@@ -481,12 +497,12 @@ fn a_key_or_a_threshold_decides_what_leaves() {
     // Just over the level of the tone, then just under it.
     let threshold = |level| Settings { activation: Activation::Voice { threshold: Some(level) }, ..keyed_off() };
     person.engine.configure(threshold(LEVEL + 3.0));
-    thread::sleep(Duration::from_millis(500));
+    listen(&person, Duration::from_millis(500));
     assert_eq!(person.frames(), count);
     person.engine.configure(threshold(LEVEL - 3.0));
     wait("speech", Duration::from_secs(2), || person.frames() > count + 5);
     person.ear.hush(true);
-    thread::sleep(Duration::from_millis(800));
+    listen(&person, Duration::from_millis(800));
     assert_eq!(person.diary.lock().unwrap().frames.last().unwrap().1, [0xF8, 0xFF, 0xFE]);
 }
 
