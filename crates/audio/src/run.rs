@@ -300,7 +300,7 @@ impl<R> Side<R> {
             }
             State::Opening { since, .. } if now - *since > SLOW => {
                 // Still waiting: nothing else can be opened meanwhile.
-                self.say(DeviceState::Failed(Error::Other("the sound system does not answer".into())));
+                self.say(DeviceState::Failed(Error::NoAnswer));
                 None
             }
             _ => None,
@@ -378,6 +378,9 @@ impl Run {
             self.mixer.deafened = controls.deafened;
             if !controls.monitor {
                 self.mixer.stop_hearing_oneself();
+                if self.controls.monitor {
+                    self.microphone.shut();
+                }
             }
             self.controls = controls;
         }

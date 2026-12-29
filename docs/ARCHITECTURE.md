@@ -406,10 +406,10 @@ metrics of each density; `ui` turns it into Material 3 components.
   public HTTPS addresses, never the servers of the user.
 - `voice` is what a call needs around the window. The key to talk is heard at the root of the window,
   before the shortcuts, and let go when the window loses the keyboard or closes. In any doubt
-  (`voice::talk`) the microphone closes. With the setting on, and only during a call with the
-  microphone open or on the settings page, `voice::everywhere` asks the system for the state of that one
-  key: there is no hook, and nothing typed is seen, kept or logged. On Wayland the desktop does it
-  (GlobalShortcuts portal). `voice::awake` puts off the sleep that comes by itself, not that of the
+  (`voice::talk`) the microphone closes. With the setting on, and only on the settings page or during a
+  call where we have not muted ourselves, `voice::everywhere` asks the system for the state of that one
+  key: there is no hook, and nothing typed is kept or logged. X11 only answers for the whole keyboard:
+  the rest is dropped at once. On Wayland the desktop does it (GlobalShortcuts portal). `voice::awake` puts off the sleep that comes by itself, not that of the
   screen, for as long as there is a call.
 - `updates` sleeps between two checks, about a day apart. Without a key in
   `crates/update/keys/app.pub` nothing is asked. Nothing restarts the application during a call.

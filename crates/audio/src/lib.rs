@@ -44,6 +44,9 @@ pub enum Error {
     /// Unplugged, or the sound server stopped.
     #[error("the device went away")]
     Lost,
+    /// It may still, later.
+    #[error("the sound system does not answer")]
+    NoAnswer,
     #[error("{0}")]
     Other(String),
 }

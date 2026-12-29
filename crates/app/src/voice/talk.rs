@@ -162,6 +162,8 @@ impl Talk {
     pub fn modifiers(&mut self, now: Modifiers) {
         match &self.key {
             Some(TalkKey::Modifier(modifier)) => self.here = modifier.is_held(now),
+            // macOS never says that a key is let go while Command is held.
+            Some(TalkKey::Key(_)) if now.platform => self.here = false,
             _ => self.renamed = true,
         }
     }
@@ -272,6 +274,26 @@ mod tests {
         talk.modifiers(shift);
         talk.up(&key("a"));
         assert!(talk.is_held());
+    }
+
+    #[test]
+    fn a_key_whose_end_may_never_be_told_is_let_go() {
+        let command = Modifiers { platform: true, ..Modifiers::default() };
+        let mut talk = waiting_for("v");
+        talk.down(&key("v"));
+        talk.modifiers(command);
+        assert!(!talk.is_held());
+        // Held all along: it is repeated.
+        talk.modifiers(Modifiers::default());
+        talk.down(&key("v"));
+        assert!(talk.is_held());
+        for name in ["platform", "mouse-back"] {
+            let mut talk = waiting_for(name);
+            talk.modifiers(command);
+            talk.down(&key(name));
+            talk.modifiers(command);
+            assert!(talk.is_held(), "{name}");
+        }
     }
 
     #[test]

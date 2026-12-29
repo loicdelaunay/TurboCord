@@ -113,10 +113,9 @@ impl Voice {
             keys.update(cx, |keys, cx| keys.try_out(true, cx));
         }
         cx.on_release(|_, cx| {
-            // Nobody sees the meter any more: the microphone closes.
-            if cx.core().read(|s| s.sound.testing) {
-                cx.core().test_microphone(false);
-            }
+            // Nobody sees the meter any more: the microphone closes. Even when it does not seem open: a
+            // test that was just asked for may not have started yet.
+            cx.core().test_microphone(false);
             if let Some(keys) = voice::keys(cx) {
                 keys.update(cx, |keys, cx| keys.try_out(false, cx));
             }
@@ -398,6 +397,7 @@ fn failure(error: &audio::Error, lang: Lang) -> String {
         audio::Error::Refused => t::FAILED_REFUSED.get(lang).into(),
         audio::Error::Busy => t::FAILED_BUSY.get(lang).into(),
         audio::Error::Lost => t::FAILED_LOST.get(lang).into(),
+        audio::Error::NoAnswer => t::NO_SYSTEM.get(lang).into(),
         audio::Error::Other(why) => t::failed(lang, why.trim_end_matches('.')),
     }
 }
@@ -514,7 +514,8 @@ impl Meter {
     }
 
     fn run(&mut self, cx: &mut Context<Self>) {
-        let wanted = cx.core().read(|s| s.sound.testing || s.call.is_some());
+        // Told again when the window comes back.
+        let wanted = cx.core().read(|s| s.view.visible && (s.sound.testing || s.call.is_some()));
         if wanted == self.running.is_some() {
             return;
         }
@@ -526,14 +527,17 @@ impl Meter {
         self.running = Some(cx.spawn(async move |this, cx| {
             loop {
                 let (visible, testing) = core.read(|s| (s.view.visible, s.sound.testing));
-                if visible {
-                    let levels = core.sound_levels().unwrap_or_default();
-                    if this.update(cx, |this, cx| this.show(&levels, cx)).is_err() {
-                        return;
-                    }
-                } else if testing {
+                if !visible {
                     // A microphone must not stay open for a window that nobody sees.
-                    core.test_microphone(false);
+                    if testing {
+                        core.test_microphone(false);
+                    }
+                    let _ = this.update(cx, |this, _| this.running = None);
+                    return;
+                }
+                let levels = core.sound_levels().unwrap_or_default();
+                if this.update(cx, |this, cx| this.show(&levels, cx)).is_err() {
+                    return;
                 }
                 sleep(&core, STEP).await;
             }

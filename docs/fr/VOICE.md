@@ -139,9 +139,13 @@ Un WebSocket sur `{endpoint}/tunnel`, sur le port HTTPS, transporte les mêmes d
 ## La touche pour parler, et un ordinateur qui reste éveillé
 
 Dans la fenêtre, n'importe quelle touche convient, ou les boutons du milieu et des côtés de la souris.
-Elle se relâche quand la fenêtre perd le clavier. Quand un autre programme est devant, elle n'est suivie que si
-l'utilisateur l'a demandé, pendant un appel au micro ouvert (et sur la page des paramètres, pour l'essayer).
+Elle se relâche quand la fenêtre perd le clavier, et dès que Commande est enfoncée, car macOS ne dit alors
+jamais qu'une touche remonte. Quand un autre programme est devant, elle n'est suivie que si l'utilisateur l'a
+demandé, pendant un appel où l'on n'a pas coupé son propre micro (et sur la page des paramètres, pour
+l'essayer) : quand c'est un modérateur qui l'a coupé, la touche est encore suivie, et personne n'entend.
 Le système est alors interrogé toutes les 15 ms sur l'état de cette touche : ni crochet (« hook »), ni journal.
+Seule la touche ouvre le micro : ni la fin d'un test ni le choix d'« appuyer pour parler » ne le laisse ouvert
+le temps qui suit une touche relâchée.
 
 | Système | Comment | Essayé |
 |---|---|---|

@@ -939,6 +939,142 @@ async fn haste_leaves_nobody_behind() {
     }
 }
 
+/// Muting, the key to talk, the test, moderators, a microphone pulled out, moving: whatever the order,
+/// the microphone is open when the window says so and never otherwise, and what leaves is what
+/// should. More orders with `SEEDS=20`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_microphone_is_only_open_when_it_says_so() {
+    use turbocord_core::audio::Activation;
+    for seed in 1..=std::env::var("SEEDS").map_or(1, |seeds| seeds.parse().unwrap()) {
+        let world = World::start().await;
+        let [a, b, ..] = TONES;
+        let (alice, bob) = (world.owner(a).await, world.guest("bob", b).await);
+        let guild = alice.key(world.guild);
+        let rooms =
+            [alice.new_voice_channel(world.guild, "Lounge").await, alice.new_voice_channel(world.guild, "Attic").await];
+        alice.join(alice.key(rooms[0])).await;
+        bob.join(bob.key(rooms[0])).await;
+        let mut state = 0x9E37_79B9_7F4A_7C15u64.wrapping_mul(seed);
+        let mut dice = move |sides: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 16) % sides
+        };
+        let by_key = Activation::PushToTalk { release: 100 };
+        let mut said = Vec::new();
+        // The limit of the server is 20 a minute.
+        let (mut held, mut joins) = (false, 0);
+        for round in 0..15 {
+            for _ in 0..=dice(4) {
+                let what = dice(9);
+                said.push((round, what));
+                match what {
+                    0 if joins < 14 => {
+                        joins += 1;
+                        let _ = bob.core.join_call(bob.key(rooms[dice(2) as usize]));
+                    }
+                    1 if joins < 14 => {
+                        joins += 1;
+                        let edit = MemberEdit { channel_id: Some(Some(rooms[dice(2) as usize])), ..Default::default() };
+                        let _ = alice.core.edit_member(guild, bob.me(), edit, String::new()).await;
+                    }
+                    2 => bob.core.mute_self(dice(2) == 0),
+                    3 => bob.core.deafen_self(dice(3) == 0),
+                    4 => {
+                        let edit = MemberEdit { mute: Some(dice(2) == 0), ..Default::default() };
+                        let _ = alice.core.edit_member(guild, bob.me(), edit, String::new()).await;
+                    }
+                    5 => {
+                        held = !held;
+                        bob.core.push_to_talk(held);
+                    }
+                    6 => {
+                        let activation = if dice(3) == 0 { Synthetic::settings().activation } else { by_key };
+                        bob.core.update_settings(|s| s.voice.sound.activation = activation);
+                    }
+                    7 => bob.core.test_microphone(dice(2) == 0),
+                    8 if !bob.ears.lock().is_empty() => {
+                        bob.ear().unplug(true);
+                        sleep(Duration::from_millis(dice(200))).await;
+                        bob.ear().unplug(false);
+                    }
+                    _ => {}
+                }
+                sleep(Duration::from_millis([0, 3, 40, 200][dice(4) as usize])).await;
+            }
+            // Whether it is open, and whether alice hears it. Asked again: the server may still answer.
+            let expected = || {
+                let mute = bob.place().is_some_and(|place| place.mute);
+                bob.core.read(|s| {
+                    let call = s.call.as_ref();
+                    let silent = s.saved.muted || s.saved.deafened || mute;
+                    let open = s.sound.testing || (call.is_some() && !silent);
+                    let talks = held || !matches!(s.settings.voice.sound.activation, Activation::PushToTalk { .. });
+                    let there = call.is_some_and(|c| c.channel == bob.key(rooms[0]));
+                    (open, there && !silent && !s.sound.testing && talks)
+                })
+            };
+            let found = || (bob.ear().open().0, alice.level(b) > HEARD);
+            let mut right = 0;
+            for _ in 0..200 {
+                right = if found() == expected() { right + 1 } else { 0 };
+                if right == 5 {
+                    break;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            let (found, expected) = (found(), expected());
+            assert!(right == 5, "seed {seed}, {said:?}: {found:?} instead of {expected:?}, {:?}", bob.call());
+        }
+    }
+}
+
+/// The settings ask for the devices every few seconds: a sound system that hangs costs one thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sound_system_that_hangs_is_asked_once() {
+    use turbocord_core::audio::{Backend, DeviceId, Devices, Input, OpenDevice, Output};
+    type Answer<T> = Result<T, turbocord_core::audio::Error>;
+    struct Stuck(Arc<Mutex<()>>);
+    impl Backend for Stuck {
+        fn devices(&mut self) -> Answer<Devices> {
+            drop(self.0.lock());
+            Ok(Devices::default())
+        }
+        fn open_input(&mut self, _: Option<&DeviceId>, _: Box<dyn Input>) -> Answer<Box<dyn OpenDevice>> {
+            unreachable!()
+        }
+        fn open_output(&mut self, _: Option<&DeviceId>, _: Box<dyn Output>) -> Answer<Box<dyn OpenDevice>> {
+            unreachable!()
+        }
+    }
+    let (dir, stuck, asked) = (tempfile::tempdir().unwrap(), Arc::new(Mutex::new(())), Arc::new(Mutex::new(0)));
+    let mut config = CoreConfig::new(dir.path(), "en-US");
+    config.runtime = Some(tokio::runtime::Handle::current());
+    config.secrets = Arc::new(MemoryStore::default());
+    let given = (stuck.clone(), asked.clone());
+    config.backends = Arc::new(move || {
+        *given.1.lock() += 1;
+        Box::new(Stuck(given.0.clone()))
+    });
+    let (core, _changes) = Core::start(config, Arc::new(NoHooks)).await.unwrap();
+    let (hold, held) = std::sync::mpsc::channel::<()>();
+    let (locked, ready) = oneshot::channel();
+    let holding = std::thread::spawn(move || {
+        let _stuck = stuck.lock();
+        locked.send(()).unwrap();
+        let _ = held.recv();
+    });
+    ready.await.unwrap();
+    let ask = || core.sound_devices();
+    let (one, two, three) = tokio::join!(ask(), ask(), ask());
+    assert!(one.is_err() && two.is_err() && three.is_err());
+    assert_eq!(*asked.lock(), 1, "threads left behind");
+    drop(hold);
+    holding.join().unwrap();
+    core.sound_devices().await.unwrap();
+}
+
 /// Our application in a call with another one, to be run by hand: it joins `CALL_CHANNEL` of
 /// `CALL_SERVER` as `CALL_USER`, sends the first tone, or number `CALL_TONE`, and says which ones it
 /// hears until it is alone again, or for `CALL_SECONDS`. Also by which way the packets go: see

@@ -36,7 +36,7 @@ struct Shown {
     note: Option<SharedString>,
     /// Not connected yet.
     away: bool,
-    /// By us: it is a permission, except for ourselves.
+    /// By us.
     movable: bool,
 }
 
@@ -154,8 +154,15 @@ fn shown(state: &State, channel: Key, guild: Key, user: Snowflake, side: f32, la
         marks,
         note,
         away,
-        movable: listed && (me || state.permissions(channel).contains(Permissions::MOVE_MEMBERS)),
+        movable: listed && is_movable(state, channel, user),
     }
+}
+
+/// Going elsewhere by oneself asks nobody, except when it is another device that is there.
+pub fn is_movable(state: &State, channel: Key, user: Snowflake) -> bool {
+    let me = state.instance(channel.instance).is_some_and(|i| i.me.id == user);
+    let here = state.call.as_ref().is_some_and(|call| call.channel == channel);
+    (me && here) || state.permissions(channel).contains(Permissions::MOVE_MEMBERS)
 }
 
 impl PersonView {

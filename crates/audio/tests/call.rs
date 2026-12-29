@@ -490,6 +490,30 @@ fn a_key_or_a_threshold_decides_what_leaves() {
     assert_eq!(person.diary.lock().unwrap().frames.last().unwrap().1, [0xF8, 0xFF, 0xFE]);
 }
 
+/// Neither the end of the test nor the choice of a key is a key held: nothing said then may leave.
+#[test]
+fn only_the_key_opens_the_microphone() {
+    let _turn = turn();
+    let keyed = Settings { activation: Activation::PushToTalk { release: 1000 }, ..Synthetic::settings() };
+    let person = Person::new(0, Some(440.0), None, keyed.clone());
+    let call = Controls { muted: false, ..Default::default() };
+    person.engine.control(Controls { monitor: true, ..call });
+    wait("oneself", Duration::from_secs(3), || person.engine.levels().passing);
+    person.engine.control(call);
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(person.frames(), 0, "heard by the others once the test is over");
+
+    person.engine.configure(keyed_off());
+    wait("speech", Duration::from_secs(3), || person.frames() > 5);
+    person.engine.configure(keyed);
+    thread::sleep(Duration::from_millis(100));
+    let count = person.frames();
+    thread::sleep(Duration::from_millis(400));
+    // The frames of silence.
+    assert!(person.frames() - count <= 5, "{} frames without the key", person.frames() - count);
+    assert!(!person.engine.levels().sending);
+}
+
 fn keyed_off() -> Settings {
     Synthetic::settings()
 }

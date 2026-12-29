@@ -33,6 +33,8 @@ pub struct Keys {
     /// How many pages of the settings are open, where the key can be tried: a new one opens before
     /// the former one goes.
     tried: usize,
+    /// The window is on screen, and these pages with it.
+    seen: bool,
     /// What the system follows for us, and which key.
     watcher: Option<(TalkKey, Watcher, Task<()>)>,
     pub outside: Outside,
@@ -69,6 +71,7 @@ pub fn init(cx: &mut App) {
         told: false,
         choosing: false,
         tried: 0,
+        seen: true,
         watcher: None,
         outside: Outside::Idle,
     });
@@ -109,11 +112,18 @@ fn stay_awake(cx: &mut App) {
 /// Has the root of the window hear the keys and the buttons before anything else.
 pub fn listen(root: Div, window: &mut Window, cx: &mut App) -> Div {
     let Some(keys) = keys(cx) else { return root };
-    let leaving = keys.clone();
+    let (leaving, seen) = (keys.clone(), keys.clone());
     window.use_keyed_state("talk-key", cx, |window, cx: &mut Context<Subscription>| {
-        cx.observe_window_activation(window, move |_, window, cx| {
+        // The former window may have been closed while hidden.
+        let visible = window.is_visible();
+        seen.update(cx, |keys, _| keys.seen = visible);
+        let activation = cx.observe_window_activation(window, move |_, window, cx| {
             leaving.update(cx, if window.is_window_active() { Keys::back } else { Keys::leave });
-        })
+        });
+        let visibility = cx.observe_window_visibility(window, move |_, visibility, _, cx| {
+            seen.update(cx, |keys, cx| keys.see(visibility.is_visible(), cx));
+        });
+        Subscription::join(activation, visibility)
     });
     let (up, modifiers) = (keys.clone(), keys.clone());
     // Wherever the pointer is: a button can be let go out of the window.
@@ -143,6 +153,12 @@ impl Keys {
         self.talk.is_held()
     }
 
+    /// A key is to be held.
+    #[cfg(test)]
+    pub fn waits(&self) -> bool {
+        self.talk.key().is_some()
+    }
+
     pub fn is_choosing(&self) -> bool {
         self.choosing
     }
@@ -166,6 +182,12 @@ impl Keys {
         self.refresh(cx);
     }
 
+    /// The window appears, or is hidden: nobody tries the key there.
+    fn see(&mut self, seen: bool, cx: &mut Context<Self>) {
+        self.seen = seen;
+        self.refresh(cx);
+    }
+
     /// Follows the settings and the call.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let (key, outside, listening) = cx.core().read(|s| {
@@ -178,7 +200,7 @@ impl Keys {
         });
         // While another one is being chosen, pressing the former one says nothing.
         self.talk.choose(key.clone().filter(|_| !self.choosing));
-        let wanted = key.filter(|_| outside && !self.choosing && (listening || self.tried > 0));
+        let wanted = key.filter(|_| outside && !self.choosing && (listening || (self.tried > 0 && self.seen)));
         if self.watcher.as_ref().map(|(key, ..)| key) != wanted.as_ref() {
             self.watch(wanted, cx);
         }
@@ -252,7 +274,9 @@ impl Keys {
             }
             return true;
         }
+        // With Command, macOS would never say that it is let go.
         if self.talk.key().is_some()
+            && !key.modifiers.platform
             && let Some(key @ TalkKey::Key(_)) = TalkKey::parse(&key.key)
         {
             self.talk.down(&key);

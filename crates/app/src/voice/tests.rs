@@ -106,12 +106,36 @@ fn a_window_that_loses_the_keyboard_closes_the_microphone(cx: &mut TestAppContex
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
     }
+    // Pasting, when "v" is the key: macOS never says that it is let go.
+    set(&core, cx, Some("v"), BY_KEY);
+    press(cx, "cmd-v");
+    assert!(!held(cx));
     let control = Modifiers { control: true, ..Modifiers::default() };
     set(&core, cx, Some("control"), BY_KEY);
     cx.simulate_modifiers_change(control);
     assert!(held(cx));
     cx.simulate_modifiers_change(Modifiers::default());
     assert!(!held(cx));
+}
+
+#[gpui_kit::test]
+fn nothing_is_followed_for_a_page_that_nobody_sees(cx: &mut TestAppContext) {
+    let (cx, core) = open(cx);
+    core.update_settings(|s| s.voice.talk_everywhere = true);
+    set(&core, cx, Some("f8"), BY_KEY);
+    let mut follows = |change: fn(&mut Keys, &mut Context<Keys>)| {
+        cx.update(|_, cx| {
+            keys(cx).unwrap().update(cx, |keys, cx| {
+                change(keys, cx);
+                keys.outside != Outside::Idle
+            })
+        })
+    };
+    assert!(!follows(|_, _| ()), "neither a call nor a page");
+    assert!(follows(|keys, cx| keys.try_out(true, cx)));
+    assert!(!follows(|keys, cx| keys.see(false, cx)), "hidden");
+    assert!(follows(|keys, cx| keys.see(true, cx)));
+    assert!(!follows(|keys, cx| keys.try_out(false, cx)));
 }
 
 #[gpui_kit::test]

@@ -8,6 +8,8 @@ mod person;
 
 pub use page::VoicePage;
 pub use panel::CallPanel;
+#[cfg(test)]
+pub use person::is_movable;
 pub use person::{Look, PersonView, accept, names_of};
 
 use crate::{
@@ -177,6 +179,7 @@ pub fn sound(error: &audio::Error, lang: Lang) -> String {
         audio::Error::Refused => t::DEVICE_REFUSED,
         audio::Error::Busy => t::DEVICE_BUSY,
         audio::Error::Lost => t::DEVICE_LOST,
+        audio::Error::NoAnswer => t::DEVICE_SILENT,
         audio::Error::Other(what) => return t::device(lang, what),
     };
     text.get(lang).to_owned()
@@ -227,6 +230,7 @@ mod tests {
             CallEnd::NoSound(E::Refused),
             CallEnd::NoSound(E::Busy),
             CallEnd::NoSound(E::Lost),
+            CallEnd::NoSound(E::NoAnswer),
             CallEnd::NoSound(E::Other("x".into())),
         ];
         for lang in [Lang::English, Lang::French] {

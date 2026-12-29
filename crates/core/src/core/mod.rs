@@ -99,6 +99,8 @@ pub(crate) struct Inner {
     typed: Mutex<Option<(Key, tokio::time::Instant)>>,
     http: OnceLock<reqwest::Client>,
     backends: Backends,
+    /// Held while the sound system is asked for its devices.
+    asking_devices: Arc<tokio::sync::Mutex<()>>,
     /// To the task that holds the call.
     calls: mpsc::UnboundedSender<call::Order>,
     live: Mutex<call::Live>,
@@ -161,6 +163,7 @@ impl Core {
             typed: Mutex::default(),
             http: OnceLock::new(),
             backends: config.backends,
+            asking_devices: Arc::default(),
             calls,
             live: Mutex::default(),
         }));

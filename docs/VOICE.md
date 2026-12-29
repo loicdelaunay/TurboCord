@@ -139,9 +139,12 @@ A WebSocket at `{endpoint}/tunnel`, on the HTTPS port, carries the same datagram
 ## The key to talk, and a computer that stays awake
 
 In the window, any key serves, or the middle and side buttons of the mouse. It is let go with the
-window's focus. While another program is in front, it is followed only if the user turned that on, during a
-call with the microphone open (and on the settings page, to try it). The system is then asked every 15 ms
-for the state of that key: no hook, no log.
+window's focus, and as soon as Command is held, since macOS then never says that a key comes up. While
+another program is in front, it is followed only if the user turned that on, during a call where we have
+not muted ourselves (and on the settings page, to try it): someone muted by a moderator is still followed,
+and not heard. The system is then asked every 15 ms for the state of that key: no hook, no log.
+Only the key opens the microphone: neither the end of a test nor the choice of push to talk leaves it open
+for the time that follows a key let go.
 
 | System | How | Tried |
 |---|---|---|

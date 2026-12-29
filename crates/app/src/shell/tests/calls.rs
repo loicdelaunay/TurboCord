@@ -1,11 +1,12 @@
 //! Calls in the window, on a real server, with people whose voices are invented.
 
 use super::*;
-use crate::{calls, errors, i18n::Translate, menus, settings};
+use crate::{calls, errors, i18n::Translate, menus, settings, voice};
+use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke};
 use std::{cell::RefCell, collections::BTreeMap};
 use turbocord_core::{
     Snowflake,
-    audio::synthetic::Ear,
+    audio::{Activation, synthetic::Ear},
     client::{ChannelEdit, MemberEdit},
     state::CallStatus,
 };
@@ -37,12 +38,17 @@ impl App<'_> {
     fn guest(&mut self, name: &str) -> Guest {
         let guild = self.guild().id;
         let user = self._servers[0].add_user(name, PASSWORD, false).unwrap();
+        self.device(name, name, user, guild)
+    }
+
+    /// Another application of the same person, with a folder of its own.
+    fn device(&self, name: &str, folder: &str, user: Snowflake, guild: Snowflake) -> Guest {
         let code = self._servers[0].invite(1, 60, Some(guild)).unwrap();
         let address = self.core.read(|s| s.instances[0].config.endpoints.api.to_string());
         let (devices, ear) = Synthetic::voice(180.0);
         ear.hush(true);
         let devices = parking_lot::Mutex::new(Some(devices));
-        let mut config = CoreConfig::new(self.dir.path().join(name), "en-US");
+        let mut config = CoreConfig::new(self.dir.path().join(folder), "en-US");
         config.runtime = Some(self._runtime.handle().clone());
         config.secrets = Arc::new(MemoryStore::default());
         config.backends = Arc::new(move || Box::new(devices.lock().take().unwrap_or_else(|| Synthetic::new(None).0)));
@@ -351,4 +357,123 @@ fn a_call_that_ends_says_why(cx: &mut TestAppContext) {
     });
     assert_eq!(app.said(), "This channel no longer exists, or you cannot see it any more.");
     assert!(app.bounds("call-panel").is_none());
+}
+
+/// The server would refuse it: nothing leads there.
+#[gpui_kit::test]
+fn nobody_moves_their_other_device_without_the_permission(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let lounge = app.make("Lounge", Default::default());
+    let phone = app.guest("bob");
+    phone.join(lounge);
+    let desk = app.device("bob", "desk", phone.user, app.guild().id);
+    until(|| desk.place() == Some(lounge.id));
+    let movable = |guest: &Guest| {
+        let lounge = Key::new(guest.id, lounge.id);
+        guest.core.read(|s| calls::is_movable(s, lounge, guest.user))
+    };
+    assert_eq!((movable(&phone), movable(&desk)), (true, false));
+    let edit = MemberEdit { channel_id: Some(None), ..Default::default() };
+    let refused = desk.core.edit_member(Key::new(desk.id, app.guild().id), desk.user, edit, String::new());
+    assert!(app._runtime.block_on(refused).is_err());
+}
+
+/// Wherever the keyboard goes meanwhile: the microphone would stay open.
+#[gpui_kit::test]
+fn a_key_let_go_is_heard_from_everywhere(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    app.cx.update(|_, cx| voice::init(cx));
+    app.core.update_settings(|s| {
+        s.voice.talk_key = Some("f8".into());
+        s.voice.sound.activation = Activation::PushToTalk { release: 200 };
+    });
+    let held = |app: &mut App| app.cx.update(|_, cx| voice::keys(cx).unwrap().read(cx).is_held());
+    until(|| {
+        app.settle();
+        app.cx.update(|_, cx| voice::keys(cx).unwrap().read(cx).waits())
+    });
+    let key = || Keystroke::parse("f8").unwrap();
+    let down = |app: &mut App| {
+        app.cx.simulate_event(KeyDownEvent { keystroke: key(), is_held: false, prefer_character_input: false });
+        app.settle();
+        assert!(held(app));
+    };
+    let up = |app: &mut App, what: &str| {
+        app.cx.simulate_event(KeyUpEvent { keystroke: key() });
+        app.settle();
+        assert!(!held(app), "{what}");
+    };
+    let me = app.core.read(|s| s.instances[0].me.id);
+    let guild = app.guild();
+    type Goes = fn(&mut App, Key, Snowflake);
+    let ways: [(&str, Goes); 6] = [
+        ("nowhere", |_, _, _| ()),
+        ("a menu", |app, guild, me| {
+            app.cx.update(|window, cx| menus::user::open(guild, me, point(px(300.0), px(300.0)), window, cx));
+        }),
+        ("the settings", |app, _, _| {
+            app.cx.update(|window, cx| settings::open(settings::Page::Voice, window, cx));
+        }),
+        ("the switcher", |app, _, _| app.press("ctrl-k")),
+        ("another place", |app, _, _| app.core.go(Location::Channel(app.channels[1]))),
+        ("no field", |app, _, _| app.cx.update(|window, cx| window.blur(cx))),
+    ];
+    for (what, go) in ways {
+        // Pressed before, and let go there; then the other way round.
+        down(&mut app);
+        go(&mut app, guild, me);
+        app.settle();
+        up(&mut app, what);
+        down(&mut app);
+        app.press("escape");
+        app.settle();
+        up(&mut app, what);
+        app.press("escape");
+        app.core.go(Location::Channel(app.channels[0]));
+        app.settle();
+    }
+    // Nothing tells it to a window that is gone.
+    down(&mut app);
+    app.cx.update(|window, _| window.remove_window());
+    let gone = app.cx.cx.update(|cx| voice::keys(cx).unwrap().read(cx).is_held());
+    assert!(!gone, "the window is gone");
+}
+
+#[gpui_kit::test]
+fn a_test_ends_with_its_page(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    for quickly in [false, true] {
+        app.cx.update(|window, cx| settings::open(settings::Page::Voice, window, cx));
+        app.settle();
+        app.core.test_microphone(true);
+        if !quickly {
+            app.until(|s| s.sound.testing);
+        }
+        app.press("escape");
+        app.settle();
+        std::thread::sleep(Duration::from_millis(300));
+        app.until(|s| !s.sound.testing);
+        assert!(app.core.sound_levels().is_none());
+    }
+    // Nor does it go on for a window that nobody sees, and it can start again.
+    app.cx.update(|window, cx| settings::open(settings::Page::Voice, window, cx));
+    app.settle();
+    for _ in 0..2 {
+        app.core.test_microphone(true);
+        app.until(|s| s.sound.testing);
+        app.settle();
+        app.core.view(|v| v.visible = false);
+        until(|| {
+            app.cx.executor().advance_clock(Duration::from_millis(50));
+            app.cx.run_until_parked();
+            app.core.read(|s| !s.sound.testing)
+        });
+        app.core.view(|v| v.visible = true);
+        app.settle();
+    }
+    // The page looks for devices on a runtime that ends before the window.
+    app.press("escape");
+    app.settle();
 }

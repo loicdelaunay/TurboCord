@@ -211,13 +211,19 @@ impl Core {
     /// The microphones and speakers of this computer, to choose one in the settings.
     pub async fn sound_devices(&self) -> Result<Devices> {
         let (backends, (answer, answered)) = (self.0.backends.clone(), oneshot::channel());
+        // One at a time, or the settings, which ask again and again, would leave hundreds behind.
+        let turn = self.0.asking_devices.clone().lock_owned();
+        let turn = self.run(async move { tokio::time::timeout(DEVICES, turn).await }).await?;
+        let Ok(turn) = turn else { return Err(audio::Error::NoAnswer.into()) };
         // A thread of its own, to be left behind if the sound server never answers.
         std::thread::Builder::new().name("sound-devices".into()).spawn(move || {
-            let _ = answer.send(backends().devices());
+            let found = backends().devices();
+            drop(turn);
+            let _ = answer.send(found);
         })?;
         let wait = self.run(async move { tokio::time::timeout(DEVICES, answered).await }).await?;
         let devices = wait.ok().and_then(|answer| answer.ok());
-        Ok(devices.unwrap_or_else(|| Err(audio::Error::Other("the sound system does not answer".into())))?)
+        Ok(devices.unwrap_or(Err(audio::Error::NoAnswer))?)
     }
 }
 

@@ -111,6 +111,9 @@ impl Microphone {
     /// Only what changed starts afresh: the filters take a second or two to learn.
     pub fn configure(&mut self, settings: &Settings) {
         let before = std::mem::replace(&mut self.settings, settings.clone());
+        if std::mem::discriminant(&settings.activation) != std::mem::discriminant(&before.activation) {
+            self.shut();
+        }
         if settings.echo_cancellation != before.echo_cancellation {
             self.echo = settings.echo_cancellation.then(|| {
                 Box::new(processing(sonora::Config {
@@ -161,6 +164,12 @@ impl Microphone {
             self.end(self.clock, give);
             self.clock = self.clock.wrapping_add(FRAME as u32);
         }
+    }
+
+    /// What opened it does not count any more: the end of a test, or of the choice to talk by voice,
+    /// must not leave it open as if a key had just been let go.
+    pub fn shut(&mut self) {
+        self.open = 0;
     }
 
     /// Time went by without sound, which was thrown away.

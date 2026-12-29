@@ -93,5 +93,6 @@ texts! {
     DEVICE_REFUSED = "The system refuses access to the sound: see its privacy settings." | "Le système refuse l’accès au son : voyez ses réglages de confidentialité.";
     DEVICE_BUSY = "Another program uses the sound device." | "Un autre programme utilise l’appareil audio.";
     DEVICE_LOST = "The sound device is no longer there." | "L’appareil audio n’est plus là.";
+    DEVICE_SILENT = "The sound system does not answer." | "Le système audio ne répond pas.";
     device(why) = "The sound system answered: {why}." | "Le système audio a répondu : {why}.";
 }
