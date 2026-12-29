@@ -53,7 +53,7 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
   - A server that does not answer pings (U) is measured by its heartbeats. `Measures` holds round trip, jitter, packets and bytes, losses and unreadable frames; the inspector shows operations and sizes, never contents.
 
 - **`audio`** (new): devices behind a trait (real, or synthetic for tests), cleaning, Opus, one jitter buffer per person, volume 0 to 400 %, limiter. One thread at work, and one that only opens devices, since that can take a second; both gone when the call ends. `Engine` is given `Settings` (saved) and `Controls` (of this call), tells a `Host` what it encoded and what happens, and receives the others through a `Playback`. It decides when speech starts and ends, and adds the frames of silence. Being sure of a voice takes up to 100 ms, so a sound that stands out is sent at once and dropped if it is no voice 200 ms later.
-- **`video`** (new; its contract is there, the rest is for steps 6 to 8): capture, H.264, conversion, the process that decodes. `moq-video` stays behind our own types. See [Video](#video).
+- **`video`** (new): capture, H.264, conversion, the process that decodes. `moq-video` stays behind our own types. See [Video](#video).
 - **`core::call`**: joining, moving, ringing, muting, reconnecting. The state shows who is there, who speaks, since when, whether it is encrypted. A call goes on with the window closed, and no update is to restart the application during one. What the window reads and calls is in [ARCHITECTURE.md](ARCHITECTURE.md). The rules it follows:
 
   - Only events that name our own session of the main gateway count. Until the server has confirmed the place asked for, what it says of another channel is about the former one.
@@ -135,7 +135,7 @@ Decided, and written down as types: `turbocord_video`, `client::voice`, `core::v
 
 **One way for all pictures.** `Recording` (captures and encodes) → `Sender::video` → the server → `Receive::video` → `Watching` (decodes) → `VideoFeed`, which a view draws. Types go from one to the next field for field; `crates/core/tests/video.rs` holds them together with an invented screen and codec.
 
-- **Pictures** are H.264, constrained baseline profile, units separated by start codes, parameter sets with each whole picture, 1 MiB at most. Time counts in 1/90000 of a second.
+- **Pictures** are H.264 without any that refers to a later one, constrained baseline profile from Cisco's codec, up to High from those of the systems, units separated by start codes, parameter sets with each whole picture, 1 MiB at most. Time counts in 1/90000 of a second.
 - **Losses are the business of the connection.** It asks for what is missing, then for a whole picture, and gives nothing after a hole until it comes. So a decoder only sees pictures in order. It asks for a whole one itself when it starts, or when what it was given is damaged (`ask_keyframe`); the connection repeats that until one comes.
 - **What is not seen is not received.** A view holds a `VideoFeed` with the size at which it draws; without it the wish (op 15) is 0, no packet comes, and the decoder is given up. A sender whose qualities nobody watches (`VoiceEvent::Wanted`) keeps its screen or camera open, encodes nothing, and sends nothing.
 - **Two qualities** for a camera, one for a screen. The small one is half as wide and high, for a fifth of the bitrate. The server passes to each viewer the one asked for, and changes over at a whole picture.
@@ -198,17 +198,51 @@ Whether what remains of the H.264 patents allows using the codecs of the systems
 
 ### The process that decodes
 
-**Our own program with an argument** (`--turbocord-decode-video`), as for compiling plugins, not a second one. An update renames one file, an AppImage and a macOS bundle hold a single one, and two programs of different versions can never meet: the version goes with the argument. On Linux `/proc/self/exe` is started, the very file that runs, even if a package replaced it. In exchange each process maps a large program, whose pages are shared; what it really costs is to be measured.
+**Our own program with an argument** (`--turbocord-decode-video`), as for compiling plugins, not a second one. An update renames one file, an AppImage and a macOS bundle hold a single one, and two programs of different versions can never meet: the version goes with the argument. On Linux `/proc/self/exe` is started, the very file that runs, even if a package replaced it. In exchange each process maps a large program, whose pages are shared. Out of an example of 6 MB, a decoder has 19 MB of its own at 720p and 37 MB at 1080p; out of the application itself, it is to be measured.
 
-One process for each video, so that a hostile one can neither stop nor read the others. It gets two pipes, opens its codec, **gives up its rights, and only then reads the first byte of a stranger**. If a right cannot be given up, it stops: no video rather than an unprotected decoder. It is started again when it dies, three times a minute at most, then the pane says that the video cannot be decoded. The application checks the size of each picture that comes back and nothing else. It is stopped with its pane.
+One process for each video, so that a hostile one can neither stop nor read the others. It gets two pipes, opens its codec, **gives up its rights, and only then reads the first byte of a stranger**. If a right cannot be given up, it stops: no video rather than an unprotected decoder. It is started again when it dies, three times a minute at most, then the pane says that the video cannot be decoded. It is ended when a picture takes more than 5 s. The application checks the size of each picture that comes back and nothing else. It is stopped with its pane, or as soon as that is hidden.
+
+**It tries itself first.** Before giving up its rights, it decodes a small picture that this program holds, for the codec to load all that it needs; afterwards another one, larger. Only then does it say that it is ready. A codec of a system that cannot work without those rights is thus never chosen: the one of Cisco is. Parameter sets are read before any codec sees them: a size beyond 3840 × 2160, or more than 8 bits, is refused.
+
+**What comes back** goes through a pipe, in three planes (less than half of the bytes of what is drawn), already as small as it is shown, and only when something changed. The application turns it into what GPUI draws. Shared memory would save a copy, and would let a decoder change a picture while it is read.
 
 | System | What it can still do |
 |---|---|
-| Linux | Read and write its pipes, take memory up to a limit. seccomp with a list of the calls allowed, `no_new_privs`, no new file, no process; Landlock too where the kernel has it. With a graphics card, also the calls to the device it already opened |
-| Windows | The same, in a job of one process with a limit on memory. An AppContainer without any capability is tried first: it also forbids the network. Otherwise a token without privileges, at the lowest integrity, which forbids writing but **not the network** |
-| macOS | `sandbox_init` with the profile for pure computation: no file, no network, no process. The function is marked as deprecated, and browsers still use it. The decoder of the system may need one of its services: only that one is then allowed |
+| Linux | Read its first pipe, write its second one, take memory up to 768 MB, never to be executed. Everything else ends it: seccomp has a list of about twenty calls, none of which opens anything, so that Landlock would forbid nothing more. With a codec of the graphics card (VA-API), also the calls to the devices that it already opened, and an error instead of its end |
+| Windows | In an AppContainer without any capability: neither our files nor the network, except this program and Cisco's library, opened to it by name (one line added to the rights of these two files; Windows also keeps a folder named after the container in the profile of the user). In a job of one process and 768 MB; no memory to be executed. Where the container cannot be made, it lowers itself instead: no privilege, the lowest integrity, the same job. It then writes nowhere and starts nothing, but **may still read and use the network** |
+| macOS | `sandbox_init` with nothing allowed but computing. With VideoToolbox, also its services (`com.apple.coremedia.videodecoder`). The function is marked as deprecated, and browsers still use it. **Its memory is not bounded** |
 
-This table is what is aimed at. Nothing of it was tried yet, and what turns out otherwise is to be corrected here. Encoding stays in the application: it only reads our own pictures.
+Seen working: Linux with OpenH264, where a test asks the process to read a file, write one, connect and start a program, all refused. **Windows and macOS are compiled only**; the same test is there for the CI to run on them, and says what is left. VA-API was never run: this machine has no graphics card. Encoding stays in the application: it only reads our own pictures.
+
+### Capturing and encoding
+
+| | How | Tried |
+|---|---|---|
+| X11 | Our own code: the server says when something was drawn (Damage), and only then is the picture read, through memory shared with it. Windows are read behind others (Composite) | In a virtual screen: moved, hidden, resized, minimized, closed |
+| Wayland | The portal of the desktop, which asks the user, then PipeWire, looked for at that moment only. Pictures come in shared memory, not from the graphics card | Against a portal written for the tests and a real PipeWire 1.0; no desktop |
+| Windows | Graphics Capture (Windows 10 2004), by `moq-video`. Without Media Foundation (editions N), nothing | Compiled only |
+| macOS | ScreenCaptureKit from macOS 13, cameras from 14, by `moq-video`. Older ones only watch | Compiled only |
+| Cameras | V4L2, AVFoundation, Media Foundation, by `moq-video` | Never: no camera here |
+
+- **Encoders**: VideoToolbox, Media Foundation, NVENC or VA-API if one of them encodes a grey picture, else Cisco's. Only Cisco's was run. No whole picture unless one is asked for, or a page is replaced.
+- **For a screen, the mode of OpenH264 made for it**: on a page that scrolls at 1 Mb/s, 37 dB instead of 28, for twice the work. On a film both are equal.
+- **Fewer pictures, or smaller ones**, below 0.045 bit for each point: 1080p goes down from 30 a second under 2.8 Mb/s, never below 5. A camera goes to three quarters, a half, then three eighths, after a second of too little; it comes back after five seconds of enough.
+- **What does not move** is encoded again four times a second for a second and a half, for it to get sharp, then once a second, for whoever lost the last packet to learn it. That is 1.3 % of a processor at 1080p, and nothing is drawn at the other end.
+- **A window that is being resized** keeps its last picture until it stays the same for a quarter of a second: each size takes another encoder and a whole picture.
+- **`moq-video`** (=0.22.11, MIT or Apache-2.0) changes every few days: one version, inside `crates/video` only. It cannot be built without `jpeg-encoder`, whose licence `deny.toml` does not allow and which we never call: [an empty crate](../vendor/jpeg-encoder/README.md) stands for it. Its own way to PipeWire would link that library, without which the application would not start: ours looks for it.
+- **The application starts everywhere it did**: nothing of PipeWire, VA-API or NVIDIA is linked; on macOS three frameworks may be missing, on Windows Media Foundation too (`crates/app/build.rs`).
+
+### The sound of a screen
+
+`turbocord_audio::share`: one program, or the whole computer, **always without what the call plays**. Where that cannot be done, there is no sound and the reason is said, rather than an echo.
+
+| System | How | Tried |
+|---|---|---|
+| Linux | Each program that plays is recorded by itself, at the entrance of its speaker, through PulseAudio or PipeWire's door for it, and mixed; ours is not asked for. Without a sound server, nothing | With PulseAudio 16 (in the tests) and PipeWire 1.0 (by hand): two programs on two speakers, and a call that is not heard |
+| Windows | Process loopback, ours excluded with the programs that we started. Windows 10 2004, documented from Windows 11 | Compiled only |
+| macOS | ScreenCaptureKit from macOS 13, which leaves us out | Compiled only, apart from the rest |
+
+`Offer::process` tells the program of a window. A desktop under Wayland does not say which one was chosen: only the whole computer can then be heard, which is to be asked for, never assumed. Opus, stereo, 128 kb/s; five frames of silence, then nothing, when nothing plays.
 
 ## Security
 
@@ -261,6 +295,10 @@ Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` thro
 | Client, 25 people talking | 18 % | 15–16 % |
 | Of which the connection alone, one other person | | 0.6–0.8 % at level `s`; 2.5 MB |
 | Client, muted | – | 1.2 %; nothing when deafened too |
+| Sharing a screen of 1920×1080 at 720p30, software | | 36–54 % of a core: 1.6 ms to capture a picture, 10–16 to make it smaller and encode it |
+| The same at 1080p30 | | 35–77 %: 1.6 and 11–28 ms |
+| Watching 720p30, 1080p30, software, not drawn | | 14–18 %, 24–32 %: 3.2–4.4 then 6.6–7.4 ms to decode a picture, 1.3–1.6 then 2.6–3.2 to bring it back; ready 5 to 13 ms after it is given |
+| A shared screen where nothing moves | | 1.3 % to send, 0.4 % to watch |
 | After the call | 0 % | no thread left |
 | Sound invented, for a voice | 1 % on a clean network, 5 % with 5 % loss | 0 %; 0.7–1.0 % |
 | Client memory | +20 MB sound, +50 MB video | 7–17; 32–40 |
@@ -286,7 +324,7 @@ Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/
 | `s`, `thin`, these crates at 3 | 216 | 748 | 3.90 MB |
 | `s`, `off`, these crates at 3 | 304 | 765 | 3.91 MB |
 
-Adopted: `[profile.release.package]` puts `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` and `turbocord-audio` at 2; everything else stays at `s`. On the whole application for Linux, built both ways on 29 December 2026, that is 52.02 MB instead of 51.61, and 15.7 MB instead of 15.5 once compressed with `xz`.
+Adopted: `[profile.release.package]` puts `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` and `turbocord-audio` at 2; everything else stays at `s`. For pictures, `fast_image_resize`, `yuv`, `moq-video` and `turbocord-video` too: 27 ms for each picture shared at 720p became 14. On the whole application for Linux, built both ways on 29 December 2026, that is 52.02 MB instead of 51.61, and 15.7 MB instead of 15.5 once compressed with `xz`.
 
 ## Steps
 
@@ -306,7 +344,7 @@ Tests run on loopback, with the real server, two or more `Core`, a synthetic mic
 
 - **Discord, with a real account of your choice**, after the usual warning: joining, being heard by an official client, a private call, watching, then sharing. No automated test contacts Discord. Until then these are announced as untested.
 - Real microphones, Bluetooth headsets, echo in a room.
-- Windows, macOS, Wayland: permissions, devices, capture, a real graphics card.
+- Windows, macOS, Wayland: permissions, devices, capture, a real graphics card, a camera; `cargo run --release -p turbocord-video --example share` says what works and what it costs. On Windows and macOS, the process that decodes: the CI is to print what it can still reach.
 - A real VPS: load, IPv6, Docker, UDP from other networks. IPv6 was never tried, not even on loopback: the machine that ran the tests has none.
 - A network that really blocks UDP: a company, a hotel. Some also stop long WebSockets.
 
@@ -323,3 +361,8 @@ Tests run on loopback, with the real server, two or more `Core`, a synthetic mic
    systems, a lawyer was not asked. The owner decides before step 6 ships.
 4. Unpacking Cisco's archive takes `bzip2-rs`, which has not changed since 2021. It only ever reads
    an archive whose hash is the expected one.
+5. The codecs of the systems were never run by us, neither to encode nor to decode. On macOS,
+   VideoToolbox may want more than the services that we allow to the process that decodes: it would
+   then not be used, and Cisco's file be asked for.
+6. macOS probably refuses the screen until the application is started again, once the user agreed;
+   without an Apple certificate, probably after each update too.

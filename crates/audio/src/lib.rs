@@ -16,6 +16,7 @@ mod port;
 mod priority;
 mod resample;
 mod run;
+pub mod share;
 pub mod synthetic;
 mod system;
 

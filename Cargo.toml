@@ -51,6 +51,8 @@ gpui-material-symbols = { version = "0.6", default-features = false, features = 
 # Until a release newer than 0.2.1: see vendor/davey/README.md.
 [patch.crates-io]
 davey = { path = "vendor/davey" }
+# An empty one, see vendor/jpeg-encoder/README.md.
+jpeg-encoder = { path = "vendor/jpeg-encoder" }
 
 [workspace.lints.rust]
 unsafe_code = "warn"
@@ -92,3 +94,8 @@ rustfft.opt-level = 2
 realfft.opt-level = 2
 easyfft.opt-level = 2
 turbocord-audio.opt-level = 2
+# And its pictures: making them smaller takes three times less.
+fast_image_resize.opt-level = 2
+moq-video.opt-level = 2
+turbocord-video.opt-level = 2
+yuv.opt-level = 2

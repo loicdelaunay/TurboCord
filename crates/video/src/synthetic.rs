@@ -9,7 +9,7 @@
 use crate::{
     Backend, CLOCK, Codec, Codecs, Content, Controls, Encoded, Error, Event, Format, Host, Image, MAX_ENCODED,
     MAX_LAYERS, MAX_PIXELS, Offer, Offers, Received, Recording, Result, Settings, Source, SourceId, Viewer,
-    ViewerEvent, Watching,
+    ViewerEvent, Watching, picture::fit,
 };
 use parking_lot::Mutex;
 use std::sync::{Arc, Weak};
@@ -93,19 +93,11 @@ fn image(number: u32, timestamp: u32, (width, height): (u32, u32)) -> Image {
     Image { width, height, timestamp, pixels }
 }
 
-/// The largest size of the same shape that is in neither way beyond `most`.
-fn fit((width, height): (u32, u32), most: (u32, u32)) -> (u32, u32) {
-    let ratio = (f64::from(most.0) / f64::from(width)).min(f64::from(most.1) / f64::from(height)).min(1.0);
-    // H.264 wants even sides.
-    let side = |length: u32| ((f64::from(length) * ratio / 2.0).round() as u32 * 2).max(2);
-    (side(width), side(height))
-}
-
 impl Backend for Synthetic {
     fn offers(&self) -> Result<Offers> {
         let offer = |source: Source, name: &str| {
             let size = Some(Self::size(&source));
-            vec![Offer { source, name: name.into(), application: None, size, is_default: true }]
+            vec![Offer { source, name: name.into(), application: None, process: None, size, is_default: true }]
         };
         let id = |name: &str| SourceId(name.into());
         Ok(Offers {

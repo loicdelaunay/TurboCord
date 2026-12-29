@@ -198,11 +198,16 @@ pub trait Backend: Send { .. }                      // system() for the devices 
   answers, and nothing is linked. Windows and macOS: `cpal`.
 - `Synthetic` plays one tone per person in tests, and an `Ear` tells what came out. Tones need
   `Synthetic::settings()`: cleaning takes them for noise.
+- `share::Sharing::start(Heard, bitrate, Box<dyn Listener>)` records what goes with a shared screen:
+  `Heard::Computer`, or `Heard::Program` with the process of a window (`video::Offer::process`). It
+  never holds what the call plays; `Why::Unsupported` says that this cannot be avoided, and then
+  there is no sound. Its frames go to the `Sender` of the stream, not to that of the voice. It may
+  take a second to start: not from the interface.
 
 ### video: the pictures of a call
 
-Only the contract is there, with invented devices for the tests: `System` finds no screen, no
-camera, and decodes nothing. What it is to do, and why, is in [VOICE.md](VOICE.md#video).
+How each system does it, what was seen working and what it costs is in
+[VOICE.md](VOICE.md#capturing-and-encoding).
 
 ```rust
 pub trait Backend: Send + Sync {                    // System for this computer, synthetic::Synthetic for tests
@@ -226,10 +231,24 @@ impl OpenH264 { pub fn new(dir) -> Self; pub fn is_installed(&self) -> bool; pub
 - `Encoded` and `Received` are H.264 as `client::voice` carries it. `Image` is ready to be drawn,
   at the size of its view, and moves from hand to hand without a copy.
 - Nothing of a dependency shows, and no type prints a picture.
+- A capture has one thread, which sleeps until the system or a control wakes it, and another one
+  under X11 and Wayland. Its first picture is taken even when nobody watches, for `Event::Formats`
+  to tell what is to be announced.
+- Each `Watching` has one thread and one process, both asleep between pictures. The process is there
+  while the video is shown: hiding it ends it, and showing it again starts one and asks for a whole
+  picture. `image` is only called when something changed.
+- Without the right to see the screen, macOS gives one screen without a name and no window: starting
+  it is what asks the user, and gives `Error::Refused` meanwhile.
+- `codecs()` starts a process and tries an encoder the first time: up to some seconds, never from
+  the interface.
 - It has no network: the application downloads Cisco's file after a consent, with `Build::url`,
   and `install` only keeps the one whose hash is in the source.
 - `Synthetic` has no clock: a test draws each picture with `Hand::draw`, and each one tells its
-  number. Its "H.264" has the shape of the real one, to be cut and carried, and nothing in it.
+  number. Its "H.264" has the shape of the real one, to be cut and carried, and nothing in it. For
+  real codecs without a screen, the feature `testing` gives `System::built`, with OpenH264 made from
+  its source, and a `testing::Painter` whose pictures tell their number too, at any size. A program
+  that uses it must have a `main` that calls `run_decoder`: see `crates/video/tests/video`.
+  **That feature never goes into what is published**: only `dev-dependencies` may ask for it.
 
 ### core: the application without its window
 

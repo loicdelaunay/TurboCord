@@ -53,7 +53,7 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
   - Un serveur qui ne répond pas aux pings (U) est mesuré par ses heartbeats. `Measures` contient l'aller-retour, la gigue, les paquets et les octets, les pertes et les trames illisibles ; l'inspecteur montre les opérations et leur taille, jamais leur contenu.
 
 - **`audio`** (nouveau) : appareils derrière un trait (réels, ou synthétiques pour les tests), nettoyage, Opus, un tampon de gigue par personne, volume de 0 à 400 %, limiteur. Un thread qui travaille, et un autre qui ne fait qu'ouvrir les appareils, car cela peut prendre une seconde ; tous deux disparaissent à la fin de l'appel. `Engine` reçoit des `Settings` (enregistrés) et des `Controls` (propres à l'appel), dit à un `Host` ce qu'il a encodé et ce qui arrive, et reçoit les autres par un `Playback`. C'est lui qui décide quand la parole commence et finit, et qui ajoute les trames de silence. Être sûr d'entendre une voix prend jusqu'à 100 ms : un son qui se détache part donc tout de suite, et s'arrête si ce n'est toujours pas une voix 200 ms plus tard.
-- **`video`** (nouveau ; son contrat est là, le reste vient aux étapes 6 à 8) : capture, H.264, conversion, processus qui décode. `moq-video` reste derrière nos propres types. Voir [Vidéo](#vidéo).
+- **`video`** (nouveau) : capture, H.264, conversion, processus qui décode. `moq-video` reste derrière nos propres types. Voir [Vidéo](#vidéo).
 - **`core::call`** : rejoindre, se déplacer, sonner, couper le micro, se reconnecter. L'état montre qui est là, qui parle, depuis quand, et si l'appel est chiffré. Un appel continue fenêtre fermée, et aucune mise à jour ne doit redémarrer l'application pendant ce temps. Ce que la fenêtre lit et appelle est dans [ARCHITECTURE.md](ARCHITECTURE.md). Les règles suivies :
 
   - Seuls comptent les évènements qui nomment notre propre session de la gateway principale. Tant que le serveur n'a pas confirmé la place demandée, ce qu'il dit d'un autre salon concerne la précédente.
@@ -135,7 +135,7 @@ Décidé, et écrit sous forme de types : `turbocord_video`, `client::voice`, `c
 
 **Un seul chemin pour toutes les images.** `Recording` (capture et encode) → `Sender::video` → le serveur → `Receive::video` → `Watching` (décode) → `VideoFeed`, que dessine une vue. Les types passent de l'un à l'autre champ par champ ; `crates/core/tests/video.rs` les tient ensemble avec un écran et un codec inventés.
 
-- **Les images** sont en H.264, profil « constrained baseline », en unités séparées par des codes de départ, avec les paramètres dans chaque image entière, 1 Mio au plus. Le temps se compte en 1/90000 de seconde.
+- **Les images** sont en H.264, aucune ne renvoyant à une suivante, au profil « constrained baseline » avec le codec de Cisco, jusqu'à « High » avec ceux des systèmes, en unités séparées par des codes de départ, avec les paramètres dans chaque image entière, 1 Mio au plus. Le temps se compte en 1/90000 de seconde.
 - **Les pertes regardent la connexion.** Elle redemande ce qui manque, puis une image entière, et ne donne rien après un trou tant qu'elle n'est pas venue. Un décodeur ne voit donc que des images dans l'ordre. Il demande lui-même une image entière quand il commence, ou quand ce qu'on lui a donné est abîmé (`ask_keyframe`) ; la connexion répète la demande jusqu'à ce qu'il en vienne une.
 - **Ce qui ne se voit pas n'est pas reçu.** Une vue tient un `VideoFeed` avec la taille à laquelle elle dessine ; sans lui, le souhait (op 15) vaut 0, aucun paquet n'arrive, et le décodeur est abandonné. Quand personne ne regarde ses qualités (`VoiceEvent::Wanted`), celui qui envoie garde son écran ou sa caméra ouverts, n'encode rien et n'envoie rien.
 - **Deux qualités** pour une caméra, une pour un écran. La petite est deux fois moins large et moins haute, pour un cinquième du débit. Le serveur passe à chacun celle qu'il a demandée, et change sur une image entière.
@@ -198,17 +198,51 @@ Ce qui reste des brevets de H.264 permet-il d'utiliser les codecs des systèmes 
 
 ### Le processus qui décode
 
-**Notre propre programme avec un argument** (`--turbocord-decode-video`), comme pour compiler les extensions, et non un second. Une mise à jour renomme un seul fichier, une AppImage et un bundle macOS n'en contiennent qu'un, et deux programmes de versions différentes ne peuvent jamais se rencontrer : la version accompagne l'argument. Sous Linux, c'est `/proc/self/exe` qui est lancé, le fichier même qui tourne, y compris si un paquet l'a remplacé. En échange, chaque processus charge un gros programme, dont les pages sont partagées ; ce qu'il coûte vraiment reste à mesurer.
+**Notre propre programme avec un argument** (`--turbocord-decode-video`), comme pour compiler les extensions, et non un second. Une mise à jour renomme un seul fichier, une AppImage et un bundle macOS n'en contiennent qu'un, et deux programmes de versions différentes ne peuvent jamais se rencontrer : la version accompagne l'argument. Sous Linux, c'est `/proc/self/exe` qui est lancé, le fichier même qui tourne, y compris si un paquet l'a remplacé. En échange, chaque processus charge un gros programme, dont les pages sont partagées. À partir d'un exemple de 6 Mo, un décodeur prend 19 Mo pour lui seul en 720p et 37 Mo en 1080p ; à partir de l'application elle-même, cela reste à mesurer.
 
-Un processus par vidéo, pour qu'une vidéo hostile ne puisse ni arrêter ni lire les autres. Il reçoit deux tubes, ouvre son codec, **renonce à ses droits, et seulement ensuite lit le premier octet d'un inconnu**. S'il ne peut pas renoncer à un droit, il s'arrête : pas de vidéo plutôt qu'un décodeur sans protection. Il est relancé s'il meurt, trois fois par minute au plus, puis le volet dit que la vidéo ne peut pas être décodée. L'application vérifie la taille de chaque image qui revient, et rien d'autre. Il s'arrête avec son volet.
+Un processus par vidéo, pour qu'une vidéo hostile ne puisse ni arrêter ni lire les autres. Il reçoit deux tubes, ouvre son codec, **renonce à ses droits, et seulement ensuite lit le premier octet d'un inconnu**. S'il ne peut pas renoncer à un droit, il s'arrête : pas de vidéo plutôt qu'un décodeur sans protection. Il est relancé s'il meurt, trois fois par minute au plus, puis le volet dit que la vidéo ne peut pas être décodée. Il est arrêté quand une image prend plus de 5 s. L'application vérifie la taille de chaque image qui revient, et rien d'autre. Il s'arrête avec son volet, ou dès que celui-ci est caché.
+
+**Il s'essaie d'abord.** Avant de renoncer à ses droits, il décode une petite image que contient ce programme, pour que le codec charge tout ce qu'il lui faut ; après, une autre, plus grande. Alors seulement il se dit prêt. Le codec d'un système qui ne marcherait pas sans ces droits n'est donc jamais choisi : c'est celui de Cisco qui l'est. Les paramètres du flux sont lus avant qu'aucun codec ne les voie : une taille au-delà de 3840 × 2160, ou plus de 8 bits, est refusée.
+
+**Ce qui revient** passe par un tube, en trois plans (moins de la moitié des octets de ce qui est dessiné), déjà à la taille montrée, et seulement quand quelque chose a changé. L'application en fait ce que dessine GPUI. Une mémoire partagée économiserait une copie, et laisserait un décodeur changer une image pendant qu'elle est lue.
 
 | Système | Ce qu'il peut encore faire |
 |---|---|
-| Linux | Lire et écrire ses tubes, prendre de la mémoire jusqu'à une limite. seccomp avec la liste des appels permis, `no_new_privs`, aucun nouveau fichier, aucun processus ; Landlock aussi si le noyau l'a. Avec une carte graphique, également les appels à l'appareil qu'il a déjà ouvert |
-| Windows | Pareil, dans un job d'un seul processus à la mémoire limitée. Un AppContainer sans aucune capacité est essayé d'abord : il interdit aussi le réseau. Sinon un jeton sans privilèges, au niveau d'intégrité le plus bas, qui interdit d'écrire mais **pas le réseau** |
-| macOS | `sandbox_init` avec le profil de calcul pur : ni fichier, ni réseau, ni processus. La fonction est annoncée comme dépassée, et les navigateurs s'en servent encore. Le décodeur du système aura peut-être besoin d'un de ses services : lui seul est alors permis |
+| Linux | Lire son premier tube, écrire dans le second, prendre de la mémoire jusqu'à 768 Mo, jamais exécutable. Tout le reste y met fin : seccomp a la liste d'une vingtaine d'appels, dont aucun n'ouvre quoi que ce soit, si bien que Landlock n'interdirait rien de plus. Avec le codec de la carte graphique (VA-API), également les appels aux appareils qu'il a déjà ouverts, et une erreur au lieu de sa fin |
+| Windows | Dans un AppContainer sans aucune capacité : ni nos fichiers ni le réseau, sauf ce programme et la bibliothèque de Cisco, qui lui sont ouverts nommément (une ligne ajoutée aux droits de ces deux fichiers ; Windows garde aussi un dossier au nom du conteneur dans le profil de l'utilisateur). Dans un job d'un seul processus et de 768 Mo ; aucune mémoire exécutable. Là où le conteneur ne peut pas être créé, il s'abaisse lui-même : aucun privilège, l'intégrité la plus basse, le même job. Il n'écrit alors nulle part et ne lance rien, mais **peut encore lire et utiliser le réseau** |
+| macOS | `sandbox_init` où rien n'est permis que calculer. Avec VideoToolbox, également ses services (`com.apple.coremedia.videodecoder`). La fonction est annoncée comme dépassée, et les navigateurs s'en servent encore. **Sa mémoire n'est pas limitée** |
 
-Ce tableau est l'objectif. Rien n'en a encore été essayé, et ce qui se révèle différent est à corriger ici. L'encodage reste dans l'application : il ne lit que nos propres images.
+Vu en marche : Linux avec OpenH264, où un test demande au processus de lire un fichier, d'en écrire un, de se connecter et de lancer un programme, le tout refusé. **Windows et macOS sont seulement compilés** ; le même test est là pour que la CI l'y fasse tourner, et dit ce qui reste. VA-API n'a jamais tourné : cette machine n'a pas de carte graphique. L'encodage reste dans l'application : il ne lit que nos propres images.
+
+### Capturer et encoder
+
+| | Comment | Essayé |
+|---|---|---|
+| X11 | Notre propre code : le serveur dit quand quelque chose a été dessiné (Damage), et l'image n'est lue qu'alors, par une mémoire partagée avec lui. Les fenêtres sont lues même derrière d'autres (Composite) | Dans un écran virtuel : déplacée, cachée, redimensionnée, réduite, fermée |
+| Wayland | Le portail du bureau, qui demande à l'utilisateur, puis PipeWire, cherché à ce moment-là seulement. Les images viennent par une mémoire partagée, non de la carte graphique | Face à un portail écrit pour les tests et à un vrai PipeWire 1.0 ; aucun bureau |
+| Windows | Graphics Capture (Windows 10 2004), par `moq-video`. Sans Media Foundation (éditions N), rien | Compilé seulement |
+| macOS | ScreenCaptureKit à partir de macOS 13, les caméras à partir de 14, par `moq-video`. Les plus anciens ne font que regarder | Compilé seulement |
+| Caméras | V4L2, AVFoundation, Media Foundation, par `moq-video` | Jamais : pas de caméra ici |
+
+- **Encodeurs** : VideoToolbox, Media Foundation, NVENC ou VA-API si l'un d'eux encode une image grise, sinon celui de Cisco. Seul celui de Cisco a tourné. Pas d'image entière, sauf si on en demande une ou si une page est remplacée.
+- **Pour un écran, le mode d'OpenH264 fait pour cela** : sur une page qui défile à 1 Mb/s, 37 dB au lieu de 28, pour deux fois plus de travail. Sur un film, les deux se valent.
+- **Moins d'images, ou de plus petites**, en dessous de 0,045 bit par point : le 1080p quitte les 30 par seconde sous 2,8 Mb/s, sans descendre sous 5. Une caméra passe aux trois quarts, à la moitié, puis aux trois huitièmes, après une seconde de trop peu ; elle revient après cinq secondes de suffisamment.
+- **Ce qui ne bouge pas** est encodé de nouveau quatre fois par seconde pendant une seconde et demie, pour devenir net, puis une fois par seconde, pour que celui qui a perdu le dernier paquet l'apprenne. Cela prend 1,3 % d'un processeur en 1080p, et rien n'est dessiné à l'autre bout.
+- **Une fenêtre que l'on redimensionne** garde sa dernière image jusqu'à rester la même pendant un quart de seconde : chaque taille demande un autre encodeur et une image entière.
+- **`moq-video`** (=0.22.11, MIT ou Apache-2.0) change tous les quelques jours : une seule version, à l'intérieur de `crates/video` seulement. Il ne se compile pas sans `jpeg-encoder`, dont `deny.toml` n'admet pas la licence et que nous n'appelons jamais : [un crate vide](../../vendor/jpeg-encoder/README.md) en tient lieu. Son propre chemin vers PipeWire serait lié à cette bibliothèque, sans laquelle l'application ne démarrerait pas : le nôtre la cherche.
+- **L'application démarre partout où elle démarrait** : rien de PipeWire, de VA-API ni de NVIDIA n'est lié ; sous macOS trois frameworks peuvent manquer, sous Windows Media Foundation aussi (`crates/app/build.rs`).
+
+### Le son d'un écran
+
+`turbocord_audio::share` : un programme, ou tout l'ordinateur, **toujours sans ce que joue l'appel**. Là où c'est impossible, il n'y a pas de son et la raison est dite, plutôt qu'un écho.
+
+| Système | Comment | Essayé |
+|---|---|---|
+| Linux | Chaque programme qui joue est enregistré à part, à l'entrée de son haut-parleur, par PulseAudio ou la porte que PipeWire lui garde, puis mélangé ; le nôtre n'est pas demandé. Sans serveur de son, rien | Avec PulseAudio 16 (dans les tests) et PipeWire 1.0 (à la main) : deux programmes sur deux haut-parleurs, et un appel que l'on n'entend pas |
+| Windows | Le « process loopback », dont nous sommes exclus avec les programmes que nous avons lancés. Windows 10 2004, documenté à partir de Windows 11 | Compilé seulement |
+| macOS | ScreenCaptureKit à partir de macOS 13, qui nous laisse de côté | Compilé seulement, à part du reste |
+
+`Offer::process` dit à quel programme est une fenêtre. Un bureau sous Wayland ne dit pas laquelle a été choisie : seul tout l'ordinateur peut alors être entendu, ce qui se demande et ne se suppose jamais. Opus, stéréo, 128 kb/s ; cinq trames de silence, puis rien, quand rien ne joue.
 
 ## Sécurité
 
@@ -262,6 +296,10 @@ Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à 
 | Client, 25 personnes qui parlent | 18 % | 15–16 % |
 | Dont la connexion seule, avec une autre personne | | 0,6–0,8 % au niveau `s` ; 2,5 Mo |
 | Client, micro coupé | – | 1,2 % ; rien si le son est coupé aussi |
+| Partager un écran de 1920×1080 en 720p30, sans carte graphique | | 36–54 % d'un cœur : 1,6 ms pour capturer une image, 10–16 pour la réduire et l'encoder |
+| Pareil en 1080p30 | | 35–77 % : 1,6 et 11–28 ms |
+| Regarder en 720p30, en 1080p30, sans carte graphique, sans dessiner | | 14–18 %, 24–32 % : 3,2–4,4 puis 6,6–7,4 ms pour décoder une image, 1,3–1,6 puis 2,6–3,2 pour la rapporter ; prête 5 à 13 ms après avoir été donnée |
+| Un écran partagé où rien ne bouge | | 1,3 % pour l'envoyer, 0,4 % pour le regarder |
 | Après l'appel | 0 % | plus aucun thread |
 | Son inventé, pour une voix | 1 % sur un réseau propre, 5 % avec 5 % de pertes | 0 % ; 0,7–1,0 % |
 | Mémoire du client | +20 Mo pour le son, +50 Mo pour la vidéo | 7–17 ; 32–40 |
@@ -287,7 +325,7 @@ Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 �
 | `s`, `thin`, ces crates en 3 | 216 | 748 | 3,90 Mo |
 | `s`, `off`, ces crates en 3 | 304 | 765 | 3,91 Mo |
 
-Adopté : `[profile.release.package]` met en 2 `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`. Pour l'application entière sous Linux, construite des deux façons le 29 décembre 2026, cela donne 52,02 Mo au lieu de 51,61, et 15,7 Mo au lieu de 15,5 une fois compressée avec `xz`.
+Adopté : `[profile.release.package]` met en 2 `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`. Pour les images, `fast_image_resize`, `yuv`, `moq-video` et `turbocord-video` aussi : les 27 ms de chaque image partagée en 720p sont devenues 14. Pour l'application entière sous Linux, construite des deux façons le 29 décembre 2026, cela donne 52,02 Mo au lieu de 51,61, et 15,7 Mo au lieu de 15,5 une fois compressée avec `xz`.
 
 ## Étapes
 
@@ -307,7 +345,7 @@ Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, 
 
 - **Discord, avec un vrai compte de votre choix**, après l'avertissement habituel : rejoindre, être entendu par un client officiel, un appel privé, regarder, puis partager. Aucun test automatique ne contacte Discord. D'ici là, tout cela est annoncé comme non testé.
 - De vrais micros, des casques Bluetooth, l'écho d'une pièce.
-- Windows, macOS, Wayland : permissions, appareils, capture, une vraie carte graphique.
+- Windows, macOS, Wayland : permissions, appareils, capture, une vraie carte graphique, une caméra ; `cargo run --release -p turbocord-video --example share` dit ce qui marche et ce que cela coûte. Sous Windows et macOS, le processus qui décode : la CI doit afficher ce qu'il peut encore atteindre.
 - Un vrai VPS : charge, IPv6, Docker, UDP depuis d'autres réseaux. L'IPv6 n'a jamais été essayé, même en boucle locale : la machine des tests n'en a pas.
 - Un réseau qui bloque vraiment l'UDP : une entreprise, un hôtel. Certains arrêtent aussi les longs WebSockets.
 
@@ -326,3 +364,8 @@ Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, 
    projet de décider avant la sortie de l'étape 6.
 4. Décompresser l'archive de Cisco demande `bzip2-rs`, qui n'a pas changé depuis 2021. Il ne lit
    jamais qu'une archive dont l'empreinte est celle attendue.
+5. Nous n'avons jamais fait tourner les codecs des systèmes, ni pour encoder ni pour décoder. Sous
+   macOS, VideoToolbox demande peut-être plus que les services que nous permettons au processus qui
+   décode : il ne serait alors pas utilisé, et le fichier de Cisco serait demandé.
+6. macOS refuse probablement l'écran jusqu'à ce que l'application soit relancée, une fois l'accord
+   donné ; sans certificat Apple, probablement aussi après chaque mise à jour.

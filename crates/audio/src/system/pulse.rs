@@ -16,6 +16,7 @@ use std::ffi::{CStr, CString};
 use std::io::{BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread::{self, JoinHandle};
@@ -38,7 +39,10 @@ pub struct Link {
 
 impl Link {
     pub fn open() -> Result<Self> {
-        let path = pulseaudio::socket_path_from_env().ok_or(Error::NoDevice)?;
+        Self::open_at(&pulseaudio::socket_path_from_env().ok_or(Error::NoDevice)?)
+    }
+
+    pub fn open_at(path: &Path) -> Result<Self> {
         let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok());
         let socket = UnixStream::connect(path).map_err(gone)?;
         socket.set_read_timeout(Some(PATIENCE)).map_err(gone)?;
@@ -54,6 +58,8 @@ impl Link {
         link.version = reply.version.min(protocol::MAX_VERSION);
         let mut names = Props::new();
         names.set(Prop::ApplicationName, c"TurboCord");
+        // For our own sound to be left out of what we share.
+        names.set(Prop::ApplicationProcessId, CString::new(std::process::id().to_string()).unwrap_or_default());
         names.set(Prop::ApplicationIconName, c"io.github.loicdelaunay.TurboCord");
         let _: SetClientNameReply = link.ask(&Command::SetClientName(names))?;
         Ok(link)
@@ -65,6 +71,27 @@ impl Link {
         protocol::write_command_message(self.socket.get_mut(), self.asked, command, self.version).map_err(refused)?;
         let (_, reply) = protocol::read_reply_message(&mut self.socket, self.version).map_err(refused)?;
         Ok(reply)
+    }
+
+    /// A question whose answer comes among everything else, with the number that is returned.
+    pub fn order(&mut self, command: &Command) -> Result<u32> {
+        self.asked += 1;
+        protocol::write_command_message(self.socket.get_mut(), self.asked, command, self.version).map_err(refused)?;
+        Ok(self.asked)
+    }
+
+    pub fn reader(&mut self) -> &mut BufReader<UnixStream> {
+        &mut self.socket
+    }
+
+    pub fn version(&self) -> u16 {
+        self.version
+    }
+
+    /// To wait for as long as nothing happens. Closing the socket that it gives ends the wait.
+    pub fn endless(&mut self) -> Result<UnixStream> {
+        self.socket.get_ref().set_read_timeout(None).map_err(gone)?;
+        self.socket.get_ref().try_clone().map_err(gone)
     }
 
     pub fn devices(mut self) -> Result<Devices> {
