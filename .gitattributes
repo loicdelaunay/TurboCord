@@ -1,2 +1,2 @@
-# The program embeds some of these files, and tests read them.
-*.md text eol=lf
+# The program embeds text files, and tests read them: the same bytes on the three systems.
+* text=auto eol=lf
