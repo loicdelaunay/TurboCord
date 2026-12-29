@@ -5,7 +5,6 @@ use super::{
     Command, Look, Signal, icon,
     notify::{Answer, Bubble},
 };
-use crate::i18n::background as t;
 use futures::channel::mpsc;
 use gpui_kit::{App, SystemNotification, SystemNotificationAction};
 use std::{cell::RefCell, sync::Arc};
@@ -86,6 +85,8 @@ const fn id(command: Command) -> &'static str {
         Command::Answer => "answer",
         Command::Decline => "decline",
         Command::Microphone => "microphone",
+        Command::StopSharing => "stop-sharing",
+        Command::CameraOff => "camera-off",
         Command::HangUp => "hang-up",
         Command::Silence => "silence",
         Command::CheckUpdates => "updates",
