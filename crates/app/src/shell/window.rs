@@ -24,10 +24,9 @@ fn open(cx: &mut App, ready: impl FnOnce(&mut App) + 'static) {
     if cx.shared().window.is_some() {
         return ready(cx);
     }
-    let screens: Vec<_> = cx.displays().iter().map(|d| d.bounds()).collect();
+    let screens: Vec<_> = cx.displays().iter().map(|d| d.visible_bounds()).collect();
     let saved = interface::read(cx.core()).window.and_then(|w| w.restore(&screens));
-    let bounds =
-        saved.unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size(px(1280.0), px(800.0)), cx)));
+    let bounds = saved.unwrap_or_else(|| interface::first_place(cx.primary_display().map(|d| d.visible_bounds())));
     let options = WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions { title: Some("TurboCord".into()), ..Default::default() }),
