@@ -22,6 +22,7 @@ corrigez l'un des deux dans la même modification.
 | Apparence | La structure de Discord avec les finitions de Material 3 : voir [DESIGN.md](DESIGN.md). |
 | Interface | GPUI Kit + `gpui-kit-material`, couleurs dynamiques tirées d'une graine. Densité : super compact, compact, normal, large ; choisie à la main, ou au besoin automatiquement selon la largeur de la fenêtre. |
 | GIF | La recherche propre à l'instance, Klipy, Giphy (clés fournies par l'utilisateur), les favoris et un dossier local. |
+| Traductions | Sur cet ordinateur, désactivées par défaut : les modèles de Mozilla pour Firefox, téléchargés une langue à la fois, exécutés par un module WebAssembly. Voir le crate `translate`. |
 | Langues | Français et anglais, d'après la langue du système. |
 | Mode développeur | Performances en surimpression, inspecteur réseau, données brutes, console des extensions. |
 | Hors périmètre pour l'instant | Android. La voix, puis la vidéo et le partage d'écran, dans le client et dans `turbocord-server`, viennent ensuite : voir [ROADMAP.md](ROADMAP.md). Jamais : l'achat de Nitro, les Quêtes ; pour ceux-ci comme pour les Activités, un lien mène à discord.com. |
@@ -44,10 +45,12 @@ corrigez l'un des deux dans la même modification.
    est averti et le token ne dure que le temps de la session. Ils n'atteignent jamais les
    journaux, l'inspecteur ni les extensions.
 6. **Aucune télémétrie.** Les requêtes ne vont que vers : les instances ajoutées par
-   l'utilisateur, les fournisseurs de GIF activés, les médias des messages, et GitHub pour
+   l'utilisateur, les fournisseurs de GIF activés, les médias des messages, les
+   pochettes de ce qui est en lecture quand le contrôle des médias est activé, et GitHub pour
    les mises à jour (désactivable) : `github.com` pour les versions publiées,
    `raw.githubusercontent.com` pour le catalogue d'extensions et pour les thèmes importés
-   depuis un lien.
+   depuis un lien ; `storage.googleapis.com`, où Mozilla publie ses modèles, quand
+   l'utilisateur télécharge un pack de langue.
 7. **Discord officiel a droit à moins.** Ce qu'il réserve aux bots, ou demande de faire sur
    son propre site (suppression en masse, second facteur, suppression du compte), reçoit
    `Error::Unsupported` sans qu'aucune requête ne parte.
@@ -61,12 +64,13 @@ corrigez l'un des deux dans la même modification.
 model ──┬── client ── core ──┬── app
         ├── plugin-host ─────┤
         └── server           │
+translate ───────────────────┤
 theme ───── ui ──────────────┤
 update ──────────────────────┘      plugin-sdk ── extensions/*
 ```
 
-`model`, `client`, `core`, `theme`, `plugin-host`, `update` et `server` ne dépendent pas
-de GPUI et se testent sans affichage. `core` est aussi testé face au vrai `server`
+`model`, `client`, `core`, `theme`, `plugin-host`, `translate`, `update` et `server` ne
+dépendent pas de GPUI et se testent sans affichage. `core` est aussi testé face au vrai `server`
 (`crates/core/tests/interop.rs`). `plugin-host` ne prend que `Key` dans `model`.
 
 ### model : le protocole
@@ -168,6 +172,11 @@ Un salon ouvert dans deux volets a une seule fenêtre de messages, qui suit le d
 utilisé, ou celui qu'on a fait défiler en dernier, quand il faut en charger davantage, et un
 seul brouillon, le texte d'un seul volet.
 
+Tout marquer comme lu se voit aussitôt, et les serveurs ne l'apprennent que lorsqu'on ne peut
+plus l'annuler : `read_everything` et `undo_read_everything`. Ce qu'un serveur n'a pas pu
+apprendre redevient non lu. Un texte long part par `send_in_turn`, découpé par `split` : chaque
+message attend le précédent, et ce qui n'est pas parti revient dans le champ.
+
 Ce que sait le compte l'emporte sur cet ordinateur. Une mise en sourdine prend fin à la date
 prévue, où qu'elle ait été réglée, et un statut personnalisé aussi. Un statut choisi ailleurs
 s'applique ici. L'ordre des guildes est envoyé au compte, sauf sur Discord officiel, où il
@@ -181,7 +190,7 @@ emojis personnalisés par leur nom, et il part sans le droit de notifier qui que
 
 Dossier de données : `config.toml` (réglages, instances, aucun secret), `state.json`
 (onglets et volets, derniers salons, brouillons, GIF favoris), `plugins/`, `themes/`,
-`cache/` (images déjà vues, les plus anciennes partent d'abord, dans la limite de taille
+`translator/` (packs de langue), `cache/` (images déjà vues, les plus anciennes partent d'abord, dans la limite de taille
 choisie dans les réglages).
 
 ### plugin-host et plugin-sdk
@@ -194,6 +203,42 @@ couverts par leurs permissions, et répondent par des actions et des décoration
 l'application dessine ; elles ne modifient jamais un message sortant. Pas de WASI, des
 limites de mémoire et de temps par appel, rien ne tourne au repos. La compilation se fait
 dans un processus enfant (`run_compiler()` en tout premier dans `main`).
+
+### translate
+
+`Translator::ask(texts, languages) -> receiver`, sur un thread qui démarre avec le premier texte
+et se termine après une minute sans rien à faire. Abandonner le receveur annule la demande.
+`Packs` télécharge, vérifie et supprime les modèles listés dans `packs.tsv` ; `Language::of` donne
+la langue, ou `None`.
+
+- **Modèles** : ceux de Firefox Translations (MPL-2.0, comme le moteur), à l'adresse où Mozilla
+  les publie. Un pack correspond à une langue, dans les deux sens avec l'anglais, par lequel
+  passent les autres : 26 à 68 Mo. Chaque fichier est comparé au SHA-256 de la liste avant
+  chaque utilisation. Cette adresse est publique mais prévue pour Firefox : avec beaucoup
+  d'utilisateurs, il serait plus correct d'héberger nos propres copies (`PUBLISHER` dans
+  `packs.rs`).
+- **Moteur** : `fxtranslate`, la même inférence réécrite en Rust, compilée en module WebAssembly
+  (`engine/`, 167 Ko, versionné sous le nom `engine.wasm`) et exécutée par le wasmtime dont les
+  extensions ont déjà besoin. Aucun import, 256 Mo au plus, arrêt après 30 s. Au pire, le texte
+  d'un inconnu échoue.
+- **Pourquoi pas** les autres, mesurés du français vers l'anglais avec le même modèle
+  (10 messages, 700 caractères, sur 4 cœurs occupés d'un Xeon à 2,6 GHz) :
+
+  | | Temps | Mémoire | |
+  |---|---|---|---|
+  | Celui-ci | 2,4-2,7 s | 100 Mo | 0,3 s de compilation, au premier texte |
+  | Le même, natif, sans SIMD | 3,2 s | 65 Mo | un panic arrêterait l'application |
+  | Le même, natif, avec son C++ | 0,7 s | 66 Mo | exige AVX2 ou i8mm sans vérifier leur présence : les PC anciens et l'Apple M1 n'ont ni l'un ni l'autre |
+  | Bergamot de Firefox, WebAssembly | 1,8 s | 300 Mo avec Node | 5 Mo, et exige ses 100 Ko de JavaScript |
+
+  Une fois la machine libre, un message ordinaire prend 0,1 à 0,2 s, le double en passant par
+  l'anglais. Ses traductions valent celles de Bergamot, ou mieux puisqu'il considère tout le
+  vocabulaire. CTranslate2 et ONNX Runtime ont été écartés sans mesure : du C++ à compiler sur
+  trois systèmes, pour des modèles plus gros.
+- **Mémoire** : 100 Mo pour un sens, 230 Mo en passant par l'anglais, plus rien après une minute.
+- **Mise en forme** : une phrase part entière, avec `[1]` à la place de ce qui ne doit pas
+  changer. Si quelque chose se perd, les parties qui ont un style sont traduites à part, puis
+  chaque groupe de mots : ce qui est gardé ressort toujours intact.
 
 ### update
 
@@ -226,11 +271,29 @@ mesures de chaque densité ; `ui` en fait des composants Material 3.
   que demandent les extensions revient en un seul lot, de leur thread vers l'interface.
 - Les requêtes des extensions ont leur propre client : HTTPS seulement, ni redirection ni
   proxy, aucune adresse non publique une fois le nom résolu, 1 Mo, 20 s.
+- `popups::viewer` montre les images, `popups::album` choisit lesquelles : celles de la
+  conversation en mémoire, puis ce que donne une recherche du serveur, une page à la fois et
+  seulement quand on avance. La copie à la taille de la fenêtre est décodée, avec ses deux
+  voisines ; l'original seulement quand on zoome, jamais au-delà du budget des images. Ce qu'on
+  quitte est libéré aussitôt (`Media::forget`).
+- `popups::reverse` n'envoie jamais d'image : il ouvre la page d'un service dans le navigateur,
+  avec une adresse qui doit être publique (`net::is_reachable`). Pour une conversation privée,
+  l'accord est demandé d'abord.
 - `net::Fetcher` récupère les images et les fichiers des messages : en HTTPS, depuis des
   adresses publiques, sauf pour les serveurs ajoutés par l'utilisateur.
+- `translate` détient les traductions, en mémoire seulement (300), et ce qui a été choisi pour
+  chaque conversation. Rien n'est traduit sans un bouton, sauf dans les conversations où
+  l'utilisateur l'a demandé, et alors seulement ce qui est à l'écran. Un texte à envoyer est
+  remplacé dans le champ : il ne part qu'avec Entrée.
 - `background` garde core en marche quand la fenêtre est fermée, l'affichage étant rendu au
   système. L'icône et les notifications de Linux lui sont propres (D-Bus) ; ailleurs,
   `tray-icon` et GPUI s'en chargent.
+- `player` montre ce qui est en lecture sur cet ordinateur, quand son réglage est activé : par
+  MPRIS sous Linux, par les sessions multimédias de Windows, pas du tout sous macOS, qui n'offre
+  aucun moyen public de le savoir. Il n'écoute que des signaux, calcule lui-même où en est le
+  morceau, et s'arrête avec la fenêtre. Les lecteurs sont aussi des inconnus : leurs textes sont
+  coupés, leurs nombres vérifiés, et leurs pochettes sont des fichiers ou des adresses HTTPS
+  publiques, jamais les serveurs de l'utilisateur.
 - `updates` dort entre deux vérifications, espacées d'un jour environ. Sans clé dans
   `crates/update/keys/app.pub`, rien n'est demandé.
 - `dev` ne mesure et n'écoute que pour ce qui est à l'écran.

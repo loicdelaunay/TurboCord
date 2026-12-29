@@ -33,6 +33,14 @@ Your Discord guilds and your own server, in the same window.**
 - GIFs from several sources: Discord, KLIPY and GIPHY (with your own free key), your favourites and a folder on your computer
 - 🔭 Voice channels, then video and screen sharing, on Discord and on your own server ([what is planned](docs/ROADMAP.md))
 
+### 🎁 Built in, each with its own switch
+- **Local translator**, 21 languages: messages and what you write, translated on your computer. You only download the languages you want
+- **Gallery** of all the pictures of a conversation, with sharp zoom, download and reverse image search in your browser
+- **Long texts** cut cleanly into several messages, code blocks included
+- **Hidden typing**, and **everything read** in one click, on all your servers at once
+- **Media controls** above your name for what plays on your computer (Linux and Windows)
+- Emoji you cannot use without Nitro are hidden from the picker
+
 ### 🛠️ Everything you need to run your guilds
 - Roles, permissions, channels, categories, emoji, stickers, webhooks, invitations and events
 - Moderation: kicks, bans, timeouts and audit log

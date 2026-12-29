@@ -31,7 +31,8 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   arrondi au survol et à la sélection, pastille blanche allongée sur le bord gauche (petite :
   non lu, moyenne : survol, haute : sélectionnée), pastille rouge des mentions en bas à droite.
   Les instances auto-hébergées suivent dans la même barre après un séparateur, avec un petit
-  badge d'origine.
+  badge d'origine. Sous les messages privés, un bouton marque tout comme lu (ajout de
+  TurboCord), présent seulement tant que quelque chose n'est pas lu.
 - **Barre latérale** : en-tête avec le nom de la guilde, qui ouvre son menu ; catégories
   repliables, dans le style majuscules, avec un (+) au survol ; lignes de salons avec l'icône
   de leur genre à gauche, et les icônes d'invitation et de réglages au survol. Dans les
@@ -39,7 +40,8 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   avatar, point de statut et fermeture (x) au survol.
 - **Panneau de l'utilisateur**, en bas de la barre latérale : avatar avec statut, nom, texte de
   statut, roue dentée des réglages. Les boutons du micro et du casque n'apparaîtront qu'une fois
-  la voix disponible.
+  la voix disponible. Pendant qu'un média est en lecture sur cet ordinateur, son contrôle (ajout
+  de TurboCord, désactivé par défaut) est une carte juste au-dessus, qui se réduit à une ligne.
 - **En-tête du salon** : icône du genre, nom, sujet ; à droite, dans l'ordre de Discord :
   fils, notifications, messages épinglés, liste des membres, champ de recherche, boîte de
   réception.
@@ -49,7 +51,14 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   d'une ligne courbe ; réactions en pastilles au-dessous ; séparateur rouge « nouveaux
   messages » ; indicateur de saisie sous le champ de message.
 - **Champ de message** : un seul champ arrondi, (+) à gauche, pas de bouton cadeau, puis GIF,
-  autocollant et emoji à droite.
+  autocollant et emoji à droite. TurboCord ajoute un clavier, enfoncé quand personne ne voit que
+  nous écrivons ; dans un volet étroit, il passe dans le (+). Au-delà de la limite, une ligne
+  au-dessus du champ propose d'envoyer plusieurs messages, ce que fait alors Entrée, ou un
+  fichier.
+- **Visionneuse**, par-dessus la fenêtre : l'image, son auteur et sa date au-dessous, puis une
+  bande avec celles de la conversation (ajout de TurboCord), les plus anciennes à gauche. La
+  molette, le pincement, le double-clic et les touches `+` `-` `0` (entière) `1` (taille réelle)
+  zooment ; boutons en haut à droite, dans un menu quand la place manque.
 - **Liste des membres**, à droite : regroupée par rôle affiché séparément, avec le nombre de
   membres ; ceux qui sont hors ligne sont estompés.
 - **Carte de profil** en cliquant sur un nom ou un avatar ; **menus du clic droit** avec les

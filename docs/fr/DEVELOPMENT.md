@@ -111,7 +111,10 @@ dans `background`, `plugins` ou `updates`, jamais dans une vue. Pendant ce temps
 `turbocord --hidden` démarre dans cet état.
 
 Sous Linux, l'icône et les notifications passent par D-Bus. `dbus-run-session` fournit un bus
-pour les essayer ; `dunst` affiche les notifications sans environnement de bureau.
+pour les essayer ; `dunst` affiche les notifications sans environnement de bureau. Le
+contrôle des médias aussi : sur le même bus, `cargo run -p turbocord --example fake_player --
+Nom Titre Artiste 240` tient lieu de lecteur, et dit quels ordres il reçoit. Ses tests démarrent
+leur propre `dbus-daemon`.
 
 ## Où se trouvent les choses dans l'application
 
@@ -132,6 +135,7 @@ pour les essayer ; `dunst` affiche les notifications sans environnement de burea
 | Une information transmise aux extensions | `plugins/hooks.rs` |
 | Un élément affiché par les extensions | `plugins/shown.rs`, dessiné avec `turbocord_ui::ornament` |
 | Un outil de développement | un fichier dans `dev`, une variante de son `Tab` |
+| Une langue du traducteur | `LANGUAGES` dans `crates/translate/scripts/packs.py`, puis le lancer ; `detect.rs` et `i18n/languages.rs` |
 | Une couleur ou une taille des thèmes | `turbocord-theme`, puis `look.rs` et `settings/look/editor.rs` |
 
 Ce qui a besoin d'une fenêtre peut se tester sans écran : `testing::window` en ouvre une, avec
@@ -231,6 +235,15 @@ cargo run -p turbocord-ui --example export_icons --features export-icons
 qui réécrit tout le dossier. Cette fonctionnalité n'intègre la police de 15 Mo que dans
 l'exemple. Une icône que le kit Material utilise de lui-même et qui manque dans la liste ne
 dessine rien ; un test vérifie celles qu'il nomme.
+
+**Traducteur.** `crates/translate/engine.wasm` est compilé depuis `crates/translate/engine` par
+`crates/translate/engine/build.sh` (il faut la cible `wasm32-unknown-unknown`) ; un test échoue
+si on l'a oublié. `packs.tsv` est écrit par `scripts/packs.py`, qui télécharge chaque modèle une
+fois pour en prendre l'empreinte. Pour voir ce que dit et ce que coûte le traducteur :
+
+```sh
+echo "Salut, ça va ?" | cargo run --release -p turbocord-translate --example measure -- /tmp/packs fr en
+```
 
 **Emojis.** `crates/ui/assets/emoji.tsv` contient les noms, les mots-clés et les codes courts en
 anglais et en français, tirés du paquet npm `emojibase-data` (MIT) :

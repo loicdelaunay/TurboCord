@@ -33,6 +33,14 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - GIF de plusieurs sources : Discord, KLIPY et GIPHY (avec votre propre clé gratuite), vos favoris et un dossier de votre ordinateur
 - 🔭 Salons vocaux, puis vidéo et partage d'écran, sur Discord et sur votre propre serveur ([ce qui est prévu](ROADMAP.md))
 
+### 🎁 Intégré, chaque fonction avec son interrupteur
+- **Traducteur local**, 21 langues : les messages et ce que vous écrivez, traduits sur votre ordinateur. Vous ne téléchargez que les langues voulues
+- **Galerie** de toutes les images d'une conversation, avec zoom net, téléchargement et recherche inversée dans votre navigateur
+- **Textes longs** découpés proprement en plusieurs messages, blocs de code compris
+- **Saisie invisible**, et **tout marquer comme lu** en un clic, sur tous vos serveurs à la fois
+- **Contrôle des médias** au-dessus de votre nom, pour ce qui est en lecture sur votre ordinateur (Linux et Windows)
+- Les emojis inutilisables sans Nitro sont masqués dans le sélecteur
+
 ### 🛠️ Tout pour gérer vos guildes
 - Rôles, permissions, salons, catégories, emojis, autocollants, webhooks, invitations et événements
 - Modération : expulsions, bannissements, exclusions temporaires et journal d'audit
