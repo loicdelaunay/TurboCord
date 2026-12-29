@@ -6,11 +6,13 @@ mod instances;
 mod messages;
 mod places;
 mod read_all;
+mod video;
 
 pub use call::{Backends, CallMeasures};
 pub use instances::{LoginSession, LoginStep, QrStep};
 pub use messages::{Outgoing, Unfinished};
 pub use places::Forum;
+pub use video::{CODECS, VideoFeed};
 
 use crate::{
     Change, ChangeReceiver, Error, Hooks, InstanceId, Key, Language, Notice, Result, SecretStore, Settings, State,
@@ -48,13 +50,17 @@ pub struct CoreConfig {
     pub secrets: Arc<dyn SecretStore>,
     /// Where sound comes from and goes to, during calls.
     pub backends: Backends,
+    /// Where pictures come from, and what decodes them.
+    pub video: Arc<dyn turbocord_video::Backend>,
 }
 
 impl CoreConfig {
     /// Uses the keyring of the system.
     pub fn new(data_dir: impl Into<PathBuf>, locale: impl Into<String>) -> Self {
+        let data_dir = data_dir.into();
         Self {
-            data_dir: data_dir.into(),
+            video: video::system(&data_dir),
+            data_dir,
             runtime: None,
             locale: locale.into(),
             secrets: Arc::new(SystemKeyring),
@@ -99,6 +105,7 @@ pub(crate) struct Inner {
     typed: Mutex<Option<(Key, tokio::time::Instant)>>,
     http: OnceLock<reqwest::Client>,
     backends: Backends,
+    video: Arc<dyn turbocord_video::Backend>,
     /// Held while the sound system is asked for its devices.
     asking_devices: Arc<tokio::sync::Mutex<()>>,
     /// To the task that holds the call.
@@ -163,6 +170,7 @@ impl Core {
             typed: Mutex::default(),
             http: OnceLock::new(),
             backends: config.backends,
+            video: config.video,
             asking_devices: Arc::default(),
             calls,
             live: Mutex::default(),

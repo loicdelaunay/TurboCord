@@ -53,7 +53,8 @@ corrigez l'un des deux dans la même modification.
    vocal d'un appel que l'on a rejoint, et GitHub pour les mises à jour (désactivable) :
    `github.com` pour les versions publiées, `raw.githubusercontent.com` pour le catalogue
    d'extensions et pour les thèmes importés depuis un lien ; `storage.googleapis.com`, où Mozilla publie ses modèles, quand
-   l'utilisateur télécharge un pack de langue.
+   l'utilisateur télécharge un pack de langue ; `ciscobinary.openh264.org`, où Cisco publie son
+   codec H.264, quand l'utilisateur accepte de le télécharger.
 7. **Discord officiel a droit à moins.** Ce qu'il réserve aux bots, ou demande de faire sur
    son propre site (suppression en masse, second facteur, suppression du compte), reçoit
    `Error::Unsupported` sans qu'aucune requête ne parte.
@@ -69,12 +70,13 @@ model ──┬── client ── core ──┬── app
         └── server           │
 rtp ─────── client, server   │
 audio ───── core             │
+video ───── core             │
 translate ───────────────────┤
 theme ───── ui ──────────────┤
 update ──────────────────────┘      plugin-sdk ── extensions/*
 ```
 
-`model`, `rtp`, `client`, `audio`, `core`, `theme`, `plugin-host`, `translate`, `update` et
+`model`, `rtp`, `client`, `audio`, `video`, `core`, `theme`, `plugin-host`, `translate`, `update` et
 `server` ne dépendent pas de GPUI et se testent sans affichage. `core` est aussi testé face au vrai `server`
 (`crates/core/tests/interop.rs`). `plugin-host` ne prend que `Key` dans `model`.
 
@@ -170,6 +172,9 @@ pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn vide
 - Rien ne part tant que personne ne pourrait le lire : `Sender::sound` ne fait alors rien.
 - Un `VOICE_SERVER_UPDATE` dont l'endpoint est nul ne le regarde pas : `core` abandonne le
   handle, et se connecte de nouveau quand arrive le suivant.
+- La vidéo a ses types et ne voyage pas encore : `VoiceHandle::publish`, `ask_keyframe` et
+  `Sender::video` ne font rien. Les images viendront dans l'ordre, et aucune après un trou jusqu'à
+  une image entière, que la connexion demande d'elle-même.
 - Le chemin des paquets ne regarde que lui, et peut changer pendant un appel : `Status::Connected`
   et `Measures::route` le disent. `Reason::NoRoute` : le réseau bloque l'UDP, et il n'y a pas de
   tunnel.
@@ -205,6 +210,39 @@ pub trait Backend: Send { .. }                      // system() pour les apparei
   deux ne répond, et n'est lié à rien. Windows et macOS : `cpal`.
 - Dans les tests, `Synthetic` joue une note par personne, et une `Ear` dit ce qui en est sorti. Les
   notes demandent `Synthetic::settings()` : le nettoyage les prend pour du bruit.
+
+### video : les images d'un appel
+
+Seul le contrat est là, avec des appareils inventés pour les tests : `System` ne trouve ni écran ni
+caméra, et ne décode rien. Ce qu'il doit faire, et pourquoi, est dans [VOICE.md](VOICE.md#vidéo).
+
+```rust
+pub trait Backend: Send + Sync {                    // System pour cet ordinateur, synthetic::Synthetic pour les tests
+    fn offers(&self) -> Result<Offers>;             // écrans, fenêtres, caméras ; ou un choix fait par le bureau (Wayland)
+    fn preview(&self, source: &Source, size: (u32, u32)) -> Result<Image>;
+    fn codecs(&self) -> Codecs;                     // { encode, decode } : System | OpenH264 | None(raison)
+    fn record(&self, source: Source, settings: Settings, controls: Controls, host: Box<dyn Host>) -> Result<Box<dyn Recording>>;
+    fn watch(&self, viewer: Box<dyn Viewer>) -> Result<Box<dyn Watching>>;
+}
+pub trait Recording: Send + Sync { fn control(&self, controls: Controls); fn ask_keyframe(&self, layer: u8); }  // abandonné : fermé
+pub trait Host: Send { fn encoded(&mut self, picture: Encoded<'_>); fn preview(&mut self, image: Image) {} fn event(&mut self, event: Event); }
+pub trait Watching: Send + Sync { fn push(&self, picture: Received<'_>); fn show(&self, size: Option<(u32, u32)>); }
+pub trait Viewer: Send { fn image(&mut self, image: Image); fn event(&mut self, event: ViewerEvent); }
+pub fn run_decoder();                               // en tout premier dans main : ce processus est peut-être un décodeur
+impl OpenH264 { pub fn new(dir) -> Self; pub fn is_installed(&self) -> bool; pub fn install(&self, packed: &[u8]) -> Result<(), InstallError>;
+                pub fn library(&self) -> Option<PathBuf>; pub fn remove(&self) -> io::Result<()> }
+```
+
+- Capturer et encoder ne font qu'un, pour qu'une image puisse rester sur la carte graphique. Les
+  `Settings` valent pour une capture, les `Controls` (débit, qualités voulues, aperçu) changent à
+  tout moment.
+- `Encoded` et `Received` sont le H.264 que transporte `client::voice`. Une `Image` est prête à
+  être dessinée, à la taille de sa vue, et passe de main en main sans copie.
+- Rien d'une dépendance ne se voit, et aucun type n'affiche une image.
+- Il n'a pas de réseau : l'application télécharge le fichier de Cisco après un accord, avec
+  `Build::url`, et `install` ne garde que celui dont l'empreinte est dans le code source.
+- `Synthetic` n'a pas d'horloge : un test dessine chaque image avec `Hand::draw`, et chacune dit son
+  numéro. Son « H.264 » a la forme du vrai, pour être découpé et transporté, et rien dedans.
 
 ### core : l'application sans sa fenêtre
 
@@ -326,9 +364,35 @@ pub struct Call { pub channel: Key, pub guild: Key, pub status: CallStatus /* Jo
   d'appels entiers sont dans `crates/core/tests/calls`, à travers un réseau que l'on coupe et qui
   perd des paquets.
 
+**Ses vidéos.** Les noms sont là, et les vérifications qui précèdent chaque action ; les actions
+elles-mêmes viennent aux étapes 6 à 8 de [VOICE.md](VOICE.md). Aucun bouton n'y mène.
+
+```rust
+impl Core {
+    pub async fn video_offers(&self) -> Result<Offers>; pub async fn video_preview(&self, source: Source, size: (u32, u32)) -> Result<Image>;
+    pub async fn video_codecs(&self) -> Result<Codecs>;
+    pub fn start_sharing(&self, source: Source, settings: Settings) -> Result<()>; pub fn stop_sharing(&self);
+    pub fn turn_camera(&self, camera: Option<(Source, Settings)>) -> Result<()>;
+    pub fn watch(&self, person: Key) -> Result<()>; pub fn stop_watching(&self, person: Key);
+    pub fn video(&self, video: VideoId, size: (u32, u32)) -> Result<VideoFeed>;   // VideoId { person: Key, screen: bool }
+}
+impl VideoFeed { pub async fn next(&mut self) -> Option<Image>; pub fn resize(&self, size: Option<(u32, u32)>); }   // abandonné : plus rien n'est reçu
+pub struct Videos { pub screen: Option<Sent>, pub camera: Option<Sent>, pub watched: BTreeMap<Key, Watched>, pub cameras: BTreeMap<Key, Option<(u32, u32)>> }
+```
+
+- À lire : `State::videos`, annoncé par `Change::Call`. Les images ne le sont pas : elles ne
+  réveillent que la vue qui tient leur `VideoFeed`. Qui partage quelque chose est dans
+  `GuildState::voice`.
+- `State::sharing_refused` et `watching_refused` disent d'avance ce qui l'empêche. Ensuite, c'est un
+  `Notice::VideoEnded`, jamais envoyé pour ce qu'a fait l'utilisateur, et l'appel continue. Seul
+  `VideoEnd::wants_codec` invite à proposer le codec de Cisco.
+- `Instance::video_limits` est le mieux qu'on puisse y envoyer, et `allowed_video` ce que deviennent
+  les choix de l'utilisateur.
+- `CoreConfig::video` donne les appareils.
+
 Dossier de données : `config.toml` (réglages, instances, aucun secret), `state.json`
 (onglets et volets, derniers salons, brouillons, GIF favoris, micro et son coupés ou non), `plugins/`, `themes/`,
-`translator/` (packs de langue), `cache/` (images déjà vues, les plus anciennes partent d'abord, dans la limite de taille
+`translator/` (packs de langue), `codecs/` (le codec H.264 de Cisco, si l'utilisateur l'a téléchargé), `cache/` (images déjà vues, les plus anciennes partent d'abord, dans la limite de taille
 choisie dans les réglages).
 
 ### plugin-host et plugin-sdk

@@ -30,7 +30,8 @@ pub use config::{
     UpdateSettings, VoiceSettings,
 };
 pub use core::{
-    Backends, CallMeasures, Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, Unfinished, WeakCore,
+    Backends, CODECS, CallMeasures, Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, Unfinished,
+    VideoFeed, WeakCore,
 };
 pub use error::{Error, Result};
 pub use hooks::{DeleteDecision, Hooks, NoHooks};
@@ -41,3 +42,4 @@ pub use tabs::{Location, Pane, Tab, TabId, Tabs};
 pub use turbocord_audio as audio;
 pub use turbocord_client as client;
 pub use turbocord_model::{InstanceId, Key, Snowflake};
+pub use turbocord_video as video;

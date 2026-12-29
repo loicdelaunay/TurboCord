@@ -197,6 +197,27 @@ pub struct Ready {
     pub auth_token: Option<String>,
     /// Something the user must do on the official site before going further.
     pub required_action: Option<String>,
+    /// Ours only, on `turbocord-server`: what its owner lets people show in calls.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub video_limits: Option<VideoLimits>,
+}
+
+/// The best video that may be sent, by a screen or a camera. The server also counts what passes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VideoLimits {
+    pub width: u32,
+    pub height: u32,
+    pub framerate: u32,
+    /// In bits per second, all qualities together.
+    pub bitrate: u32,
+}
+
+impl Default for VideoLimits {
+    /// Where the owner said nothing.
+    fn default() -> Self {
+        Self { width: 1920, height: 1080, framerate: 30, bitrate: 4_000_000 }
+    }
 }
 
 /// A connection of our account.
@@ -504,8 +525,11 @@ payload! {
         #[serde(skip_serializing_if = "Option::is_none")] voice_states: Option<Vec<VoiceState>>,
     }
     CallDelete { channel_id: Snowflake, /** An outage: the call will come back. */ #[serde(deserialize_with = "null_default")] unavailable: bool }
+    /** Asks to share a screen where we are already in the call. The answer is a [`Stream`] and a
+    [`StreamServerUpdate`], as when watching one. */
     CreateStream { #[serde(rename = "type")] kind: StreamKind, guild_id: Option<Snowflake>, channel_id: Snowflake, preferred_region: Option<String> }
     OnStream { stream_key: StreamKey }
+    /** Only for our own stream. */
     SetStreamPaused { stream_key: StreamKey, #[serde(deserialize_with = "null_default")] paused: bool }
     /** A stream starts, for us to send or to watch, or changes (U). */
     Stream {
@@ -524,6 +548,7 @@ payload! {
         stream_key: StreamKey,
         endpoint: Option<String>,
     }
+    /** A stream is over, or cannot be watched. In answer to operation 18, it cannot be made. */
     StreamDelete {
         stream_key: StreamKey,
         #[serde(deserialize_with = "null_default")] reason: StreamEnd,

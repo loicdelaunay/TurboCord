@@ -789,7 +789,10 @@ impl Calls {
             VoiceEvent::Code(code) => here.call.code = code,
             VoiceEvent::Closed(reason) => self.closed(inner, reason),
             // Who speaks is told by the engine, from what is heard. The rest is for video.
-            VoiceEvent::Speaking { .. } | VoiceEvent::KeyframeWanted | VoiceEvent::Bitrate(_) => {}
+            VoiceEvent::Speaking { .. }
+            | VoiceEvent::KeyframeWanted { .. }
+            | VoiceEvent::Bitrate(_)
+            | VoiceEvent::Wanted(_) => {}
         }
     }
 

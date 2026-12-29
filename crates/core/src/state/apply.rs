@@ -14,7 +14,7 @@ use turbocord_client::Page;
 use turbocord_model::{
     gateway::{
         ChannelUnread, GuildDelete, MemberListItem, MemberListUpdate, ReactionEvent, Ready, ReadySupplemental, Session,
-        Suggestions, ThreadListSync, TypingStart,
+        Suggestions, ThreadListSync, TypingStart, VideoLimits,
     },
     *,
 };
@@ -75,6 +75,7 @@ pub(crate) struct Prepared {
     required_action: Option<String>,
     account: Option<UserSettings>,
     sessions: Vec<Session>,
+    video_limits: Option<VideoLimits>,
     order: Vec<Snowflake>,
 }
 
@@ -101,6 +102,7 @@ impl Prepared {
             required_action: ready.required_action,
             account: ready.user_settings,
             sessions: ready.sessions,
+            video_limits: ready.video_limits,
             me: ready.user,
         };
         let mut own = ready.merged_members.into_iter();
@@ -244,6 +246,7 @@ impl State {
         instance.private_channels = ready.private_channels;
         instance.users.extend(ready.users);
         instance.presences = ready.presences;
+        instance.video_limits = ready.video_limits;
         instance.relationships = ready.relationships;
         instance.read_states = ready.read_states;
         instance.notifications.clear();
@@ -322,7 +325,7 @@ impl State {
             | Event::WebhooksUpdate(_)
             // For `core::call`.
             | Event::VoiceServerUpdate(_)
-            // Calls of private channels, video and streams are still to come: see docs/VOICE.md.
+            // Calls of private channels and streams are still to come: see docs/VOICE.md.
             | Event::CallCreate(_)
             | Event::CallUpdate(_)
             | Event::CallDelete(_)

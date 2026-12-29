@@ -2,7 +2,7 @@
 
 [English](../VOICE.md)
 
-État : plan du 29 décembre 2026, corrigé après relecture. Déjà faits : les paquets (`crates/rtp`), les messages (`turbocord_model::voice`), le serveur pour les salons vocaux (étape 1), la connexion (`client::voice`, étape 2), le son (`crates/audio`) et l'appel qui les réunit (`core::call`) : deux comptes se parlent dans un salon vocal, y compris là où l'UDP est bloqué (étape 4), et la fenêtre le montre (`crates/app/src/calls`). **(U)** marque ce qui n'est connu que par une documentation non officielle et par d'autres clients.
+État : plan du 29 décembre 2026, corrigé après relecture. Déjà faits : les paquets (`crates/rtp`), les messages (`turbocord_model::voice`), le serveur pour les salons vocaux (étape 1), la connexion (`client::voice`, étape 2), le son (`crates/audio`) et l'appel qui les réunit (`core::call`) : deux comptes se parlent dans un salon vocal, y compris là où l'UDP est bloqué (étape 4), et la fenêtre le montre (`crates/app/src/calls`). De la vidéo, seul le contrat existe (types, limites, appareils inventés pour les tests) : on ne peut encore rien regarder ni montrer. **(U)** marque ce qui n'est connu que par une documentation non officielle et par d'autres clients.
 
 ## Décisions
 
@@ -14,7 +14,8 @@
 | Relais | Le nôtre, dans `turbocord-server`, un port UDP, un thread bloquant | Un seul programme, aucun travail quand personne ne parle |
 | Son | `opus`, `neteq`, `sonora` (écho), `nnnoiseless` (bruit), `earshot` (voix) | Mesuré ; seule libopus est en C |
 | Appareils | `cpal` sous Windows et macOS. Sous Linux, le protocole de PulseAudio par nos soins (PipeWire le parle aussi), sinon ALSA, cherché à l'exécution | `cpal` nous lierait à ALSA, sans lequel l'application ne démarrerait pas ; il ne peut pas dire que le serveur nous a branchés sur le son de nos propres haut-parleurs, et il efface 1 Mio à chaque réveil |
-| Vidéo | H.264 seulement au début ; codec du système, sinon OpenH264 de Cisco téléchargé avec votre accord, dans un processus à part | La vidéo d'un inconnu ne doit ni planter l'application ni en prendre le contrôle |
+| Vidéo | H.264 seulement au début : le codec du système là où il marche, sinon [OpenH264 de Cisco](#le-codec-de-cisco), téléchargé avec votre accord, sinon pas de vidéo, et la raison | Le choix par défaut de Discord, que les trois systèmes connaissent. Compiler un codec nous-mêmes nous laisserait ses droits de brevet à payer |
+| Décodage | Un processus par vidéo, sans droits : [notre propre programme](#le-processus-qui-décode), lancé avec un argument | La vidéo d'un inconnu ne doit ni planter l'application ni en prendre le contrôle |
 | Affichage | Une nouvelle `RenderImage` par image, une modification de GPUI seulement plus tard | Marche dès aujourd'hui sur les trois systèmes |
 | Appels simultanés | Un seul pour toute l'application, plus les partages regardés | Un seul micro |
 
@@ -35,10 +36,10 @@ pub struct Target { server: Snowflake, channel: Snowflake, group: u64, stage: bo
 pub struct Access { user: Snowflake, session: Secret, token: Secret, endpoint: String }                // pour une seule session
 pub fn connect(rt: &Handle, endpoints: &Endpoints, target: Target, options: Options) -> (VoiceHandle, mpsc::Receiver<VoiceEvent>);
 // Options : receiver: Arc<dyn Receive>, video: None | Watch | Camera | Screen, udp: bool, inspector
-// VoiceHandle : sender(), publish(Option<VideoFormat>), want(user, Want { sound, video, pixels }), ask_keyframe(user), poke(), measures(). L'abandonner raccroche.
-// Sender (Clone, depuis tout thread, n'attend jamais) : speaking(flags), sound(timestamp, opus), video(layer, picture)
+// VoiceHandle : sender(), publish(&[VideoFormat]), want(user, Want { sound, video, pixels }), ask_keyframe(user), poke(), measures(). L'abandonner raccroche.
+// Sender (Clone, depuis tout thread, n'attend jamais) : speaking(flags), sound(timestamp, opus), video(layer, Picture { timestamp, keyframe, data })
 pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame); fn video(&self, frame: VideoFrame) {} }
-pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags }, Code(Option<String>), KeyframeWanted, Bitrate(u32), Closed(Reason) }
+pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags }, Code(Option<String>), KeyframeWanted { layer }, Bitrate(u32), Wanted([bool; 2]), Closed(Reason) }
 ```
 
   Les trames ne voyagent pas avec les évènements, contrairement à la première version de ce plan : elles arrivent par centaines chaque seconde et mieux vaut les perdre que les recevoir en retard, alors qu'aucun évènement ne doit se perdre. `Receive` est appelé directement depuis le réseau.
@@ -52,7 +53,7 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
   - Un serveur qui ne répond pas aux pings (U) est mesuré par ses heartbeats. `Measures` contient l'aller-retour, la gigue, les paquets et les octets, les pertes et les trames illisibles ; l'inspecteur montre les opérations et leur taille, jamais leur contenu.
 
 - **`audio`** (nouveau) : appareils derrière un trait (réels, ou synthétiques pour les tests), nettoyage, Opus, un tampon de gigue par personne, volume de 0 à 400 %, limiteur. Un thread qui travaille, et un autre qui ne fait qu'ouvrir les appareils, car cela peut prendre une seconde ; tous deux disparaissent à la fin de l'appel. `Engine` reçoit des `Settings` (enregistrés) et des `Controls` (propres à l'appel), dit à un `Host` ce qu'il a encodé et ce qui arrive, et reçoit les autres par un `Playback`. C'est lui qui décide quand la parole commence et finit, et qui ajoute les trames de silence. Être sûr d'entendre une voix prend jusqu'à 100 ms : un son qui se détache part donc tout de suite, et s'arrête si ce n'est toujours pas une voix 200 ms plus tard.
-- **`video`** (nouveau, étape 6) : capture, H.264, conversion. `moq-video` reste derrière nos propres types.
+- **`video`** (nouveau ; son contrat est là, le reste vient aux étapes 6 à 8) : capture, H.264, conversion, processus qui décode. `moq-video` reste derrière nos propres types. Voir [Vidéo](#vidéo).
 - **`core::call`** : rejoindre, se déplacer, sonner (étape 5), couper le micro, se reconnecter. L'état montre qui est là, qui parle, depuis quand, et si l'appel est chiffré. Un appel continue fenêtre fermée, et aucune mise à jour ne doit redémarrer l'application pendant ce temps. Ce que la fenêtre lit et appelle est dans [ARCHITECTURE.md](ARCHITECTURE.md). Les règles suivies :
 
   - Seuls comptent les évènements qui nomment notre propre session de la gateway principale. Tant que le serveur n'a pas confirmé la place demandée, ce qu'il dit d'un autre salon concerne la précédente.
@@ -122,6 +123,55 @@ Un WebSocket sur `{endpoint}/tunnel`, sur le port HTTPS, transporte les mêmes d
 - **Discord n'en a pas** : `NoRoute` y dit que le réseau bloque la voix.
 - **Avec un proxy dans le système**, que l'UDP contournerait, seul le tunnel sert, dès le début. Sur Discord, `Endpoints::is_behind_proxy` dit que le son n'y passera pas : annoncé avant de rejoindre, jusqu'à ce que l'utilisateur l'accepte une fois.
 
+## Vidéo
+
+Décidé, et écrit sous forme de types : `turbocord_video`, `client::voice`, `core::video`. **Ce qui n'est pas indiqué comme vu en marche n'a pas été construit.**
+
+**Un seul chemin pour toutes les images.** `Recording` (capture et encode) → `Sender::video` → le serveur → `Receive::video` → `Watching` (décode) → `VideoFeed`, que dessine une vue. Les types passent de l'un à l'autre champ par champ ; `crates/core/tests/video.rs` les tient ensemble avec un écran et un codec inventés.
+
+- **Les images** sont en H.264, profil « constrained baseline », en unités séparées par des codes de départ, avec les paramètres dans chaque image entière, 1 Mio au plus. Le temps se compte en 1/90000 de seconde.
+- **Les pertes regardent la connexion.** Elle redemande ce qui manque, puis une image entière, et ne donne rien après un trou tant qu'elle n'est pas venue. Un décodeur ne voit donc que des images dans l'ordre. Il demande lui-même une image entière quand il commence, ou quand ce qu'on lui a donné est abîmé (`ask_keyframe`) ; la connexion répète la demande jusqu'à ce qu'il en vienne une.
+- **Ce qui ne se voit pas n'est pas reçu.** Une vue tient un `VideoFeed` avec la taille à laquelle elle dessine ; sans lui, le souhait (op 15) vaut 0, aucun paquet n'arrive, et le décodeur est abandonné. Quand personne ne regarde ses qualités (`VoiceEvent::Wanted`), celui qui envoie garde son écran ou sa caméra ouverts, n'encode rien et n'envoie rien.
+- **Deux qualités** pour une caméra, une pour un écran. La petite est deux fois moins large et moins haute, pour un cinquième du débit. Le serveur passe à chacun celle qu'il a demandée, et change sur une image entière.
+- **Débit.** `VoiceEvent::Bitrate` dit ce que porte le réseau ; `core` le ramène aux limites ci-dessous et le donne à `Controls::bitrate`. L'encodeur obéit aussitôt. Quand cela ne suffit pas, un écran donne moins d'images (le texte reste net), une caméra de plus petites.
+- **Un partage** est une connexion à part (`Target::stream`), à côté de celle du salon, qui doit rester. Sa perte ne met pas fin à l'appel. Le son d'un écran relève d'`audio`, comme seconde source à côté du micro, et part sur la connexion du partage avec le drapeau 2 de l'op 5.
+- Un op 12, même vide, précède tout envoi et toute réception de vidéo (U) : sinon Discord ferme la connexion.
+
+**Limites** (`Instance::video_limits`), toujours appliquées par le client, et comptées aussi par notre serveur :
+
+| | Écran | Caméra |
+|---|---|---|
+| Notre serveur | Ce que décide son propriétaire, dit dans `READY` par `video_limits {width, height, framerate, bitrate}` ; sans cela 1920×1080, 30 par seconde, 4 Mb/s | Pareil, au plus 1280×720, 30 par seconde, 2,5 Mb/s |
+| Discord officiel | 1280×720, 30 par seconde, 2,5 Mb/s, quels que soient le compte et le serveur | Pareil |
+
+Pour Discord, la taille est celle que son aide donne à tout le monde (« [all users can stream up to 720p/30fps](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share) »), et ce que sa documentation pour développeurs appelle la pleine qualité d'une caméra. Nous n'y avons trouvé aucun débit : 2,5 Mb/s est notre choix, suffisant pour cette taille. Au-delà, c'est ce que Discord vend, avec un abonnement ou un serveur boosté. Nous ne savons pas avec certitude qui a droit à quoi : personne ne se voit donc proposer plus, pas même ceux qui ont payé. La permission est `STREAM`, pour les écrans comme pour les caméras ; les appels privés n'en ont pas.
+
+### Le codec de Cisco
+
+Cisco paie les droits de brevet de H.264 pour le fichier qu'il compile lui-même, à quatre conditions : chaque utilisateur le télécharge chez Cisco, peut l'activer et le désactiver, lit à cet endroit « OpenH264 Video Codec provided by Cisco Systems, Inc. », et y trouve toute sa licence. D'où :
+
+- **Demandé d'abord, jamais de lui-même** : seulement quand une vidéo ne peut être ni montrée ni envoyée faute de codec, ou depuis les paramètres. La question nomme Cisco, l'hôte et la taille (0,5 à 0,6 Mo), et montre cette phrase. Refuser ne change rien d'autre : le volet dit pourquoi il n'y a pas d'image.
+- **Être sur le disque, c'est être activé.** L'interrupteur des paramètres télécharge ou supprime le fichier, dans `codecs/` du dossier de données. Il ne fait jamais partie de nos paquets.
+- **D'où il vient** : `https://ciscobinary.openh264.org`, aucun autre hôte. Cela en fait un de plus dans la règle 6 d'[ARCHITECTURE.md](ARCHITECTURE.md).
+- **Quel fichier** : la version 2.7.0, un fichier pour chaque sorte d'ordinateur pour laquelle nous publions. Les SHA-256 de l'archive et de son contenu sont dans le code source (`crates/video/src/openh264.rs`) ; le contenu est vérifié de nouveau avant chaque utilisation. Une nouvelle version de Cisco attend une des nôtres : si une faille y est trouvée, il faut en publier une aussitôt.
+- Essayé ici : les quatre archives ont été téléchargées et ont bien ces empreintes, celles du contenu étant les mêmes que dans le crate `openh264-sys2`. Celle de Linux a été décompressée et vérifiée par notre code. Ni question, ni interrupteur, ni téléchargement n'existent encore dans la fenêtre.
+
+Ce qui reste des brevets de H.264 permet-il d'utiliser les codecs des systèmes depuis un programme libre ? Aucun juriste ne l'a regardé. C'est ce que font les navigateurs.
+
+### Le processus qui décode
+
+**Notre propre programme avec un argument** (`--turbocord-decode-video`), comme pour compiler les extensions, et non un second. Une mise à jour renomme un seul fichier, une AppImage et un bundle macOS n'en contiennent qu'un, et deux programmes de versions différentes ne peuvent jamais se rencontrer : la version accompagne l'argument. Sous Linux, c'est `/proc/self/exe` qui est lancé, le fichier même qui tourne, y compris si un paquet l'a remplacé. En échange, chaque processus charge un gros programme, dont les pages sont partagées ; ce qu'il coûte vraiment reste à mesurer.
+
+Un processus par vidéo, pour qu'une vidéo hostile ne puisse ni arrêter ni lire les autres. Il reçoit deux tubes, ouvre son codec, **renonce à ses droits, et seulement ensuite lit le premier octet d'un inconnu**. S'il ne peut pas renoncer à un droit, il s'arrête : pas de vidéo plutôt qu'un décodeur sans protection. Il est relancé s'il meurt, trois fois par minute au plus, puis le volet dit que la vidéo ne peut pas être décodée. L'application vérifie la taille de chaque image qui revient, et rien d'autre. Il s'arrête avec son volet.
+
+| Système | Ce qu'il peut encore faire |
+|---|---|
+| Linux | Lire et écrire ses tubes, prendre de la mémoire jusqu'à une limite. seccomp avec la liste des appels permis, `no_new_privs`, aucun nouveau fichier, aucun processus ; Landlock aussi si le noyau l'a. Avec une carte graphique, également les appels à l'appareil qu'il a déjà ouvert |
+| Windows | Pareil, dans un job d'un seul processus à la mémoire limitée. Un AppContainer sans aucune capacité est essayé d'abord : il interdit aussi le réseau. Sinon un jeton sans privilèges, au niveau d'intégrité le plus bas, qui interdit d'écrire mais **pas le réseau** |
+| macOS | `sandbox_init` avec le profil de calcul pur : ni fichier, ni réseau, ni processus. La fonction est annoncée comme dépassée, et les navigateurs s'en servent encore. Le décodeur du système aura peut-être besoin d'un de ses services : lui seul est alors permis |
+
+Ce tableau est l'objectif. Rien n'en a encore été essayé, et ce qui se révèle différent est à corriger ici. L'encodage reste dans l'application : il ne lit que nos propres images.
+
 ## Sécurité
 
 1. Un token vocal ne va qu'à l'hôte de l'instance, ou à `*.discord.media` pour Discord, toujours en `wss` dans ce cas. Il ouvre une seule session dans les 60 s, pour une personne et un salon, puis ne fait que reprendre cette session. C'est l'exception de la règle 1 de [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -134,7 +184,8 @@ Un WebSocket sur `{endpoint}/tunnel`, sur le port HTTPS, transporte les mêmes d
 8. Aucun token, aucune `secret_key`, aucun contenu MLS dans les journaux ni l'inspecteur.
 9. L'UDP ne suit pas le proxy du système. Si un proxy est réglé, seul le tunnel sert sur notre serveur ; sur Discord, l'application demande avant de se connecter.
 10. Les lecteurs de paquets et de MLS ne contiennent pas d'`unsafe`, ne paniquent jamais (`panic = "abort"` arrêterait tout) et sont éprouvés avec des données aléatoires.
-11. Sur Discord : vrai nom, seulement sur un clic, seulement la qualité à laquelle le compte a droit.
+11. Sur Discord : vrai nom, seulement sur un clic, seulement la qualité que tout compte possède.
+12. Seul le processus qui décode une vidéo regarde dedans. Aucune image dans les journaux ni dans l'inspecteur.
 
 ## La touche pour parler, et un ordinateur qui reste éveillé
 
@@ -231,5 +282,8 @@ Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, 
 2. Sans certificat Apple, macOS perd probablement l'autorisation du micro à chaque mise à jour.
    Tant qu'elle est refusée, macOS donne probablement du silence au lieu d'une erreur, ce que nous
    ne pourrions pas distinguer.
-3. Télécharger OpenH264 chez Cisco ajoute un hôte à la règle 6 de l'architecture, et H.264 est
-   couvert par des brevets : à régler avant la sortie de l'étape 6.
+3. H.264 est couvert par des brevets. Le fichier de Cisco règle la question pour ceux qui le
+   téléchargent ; pour les codecs des systèmes, aucun juriste n'a été consulté. Au propriétaire du
+   projet de décider avant la sortie de l'étape 6.
+4. Décompresser l'archive de Cisco demande `bzip2-rs`, qui n'a pas changé depuis 2021. Il ne lit
+   jamais qu'une archive dont l'empreinte est celle attendue.

@@ -9,6 +9,7 @@ mod names;
 mod reading;
 mod switcher;
 mod tree;
+mod video;
 mod window;
 
 #[cfg(test)]
@@ -21,6 +22,7 @@ pub use members::{MemberList, MemberRow};
 pub(crate) use reading::Reading;
 pub use switcher::{Completion, Found, FoundKind};
 pub use tree::{ChannelRow, Conversation, Friend, FriendList, PostOrder, RailItem, RailView, RowKind, SlowMode};
+pub use video::{Sent, VideoEnd, VideoId, VideoStatus, Videos, Watched};
 pub use window::{
     Delivery, Edit, Item, LoadFailure, Loading, MAX_GHOSTS, MAX_MESSAGES, MAX_RECENT, PAGE, SendFailure, Transfer,
     Window,
@@ -42,7 +44,8 @@ use std::{
 use turbocord_client::{CloseReason, DropReason, UserSettings};
 use turbocord_model::{
     Channel, ChannelKind, ForumTag, Guild, GuildNotificationSettings, InstanceId, Key, Member, Permissions, Presence,
-    ReadState, Relationship, RelationshipKind, Snowflake, User, VoiceState, gateway::Session,
+    ReadState, Relationship, RelationshipKind, Snowflake, User, VoiceState,
+    gateway::{Session, VideoLimits},
 };
 use window::{Ghosts, Recent};
 
@@ -91,6 +94,8 @@ pub struct Instance {
     pub account: UserSettings,
     /// Everywhere the account is connected, where the server says it.
     pub sessions: Vec<Session>,
+    /// What the server lets people show, when it says so: see [`Self::video_limits`].
+    pub(crate) video_limits: Option<VideoLimits>,
     pub(crate) windows: HashMap<Snowflake, Window>,
     pub(crate) typing: HashMap<Snowflake, Vec<Typist>>,
     /// Guilds as `READY` listed them, until its supplement refers to them.
@@ -141,6 +146,7 @@ impl Instance {
             notifications: HashMap::new(),
             account: UserSettings::default(),
             sessions: Vec::new(),
+            video_limits: None,
             windows: HashMap::new(),
             typing: HashMap::new(),
             order: Vec::new(),
@@ -225,6 +231,7 @@ const PRIVATE: Permissions = Permissions::VIEW_CHANNEL
     .union(Permissions::ATTACH_FILES)
     .union(Permissions::EMBED_LINKS)
     .union(Permissions::MENTION_EVERYONE)
+    .union(Permissions::STREAM)
     .union(Permissions::USE_EXTERNAL_EMOJIS)
     .union(Permissions::USE_EXTERNAL_STICKERS)
     .union(Permissions::USE_APPLICATION_COMMANDS)
@@ -358,6 +365,8 @@ pub struct State {
     pub call: Option<Call>,
     /// Our devices, during a call or a test of the microphone.
     pub sound: Sound,
+    /// The screens and cameras of that call.
+    pub videos: Videos,
     /// Some secrets could not be stored in the system keyring.
     pub secrets_for_session_only: bool,
     /// GIF providers whose key the user gave.

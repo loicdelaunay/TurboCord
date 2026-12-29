@@ -46,6 +46,7 @@ pub mod system;
 pub mod themes;
 pub mod translate;
 pub mod updates;
+pub mod video;
 
 use gpui_kit::{App, SharedString};
 use turbocord_core::Language;
@@ -183,6 +184,7 @@ mod tests {
         ("themes", themes::TEXTS),
         ("translate", translate::TEXTS),
         ("updates", updates::TEXTS),
+        ("video", video::TEXTS),
     ];
 
     /// The names between braces, sorted.

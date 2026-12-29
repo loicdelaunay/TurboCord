@@ -4,8 +4,10 @@
 //! carries encoded frames, and knows neither a sound card nor a codec. When to connect, and to
 //! what, is decided by `turbocord-core`, from the events of the main gateway.
 //!
-//! Where UDP is blocked, the packets go through another WebSocket of our own server. Video and
-//! streams come later: only their place is there.
+//! Where UDP is blocked, the packets go through another WebSocket of our own server.
+//!
+//! Video is not carried yet: what it needs is there, with what it will do, and does nothing. See
+//! steps 6 to 8 of `docs/VOICE.md`. Its types are those of `turbocord-video`, field for field.
 
 mod driver;
 mod group;
@@ -18,6 +20,7 @@ use driver::Driver;
 use parking_lot::Mutex;
 use std::{
     collections::BTreeMap,
+    fmt,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -37,6 +40,10 @@ const QUEUE: usize = 64;
 const FRAMES: usize = 16;
 /// The largest frame of Opus. A larger one would not fit in a datagram.
 const MAX_FRAME: usize = 1275;
+/// Qualities of one video, sent side by side. 0 is the best.
+pub const MAX_LAYERS: usize = turbocord_rtp::MAX_LAYERS as usize;
+/// The largest encoded picture, both ways: a larger one is dropped, whoever made it.
+pub const MAX_PICTURE: usize = 1 << 20;
 
 /// What to connect to.
 #[derive(Clone, Debug)]
@@ -105,11 +112,12 @@ impl Options {
 pub enum VideoUse {
     #[default]
     None,
-    /// Watches a stream, and sends nothing at all.
+    /// Watches a stream, and sends nothing at all. With [`Target::stream`].
     Watch,
-    /// Watches, and may send a camera in two qualities.
+    /// Sees the cameras of the others, and may send one in [`MAX_LAYERS`] qualities.
     Camera,
-    /// Sends a screen in one quality.
+    /// Sends a screen in one quality, with its sound, and receives nothing. With
+    /// [`Target::stream`].
     Screen,
 }
 
@@ -117,10 +125,15 @@ pub enum VideoUse {
 /// through [`VoiceEvent`]s: frames come by the hundreds each second, and a late one is worth
 /// nothing. Called from the runtime: it must return at once.
 ///
-/// Only from people of the encryption group, in the order of arrival, which may not be the one of
-/// `sequence`.
+/// Only from people of the encryption group.
 pub trait Receive: Send + Sync {
+    /// In the order of arrival, which may not be the one of `sequence`.
     fn sound(&self, frame: SoundFrame<'_>);
+
+    /// In the order they were sent, and nothing after a hole: once a picture is lost for good, the
+    /// next one given is a whole one, which the connection asks for by itself. What is not wanted
+    /// ([`Want::video`]) never comes. The quality may change with any whole picture, and the size
+    /// with it.
     fn video(&self, _frame: VideoFrame<'_>) {}
 }
 
@@ -138,15 +151,16 @@ pub struct SoundFrame<'a> {
     pub data: &'a [u8],
 }
 
-/// A whole picture, rebuilt from its packets.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// A picture of someone, rebuilt from its packets. Made by a stranger: only a decoder kept apart may
+/// look inside.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct VideoFrame<'a> {
     pub user: Snowflake,
     /// In 1/90000 of a second.
     pub timestamp: u32,
-    /// Can be shown without the ones before.
+    /// Whole: can be shown without the ones before.
     pub keyframe: bool,
-    /// H.264, as units separated by start codes.
+    /// H.264, as units separated by start codes. At most [`MAX_PICTURE`] bytes.
     pub data: &'a [u8],
 }
 
@@ -213,10 +227,17 @@ pub enum VoiceEvent {
     /// another way. They change with each arrival and departure. `None` without encryption, or
     /// when alone.
     Code(Option<String>),
-    /// Someone cannot show our video until its next whole picture.
-    KeyframeWanted,
-    /// What the network seems to carry, in bits per second, for all we send as video.
+    /// Someone cannot show that quality of our video until its next whole picture, or one of ours
+    /// was dropped on its way out. Grouped: once a second at most for each quality.
+    KeyframeWanted {
+        layer: u8,
+    },
+    /// What the network seems to carry, in bits per second, for all the qualities of our video
+    /// together. Said when it changes enough to matter; before the first one, start low.
     Bitrate(u32),
+    /// Which qualities of our video somebody watches: the others are not worth encoding. All of
+    /// them until the server says otherwise.
+    Wanted([bool; MAX_LAYERS]),
     Closed(Reason),
 }
 
@@ -295,9 +316,10 @@ impl VoiceHandle {
         self.sender.clone()
     }
 
-    /// Announces our video, or its end. Only frames of an announced video leave. Later: does
-    /// nothing yet.
-    pub fn publish(&self, _format: Option<VideoFormat>) {}
+    /// Announces our video, the best quality first, or its end when there is none. Only pictures of
+    /// an announced quality leave. To be called again when the size changes; said again by itself
+    /// after a cut. Later: does nothing yet.
+    pub fn publish(&self, _layers: &[VideoFormat]) {}
 
     /// Says what to receive of someone. Kept for when they come back.
     pub fn want(&self, user: Snowflake, want: Want) {
@@ -308,7 +330,8 @@ impl VoiceHandle {
         });
     }
 
-    /// Their video cannot be shown any more. Requests are grouped. Later: does nothing yet.
+    /// The decoder cannot show their video any more. Requests are grouped, and repeated until a
+    /// whole picture comes. Losses on the way need no call. Later: does nothing yet.
     pub fn ask_keyframe(&self, _user: Snowflake) {}
 
     /// To call when the network changed or the computer woke up: checks the connection at once.
@@ -360,20 +383,37 @@ impl Sender {
         }
     }
 
-    /// A whole picture. `layer` 0 is the best quality. Later: does nothing yet.
-    pub fn video(&self, _layer: u8, _frame: Picture<'_>) {}
+    /// All of a picture, in one quality. When the network is late it is dropped, with those that
+    /// need it: [`VoiceEvent::KeyframeWanted`] follows. Later: does nothing yet.
+    pub fn video(&self, _layer: u8, _picture: Picture<'_>) {}
 }
 
 /// A picture of ours, encoded.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Picture<'a> {
-    /// In 1/90000 of a second.
+    /// In 1/90000 of a second. The same for the qualities of one instant.
     pub timestamp: u32,
+    /// Whole, and then with its parameter sets.
     pub keyframe: bool,
     /// As in [`VideoFrame`].
     pub data: &'a [u8],
 }
 
+impl fmt::Debug for VideoFrame<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { user, timestamp, keyframe, data } = self;
+        write!(f, "VideoFrame {{ {user}, {timestamp}, keyframe: {keyframe}, [{} bytes] }}", data.len())
+    }
+}
+
+impl fmt::Debug for Picture<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { timestamp, keyframe, data } = self;
+        write!(f, "Picture {{ {timestamp}, keyframe: {keyframe}, [{} bytes] }}", data.len())
+    }
+}
+
+/// One quality of our video.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct VideoFormat {
     pub width: u32,
@@ -386,9 +426,10 @@ pub struct VideoFormat {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Want {
     pub sound: bool,
-    /// The quality of the video, from 0 for nothing to 100.
+    /// The quality of the video, from 0 for nothing, not even a packet, to 100. Below 100, the
+    /// server may give the small one.
     pub video: u8,
-    /// How large it is shown.
+    /// How large it is drawn: width times height, in real pixels.
     pub pixels: u32,
 }
 

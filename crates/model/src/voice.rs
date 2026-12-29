@@ -57,6 +57,10 @@ fn number<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     Ok(Option::<f64>::deserialize(d)?.unwrap_or_default() as u32)
 }
 
+fn is_zero(number: &u32) -> bool {
+    *number == 0
+}
+
 #[derive(Deserialize)]
 struct Raw<'a> {
     op: u8,
@@ -380,6 +384,9 @@ pub struct SessionDescription {
     pub video_codec: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub media_session_id: Option<String>,
+    /// How often to send a whole picture, in milliseconds (U). 0: only when asked.
+    #[serde(deserialize_with = "number", skip_serializing_if = "is_zero")]
+    pub keyframe_interval: u32,
 }
 
 /// (U)
@@ -392,6 +399,8 @@ pub struct SessionUpdate {
     pub video_codec: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub media_session_id: Option<String>,
+    #[serde(deserialize_with = "number", skip_serializing_if = "is_zero")]
+    pub keyframe_interval: u32,
 }
 
 // ---- People, sound and video ------------------------------------------------
@@ -437,7 +446,8 @@ pub struct ClientDisconnect {
     pub user_id: Snowflake,
 }
 
-/// What a person sends as video (U).
+/// What a person sends as video (U). To be sent once, even empty, before any video is sent or
+/// received: Discord closes the connection otherwise.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Video {
@@ -849,6 +859,12 @@ mod tests {
         };
         assert!(select.codecs[0].encode && !select.codecs[1].encode && select.codecs[1].decode);
         let size = json!({ "type": "source", "width": 0, "height": 0 });
+        // An H.264 decoder alone, then what is to be sent from now on.
+        client(json!({ "op": 14, "d": { "codecs": [{ "name": "H264", "type": "video", "priority": 1000,
+            "payload_type": 103, "rtx_payload_type": 104, "encode": false, "decode": true }] } }));
+        let change = json!({ "op": 14, "d": { "video_codec": "H264", "keyframe_interval": 5000 }, "seq": 2 });
+        let ServerMessage::SessionUpdate(change) = server(change) else { panic!() };
+        assert_eq!((change.video_codec.as_deref(), change.keyframe_interval), (Some("H264"), 5000));
         client(json!({ "op": 12, "d": { "audio_ssrc": 13959, "video_ssrc": 13960, "rtx_ssrc": 13961, "streams": [{
             "type": "video", "rid": "100", "ssrc": 13960, "active": true, "quality": 100, "rtx_ssrc": 13961,
             "max_bitrate": 9000000, "max_framerate": 60, "max_resolution": size }] } }));

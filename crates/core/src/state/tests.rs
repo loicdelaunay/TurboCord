@@ -1642,3 +1642,79 @@ fn permissions_are_explained_as_they_are_decided() {
     world.receive("GUILD_UPDATE", json!({ "id": GUILD.to_string(), "name": "Rust FR", "owner_id": ME.to_string() }));
     assert_eq!(find(&explain(&world, SECRET), "BAN_MEMBERS"), (true, Reason::Owner));
 }
+
+#[test]
+fn video_stays_within_what_a_server_allows() {
+    use turbocord_model::gateway::VideoLimits;
+    use turbocord_video::{Settings, Source, SourceId};
+    let limits = |world: &World, camera| {
+        let VideoLimits { width, height, framerate, bitrate } = world.state.instances[0].video_limits(camera);
+        (width, height, framerate, bitrate)
+    };
+    let told = |limits: Value| {
+        let mut ready = ready();
+        ready["video_limits"] = limits;
+        ready
+    };
+    let world = World::with(server(), ready());
+    assert_eq!(limits(&world, false), (1920, 1080, 30, 4_000_000), "nothing said");
+    assert_eq!(limits(&world, true), (1280, 720, 30, 2_500_000));
+
+    let generous = told(json!({ "width": 9999, "height": 1440, "framerate": 60, "bitrate": 8_000_000 }));
+    assert_eq!(limits(&World::with(server(), generous.clone()), false), (3840, 1440, 60, 8_000_000));
+    // What official Discord sells is not taken, even if it were offered.
+    let free = (1280, 720, 30, 2_500_000);
+    assert_eq!(limits(&World::with(Endpoints::discord(), generous), false), free);
+    assert_eq!(limits(&World::with(server(), told(json!("many"))), false), (1920, 1080, 30, 4_000_000));
+    assert_eq!(
+        limits(&World::with(server(), told(json!({ "width": 0, "bitrate": 0 }))), false),
+        (160, 1080, 30, 100_000)
+    );
+
+    let asked = Settings { width: 3840, height: 2160, framerate: 144, ..Settings::default() };
+    let discord = World::with(Endpoints::discord(), ready());
+    let screen = discord.state.instances[0].allowed_video(&Source::Screen(SourceId("1".into())), asked);
+    assert_eq!((screen.width, screen.height, screen.framerate, screen.layers), (1280, 720, 30, 1));
+    assert_eq!(discord.state.instances[0].allowed_video(&Source::Camera(None), asked).layers, 2);
+}
+
+#[test]
+fn video_needs_a_call_a_permission_and_something_to_watch() {
+    let stream = Permissions::STREAM.bits().to_string();
+    let mut world = World::with(server(), ready());
+    assert_eq!(world.state.sharing_refused(), Some(VideoEnd::NoCall));
+    let call = Call {
+        channel: key(LOUNGE),
+        guild: key(GUILD),
+        status: CallStatus::Connected,
+        since: None,
+        encrypted: None,
+        code: None,
+        people: Default::default(),
+        speaking: false,
+    };
+    world.state.call = Some(call);
+    assert_eq!(world.state.sharing_refused(), None);
+    assert_eq!(world.state.watching_refused(key(FRIEND)), Some(VideoEnd::NothingShared));
+    let elsewhere = Key::new(InstanceId(2), Snowflake(FRIEND));
+    assert_eq!(world.state.watching_refused(elsewhere), Some(VideoEnd::NoCall));
+    let place = |channel: u64| {
+        json!({
+            "guild_id": GUILD.to_string(), "channel_id": channel.to_string(), "user_id": FRIEND.to_string(),
+            "session_id": "x", "self_stream": true,
+        })
+    };
+    world.receive("VOICE_STATE_UPDATE", place(LOUNGE));
+    assert_eq!(world.state.watching_refused(key(FRIEND)), None);
+    world.receive("VOICE_STATE_UPDATE", place(GENERAL));
+    assert_eq!(world.state.watching_refused(key(FRIEND)), Some(VideoEnd::NothingShared));
+
+    world.receive(
+        "CHANNEL_UPDATE",
+        json!({ "id": LOUNGE.to_string(), "guild_id": GUILD.to_string(), "type": 2, "name": "Lounge",
+            "permission_overwrites": [{ "id": GUILD.to_string(), "type": 0, "allow": "0", "deny": stream }] }),
+    );
+    assert_eq!(world.state.sharing_refused(), Some(VideoEnd::Forbidden));
+    // Nobody can refuse it in a private conversation.
+    assert!(world.state.permissions(key(DM)).contains(Permissions::STREAM));
+}

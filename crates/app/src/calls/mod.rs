@@ -5,6 +5,7 @@ mod code;
 mod page;
 mod panel;
 mod person;
+pub mod video;
 
 pub use page::VoicePage;
 pub use panel::CallPanel;

@@ -13,6 +13,7 @@ pub fn received(notice: Notice, cx: &mut App) {
         // The banner of the instance says it, for as long as it lasts.
         Notice::LoginExpired(_) => {}
         Notice::CallEnded { channel, why } => calls::ended(channel, &why, cx),
+        Notice::VideoEnded { why, .. } => toast(calls::video::end(&why, cx.lang()), cx),
         Notice::ActionRequired(_, message) => toast(message, cx),
         Notice::SaveFailed => toast(cx.t(crate::i18n::errors::SAVE_FAILED), cx),
         Notice::Autocomplete { nonce, choices, .. } => {

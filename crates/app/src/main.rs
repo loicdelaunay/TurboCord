@@ -78,7 +78,9 @@ use turbocord_update::Installation;
 const PICTURES: usize = 48 << 20;
 
 fn main() -> ExitCode {
-    // Compiling a plugin happens in a process of its own, which this may be.
+    // Decoding the video of a stranger, and compiling a plugin, happen in processes of their own,
+    // which this may be.
+    turbocord_core::video::run_decoder();
     turbocord_plugin_host::run_compiler();
     background::share_free_memory();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();

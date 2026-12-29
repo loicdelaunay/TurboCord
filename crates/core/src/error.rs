@@ -22,6 +22,9 @@ pub enum Error {
     /// No call there.
     #[error(transparent)]
     Call(#[from] crate::state::CallEnd),
+    /// No video.
+    #[error(transparent)]
+    Video(#[from] crate::state::VideoEnd),
     #[error("sound: {0}")]
     Sound(#[from] turbocord_audio::Error),
     /// The application is closing.

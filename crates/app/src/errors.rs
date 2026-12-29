@@ -16,6 +16,7 @@ pub fn describe(error: &Error, lang: Lang) -> SharedString {
         Error::Io(_) => t::IO,
         Error::Interrupted => t::INTERRUPTED,
         Error::Call(why) => return crate::calls::end(why, lang).into(),
+        Error::Video(why) => return crate::calls::video::end(why, lang).into(),
         Error::Sound(error) => return crate::calls::sound(error, lang).into(),
         Error::Client(e) => return of_client(e, lang),
     };

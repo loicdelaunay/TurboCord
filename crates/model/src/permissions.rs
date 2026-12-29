@@ -16,6 +16,8 @@ bitflags! {
         const ADD_REACTIONS = 1 << 6;
         const VIEW_AUDIT_LOG = 1 << 7;
         const PRIORITY_SPEAKER = 1 << 8;
+        /// "Video": a camera as well as a screen. Watching only takes [`Self::CONNECT`]. There is
+        /// no other bit for either, and everyone has it in a private call.
         const STREAM = 1 << 9;
         const VIEW_CHANNEL = 1 << 10;
         const SEND_MESSAGES = 1 << 11;
