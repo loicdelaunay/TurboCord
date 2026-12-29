@@ -62,7 +62,9 @@ fn shown(state: &State) -> impl Iterator<Item = &Instance> {
 impl Banners {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let follow = follow(cx, |_, batch, cx| {
-            if batch.instances() || batch.has(Change::Tabs) || batch.has(Change::Secrets) {
+            // A new version waits for the end of a call.
+            let call = batch.has(Change::Call);
+            if batch.instances() || batch.has(Change::Tabs) || batch.has(Change::Secrets) || call {
                 cx.notify();
             }
         });
