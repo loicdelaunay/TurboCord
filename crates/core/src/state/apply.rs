@@ -244,6 +244,10 @@ impl State {
             instance.guilds.values().flat_map(|g| g.channels.keys().chain(g.threads.keys())).copied().collect();
         instance.homes.retain(|channel, _| kept.contains(channel));
         instance.private_channels = ready.private_channels;
+        // Those that go on are told again.
+        if !std::mem::take(&mut instance.calls).is_empty() {
+            fx.change(Change::Call);
+        }
         instance.users.extend(ready.users);
         instance.presences = ready.presences;
         instance.video_limits = ready.video_limits;
@@ -291,6 +295,14 @@ impl State {
         }
         instance.connection = connection;
         fx.change(Change::Connection(id));
+        let gone = matches!(connection, Connection::LoggedOut | Connection::Off | Connection::Refused(_));
+        if !instance.calls.is_empty() {
+            // Nothing rings meanwhile. Without a connection to come back, nothing is known any more.
+            if gone {
+                instance.calls.clear();
+            }
+            fx.change(Change::Call);
+        }
         if connection != Connection::Online && !instance.typing.is_empty() {
             let typing = instance.typing.drain().flat_map(|(c, list)| list.into_iter().map(move |t| (c, t.user)));
             fx.stopped.extend(typing.map(|(channel, user)| (Key::new(id, channel), user)));
@@ -325,10 +337,7 @@ impl State {
             | Event::WebhooksUpdate(_)
             // For `core::call`.
             | Event::VoiceServerUpdate(_)
-            // Calls of private channels and streams are still to come: see docs/VOICE.md.
-            | Event::CallCreate(_)
-            | Event::CallUpdate(_)
-            | Event::CallDelete(_)
+            // Streams are still to come: see docs/VOICE.md.
             | Event::StreamCreate(_)
             | Event::StreamServerUpdate(_)
             | Event::StreamUpdate(_)
@@ -512,7 +521,11 @@ impl State {
                     fx.work.push(Work::Sync);
                     fx.change(Change::Tabs);
                 }
+                let channel = c.id;
                 instance.channel_changed(*c, &shown, fx);
+                if instance.calls.contains_key(&channel) {
+                    self.heed(key(channel), fx);
+                }
             }
             Event::ChannelDelete(c) => {
                 let mut gone = vec![c.id];
@@ -535,6 +548,9 @@ impl State {
                     }
                     None => {
                         instance.private_channels.remove(&c.id);
+                        if instance.calls.remove(&c.id).is_some() {
+                            fx.change(Change::Call);
+                        }
                         fx.change(Change::PrivateChannels);
                     }
                 }
@@ -768,8 +784,15 @@ impl State {
             Event::InteractionFailure(failed) => {
                 return fx.notices.push(Notice::InteractionFailed { instance: id, nonce: failed.nonce });
             }
+            Event::CallCreate(call) | Event::CallUpdate(call) => return self.call_told(id, call, fx),
+            Event::CallDelete(call) => return self.call_over(id, call.channel_id, fx),
             Event::VoiceStateUpdate(mut voice) => {
-                let Some(guild_id) = voice.guild_id else { return };
+                let elsewhere = voice.channel_id.is_some() && !instance.calls.is_empty();
+                let Some(guild_id) = voice.guild_id else { return self.private_voice(id, voice, fx) };
+                if elsewhere {
+                    self.private_voice(id, voice.clone(), fx);
+                }
+                let Some(instance) = self.instance_mut(id) else { return };
                 let Some(guild) = instance.guilds.get_mut(&guild_id) else { return };
                 // Nothing else names someone who never wrote.
                 if let Some(member) = voice.member.take().filter(|_| voice.channel_id.is_some()) {

@@ -88,7 +88,16 @@ const GROUPS: &[(Text, &[Line])] = &[
             (t::CLOSE_PANE, &["ctrl shift w"]),
         ],
     ),
-    (calls::CALLS, &[(calls::SHORTCUT_MUTE, &["ctrl shift M"]), (calls::SHORTCUT_DEAFEN, &["ctrl shift D"])]),
+    (
+        calls::CALLS,
+        &[
+            (calls::SHORTCUT_MUTE, &["ctrl shift M"]),
+            (calls::SHORTCUT_DEAFEN, &["ctrl shift D"]),
+            (calls::SHORTCUT_ANSWER, &["ctrl enter"]),
+            (calls::SHORTCUT_DECLINE, &["esc"]),
+            (calls::SHORTCUT_CALL, &["ctrl '"]),
+        ],
+    ),
     (t::WINDOW, &[(t::SETTINGS, &["ctrl ,"]), (t::ZOOM, &["ctrl +", "ctrl -", "ctrl 0"]), (t::HELP, &["ctrl /"])]),
 ];
 

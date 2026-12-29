@@ -24,8 +24,9 @@ use turbocord_ui::{
 struct Shown {
     channel: Key,
     status: CallStatus,
-    /// The channel and its guild.
+    /// The channel and its guild, or the conversation.
     place: SharedString,
+    private: bool,
     /// The server, when there are several.
     origin: Option<SharedString>,
     encrypted: Option<bool>,
@@ -35,13 +36,18 @@ struct Shown {
 
 fn shown(state: &State, lang: Lang) -> Option<Shown> {
     let call = state.call.as_ref()?;
-    let guild = state.guild(call.guild).map(|g| g.info.name.clone()).unwrap_or_default();
+    let channel = state.channel_name(call.channel);
+    let place = match call.guild {
+        Some(guild) => format!("{channel} / {}", state.guild(guild).map_or("", |g| &g.info.name)),
+        None => channel,
+    };
     let several = state.instances.len() > 1;
     let origin = state.instance(call.channel.instance).filter(|_| several).map(|i| i.config.name.clone().into());
     Some(Shown {
         channel: call.channel,
         status: call.status,
-        place: format!("{} / {guild}", state.channel_name(call.channel)).into(),
+        place: place.into(),
+        private: call.guild.is_none(),
         origin,
         encrypted: call.encrypted,
         since: call.since.filter(|_| state.settings.features.call_timer),
@@ -83,7 +89,15 @@ impl CallPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let follow = follow(cx, |this: &mut Self, batch, cx| {
             let mine = |c: &Change| {
-                matches!(c, Change::Call | Change::Settings | Change::Guild(_) | Change::Guilds | Change::Channels(_))
+                matches!(
+                    c,
+                    Change::Call
+                        | Change::Settings
+                        | Change::Guild(_)
+                        | Change::Guilds
+                        | Change::Channels(_)
+                        | Change::PrivateChannels
+                )
             };
             if batch.any(mine) || batch.instances() {
                 this.refresh(cx);
@@ -159,7 +173,7 @@ impl Render for CallPanel {
         let line = |text: SharedString| {
             div().truncate().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(text)
         };
-        let open = cx.t(t::OPEN_CHANNEL);
+        let open = cx.t(if shown.private { t::OPEN_CONVERSATION } else { t::OPEN_CHANNEL });
         let place = div()
             .id("place")
             .role(Role::Button)

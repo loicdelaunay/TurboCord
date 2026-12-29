@@ -39,7 +39,7 @@ impl Sound {
     fn now(state: &State) -> Self {
         let place = state.call.as_ref().and_then(|call| {
             let me = state.instance(call.channel.instance)?.me.id;
-            calls::place_of(state, call.guild, me)
+            calls::place_of(state, call.guild?, me)
         });
         let place = place.map(|(place, _)| place).unwrap_or_default();
         Self {

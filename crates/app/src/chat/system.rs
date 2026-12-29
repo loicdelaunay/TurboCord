@@ -1,8 +1,11 @@
 //! Messages written by the server: who, then what they did.
 
-use super::rows::Row;
-use crate::i18n::{Lang, Text, system as t};
-use turbocord_core::{Key, State};
+use super::rows::{Row, written_at};
+use crate::{
+    format,
+    i18n::{Lang, Text, calls, system as t},
+};
+use turbocord_core::{Key, State, clock};
 use turbocord_model::{Message, MessageKind};
 use turbocord_ui::icons::Glyph;
 
@@ -27,7 +30,7 @@ pub fn describe(state: &State, channel: Key, message: &Message, lang: Lang) -> O
             plain(Glyph::Logout, t::LEFT)
         }
         MessageKind::RecipientRemove => Some((Glyph::Logout, t::removed(lang, first_mention()))),
-        MessageKind::Call => plain(Glyph::Voice, t::CALL),
+        MessageKind::Call => Some(call(state, channel, message, lang)),
         MessageKind::ChannelNameChange => Some((Glyph::Edit, t::renamed(lang, &message.content))),
         MessageKind::ChannelIconChange => plain(Glyph::Image, t::ICON),
         MessageKind::ChannelPinnedMessage => plain(Glyph::Pin, t::PINNED),
@@ -54,6 +57,50 @@ pub fn describe(state: &State, channel: Key, message: &Message, lang: Lang) -> O
             Some((Glyph::CheckCircle, t::poll_result(lang, text)))
         }
         MessageKind::Unknown(_) => plain(Glyph::Info, t::UNKNOWN),
+    }
+}
+
+/// How a call went: it goes on, it lasted, or it was missed.
+fn call(state: &State, channel: Key, message: &Message, lang: Lang) -> (Glyph, String) {
+    let me = state.instance(channel.instance).map(|i| i.me.id);
+    let over =
+        message.call.as_deref().and_then(|call| Some((call, clock::parse_iso(call.ended_timestamp.as_deref()?)?)));
+    let Some((call, end)) = over else { return (Glyph::Call, t::CALL.get(lang).to_owned()) };
+    let there = |user| call.participants.contains(&user);
+    if call.participants.len() < 2 && me == Some(message.author.id) {
+        return (Glyph::CallEnd, t::CALL_UNANSWERED.get(lang).to_owned());
+    }
+    if me.is_some_and(|me| !there(me)) {
+        return (Glyph::CallEnd, t::CALL_MISSED.get(lang).to_owned());
+    }
+    let lasted = end.saturating_sub(written_at(message)) / 60_000;
+    let text = if lasted == 0 {
+        t::CALL_SHORT.get(lang).to_owned()
+    } else {
+        t::call_lasted(lang, format::duration(lasted * 60))
+    };
+    (Glyph::Call, text)
+}
+
+/// The button of the message of a call: to join it, or to call when it had no answer. `None` when
+/// there is nothing to do, or when we are in it.
+pub fn call_button(state: &State, channel: Key, message: &Message) -> Option<Text> {
+    let call = message.call.as_deref().filter(|_| message.kind == MessageKind::Call)?;
+    let going_on = state.private_call(channel);
+    if state.call.as_ref().is_some_and(|ours| ours.channel == channel) || state.call_refused(channel).is_some() {
+        return None;
+    }
+    if call.ended_timestamp.is_none() {
+        // One whose end was not told, by a server that stopped, leads nowhere.
+        return going_on.filter(|on| on.message == Some(message.id)).map(|_| calls::JOIN);
+    }
+    let me = state.instance(channel.instance)?.me.id;
+    if going_on.is_some() {
+        None
+    } else if !call.participants.contains(&me) {
+        Some(calls::CALL_BACK)
+    } else {
+        (call.participants.len() < 2 && message.author.id == me).then_some(calls::CALL_AGAIN)
     }
 }
 
@@ -94,6 +141,33 @@ mod tests {
                 assert!(found.is_none_or(|(_, text)| !text.is_empty() && !text.contains('{')));
             }
         }
+    }
+
+    #[test]
+    fn a_call_says_how_it_went() {
+        let state = State::default();
+        let channel = Key::new(InstanceId(1), Snowflake(1));
+        let said = |minutes: Option<u64>, people: &[u64]| {
+            let start = Snowflake::from_timestamp_ms(1_700_000_000_000);
+            let ended = minutes.map(|m| clock::to_iso(start.timestamp_ms() + m * 60_000 + 5_000));
+            let call = turbocord_model::MessageCall {
+                participants: people.iter().copied().map(Snowflake).collect(),
+                ended_timestamp: ended,
+            };
+            let message = Message {
+                id: start,
+                timestamp: clock::to_iso(start.timestamp_ms()),
+                kind: MessageKind::Call,
+                call: Some(Box::new(call)),
+                ..Default::default()
+            };
+            (describe(&state, channel, &message, Lang::English).unwrap().1, call_button(&state, channel, &message))
+        };
+        assert_eq!(said(None, &[1]).0, "started a call.");
+        assert_eq!(said(Some(0), &[1, 2]).0, "started a call that lasted less than a minute.");
+        assert_eq!(said(Some(125), &[1, 2]).0, "started a call that lasted 2 h 5 min.");
+        // Of a conversation that is not known.
+        assert_eq!(said(Some(1), &[1]).1, None);
     }
 
     #[test]

@@ -73,7 +73,7 @@ impl Tray {
         };
         let _ = self.icon.set_tooltip(Some(text));
         self.silence.set_checked(look.silent);
-        if (former.lang, former.calling) != (look.lang, look.calling) {
+        if (former.lang, former.calling, former.called) != (look.lang, look.calling, look.called) {
             self.silence.set_text(Command::Silence.label(look).get(look.lang));
             for (command, entry) in &self.entries {
                 entry.set_text(command.label(look).get(look.lang));
@@ -86,6 +86,8 @@ impl Tray {
 const fn id(command: Command) -> &'static str {
     match command {
         Command::Open => "open",
+        Command::Answer => "answer",
+        Command::Decline => "decline",
         Command::Microphone => "microphone",
         Command::HangUp => "hang-up",
         Command::Silence => "silence",
@@ -131,9 +133,9 @@ impl System {
     }
 
     pub fn notify(&self, bubble: Bubble, cx: &App) {
-        let buttons = bubble.message.then_some(Answer::BUTTONS).into_iter().flatten();
+        let buttons = bubble.kind.buttons().iter();
         let actions = buttons
-            .map(|(id, label)| SystemNotificationAction { id: id.into(), label: label.get(bubble.lang).into() })
+            .map(|(id, label)| SystemNotificationAction { id: (*id).into(), label: label.get(bubble.lang).into() })
             .collect();
         cx.show_system_notification(SystemNotification {
             tag: bubble.tag.into(),

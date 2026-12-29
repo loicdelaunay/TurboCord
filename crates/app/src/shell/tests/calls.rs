@@ -105,6 +105,17 @@ impl Guest {
         until(|| self.core.read(|s| s.call.as_ref().is_some_and(|c| c.status == CallStatus::Connected)));
     }
 
+    /// The conversation with `alice`, as they see it.
+    fn conversation(&self, app: &App) -> Key {
+        let alice = app.core.read(|s| s.instances[0].me.id);
+        app._runtime.block_on(self.core.private_channel(self.id, vec![alice])).unwrap()
+    }
+
+    fn calls(&self, app: &App, channel: Key) {
+        app._runtime.block_on(self.core.start_call(channel)).unwrap();
+        until(|| self.core.read(|s| s.call.as_ref().is_some_and(|c| c.status == CallStatus::Connected)));
+    }
+
     fn place(&self) -> Option<Snowflake> {
         self.core.read(|s| s.instance(self.id)?.guilds.values().find_map(|g| g.voice.get(&self.user)?.channel_id))
     }
@@ -476,4 +487,101 @@ fn a_test_ends_with_its_page(cx: &mut TestAppContext) {
     // The page looks for devices on a runtime that ends before the window.
     app.press("escape");
     app.settle();
+}
+
+#[gpui_kit::test]
+fn a_call_is_answered_from_wherever_one_is(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let bob = app.guest("bob");
+    let theirs = bob.conversation(&app);
+    let dm = Key::new(app.channels[0].instance, theirs.id);
+    let ringing = |app: &mut App| app.until(|s| s.incoming().iter().any(|call| call.channel == dm));
+    let (card, decline, answer) =
+        (format!("incoming-{}", dm.id), format!("decline-{}", dm.id), format!("answer-{}", dm.id));
+    assert!(app.bounds(&card).is_none());
+    bob.calls(&app, theirs);
+    ringing(&mut app);
+    // Over a page too, and without taking the keyboard.
+    app.cx.update(|window, cx| settings::open(settings::Page::default(), window, cx));
+    let (window, shown) = (app.cx.update(|window, _| window.bounds().size), app.bounds(&card).unwrap());
+    assert!(shown.left() >= px(0.0) && shown.right() <= window.width);
+    // Refused there, and the other one goes on waiting.
+    app.click(&decline, Modifiers::none());
+    app.until(|s| s.incoming().is_empty());
+    assert!(app.bounds(&card).is_none());
+    until(|| bob.core.read(|s| s.private_call(theirs).is_some_and(|call| call.ringing.is_empty())));
+    assert!(bob.core.read(|s| s.call.is_some()) && app.call().is_none());
+
+    // Called again, and answered: the page gives way to the conversation, with its call above.
+    app._runtime.block_on(bob.core.ring(theirs, None)).unwrap();
+    ringing(&mut app);
+    app.click(&answer, Modifiers::none());
+    app.connected(dm);
+    assert_eq!(app.core.read(|s| s.tabs().active().location.channel()), Some(dm));
+    for drawn in ["call-panel".to_owned(), "call-area".to_owned(), format!("person-{}", bob.user)] {
+        assert!(app.bounds(&drawn).is_some(), "{drawn} is not drawn");
+    }
+    assert!(app.bounds(&card).is_none());
+    // There is still room for the messages and for the field.
+    let area = app.bounds("call-area").unwrap();
+    let pane = app.cx.update(|window, _| window.bounds().size.height);
+    assert!(area.size.height < pane * 0.5, "{:?} of {pane:?}", area.size.height);
+    // The menu of the other one: how loud they are, and nothing of a moderator.
+    let labels = app.cx.update(|_, cx| menus::user::labels(dm, bob.user, cx));
+    assert!(labels.iter().any(|l| l == "User volume") && !labels.iter().any(|l| l == "Move to"), "{labels:?}");
+    assert!(!labels.iter().any(|l| l == "Call"), "already in it");
+
+    // They leave: we stay, may ring again, then leave.
+    bob.core.leave_call();
+    app.until(|s| s.call.as_ref().is_some_and(|c| c.people.is_empty()));
+    app.settle();
+    assert_eq!(app.call(), Some(dm));
+    app.core.leave_call();
+    app.until(|s| s.private_call(dm).is_none());
+    assert!(app.bounds("call-area").is_none() && app.bounds("call-panel").is_none());
+}
+
+#[gpui_kit::test]
+fn a_missed_call_can_be_returned(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let bob = app.guest("bob");
+    let theirs = bob.conversation(&app);
+    let dm = Key::new(app.channels[0].instance, theirs.id);
+    bob.calls(&app, theirs);
+    app.until(|s| s.incoming().iter().any(|call| call.channel == dm));
+    let label =
+        |app: &mut App| app.cx.update(|_, cx| cx.core().read(|s| calls::mark(s, dm, cx.lang()).map(|m| m.label)));
+    assert_eq!(label(&mut app).as_deref(), Some("Calling you"));
+    // With the keys, whatever is being written.
+    app.core.go(Location::Channel(dm));
+    app.settle();
+    app.press("escape");
+    app.until(|s| s.incoming().is_empty());
+    assert_eq!(label(&mut app).as_deref(), Some("Call in progress"));
+    let message = app.core.read(|s| s.private_call(dm).unwrap().message.unwrap());
+    let button = format!("call-{message}");
+    app.until(|s| s.message(dm, message).is_some());
+    assert!(app.bounds(&button).is_some(), "to join it");
+    bob.core.leave_call();
+    app.until(|s| s.private_call(dm).is_none());
+    app.until(|s| s.message(dm, message).unwrap().message.call.as_ref().unwrap().ended_timestamp.is_some());
+    assert_eq!(label(&mut app), None);
+    // Its button calls back.
+    app.click(&button, Modifiers::none());
+    app.connected(dm);
+    until(|| bob.core.read(|s| s.incoming().iter().any(|call| call.channel == theirs)));
+    assert_eq!(label(&mut app).as_deref(), Some("In a call with you"));
+    app.core.leave_call();
+    app.until(|s| s.call.is_none() && s.private_call(dm).is_none());
+    until(|| bob.core.read(|s| s.incoming().is_empty()));
+    // Then with the shortcut, which they answer with theirs.
+    app.press("ctrl-'");
+    app.connected(dm);
+    app.core.leave_call();
+    app.until(|s| s.private_call(dm).is_none());
+    bob.calls(&app, theirs);
+    app.until(|s| !s.incoming().is_empty());
+    app.press("ctrl-enter");
+    app.connected(dm);
 }

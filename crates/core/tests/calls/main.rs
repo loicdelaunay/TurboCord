@@ -5,6 +5,7 @@
 //! `turbocord-audio`, with a simulated clock.
 
 mod network;
+mod private;
 
 use network::Network;
 use parking_lot::Mutex;
@@ -66,12 +67,20 @@ struct Person {
     ears: Arc<Mutex<Vec<Ear>>>,
     /// Their first account.
     id: InstanceId,
+    /// Of the system, which outlives the application.
+    keyring: Arc<MemoryStore>,
 }
 
 impl World {
     async fn start() -> Self {
+        Self::start_with(|_| {}).await
+    }
+
+    async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let mut world = Self::open(dir, true).await;
+        let mut world = Self::open(dir, false).await;
+        change(&mut world.config);
+        world.run();
         let admin = &world.running.as_ref().unwrap().admin;
         let owner = admin.add_user("alice", PASSWORD, true).unwrap();
         world.guild = admin.create_guild(owner, "Home").unwrap();
@@ -121,10 +130,14 @@ impl World {
 
     /// Opens an application whose microphone hears that tone.
     async fn person(&self, name: &str, tone: f32) -> Person {
+        self.application(name, tone, Arc::default()).await
+    }
+
+    async fn application(&self, name: &str, tone: f32, keyring: Arc<MemoryStore>) -> Person {
         let ears = Arc::<Mutex<Vec<Ear>>>::default();
         let mut config = CoreConfig::new(self.dir.path().join(name), "en-US");
         config.runtime = Some(tokio::runtime::Handle::current());
-        config.secrets = Arc::new(MemoryStore::default());
+        config.secrets = keyring.clone();
         let opened = ears.clone();
         config.backends = Arc::new(move || {
             let (devices, ear) = Synthetic::new(Some(tone));
@@ -134,7 +147,7 @@ impl World {
         let (core, changes) = Core::start(config, Arc::new(NoHooks)).await.unwrap();
         core.update_settings(|settings| settings.voice.sound = Synthetic::settings());
         let (changes, notices) = (Mutex::new(changes), Mutex::default());
-        Person { core, changes, notices, ears, id: InstanceId(0) }
+        Person { core, changes, notices, ears, id: InstanceId(0), keyring }
     }
 
     async fn owner(&self, tone: f32) -> Person {

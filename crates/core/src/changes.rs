@@ -41,8 +41,9 @@ pub enum Change {
     Relationships,
     Settings,
     Tabs,
-    /// The call, who talks in it, its videos (but not their pictures), or our devices. Who comes
-    /// and goes in the channels of a guild is a [`Self::Channels`].
+    /// The call, who talks in it, its videos (but not their pictures), or our devices. Also the calls
+    /// of private conversations, whether they ring here or not. Who comes and goes in the channels of a
+    /// guild is a [`Self::Channels`].
     Call,
     /// The keyring stopped or started working.
     Secrets,
@@ -67,6 +68,8 @@ pub enum Notice {
     InteractionFailed { instance: InstanceId, nonce: Option<String> },
     /// The call is over, or never began, for a reason that is not the user's.
     CallEnded { channel: Key, why: CallEnd },
+    /// We are in the call, but the server refused to call the others.
+    NobodyCalled { channel: Key },
     /// A video of the call is over, or never began, for a reason that is not the user's. The call
     /// goes on.
     VideoEnded { video: VideoId, why: VideoEnd },

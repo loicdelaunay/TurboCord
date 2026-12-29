@@ -1,7 +1,7 @@
 use super::{copy_id, notifications, open_beside, open_in_tab};
 use crate::{
     dialogs::group,
-    i18n::{Translate, menus as t, social},
+    i18n::{Translate, calls, menus as t, social},
     overlay, popups,
     shared::{AppExt, act},
 };
@@ -39,6 +39,19 @@ fn entries(channel: Key, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
         open_in_tab(Location::Channel(channel), cx),
         open_beside(Location::Channel(channel), cx),
     ];
+    let call = cx.core().read(|s| {
+        let ours = s.call.as_ref().is_some_and(|call| call.channel == channel);
+        s.call_refused(channel).is_none().then(|| (ours, s.private_call(channel).is_some()))
+    });
+    if let Some((ours, going_on)) = call {
+        entries.push(match (ours, going_on) {
+            (true, _) => MenuEntry::new(cx.t(calls::LEAVE), |_, cx| cx.core().leave_call()).icon(Glyph::CallEnd),
+            (_, true) => {
+                MenuEntry::new(cx.t(calls::JOIN_VOICE), move |_, cx| crate::calls::join(channel, cx)).icon(Glyph::Call)
+            }
+            _ => MenuEntry::new(cx.t(calls::START), move |_, cx| crate::calls::start(channel, cx)).icon(Glyph::Call),
+        });
+    }
     if let Some(user) = person {
         entries.push(
             MenuEntry::new(cx.t(t::PROFILE), move |window, cx| popups::profile::open(channel, user, at, window, cx))

@@ -6,7 +6,11 @@ texts! {
     added(name) = "added {name} to the group." | "a ajouté {name} au groupe.";
     removed(name) = "removed {name} from the group." | "a retiré {name} du groupe.";
     LEFT = "left the group." | "a quitté le groupe.";
-    CALL = "started a call. Voice is not available in TurboCord yet." | "a lancé un appel. La voix n’est pas encore disponible dans TurboCord.";
+    CALL = "started a call." | "a lancé un appel.";
+    call_lasted(time) = "started a call that lasted {time}." | "a lancé un appel qui a duré {time}.";
+    CALL_SHORT = "started a call that lasted less than a minute." | "a lancé un appel qui a duré moins d’une minute.";
+    CALL_MISSED = "called, and you did not answer." | "a appelé, sans réponse de votre part.";
+    CALL_UNANSWERED = "called, and nobody answered." | "a appelé, et personne n’a répondu.";
     renamed(name) = "changed the name of the group: {name}." | "a changé le nom du groupe : {name}.";
     ICON = "changed the icon of the group." | "a changé l’icône du groupe.";
     PINNED = "pinned a message to this channel." | "a épinglé un message dans ce salon.";

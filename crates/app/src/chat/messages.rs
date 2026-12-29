@@ -5,6 +5,7 @@ use super::{
     content::{Content, contents, names},
     message::Around,
     rows::{Row, RowKey, rows},
+    system,
 };
 use crate::{
     bridge::{Batch, Hub, follow},
@@ -393,6 +394,7 @@ impl Messages {
             let mut lines = rows(window, |user| instance.is_blocked(user));
             for line in &mut lines {
                 line.folded &= !unfolded.contains(&line.item.message.id);
+                line.button = system::call_button(s, channel, &line.item.message).is_some();
                 let known = parsed.get(&line.key).is_some_and(|p| Arc::ptr_eq(&p.item, &line.item));
                 if !known {
                     let message = &line.item.message;

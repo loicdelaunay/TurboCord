@@ -1,7 +1,7 @@
-use crate::cue::Player;
+use crate::cue::{Player, Ringer};
 use crate::decoder::{self, Buffer};
 use crate::limiter::Limiter;
-use crate::{Cue, MAX_VOLUME, Source, decibels, loudness};
+use crate::{Cue, MAX_VOLUME, Ring, Source, decibels, loudness};
 use neteq::api::clock::Clock;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -61,6 +61,7 @@ pub struct Mixer {
     people: Vec<Person>,
     volumes: HashMap<Source, f32>,
     cues: Vec<Player>,
+    ringer: Option<Ringer>,
     /// Ourselves, during the microphone test.
     own: VecDeque<f32>,
     own_ready: bool,
@@ -84,6 +85,7 @@ impl Mixer {
             people: Vec::new(),
             volumes: HashMap::new(),
             cues: Vec::new(),
+            ringer: None,
             own: VecDeque::new(),
             own_ready: false,
             output_gain: 1.0,
@@ -106,6 +108,15 @@ impl Mixer {
         // Ten people arriving together need not make ten noises.
         if self.cues.len() < 3 {
             self.cues.push(Player::new(cue));
+        }
+    }
+
+    pub fn ring(&mut self, ring: Option<Ring>) {
+        match (&mut self.ringer, ring) {
+            (Some(ringer), Some(ring)) if ringer.rings(ring) => {}
+            (_, Some(ring)) => self.ringer = Some(Ringer::new(ring)),
+            (Some(ringer), None) => ringer.stop(),
+            (None, None) => {}
         }
     }
 
@@ -260,6 +271,12 @@ impl Mixer {
             }
         }
         self.cues.retain_mut(|cue| cue.add(output));
+        if let Some(ringer) = &mut self.ringer {
+            ringer.add(output);
+            if ringer.is_over() {
+                self.ringer = None;
+            }
+        }
         let (from, to) = (self.output_gain, clean_volume(self.output_volume));
         for (index, frame) in output.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let gain = slide(from, to, index);

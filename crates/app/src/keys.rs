@@ -59,6 +59,8 @@ actions!(
         // In a call, and for the next one.
         ToggleMicrophone,
         ToggleSound,
+        AnswerCall,
+        StartCall,
         // Windows over the others.
         QuickSwitch,
         ShowShortcuts,
@@ -139,6 +141,9 @@ fn bindings() -> Vec<KeyBinding> {
         "shift-escape" => MarkGuildRead,
         command!("shift-m") => ToggleMicrophone,
         command!("shift-d") => ToggleSound,
+        // Gives way to the field when nobody calls.
+        command!("enter") => AnswerCall,
+        command!("'") => StartCall,
         command!("shift-i") => ToggleTools,
         command!("shift-p") => TogglePerformance,
         command!("q") => Quit,

@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use turbocord_audio::synthetic::{Ear, Synthetic};
 use turbocord_audio::{
-    Activation, Backend, Controls, Cue, DeviceState, Encoded, Engine, Error, Event, Host, Playback, Received, Settings,
-    Source,
+    Activation, Backend, Controls, Cue, DeviceState, Encoded, Engine, Error, Event, Host, Playback, Received, Ring,
+    Settings, Source,
 };
 
 /// The tone of each person, far enough from the others and their multiples.
@@ -359,6 +359,16 @@ fn muting_closes_the_microphone_and_sleeping_costs_nothing() {
     one.engine.play(Cue::Muted);
     wait("the cue", Duration::from_secs(2), || one.ear.open().1);
     wait("the end of the cue", Duration::from_secs(2), || !one.ear.open().1);
+    // So does a telephone, which goes on until it is stopped, without a microphone.
+    let still = Controls { deafened: true, ..Default::default() };
+    one.engine.control(Controls { ring: Some(Ring::Called), ..still });
+    let loud = || one.ear.played(Duration::from_millis(300)).iter().any(|sample| sample.abs() > 0.05);
+    wait("ringing", Duration::from_secs(5), loud);
+    let time = one.ear.time();
+    wait("another time", Duration::from_secs(20), || one.ear.time() > time + Duration::from_secs(3) && loud());
+    assert_eq!(one.ear.open(), (false, true));
+    one.engine.control(still);
+    wait("silence", Duration::from_secs(2), || one.ear.open() == (false, false));
 
     one.engine.control(Controls { muted: false, ..Default::default() });
     wait("both again", Duration::from_secs(2), || one.ear.open() == (true, true));

@@ -33,14 +33,16 @@ pub struct Row {
     pub unread: bool,
     /// Written by someone blocked: folded.
     pub folded: bool,
+    /// The message of a call, with a button below.
+    pub button: bool,
 }
 
 impl Row {
     /// Whether it must be measured again.
     pub fn differs(&self, other: &Self) -> bool {
         !Arc::ptr_eq(&self.item, &other.item)
-            || (self.grouped, self.day, self.unread, self.folded)
-                != (other.grouped, other.day, other.unread, other.folded)
+            || (self.grouped, self.day, self.unread, self.folded, self.button)
+                != (other.grouped, other.day, other.unread, other.folded, other.button)
     }
 }
 
@@ -102,7 +104,16 @@ fn rows_of<'a>(
                 && former.flags.contains(MessageFlags::EPHEMERAL) == message.flags.contains(MessageFlags::EPHEMERAL)
                 && at.saturating_sub(a.at) < TOGETHER
         });
-        rows.push(Row { key, item: item.clone(), at, grouped, day: new_day.then_some(day), unread, folded });
+        rows.push(Row {
+            key,
+            item: item.clone(),
+            at,
+            grouped,
+            day: new_day.then_some(day),
+            unread,
+            folded,
+            button: false,
+        });
     }
     rows
 }

@@ -31,7 +31,7 @@ pub use user_panel::account;
 use crate::{
     accounts::Accounts,
     bridge::Batch,
-    calls::{self, CallPanel},
+    calls::{self, CallPanel, IncomingCalls},
     chat::{Composer, Desk},
     dev, dialogs, keys, look,
     overlay::{self, Overlays},
@@ -72,6 +72,7 @@ pub struct Shell {
     rail: Entity<rail::Rail>,
     sidebar: Entity<sidebar::Sidebar>,
     call: Entity<CallPanel>,
+    incoming: Entity<IncomingCalls>,
     player: Entity<PlayerCard>,
     user: Entity<user_panel::UserPanel>,
     banners: Entity<banners::Banners>,
@@ -146,6 +147,7 @@ impl Shell {
             rail: cx.new(rail::Rail::new),
             sidebar: cx.new(|cx| sidebar::Sidebar::new(window, cx)),
             call: cx.new(|cx| CallPanel::new(window, cx)),
+            incoming: cx.new(IncomingCalls::new),
             player: cx.new(|cx| PlayerCard::new(window, cx)),
             user: cx.new(user_panel::UserPanel::new),
             banners: cx.new(banners::Banners::new),
@@ -430,6 +432,8 @@ impl Shell {
             cx.notify();
         } else if self.aside.is_some() {
             self.close_aside(window, cx);
+        } else if let Some(channel) = calls::first_incoming(cx) {
+            calls::decline(channel, cx);
         } else if let Some(channel) = active_channel(cx) {
             cx.core().mark_read(channel);
             self.active(cx).read(cx).messages().clone().update(cx, |m, cx| m.show_present(cx));
@@ -543,7 +547,8 @@ impl Render for Shell {
             .children(drawer.filter(|_| self.page.is_none()))
             .children(aside_over.filter(|_| self.page.is_none()))
             .children(self.page.is_none().then(|| self.downloads.clone()))
-            .child(self.overlays.clone());
+            .child(self.overlays.clone())
+            .child(self.incoming.clone());
         let content = crate::voice::listen(content, window, cx);
         turbocord_ui::root(self.shortcuts(content, cx), cx)
     }
@@ -617,6 +622,20 @@ impl Shell {
             })
             // Whatever covers the conversations: a microphone does not wait.
             .on_action(|_: &ToggleMicrophone, _, cx| calls::toggle_microphone(cx))
+            .on_action(|_: &AnswerCall, _, cx| match calls::first_incoming(cx) {
+                Some(channel) => calls::answer(channel, cx),
+                None => cx.propagate(),
+            })
+            .on_action(self.here(cx, |_, _: &StartCall, _, cx| {
+                let private = |channel: &Key| {
+                    cx.core().read(|s| {
+                        s.instance(channel.instance).is_some_and(|i| i.private_channels.contains_key(&channel.id))
+                    })
+                };
+                if let Some(channel) = active_channel(cx).filter(private) {
+                    calls::start(channel, cx);
+                }
+            }))
             .on_action(|_: &ToggleSound, _, cx| calls::toggle_sound(cx))
             .on_action(|_: &OpenSettings, window, cx| settings::open(settings::Page::default(), window, cx))
             .on_action(|_: &Quit, _, cx| cx.quit())

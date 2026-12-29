@@ -263,7 +263,7 @@ impl Sidebar {
     pub fn whole(this: &Entity<Self>, cx: &App) -> AnyElement {
         // GPUI draws all of a cached view again as soon as one of its parts has changed: while people
         // talk in there, only the lines are kept.
-        let live = cx.core().read(|s| s.call.as_ref().map(|call| call.guild));
+        let live = cx.core().read(|s| s.call.as_ref().and_then(|call| call.guild));
         if live.is_some() && live == this.read(cx).guild {
             return div().flex_1().min_h_0().w_full().child(this.clone()).into_any_element();
         }
@@ -577,6 +577,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
         avatar: Option<Source>,
         presence: Option<Presence>,
         detail: Option<SharedString>,
+        call: Option<turbocord_ui::channels::VoiceMark>,
     }
     let several = |s: &State| s.instances.len() > 1;
     let origin = |s: &State, id: InstanceId| s.instance(id).map(|i| i.config.name.clone());
@@ -586,7 +587,9 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
         let channel = instance.private_channels.get(&key.id)?;
         let person = (channel.kind == ChannelKind::Dm).then(|| instance.recipients(channel).next()).flatten();
         let status = person.and_then(|u| instance.presences.get(&u.id));
+        let call = calls::mark(s, key, lang);
         let detail = match person {
+            _ if call.is_some() => call.as_ref().map(|call| call.label.to_string()),
             Some(_) => status.and_then(status_text),
             None => Some(t::members(lang, channel.recipient_ids.len() as u64 + 1)),
         };
@@ -603,6 +606,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
             avatar: images::conversation(instance, channel, side),
             presence: person.map(|_| presence(status.map(|p| p.status))),
             detail: (!detail.is_empty()).then(|| detail.into()),
+            call,
         })
     });
     let Some(view) = view else { return div().into_any_element() };
@@ -620,6 +624,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
     )
     .called(cx.core().read(|s| s.channel_name(key)))
     .subtitle(view.detail)
+    .mark(view.call)
     .selected(shown == Some(key))
     .unread(c.badge.unread)
     .mentions(c.badge.mentions)

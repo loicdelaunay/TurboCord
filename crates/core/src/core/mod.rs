@@ -233,7 +233,8 @@ impl Core {
             let before = state.settings.clone();
             f(&mut state.settings);
             inner.tools.enable(state.settings.developer_mode);
-            (before != state.settings, before.voice != state.settings.voice)
+            let ringing = before.notifications != state.settings.notifications;
+            (before != state.settings, ringing || before.voice != state.settings.voice)
         };
         if sound {
             inner.order(call::Order::Refresh);

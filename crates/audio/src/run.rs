@@ -144,6 +144,7 @@ pub fn start(
             let mut mixer = Mixer::new(Arc::new(clock));
             mixer.output_volume = settings.output_volume;
             mixer.deafened = controls.deafened;
+            mixer.ring(controls.ring);
             let run = Run {
                 shared: given,
                 settings,
@@ -376,6 +377,7 @@ impl Run {
         if let Some(controls) = orders.controls {
             self.microphone.set_bitrate(controls.bitrate);
             self.mixer.deafened = controls.deafened;
+            self.mixer.ring(controls.ring);
             if !controls.monitor {
                 self.mixer.stop_hearing_oneself();
                 if self.controls.monitor {
@@ -408,7 +410,8 @@ impl Run {
             self.cues_since = None;
         }
         let input = !self.controls.muted || self.controls.monitor;
-        let output = !self.controls.deafened || self.controls.monitor || self.mixer.has_cues();
+        let output =
+            !self.controls.deafened || self.controls.monitor || self.controls.ring.is_some() || self.mixer.has_cues();
         let input = input.then(|| self.settings.input.clone());
         let output = output.then(|| self.settings.output.clone());
 

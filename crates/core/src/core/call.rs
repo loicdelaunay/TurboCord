@@ -66,11 +66,14 @@ pub type Backends = Arc<dyn Fn() -> Box<dyn Backend> + Send + Sync>;
 pub(super) enum Order {
     Join {
         channel: Key,
-        guild: Key,
+        /// `None` in a private conversation.
+        guild: Option<Key>,
+        /// Calls the others once we are there.
+        ring: bool,
     },
     /// Answers once it is done.
     Leave(Option<oneshot::Sender<()>>),
-    /// The settings changed, or whether we are muted.
+    /// The settings changed, or whether we are muted, or who calls whom.
     Refresh,
     /// The key to talk is held, or not any more.
     Talk(bool),
@@ -132,9 +135,50 @@ pub struct CallMeasures {
 }
 
 impl Core {
-    /// Joins a voice channel, leaving the one where we were, on any instance. Returns at once: what
-    /// follows is in [`State::call`], or a [`Notice::CallEnded`].
+    /// Joins a voice channel or the call of a conversation, leaving the one where we were, on any
+    /// instance. Also answers a call that rings. Returns at once: what follows is in [`State::call`],
+    /// or a [`Notice::CallEnded`].
     pub fn join_call(&self, channel: Key) -> Result<()> {
+        self.join(channel, false)
+    }
+
+    /// Calls the people of a private conversation: joins its call, and has it ring at them. When
+    /// there is a call already, only joins it.
+    pub async fn start_call(&self, channel: Key) -> Result<()> {
+        if self.read(|state| state.private_call(channel).is_some()) {
+            return self.join(channel, false);
+        }
+        // Before anything is heard: a server says no in silence afterwards.
+        let info = self.request(channel.instance, move |rest| async move { rest.call_info(channel.id).await }).await?;
+        if !info.ringable {
+            return Err(CallEnd::CannotCall.into());
+        }
+        self.join(channel, true)
+    }
+
+    /// Calls someone again, or everybody who is not there. We have to be in the call.
+    pub async fn ring(&self, channel: Key, person: Option<Snowflake>) -> Result<()> {
+        let people = person.map(|person| vec![person]);
+        self.request(channel.instance, move |rest| async move { rest.ring(channel.id, people.as_deref()).await }).await
+    }
+
+    /// Stops calling someone.
+    pub async fn stop_ringing(&self, channel: Key, person: Snowflake) -> Result<()> {
+        self.request(channel.instance, move |rest| async move { rest.stop_ringing(channel.id, &[person]).await }).await
+    }
+
+    /// Refuses a call that rings here, and on our other devices.
+    pub async fn refuse_call(&self, channel: Key) -> Result<()> {
+        let me = self.0.update(|state, fx| {
+            state.refuse(channel, fx);
+            state.instance(channel.instance).map(|i| i.me.id)
+        });
+        // At once, whatever the server says.
+        self.0.order(Order::Refresh);
+        self.stop_ringing(channel, me.ok_or(Error::UnknownInstance)?).await
+    }
+
+    fn join(&self, channel: Key, ring: bool) -> Result<()> {
         let guild = self.read(|state| {
             let instance = state.instance(channel.instance).ok_or(Error::UnknownInstance)?;
             if instance.connection != Connection::Online {
@@ -145,10 +189,11 @@ impl Core {
             let there = state.call.as_ref().is_some_and(|call| call.channel == channel);
             match state.call_refused(channel) {
                 Some(why) if !there => Err(why.into()),
-                _ => state.guild_of(channel).ok_or(Error::NotFound),
+                _ if instance.private_channels.contains_key(&channel.id) => Ok(None),
+                _ => state.guild_of(channel).map(Some).ok_or(Error::NotFound),
             }
         })?;
-        self.0.order(Order::Join { channel, guild });
+        self.0.order(Order::Join { channel, guild, ring });
         Ok(())
     }
 
@@ -254,6 +299,7 @@ pub(super) async fn run(inner: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<
         heard: BTreeSet::new(),
         talking: false,
         testing: false,
+        ringing_until: None,
     };
     loop {
         let deadline = calls.deadline();
@@ -316,6 +362,8 @@ struct Calls {
     heard: BTreeSet<Snowflake>,
     talking: bool,
     testing: bool,
+    /// When what rings here has rung for too long.
+    ringing_until: Option<Instant>,
 }
 
 /// The call, from the moment it is wanted.
@@ -339,6 +387,8 @@ struct Here {
     lost: Option<Instant>,
     /// Muted and deafened, as last told to the server.
     told: (bool, bool),
+    /// The others are to be called once we are there.
+    ring: bool,
 }
 
 struct Offer {
@@ -419,7 +469,7 @@ impl Host for Mouth {
 }
 
 impl Here {
-    fn new(channel: Key, guild: Key) -> Self {
+    fn new(channel: Key, guild: Option<Key>) -> Self {
         Self {
             call: Call {
                 channel,
@@ -440,7 +490,21 @@ impl Here {
             again: 0,
             lost: Some(Instant::now()),
             told: (false, false),
+            ring: false,
         }
+    }
+
+    /// Whether a server is given for our call, rather than for a former one.
+    fn is_led_by(&self, update: &VoiceServerUpdate) -> bool {
+        match self.call.guild {
+            Some(guild) => update.guild_id == Some(guild.id),
+            None => update.guild_id.is_none() && update.channel_id.is_none_or(|c| c == self.call.channel.id),
+        }
+    }
+
+    /// Why someone put us out: in a private call there are no moderators.
+    fn dismissed(&self) -> CallEnd {
+        if self.call.guild.is_some() { CallEnd::Disconnected } else { CallEnd::Over }
     }
 
     /// The connection is over, and another one is to come.
@@ -458,7 +522,7 @@ impl Calls {
         let lost = here.and_then(|here| here.lost).map(|since| since + LOST);
         let farewell = self.sound.as_ref().and_then(|sound| sound.until);
         let echo = here.filter(|here| here.unasked).and_then(|here| self.asked.get(&here.call.channel.instance));
-        [expected, lost, farewell, echo.map(|(_, until)| *until)].into_iter().flatten().min()
+        [expected, lost, farewell, echo.map(|(_, until)| *until), self.ringing_until].into_iter().flatten().min()
     }
 
     fn time(&mut self, inner: &Arc<Inner>) {
@@ -485,7 +549,7 @@ impl Calls {
 
     fn order(&mut self, inner: &Arc<Inner>, order: Order) {
         match order {
-            Order::Join { channel, guild } => self.join(inner, channel, guild),
+            Order::Join { channel, guild, ring } => self.join(inner, channel, guild, ring),
             Order::Leave(_) | Order::Refresh => {}
             Order::Talk(held) => self.talking = held,
             Order::Test(on) => self.testing = on,
@@ -524,7 +588,7 @@ impl Calls {
 
     // ---- The main gateway ----
 
-    fn join(&mut self, inner: &Arc<Inner>, channel: Key, guild: Key) {
+    fn join(&mut self, inner: &Arc<Inner>, channel: Key, guild: Option<Key>, ring: bool) {
         if let Some(former) = self.here.take() {
             if former.call.channel == channel {
                 self.here = Some(former);
@@ -535,7 +599,7 @@ impl Calls {
                 self.leave(inner, &former);
             }
         }
-        self.here = Some(Here::new(channel, guild));
+        self.here = Some(Here { ring, ..Here::new(channel, guild) });
         self.ask(inner);
     }
 
@@ -586,7 +650,7 @@ impl Calls {
         let Some(here) = &mut self.here else { return };
         here.told = switches(&inner.state.read());
         let state = UpdateVoiceState {
-            guild_id: Some(here.call.guild.id),
+            guild_id: here.call.guild.map(|guild| guild.id),
             channel_id: Some(here.call.channel.id),
             self_mute: here.told.0,
             self_deaf: here.told.1,
@@ -625,7 +689,7 @@ impl Calls {
             Signal::Resumed if here.unasked => self.ask(inner),
             Signal::Resumed => {}
             Signal::Place(state) => self.placed(inner, *state),
-            Signal::Server(update) if update.guild_id == Some(here.call.guild.id) => {
+            Signal::Server(update) if here.is_led_by(&update) => {
                 let Some(endpoint) = update.endpoint else {
                     // Another one is being found.
                     here.cut();
@@ -655,7 +719,7 @@ impl Calls {
     /// The server says where our account is.
     fn placed(&mut self, inner: &Arc<Inner>, state: VoiceState) {
         let Some(here) = &mut self.here else { return };
-        if state.guild_id != Some(here.call.guild.id) {
+        if state.guild_id != here.call.guild.map(|guild| guild.id) {
             return;
         }
         let ours = self.sessions.get(&here.call.channel.instance).is_some_and(|s| s.expose() == state.session_id);
@@ -686,7 +750,8 @@ impl Calls {
             None if confirmed => {
                 let channel = here.call.channel;
                 let why = inner.state.read().call_refused(channel).filter(|why| *why != CallEnd::Full);
-                self.end(inner, Some(why.unwrap_or(CallEnd::Disconnected)), false);
+                let why = why.unwrap_or(here.dismissed());
+                self.end(inner, Some(why), false);
             }
             _ => {}
         }
@@ -731,7 +796,11 @@ impl Calls {
         }
         here.call.code = None;
         let ears = Arc::new(Ears { playback: sound.engine.playback(), closed: AtomicBool::new(false) });
-        let target = Target::guild(here.call.guild.id, here.call.channel.id, Access { user, session, token, endpoint });
+        let (channel, access) = (here.call.channel.id, Access { user, session, token, endpoint });
+        let target = match here.call.guild {
+            Some(guild) => Target::guild(guild.id, channel, access),
+            None => Target::call(channel, access),
+        };
         let options = Options {
             inspector: Some(Arc::new(Probe { tools: inner.tools.clone(), instance })),
             ..Options::new(ears.clone())
@@ -823,7 +892,7 @@ impl Calls {
                 return;
             }
             Reason::Disconnected => {
-                here.expected = Some((Instant::now() + MOVE, CallEnd::Disconnected));
+                here.expected = Some((Instant::now() + MOVE, here.dismissed()));
                 return;
             }
             Reason::Unreachable => {
@@ -837,6 +906,7 @@ impl Calls {
                 CallEnd::Lost
             }
             Reason::Requested | Reason::SessionLost => CallEnd::Lost,
+            Reason::Ended if here.call.guild.is_none() => CallEnd::Over,
             Reason::Ended => CallEnd::Gone,
             Reason::Refused(code) => CallEnd::Refused(code),
             Reason::Unencrypted => CallEnd::Unencrypted,
@@ -850,7 +920,9 @@ impl Calls {
 
     /// Has the engine, the connection and the server follow what is wanted now.
     fn settle(&mut self, inner: &Arc<Inner>) {
-        let (settings, muted, bitrate, volumes, silent) = {
+        self.ringing_until = inner.update(|state, fx| state.expire_rings(fx)).map(Instant::from_std);
+        self.call_others(inner);
+        let (settings, muted, bitrate, volumes, silent, ring) = {
             let state = inner.state.read();
             let settings = &state.settings.voice;
             let channel = self.here.as_ref().map(|here| here.call.channel);
@@ -861,6 +933,7 @@ impl Calls {
                 channel.and_then(|channel| state.channel(channel)).and_then(|channel| channel.bitrate),
                 theirs().map(|p| (p.person.id, p.volume)).collect::<BTreeMap<_, _>>(),
                 theirs().filter(|p| p.muted).map(|p| p.person.id).collect::<Vec<_>>(),
+                state.telephone(),
             )
         };
         // Not while the main gateway is away: only the last word would leave, and the server takes one
@@ -875,7 +948,7 @@ impl Calls {
             self.play(inner, cue);
         }
         self.devices.testing = self.testing;
-        if self.here.is_none() && !self.testing {
+        if self.here.is_none() && !self.testing && ring.is_none() {
             // Kept for its last sound, if any.
             if self.sound.as_ref().is_some_and(|sound| sound.until.is_none()) {
                 self.silence(inner);
@@ -883,11 +956,15 @@ impl Calls {
             return;
         }
         let instance = self.here.as_ref().map(|here| here.call.channel.instance);
+        // It only rang so far: nobody was heard.
+        if let Some(sound) = self.sound.as_mut().filter(|sound| sound.instance.is_none() && !self.testing) {
+            sound.instance = instance;
+        }
         // Another instance names other people with the same numbers.
         if self.sound.as_ref().is_some_and(|sound| instance.is_some() && sound.instance != instance) {
             self.silence(inner);
         }
-        let mut controls = Controls { talking: self.talking, monitor: self.testing, ..Controls::default() };
+        let mut controls = Controls { talking: self.talking, monitor: self.testing, ring, ..Controls::default() };
         controls.deafened = true;
         if let Some(here) = &self.here {
             // What the server silences is not even captured.
@@ -926,6 +1003,25 @@ impl Calls {
         }
         // It may have been waiting for the engine.
         self.connect(inner);
+    }
+
+    /// Has it ring at the others, once we are there and the server says that there is a call.
+    fn call_others(&mut self, inner: &Arc<Inner>) {
+        let Some(here) = self.here.as_mut().filter(|here| here.ring && here.place.is_some()) else { return };
+        let channel = here.call.channel;
+        if inner.state.read().private_call(channel).is_none() {
+            return;
+        }
+        here.ring = false;
+        let Ok(rest) = inner.rest(channel.instance) else { return };
+        let weak = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            let Err(error) = rest.ring(channel.id, None).await else { return };
+            tracing::info!(%error, "nobody was called");
+            if let Some(inner) = weak.upgrade() {
+                inner.changes.send([], [Notice::NobodyCalled { channel }]);
+            }
+        });
     }
 
     fn start(

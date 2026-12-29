@@ -4,7 +4,8 @@ use super::{NewMessage, Progress, Rest, Upload, answer, edit, upload};
 use crate::{Error, Result};
 use serde::Serialize;
 use turbocord_model::{
-    Channel, ChannelFlags, ChannelKind, DefaultReaction, ForumTag, Message, Overwrite, Snowflake, ThreadMember,
+    CallInfo, Channel, ChannelFlags, ChannelKind, DefaultReaction, ForumTag, Message, Overwrite, Snowflake,
+    ThreadMember,
 };
 
 edit! {
@@ -202,6 +203,25 @@ impl Rest {
 
     pub async fn remove_recipient(&self, channel: Snowflake, user: Snowflake) -> Result<()> {
         self.delete(format!("/channels/{channel}/recipients/{user}")).done().await
+    }
+
+    // ---- Calls ----
+
+    /// Whether we may call there (U). Being in the call is a matter of the gateway.
+    pub async fn call_info(&self, channel: Snowflake) -> Result<CallInfo> {
+        self.get(format!("/channels/{channel}/call")).receive("call").await
+    }
+
+    /// Calls everybody of a conversation, or only some of them (U). We have to be in the call.
+    pub async fn ring(&self, channel: Snowflake, people: Option<&[Snowflake]>) -> Result<()> {
+        let body = serde_json::json!({ "recipients": people });
+        self.post(format!("/channels/{channel}/call/ring")).json(&body).done().await
+    }
+
+    /// Stops calling some people. We only refuse for ourselves outside of the call (U).
+    pub async fn stop_ringing(&self, channel: Snowflake, people: &[Snowflake]) -> Result<()> {
+        let body = serde_json::json!({ "recipients": people });
+        self.post(format!("/channels/{channel}/call/stop-ringing")).json(&body).done().await
     }
 
     // ---- Threads ----

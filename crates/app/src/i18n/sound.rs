@@ -73,8 +73,10 @@ texts! {
     GAIN_DETAIL = "Louder when you speak softly, and the other way round." | "Plus fort quand vous parlez bas, et inversement.";
 
     SOUNDS = "Sounds" | "Sons";
+    RING = "Ring when someone calls you" | "Sonner quand quelqu’un vous appelle";
+    RING_DETAIL = "Never while your status is Do not disturb, nor for a muted conversation." | "Jamais quand votre statut est « Ne pas déranger », ni pour une conversation en sourdine.";
     CUES = "Short sounds of a call" | "Petits sons d’un appel";
-    CUES_DETAIL = "When someone joins or leaves, and when you mute your microphone." | "Quand quelqu’un arrive ou part, et quand vous coupez votre microphone.";
+    CUES_DETAIL = "When someone joins or leaves, when you mute your microphone, and while nobody answers you." | "Quand quelqu’un arrive ou part, quand vous coupez votre microphone, et tant que personne ne vous répond.";
 
     AWAKE = "A call is going on" | "Un appel est en cours";
     SPACE = "Space" | "Espace";

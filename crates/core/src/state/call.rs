@@ -11,7 +11,8 @@ use turbocord_model::{ChannelKind, Permissions, Snowflake};
 #[derive(Clone, PartialEq, Debug)]
 pub struct Call {
     pub channel: Key,
-    pub guild: Key,
+    /// `None` in a private conversation.
+    pub guild: Option<Key>,
     pub status: CallStatus,
     /// When we were first connected to this channel, in Unix milliseconds. Cuts do not change it,
     /// going to another channel does.
@@ -21,8 +22,8 @@ pub struct Call {
     /// 30 digits that everybody sees alike when nobody listens in, see
     /// [`turbocord_client::voice::VoiceEvent::Code`].
     pub code: Option<String>,
-    /// The others really connected, from the encryption group. [`super::GuildState::voice`] says
-    /// what the server shows, with who is muted.
+    /// The others really connected, from the encryption group. [`State::voice_states`]
+    /// says what the server shows, with who is muted.
     pub people: BTreeMap<Snowflake, InCall>,
     /// We are talking. It is only sent while connected.
     pub speaking: bool,
@@ -76,6 +77,12 @@ pub enum CallEnd {
     NoAnswer,
     #[error("disconnected by a moderator")]
     Disconnected,
+    /// A private call, which the server ended for us.
+    #[error("the call is over")]
+    Over,
+    /// The server lets nobody call them, or not us.
+    #[error("they cannot be called")]
+    CannotCall,
     #[error("the account joined from another device")]
     Elsewhere,
     /// The server wanted to hear: nothing was sent.
@@ -99,9 +106,14 @@ pub enum CallEnd {
 }
 
 impl State {
-    /// What prevents from being in a voice channel, as far as we know.
+    /// What prevents from being in a voice channel or in a private call, as far as we know.
     pub fn call_refused(&self, channel: Key) -> Option<CallEnd> {
         let Some(instance) = self.instance(channel.instance) else { return Some(CallEnd::Gone) };
+        if let Some(private) = instance.private_channels.get(&channel.id) {
+            let blocked =
+                private.kind == ChannelKind::Dm && private.recipient_ids.iter().any(|u| instance.is_blocked(*u));
+            return blocked.then_some(CallEnd::CannotCall);
+        }
         let Some(guild) = instance.guild_of(channel.id) else { return Some(CallEnd::Gone) };
         let info = guild.channels.get(&channel.id).filter(|c| c.kind == ChannelKind::Voice);
         let Some(info) = info else { return Some(CallEnd::Gone) };
@@ -119,6 +131,7 @@ impl State {
 impl Instance {
     /// Whether a channel was not taken away from us. An outage of its guild says nothing.
     pub(crate) fn has_channel(&self, channel: Snowflake) -> bool {
-        self.guild_of(channel).is_some_and(|g| g.info.unavailable || g.channels.contains_key(&channel))
+        self.private_channels.contains_key(&channel)
+            || self.guild_of(channel).is_some_and(|g| g.info.unavailable || g.channels.contains_key(&channel))
     }
 }

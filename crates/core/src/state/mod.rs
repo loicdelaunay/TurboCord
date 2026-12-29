@@ -7,6 +7,7 @@ mod expressions;
 mod members;
 mod names;
 mod reading;
+mod ringing;
 mod switcher;
 mod tree;
 mod video;
@@ -20,6 +21,7 @@ pub use call::{Call, CallEnd, CallStatus, InCall, Sound};
 pub use expressions::{ExpressionRules, Locked};
 pub use members::{MemberList, MemberRow};
 pub(crate) use reading::Reading;
+pub use ringing::{Incoming, PrivateCall};
 pub use switcher::{Completion, Found, FoundKind};
 pub use tree::{ChannelRow, Conversation, Friend, FriendList, PostOrder, RailItem, RailView, RowKind, SlowMode};
 pub use video::{Sent, VideoEnd, VideoId, VideoStatus, Videos, Watched};
@@ -83,6 +85,8 @@ pub struct Instance {
     /// The guild of each channel and thread.
     pub(crate) homes: HashMap<Snowflake, Snowflake>,
     pub private_channels: HashMap<Snowflake, Channel>,
+    /// The calls going on in those.
+    pub calls: HashMap<Snowflake, PrivateCall>,
     /// People met so far, not the whole server.
     pub users: HashMap<Snowflake, User>,
     pub presences: HashMap<Snowflake, Presence>,
@@ -139,6 +143,7 @@ impl Instance {
             guilds: HashMap::new(),
             homes: HashMap::new(),
             private_channels: HashMap::new(),
+            calls: HashMap::new(),
             users: HashMap::new(),
             presences: HashMap::new(),
             relationships: HashMap::new(),

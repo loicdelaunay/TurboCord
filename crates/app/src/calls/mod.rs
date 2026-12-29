@@ -1,12 +1,15 @@
-//! Calls in the window: who is in a channel, the panel above our name, the page of a channel.
+//! Calls in the window: who is in a channel, the panel above our name, the page of a channel, who
+//! calls us.
 //! The call itself is in the core, and goes on without any of this.
 
 mod code;
+mod incoming;
 mod page;
 mod panel;
 mod person;
 pub mod video;
 
+pub use incoming::{IncomingCalls, first as first_incoming};
 pub use page::VoicePage;
 pub use panel::CallPanel;
 #[cfg(test)]
@@ -18,30 +21,68 @@ use crate::{
     i18n::{Lang, Text, Translate, calls as t},
     interface,
     overlay::{self, Confirm},
-    shared::{AppExt, act, with_window},
+    shared::{AppExt, act, act_then, with_window},
     shell,
     voice::talk::TalkKey,
 };
 use gpui_kit::{App, SharedString};
 use turbocord_core::{
-    Error, Key, Snowflake, State,
+    Error, Key, Location, Snowflake, State,
     audio::{self, Activation, DeviceState},
     client::MemberEdit,
-    state::CallEnd,
+    state::{CallEnd, Connection},
 };
 use turbocord_model::{ChannelKind, Permissions, VoiceState};
+use turbocord_ui::{channels::VoiceMark, icons::Glyph, theme::ColorRole};
 
-/// Joins a voice channel, leaving the one where we were. What is known to prevent it is said.
+/// Joins a voice channel or the call of a conversation, leaving the one where we were. What is known
+/// to prevent it is said.
 pub fn join(channel: Key, cx: &mut App) {
+    once_agreed(channel, cx, enter);
+}
+
+/// Calls the people of a conversation, or joins them if there is a call already.
+pub fn start(channel: Key, cx: &mut App) {
+    once_agreed(channel, cx, |channel, cx| {
+        if cx.core().read(|s| s.instance(channel.instance).is_some_and(|i| i.connection != Connection::Online)) {
+            return overlay::toast(cx.t(t::AWAY), cx);
+        }
+        act(cx, |core| async move { core.start_call(channel).await });
+    });
+}
+
+/// Calls someone, in the conversation with them, which opens.
+pub fn call(person: Key, cx: &mut App) {
+    act_then(cx, |core| async move { core.open_private_channel(person.instance, vec![person.id]).await }, start);
+}
+
+/// Answers a call, and shows its conversation, whatever covers the window.
+pub fn answer(channel: Key, cx: &mut App) {
+    with_window(cx, move |window, cx| {
+        let mut free = false;
+        shell::with_shell(window, cx, |shell, window, cx| free = shell.uncover(window, cx));
+        // Changes that are not saved keep their page: the call does not wait for them.
+        if free {
+            cx.core().reveal(Location::Channel(channel));
+        }
+    });
+    join(channel, cx);
+}
+
+pub fn decline(channel: Key, cx: &mut App) {
+    act(cx, |core| async move { core.refuse_call(channel).await });
+}
+
+fn once_agreed(channel: Key, cx: &mut App, go: fn(Key, &mut App)) {
     if !goes_around_proxy(channel, cx) || obstacle(channel, cx).is_some() {
-        return enter(channel, cx);
+        return go(channel, cx);
     }
     let question =
         Confirm { title: cx.t(t::PROXY), text: cx.t(t::PROXY_DETAIL), action: cx.t(t::JOIN_ANYWAY), danger: false };
     with_window(cx, move |window, cx| {
         overlay::confirm(question, window, cx, move |_, cx| {
             interface::update(cx, |i| i.direct_calls_told = true);
-            enter(channel, cx);
+            go(channel, cx);
         });
     });
 }
@@ -109,7 +150,7 @@ pub fn silence(guild: Key, user: Snowflake, edit: MemberEdit, cx: &mut App) {
 pub fn move_to(guild: Key, user: Snowflake, channel: Option<Snowflake>, cx: &mut App) {
     // Going somewhere by ourselves asks nobody.
     let me = cx.core().read(|s| s.instance(guild.instance).is_some_and(|i| i.me.id == user));
-    let here = cx.core().read(|s| s.call.as_ref().is_some_and(|call| call.guild == guild));
+    let here = cx.core().read(|s| s.call.as_ref().is_some_and(|call| call.guild == Some(guild)));
     match channel {
         Some(channel) if me && here => join(guild.with(channel), cx),
         None if me && here => cx.core().leave_call(),
@@ -121,6 +162,21 @@ pub fn move_to(guild: Key, user: Snowflake, channel: Option<Snowflake>, cx: &mut
 pub fn place_of(state: &State, guild: Key, user: Snowflake) -> Option<(VoiceState, Permissions)> {
     let place = state.guild(guild)?.voice.get(&user)?;
     Some((place.clone(), state.permissions(guild.with(place.channel_id?))))
+}
+
+/// What a conversation with a call shows in the lists.
+pub fn mark(state: &State, channel: Key, lang: Lang) -> Option<VoiceMark> {
+    let call = state.private_call(channel)?;
+    let (glyph, label, role) = if state.call.as_ref().is_some_and(|call| call.channel == channel) {
+        (Glyph::Voice, t::IN_CALL, ColorRole::SUCCESS)
+    } else if state.incoming().iter().any(|call| call.channel == channel) {
+        (Glyph::Call, t::CALLS_YOU, ColorRole::SUCCESS)
+    } else if call.people.is_empty() {
+        return None;
+    } else {
+        (Glyph::Voice, t::CALL_GOING_ON, ColorRole::ON_SURFACE_VARIANT)
+    };
+    Some(VoiceMark { glyph, label: label.get(lang).into(), role })
 }
 
 /// How many people there are, and how many there can be when there is a limit.
@@ -135,9 +191,10 @@ pub fn count(state: &State, channel: Key) -> Option<SharedString> {
 /// The call ended without us asking for it.
 pub fn ended(channel: Key, why: &CallEnd, cx: &mut App) {
     let gone = matches!(why, CallEnd::Gone);
+    let private = cx.core().read(|s| s.instance(channel.instance).is_some_and(|i| i.guild_of(channel.id).is_none()));
     // One that is gone may still be known for a moment, or not any more: said in the same way.
     let name = cx.core().read(|s| s.channel(channel).filter(|_| !gone).map(|_| s.channel_name(channel)));
-    let why = end(why, cx.lang());
+    let why = if gone && private { cx.t(t::CONVERSATION_GONE).to_string() } else { end(why, cx.lang()) };
     let text = match name {
         Some(name) => t::ended(cx.lang(), name, why),
         None => why,
@@ -146,7 +203,8 @@ pub fn ended(channel: Key, why: &CallEnd, cx: &mut App) {
         return;
     }
     // Whatever happened may be over: a full channel empties, a connection comes back.
-    let again = cx.core().read(|s| s.call_refused(channel).is_none());
+    let open = |s: &State| !private || s.private_call(channel).is_some();
+    let again = cx.core().read(|s| s.call_refused(channel).is_none() && open(s));
     if again {
         overlay::toast_with(text, cx.t(t::JOIN_AGAIN), cx, move |_, cx| join(channel, cx));
     } else {
@@ -162,6 +220,8 @@ pub fn end(why: &CallEnd, lang: Lang) -> String {
         CallEnd::Gone => t::GONE,
         CallEnd::NoAnswer => t::NO_ANSWER,
         CallEnd::Disconnected => t::DISCONNECTED,
+        CallEnd::Over => t::OVER,
+        CallEnd::CannotCall => t::CANNOT_CALL,
         CallEnd::Elsewhere => t::ELSEWHERE,
         CallEnd::Unencrypted => t::UNENCRYPTED,
         CallEnd::Incompatible => t::INCOMPATIBLE,
@@ -221,6 +281,8 @@ mod tests {
             CallEnd::Gone,
             CallEnd::NoAnswer,
             CallEnd::Disconnected,
+            CallEnd::Over,
+            CallEnd::CannotCall,
             CallEnd::Elsewhere,
             CallEnd::Unencrypted,
             CallEnd::Incompatible,

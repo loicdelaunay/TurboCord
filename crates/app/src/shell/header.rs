@@ -4,7 +4,7 @@ use super::{Drawer, members, sidebar::channel_icon, with_shell};
 use crate::{
     bridge::follow,
     dialogs,
-    i18n::{Translate, shell as t},
+    i18n::{Translate, calls, shell as t},
     images, menus, overlay,
     people::presence,
     plugins::shown as added,
@@ -163,6 +163,9 @@ struct Shown {
     muted: bool,
     /// In a guild, as opposed to a private conversation.
     guild: bool,
+    /// Whether there is a call in this private conversation. `None` when we are in it, or where nobody
+    /// can be called.
+    call: Option<bool>,
     /// Holds messages, which can be pinned and searched.
     messages: bool,
     threads: bool,
@@ -184,6 +187,7 @@ fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown 
         topic: None,
         muted: false,
         guild: false,
+        call: None,
         messages: false,
         threads: false,
     };
@@ -217,6 +221,11 @@ fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown 
         topic: topic.map(SharedString::from),
         muted: instance.channel_settings(key.id).muted,
         guild: !channel.kind.is_dm(),
+        call: state
+            .call_refused(key)
+            .is_none()
+            .then(|| state.private_call(key).is_some())
+            .filter(|_| channel.kind.is_dm() && state.call.as_ref().is_none_or(|call| call.channel != key)),
         // Voice channels have some too, but no list to show them yet.
         messages: channel.kind.has_messages() && !channel.kind.is_voice(),
         threads: matches!(channel.kind, ChannelKind::Text | ChannelKind::Announcement),
@@ -236,6 +245,7 @@ impl Header {
                         | Change::Presence
                         | Change::Unread(_)
                         | Change::Relationships
+                        | Change::Call
                 )
             };
             if batch.any(mine) || batch.instances() {
@@ -273,7 +283,7 @@ impl Render for Header {
                 with_shell(window, cx, |shell, _, cx| shell.toggle_drawer(Drawer::Channels, cx));
             })
         });
-        // In the order of Discord: threads, notifications, pins, members, search, inbox.
+        // In the order of Discord: calling, threads, notifications, pins, members, search, inbox.
         let mut actions = Vec::new();
         if let Some(channel) = shown.channel {
             if shown.threads {
@@ -287,6 +297,12 @@ impl Render for Header {
                     menus::notifications::open(channel, at, window, cx);
                 }));
             } else {
+                if let Some(going_on) = shown.call {
+                    let label = cx.t(if going_on { calls::JOIN_VOICE } else { calls::START });
+                    actions.push(Action::new("call", Glyph::Call, label, move |_, _, cx| {
+                        crate::calls::start(channel, cx)
+                    }));
+                }
                 let label = cx.t(crate::i18n::social::ADD_PEOPLE);
                 actions.push(Action::new("add-people", Glyph::GroupAdd, label, move |_, window, cx| {
                     dialogs::group::add(channel, window, cx);

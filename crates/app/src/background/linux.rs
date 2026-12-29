@@ -4,7 +4,7 @@
 
 use super::{
     Command, Look, Signal, icon,
-    notify::{Answer, Bubble},
+    notify::{Answer, Bubble, Kind},
 };
 use crate::i18n::background as t;
 use futures::{StreamExt, channel::mpsc, select};
@@ -385,16 +385,21 @@ async fn notify(
     if can("actions") {
         actions.extend(["default", t::OPEN.get(bubble.lang)]);
     }
-    if bubble.message {
+    if bubble.kind == Kind::Call {
+        hints.insert("category", "call.incoming".into());
+        // Stays there until it is answered or withdrawn.
+        hints.insert("urgency", 2u8.into());
+    }
+    if bubble.kind == Kind::Message {
         hints.insert("category", "im.received".into());
         if can("inline-reply") {
             actions.extend(["inline-reply", t::REPLY.get(bubble.lang)]);
             hints.insert("x-kde-reply-placeholder-text", t::REPLY.get(bubble.lang).into());
         }
-        if can("actions") {
-            let buttons = Answer::BUTTONS.iter().filter(|(id, _)| *id != "reply" || !can("inline-reply"));
-            actions.extend(buttons.flat_map(|(id, label)| [*id, label.get(bubble.lang)]));
-        }
+    }
+    if can("actions") {
+        let buttons = bubble.kind.buttons().iter().filter(|(id, _)| *id != "reply" || !can("inline-reply"));
+        actions.extend(buttons.flat_map(|(id, label)| [*id, label.get(bubble.lang)]));
     }
     if bubble.sound {
         hints.insert("sound-name", "message-new-instant".into());
@@ -456,7 +461,8 @@ async fn serve(
                     let emitter = item.signal_emitter();
                     Item::new_icon(emitter).await?;
                     Item::new_tool_tip(emitter).await?;
-                    if (former.silent, former.lang, former.calling) != (new.silent, new.lang, new.calling) {
+                    if (former.silent, former.lang, former.calling, former.called)
+                        != (new.silent, new.lang, new.calling, new.called) {
                         Menu::layout_updated(menu.signal_emitter(), 1, 0).await?;
                         let changed = {
                             let entries = menu.get().await;
@@ -556,7 +562,7 @@ mod tests {
     #[test]
     fn the_menu_has_every_command() {
         let shown: Vec<_> = Menu::ids().collect();
-        assert_eq!(shown, [1, 2, 3, 4, SEPARATOR, 5, 6]);
+        assert_eq!(shown, [1, 2, 3, 4, 5, 6, SEPARATOR, 7, 8]);
         assert_eq!(shown.iter().filter_map(|id| Menu::command(*id)).collect::<Vec<_>>(), Command::ALL);
         assert_eq!(Menu::command(0), None);
     }

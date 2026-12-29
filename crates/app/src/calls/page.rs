@@ -1,10 +1,11 @@
-//! The page of a voice channel: who is there, and our own controls once we are too.
+//! The page of a voice channel, or what is above a conversation where there is a call: who is there,
+//! and our own controls once we are too.
 
 use super::{Look, PersonView, code, join, key_to_hold, obstacle, panel, person, toggle_microphone, toggle_sound};
 use crate::{
     bridge::{Batch, follow},
     i18n::{Translate, calls as t},
-    shared::AppExt,
+    shared::{AppExt, act},
 };
 use gpui_kit::{prelude::*, *};
 use std::collections::HashMap;
@@ -20,7 +21,8 @@ use turbocord_ui::{
 
 pub struct VoicePage {
     channel: Key,
-    guild: Option<Key>,
+    /// Where the people are named: the guild, or the conversation.
+    place: Key,
     /// In their order on the page.
     people: Vec<Snowflake>,
     views: HashMap<Snowflake, Entity<PersonView>>,
@@ -42,6 +44,8 @@ struct Controls {
     key: Option<SharedString>,
     /// Why it cannot be joined.
     obstacle: Option<SharedString>,
+    /// Alone in a private call, without anybody being called.
+    alone: bool,
 }
 
 /// How people share a page.
@@ -86,7 +90,7 @@ impl VoicePage {
         let follow = follow(cx, Self::changed);
         let mut this = Self {
             channel,
-            guild: None,
+            place: channel,
             people: Vec::new(),
             views: HashMap::new(),
             controls: Controls::default(),
@@ -109,7 +113,8 @@ impl VoicePage {
     fn changed(&mut self, batch: &Batch, cx: &mut Context<Self>) {
         let mine = |c: &Change| match c {
             Change::Call | Change::Settings | Change::Relationships => true,
-            Change::Channels(guild) | Change::Guild(guild) => Some(*guild) == self.guild,
+            Change::Channels(guild) | Change::Guild(guild) => *guild == self.place,
+            Change::PrivateChannels => self.place == self.channel,
             _ => false,
         };
         if batch.any(mine) || batch.instances() {
@@ -120,7 +125,7 @@ impl VoicePage {
     /// The page is only drawn again for what is around the people. They look after themselves.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let (channel, obstacle, lang) = (self.channel, obstacle(self.channel, cx), cx.lang());
-        let (guild, people, controls) = cx.core().read(|s| {
+        let (place, people, controls) = cx.core().read(|s| {
             let call = s.call.as_ref().filter(|call| call.channel == channel);
             let controls = Controls {
                 status: call.map(|call| call.status),
@@ -129,15 +134,17 @@ impl VoicePage {
                 deafened: s.saved.deafened,
                 key: key_to_hold(s, lang).and_then(Result::ok).map(|key| t::hold(lang, key).into()),
                 obstacle: obstacle.filter(|_| call.is_none()),
+                alone: call.is_some_and(|c| c.status == CallStatus::Connected && c.people.is_empty())
+                    && s.private_call(channel).is_some_and(|c| c.people.len() <= 1 && c.ringing.is_empty()),
             };
-            (s.guild_of(channel), person::everybody(s, channel), controls)
+            (person::place(s, channel), person::everybody(s, channel), controls)
         });
         for view in self.views.values() {
             view.update(cx, |view, cx| view.refresh(cx));
         }
-        if (guild, &people, &controls) != (self.guild, &self.people, &self.controls) {
+        if (place, &people, &controls) != (self.place, &self.people, &self.controls) {
             self.views.retain(|user, _| people.contains(user));
-            (self.guild, self.people, self.controls) = (guild, people, controls);
+            (self.place, self.people, self.controls) = (place, people, controls);
             cx.notify();
         }
     }
@@ -158,17 +165,17 @@ impl VoicePage {
         canvas(measure, |_, (), _, _| ()).absolute().size_full()
     }
 
-    fn everybody(&mut self, guild: Key, m: &Metrics, cx: &mut Context<Self>) -> Div {
+    fn everybody(&mut self, m: &Metrics, cx: &mut Context<Self>) -> Div {
         let arrangement = arrange(self.people.len(), self.room, m);
         let look = match arrangement {
             Arrangement::Tiles(_, size) => Look::Tile(size),
             Arrangement::Lines(_) => Look::Line(0.0),
         };
-        let channel = self.channel;
+        let (channel, place) = (self.channel, self.place);
         let mut all = Vec::new();
         for user in self.people.clone() {
             let view =
-                self.views.entry(user).or_insert_with(|| cx.new(|cx| PersonView::new(channel, guild, user, look, cx)));
+                self.views.entry(user).or_insert_with(|| cx.new(|cx| PersonView::new(channel, place, user, look, cx)));
             let view = view.clone();
             view.update(cx, |view, cx| view.set_look(look, cx));
             all.push(PersonView::cached(&view, cx).into_any_element());
@@ -202,6 +209,7 @@ impl VoicePage {
         let (label, role) = panel::status(status);
         // Once connected, the buttons say it, but not that a key is needed.
         let said = match (status, &controls.key) {
+            _ if controls.alone => Some((ColorRole::ON_SURFACE_VARIANT, cx.t(t::ALONE))),
             (CallStatus::Connected, Some(key)) if !controls.muted => Some((ColorRole::ON_SURFACE_VARIANT, key.clone())),
             (CallStatus::Connected, _) => None,
             _ => Some((role, cx.t(label))),
@@ -216,6 +224,11 @@ impl VoicePage {
             } else {
                 code::button(encrypted, side, m.icon, cx).into_any_element()
             }
+        });
+        let channel = self.channel;
+        let again = controls.alone.then(|| {
+            round("ring", Glyph::Call, t::RING_AGAIN, false)
+                .on_click(move |_, _, cx| act(cx, |core| async move { core.ring(channel, None).await }))
         });
         // On both sides, so that the buttons stay in the middle.
         let edge = || div().flex().flex_1().min_w_0().items_center();
@@ -233,7 +246,7 @@ impl VoicePage {
                     .tone(Tone::Stop)
                     .on_click(|_, _, cx| cx.core().leave_call()),
             )
-            .child(edge());
+            .child(edge().children(again));
         let bar = div().flex().flex_none().flex_col().w_full().items_center().gap(px(m.gap * 0.5));
         bar.px(px(m.padding)).py(px(m.gap)).children(said).child(buttons)
     }
@@ -256,11 +269,13 @@ impl VoicePage {
 impl Render for VoicePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *cx.ui().metrics();
-        let people = match self.guild {
+        let people = if self.room.width == px(0.0) {
             // Not measured yet.
-            _ if self.room.width == px(0.0) => div().into_any_element(),
-            Some(guild) if !self.people.is_empty() => self.everybody(guild, &m, cx).into_any_element(),
-            _ => EmptyState::new(Glyph::Voice, cx.t(t::EMPTY)).into_any_element(),
+            div().into_any_element()
+        } else if self.people.is_empty() {
+            EmptyState::new(Glyph::Voice, cx.t(t::EMPTY)).into_any_element()
+        } else {
+            self.everybody(&m, cx).into_any_element()
         };
         let below = match self.controls.status {
             Some(status) => self.bar(status, &m, cx),

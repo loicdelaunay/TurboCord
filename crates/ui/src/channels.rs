@@ -86,6 +86,7 @@ pub struct ChannelRow {
     called: Option<SharedString>,
     depth: u8,
     detail: Option<SharedString>,
+    mark: Option<VoiceMark>,
     selected: bool,
     unread: bool,
     mentions: u32,
@@ -110,6 +111,7 @@ impl ChannelRow {
             called: None,
             depth: 0,
             detail: None,
+            mark: None,
             selected: false,
             unread: false,
             mentions: 0,
@@ -160,6 +162,12 @@ impl ChannelRow {
     /// A few characters on the right, such as how many people there are: `3/10`.
     pub fn detail(mut self, detail: Option<SharedString>) -> Self {
         self.detail = detail;
+        self
+    }
+
+    /// A call in the conversation, or calling us.
+    pub fn mark(mut self, mark: Option<VoiceMark>) -> Self {
+        self.mark = mark;
         self
     }
 
@@ -242,6 +250,7 @@ impl RenderOnce for ChannelRow {
             description.push(cx.tr(Label::Muted).to_string());
         }
         description.extend(self.detail.as_ref().map(|d| d.to_string()));
+        description.extend(self.mark.as_ref().map(|m| m.label.to_string()));
 
         let leading = match self.person {
             Some((avatar, presence)) => Avatar::new("avatar", self.called.unwrap_or(self.name.clone()), m.avatar_list)
@@ -317,6 +326,7 @@ impl RenderOnce for ChannelRow {
             .children(typing)
             .children(ornaments)
             .children(self.detail.map(|detail| div().flex_none().type_scale(Type::Small).child(detail)))
+            .children(voice_marks(self.mark.as_slice(), side))
             .children(actions)
             .when(self.mentions > 0, |d| d.child(count_badge(self.mentions, cx)))
             .when_some(self.on_click, |d, f| d.on_click(f))
@@ -375,7 +385,7 @@ pub struct Speaker {
     avatar: Option<Source>,
     speaking: Option<SharedString>,
     marks: Vec<VoiceMark>,
-    note: Option<SharedString>,
+    note: Option<(SharedString, ColorRole)>,
     away: bool,
     tile: Option<Size<Pixels>>,
     indent: f32,
@@ -429,8 +439,8 @@ impl Speaker {
         self
     }
 
-    /// What is wrong, in words: only a tile has room for them.
-    pub fn note(mut self, note: Option<SharedString>) -> Self {
+    /// What is wrong, or what is awaited, in words: only a tile has room for them.
+    pub fn note(mut self, note: Option<(SharedString, ColorRole)>) -> Self {
         self.note = note;
         self
     }
@@ -487,14 +497,8 @@ impl RenderOnce for Speaker {
             Some(size) => {
                 let radius = cx.ui().radius(12.0);
                 let height = f32::from(size.height);
-                let note = self.note.map(|note| {
-                    div()
-                        .w_full()
-                        .truncate()
-                        .text_center()
-                        .type_scale(Type::Small)
-                        .text_color(color(ColorRole::ERROR))
-                        .child(note)
+                let note = self.note.map(|(note, role)| {
+                    div().w_full().truncate().text_center().type_scale(Type::Small).text_color(color(role)).child(note)
                 });
                 let row = div()
                     .flex()

@@ -20,6 +20,8 @@ texts! {
     CALL_OVER = "Your call is over" | "Votre appel est terminé";
     still_there(channel) = "You are still in {channel}, and your microphone is on. Open TurboCord to leave." | "Vous êtes toujours dans {channel}, et votre micro est ouvert. Ouvrez TurboCord pour quitter l’appel.";
     still_there_muted(channel) = "You are still in {channel}. Your microphone is off." | "Vous êtes toujours dans {channel}. Votre micro est coupé.";
+    still_with(name) = "You are still in the call with {name}, and your microphone is on. Open TurboCord to leave." | "Vous êtes toujours dans l’appel avec {name}, et votre micro est ouvert. Ouvrez TurboCord pour le quitter.";
+    still_with_muted(name) = "You are still in the call with {name}. Your microphone is off." | "Vous êtes toujours dans l’appel avec {name}. Votre micro est coupé.";
     KEEP = "Keep connected" | "Garder connecté";
     STOP = "Quit" | "Quitter";
 

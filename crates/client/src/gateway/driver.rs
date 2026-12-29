@@ -33,10 +33,10 @@ use url::Url;
 const COMPRESSIONS: [&str; 3] = ["zstd-stream", "zlib-stream", ""];
 
 /// Lists the parts of the protocol this client understands:
-/// deduplicated users, a first payload in two parts, versioned lists, and
-/// periodic summaries rather than every event of guilds nobody looks at.
+/// deduplicated users, a first payload in two parts, versioned lists, calls
+/// already going on, and periodic summaries rather than every event of guilds nobody looks at.
 const CAPABILITIES: u32 =
-    1 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 8 | 1 << 9 | 1 << 10 | 1 << 13 | 1 << 14;
+    1 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 8 | 1 << 9 | 1 << 10 | 1 << 12 | 1 << 13 | 1 << 14;
 
 /// The server closes connections sending 120 frames in a minute. The rest is for heartbeats.
 const FRAMES_PER_MINUTE: usize = 110;

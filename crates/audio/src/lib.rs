@@ -22,7 +22,7 @@ mod system;
 pub use device::{Backend, Device, DeviceId, Devices, Format, Input, OpenDevice, Output, system};
 pub use engine::{
     Activation, Controls, Cue, DeviceState, Encoded, Engine, Event, Host, Levels, Measures, Noise, Playback, Received,
-    Settings, Source,
+    Ring, Settings, Source,
 };
 
 /// Samples per second, everywhere past the devices.

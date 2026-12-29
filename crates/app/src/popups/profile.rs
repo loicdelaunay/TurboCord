@@ -382,6 +382,18 @@ impl Render for Card {
             .tone(Tone::Tonal)
             .size(30.0)
             .on_click(move |e, window, cx| menus::user::open(place, person.id, e.position(), window, cx));
+        let blocked = cx.core().read(|s| s.instance(person.instance).is_some_and(|i| i.is_blocked(person.id)));
+        let call = (!shown.me && !shown.bot && !blocked).then(|| {
+            IconBtn::new("call", Glyph::Call, cx.t(crate::i18n::calls::CALL_PERSON))
+                .tone(Tone::Tonal)
+                .size(30.0)
+                .on_click(move |_, window, cx| {
+                    window.defer(cx, move |window, cx| {
+                        overlay::close(window, cx);
+                        crate::calls::call(person, cx);
+                    });
+                })
+        });
         let mutual = self.profile.as_ref().filter(|_| !shown.me).map(|p| {
             let friends = p.mutual_friends_count.unwrap_or(p.mutual_friends.len() as u32);
             let parts = [
@@ -461,7 +473,7 @@ impl Render for Card {
                 .h(px(BANNER + 48.0))
                 .child(banner(&shown, px(WIDTH), BANNER, radius))
                 .child(picture)
-                .child(div().absolute().top(px(8.0)).right(px(8.0)).child(more)),
+                .child(div().absolute().top(px(8.0)).right(px(8.0)).flex().gap(px(6.0)).children(call).child(more)),
         )
         .child(
             div()

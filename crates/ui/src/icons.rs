@@ -58,6 +58,7 @@ glyphs! {
     HeadphonesOff = "headset_off" 1 "headset_off-fill",
     VolumeOff = "volume_off" 0 "volume_off",
     CallEnd = "call_end" 1 "call_end-fill",
+    Call = "call" 1 "call-fill",
     Signal = "signal_cellular_alt" 0 "signal_cellular_alt",
     LockOpen = "no_encryption" 0 "no_encryption",
     Thread = "comment" 0 "comment",

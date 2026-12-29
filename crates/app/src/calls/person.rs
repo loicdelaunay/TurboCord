@@ -33,7 +33,7 @@ struct Shown {
     avatar: Option<Source>,
     speaking: bool,
     marks: Vec<VoiceMark>,
-    note: Option<SharedString>,
+    note: Option<(SharedString, ColorRole)>,
     /// Not connected yet.
     away: bool,
     /// By us.
@@ -42,7 +42,8 @@ struct Shown {
 
 pub struct PersonView {
     channel: Key,
-    guild: Key,
+    /// Where they are named: the guild, or the conversation itself.
+    place: Key,
     user: Snowflake,
     look: Look,
     shown: Shown,
@@ -50,31 +51,36 @@ pub struct PersonView {
     pub drawn: usize,
 }
 
-/// The people whom the server shows in a channel, by name.
-pub fn names_of(state: &State, channel: Key) -> Vec<Snowflake> {
-    let Some(guild) = state.guild_of(channel).and_then(|key| Some((key, state.guild(key)?))) else { return Vec::new() };
-    let there = guild.1.voice.values().filter(|v| v.channel_id == Some(channel.id));
-    sorted(state, guild.0, there.map(|v| v.user_id).collect())
+/// Where the people of a channel are named.
+pub fn place(state: &State, channel: Key) -> Key {
+    state.guild_of(channel).unwrap_or(channel)
 }
 
-/// The same, with those who can hear us without being shown, and ourselves on our way.
+/// The people whom the server shows in a channel or in a private call, by name.
+pub fn names_of(state: &State, channel: Key) -> Vec<Snowflake> {
+    let there = state.voice_states(channel);
+    sorted(state, place(state, channel), there.into_iter().map(|v| v.user_id).collect())
+}
+
+/// The same, with those who can hear us without being shown, those being called, and ourselves on
+/// our way.
 pub fn everybody(state: &State, channel: Key) -> Vec<Snowflake> {
     let mut there = names_of(state, channel);
     let call = state.call.as_ref().filter(|call| call.channel == channel);
-    if let (Some(call), Some(instance)) = (call, state.instance(channel.instance)) {
-        let more = call.people.keys().copied().chain([instance.me.id]);
-        more.for_each(|user| {
-            if !there.contains(&user) {
-                there.push(user);
-            }
-        });
-        return sorted(state, call.guild, there);
+    let me = state.instance(channel.instance).map(|i| i.me.id);
+    let connected = call.into_iter().flat_map(|call| call.people.keys().copied().chain(me));
+    // Whoever is called and is not us: the card that rings already says that.
+    let called = state.private_call(channel).into_iter().flat_map(|call| &call.ringing);
+    for user in connected.chain(called.copied().filter(|user| Some(*user) != me)) {
+        if !there.contains(&user) {
+            there.push(user);
+        }
     }
-    there
+    sorted(state, place(state, channel), there)
 }
 
-fn sorted(state: &State, guild: Key, people: Vec<Snowflake>) -> Vec<Snowflake> {
-    let name = |id: Snowflake| state.user(guild.with(id)).map(|u| state.display_name(guild, u).to_lowercase());
+fn sorted(state: &State, place: Key, people: Vec<Snowflake>) -> Vec<Snowflake> {
+    let name = |id: Snowflake| state.user(place.with(id)).map(|u| state.display_name(place, u).to_lowercase());
     let mut named: Vec<_> = people.into_iter().map(|id| (name(id), id)).collect();
     named.sort();
     named.into_iter().map(|(_, id)| id).collect()
@@ -103,22 +109,23 @@ fn silences(place: &VoiceState, lang: Lang) -> Vec<VoiceMark> {
     microphone.into_iter().chain(sound).collect()
 }
 
-fn shown(state: &State, channel: Key, guild: Key, user: Snowflake, side: f32, lang: Lang) -> Shown {
+fn shown(state: &State, channel: Key, place: Key, user: Snowflake, side: f32, lang: Lang) -> Shown {
     let Some(instance) = state.instance(channel.instance) else { return Shown::default() };
-    let person = guild.with(user);
+    let person = place.with(user);
     let known = state.user(person);
     let me = instance.me.id == user;
-    let mut place = state.guild(guild).and_then(|g| g.voice.get(&user)).filter(|v| v.channel_id == Some(channel.id));
-    let listed = place.is_some();
+    let mut there = state.voice_state(channel, user);
+    let listed = there.is_some();
+    let called = !listed && state.private_call(channel).is_some_and(|call| call.ringing.contains(&user));
     let ours = VoiceState {
         self_mute: state.saved.muted || state.saved.deafened,
         self_deaf: state.saved.deafened,
-        ..place.cloned().unwrap_or_default()
+        ..there.cloned().unwrap_or_default()
     };
     let call = state.call.as_ref().filter(|call| call.channel == channel);
     if me && call.is_some() {
         // At once, before the server says it back.
-        place = Some(&ours);
+        there = Some(&ours);
     }
     let mut marks = Vec::new();
     let (mut note, mut away, mut speaking) = (None, false, false);
@@ -127,12 +134,12 @@ fn shown(state: &State, channel: Key, guild: Key, user: Snowflake, side: f32, la
         if me {
             (away, speaking) = (call.status == CallStatus::Joining, connected && call.speaking);
         } else {
-            let there = call.people.get(&user);
-            speaking = there.is_some_and(|p| p.speaking);
-            match there.map(|p| p.state) {
+            let known = call.people.get(&user);
+            speaking = known.is_some_and(|p| p.speaking);
+            match known.map(|p| p.state) {
                 Some(PersonState::Unreadable) => {
                     marks.push(mark(Glyph::SyncProblem, t::UNREADABLE_DETAIL, ColorRole::ERROR, lang));
-                    note = Some(t::UNREADABLE.get(lang).into());
+                    note = Some((t::UNREADABLE.get(lang).into(), ColorRole::ERROR));
                 }
                 Some(PersonState::Ready) if !listed => {
                     marks.push(mark(Glyph::Visibility, t::UNLISTED, ColorRole::ERROR, lang));
@@ -142,14 +149,17 @@ fn shown(state: &State, channel: Key, guild: Key, user: Snowflake, side: f32, la
             }
         }
     }
+    if called {
+        (away, note) = (true, Some((t::RINGING.get(lang).into(), ColorRole::ON_SURFACE_VARIANT)));
+    }
     let heard = state.settings.voice.heard(person);
     if !me && (heard.muted || heard.volume == 0.0) {
         marks.push(mark(Glyph::VolumeOff, t::MUTED_HERE, ColorRole::ON_SURFACE_VARIANT, lang));
     }
-    marks.extend(place.into_iter().flat_map(|place| silences(place, lang)));
+    marks.extend(there.into_iter().flat_map(|there| silences(there, lang)));
     Shown {
-        name: known.map_or_else(|| t::SOMEONE.get(lang).into(), |u| state.display_name(guild, u).to_owned().into()),
-        avatar: known.and_then(|u| images::member_avatar(instance, Some(guild.id), u, side)),
+        name: known.map_or_else(|| t::SOMEONE.get(lang).into(), |u| state.display_name(place, u).to_owned().into()),
+        avatar: known.and_then(|u| images::member_avatar(instance, state.guild_of(channel).map(|g| g.id), u, side)),
         speaking,
         marks,
         note,
@@ -160,16 +170,20 @@ fn shown(state: &State, channel: Key, guild: Key, user: Snowflake, side: f32, la
 
 /// Going elsewhere by oneself asks nobody, except when it is another device that is there.
 pub fn is_movable(state: &State, channel: Key, user: Snowflake) -> bool {
+    // There is no other channel in a conversation.
+    if state.guild_of(channel).is_none() {
+        return false;
+    }
     let me = state.instance(channel.instance).is_some_and(|i| i.me.id == user);
     let here = state.call.as_ref().is_some_and(|call| call.channel == channel);
     (me && here) || state.permissions(channel).contains(Permissions::MOVE_MEMBERS)
 }
 
 impl PersonView {
-    pub fn new(channel: Key, guild: Key, user: Snowflake, look: Look, cx: &Context<Self>) -> Self {
+    pub fn new(channel: Key, place: Key, user: Snowflake, look: Look, cx: &Context<Self>) -> Self {
         let mut this = Self {
             channel,
-            guild,
+            place,
             user,
             look,
             shown: Shown::default(),
@@ -186,7 +200,7 @@ impl PersonView {
             Look::Line(_) => cx.ui().metrics().avatar_list,
             Look::Tile(_) => 112.0,
         };
-        cx.core().read(|s| shown(s, self.channel, self.guild, self.user, side, cx.lang()))
+        cx.core().read(|s| shown(s, self.channel, self.place, self.user, side, cx.lang()))
     }
 
     /// Draws again only when something it shows has changed.
@@ -216,7 +230,7 @@ impl PersonView {
 
 impl Render for PersonView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (channel, guild, user) = (self.channel, self.guild, self.user);
+        let (channel, place, user) = (self.channel, self.place, self.user);
         #[cfg(test)]
         {
             self.drawn += 1;
@@ -230,27 +244,27 @@ impl Render for PersonView {
             .marks(shown.marks)
             .note(shown.note)
             .away(shown.away)
-            .on_click(move |e, window, cx| popups::profile::open(guild, user, e.position(), window, cx))
-            .on_menu(move |at, window, cx| menus::user::open(guild, user, at, window, cx));
+            .on_click(move |e, window, cx| popups::profile::open(place, user, e.position(), window, cx))
+            .on_menu(move |at, window, cx| menus::user::open(place, user, at, window, cx));
         let person = match self.look {
             Look::Line(indent) => person.indent(indent),
             Look::Tile(size) => person.tile(size),
         };
         let held = DraggedPerson {
-            guild,
+            guild: place,
             user,
             from: channel.id,
             name: shown.name,
             avatar: shown.avatar,
             grip: Point::default(),
         };
-        let place = div().id("place").debug_selector(move || format!("person-{user}")).size_full().child(person);
-        let place = if shown.movable {
-            place.on_drag(held, |held, grip, _, cx| cx.new(|_| DraggedPerson { grip, ..held.clone() }))
+        let whole = div().id("place").debug_selector(move || format!("person-{user}")).size_full().child(person);
+        let whole = if shown.movable {
+            whole.on_drag(held, |held, grip, _, cx| cx.new(|_| DraggedPerson { grip, ..held.clone() }))
         } else {
-            place
+            whole
         };
-        accept(place, channel, guild)
+        accept(whole, channel, place)
     }
 }
 

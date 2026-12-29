@@ -463,7 +463,10 @@ impl Render for Voice {
                 cx,
             ),
         ];
-        let cues = [toggle("cues", t::CUES, Some(t::CUES_DETAIL), settings.cues, |s, on| s.voice.cues = on, cx)];
+        let cues = [
+            toggle("ring", t::RING, Some(t::RING_DETAIL), settings.ring, |s, on| s.voice.ring = on, cx),
+            toggle("cues", t::CUES, Some(t::CUES_DETAIL), settings.cues, |s, on| s.voice.cues = on, cx),
+        ];
         let talking = self.talking(sound, narrow, cx);
         div()
             .flex()

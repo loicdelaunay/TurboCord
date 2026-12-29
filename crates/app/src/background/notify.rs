@@ -3,8 +3,9 @@
 
 use super::{Background, system};
 use crate::{
+    calls as calls_of,
     chat::failure as chat_failure,
-    i18n::{Lang, Text, Translate, background as t, chat},
+    i18n::{Lang, Text, Translate, background as t, calls, chat},
     shared::AppExt,
     shell::{self, window},
 };
@@ -12,7 +13,7 @@ use gpui_kit::{App, AsyncApp, SharedString, Window};
 use std::collections::VecDeque;
 use turbocord_core::{
     Key, Location, Outgoing, Snowflake,
-    state::{Notification, SendFailure},
+    state::{Notification, NotificationKind, SendFailure},
 };
 
 /// Conversations whose notification can still be used.
@@ -28,15 +29,39 @@ pub(crate) enum Answer {
     #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "GPUI has no such field there"))]
     Send(String),
     MarkRead,
+    /// To a call that rings.
+    PickUp,
+    Decline,
+}
+
+/// What can be done from a notification.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    /// Only opened.
+    Plain,
+    Message,
+    /// Rings now. It stays until it is withdrawn.
+    Call,
+}
+
+impl Kind {
+    /// Its buttons, with their names for [`Answer::of`].
+    pub fn buttons(self) -> &'static [(&'static str, Text)] {
+        match self {
+            Self::Plain => &[],
+            Self::Message => &[("reply", t::REPLY), ("read", t::MARK_READ)],
+            Self::Call => &[("answer", calls::ANSWER), ("decline", calls::DECLINE)],
+        }
+    }
 }
 
 impl Answer {
-    pub const BUTTONS: [(&str, Text); 2] = [("reply", t::REPLY), ("read", t::MARK_READ)];
-
     pub fn of(action: Option<&str>) -> Self {
         match action {
             Some("reply") => Self::Reply,
             Some("read") => Self::MarkRead,
+            Some("answer") => Self::PickUp,
+            Some("decline") => Self::Decline,
             _ => Self::Open,
         }
     }
@@ -48,19 +73,22 @@ pub(crate) struct Bubble {
     pub title: String,
     pub body: String,
     pub sound: bool,
-    /// A message, which can be answered.
-    pub message: bool,
+    pub kind: Kind,
     pub lang: Lang,
 }
 
 /// What the notifications on screen are about, by tag.
 #[derive(Default)]
-pub(crate) struct Shown(VecDeque<(String, Option<Key>, Option<Snowflake>)>);
+pub(crate) struct Shown {
+    about: VecDeque<(String, Option<Key>, Option<Snowflake>)>,
+    /// Calls that ring, to be withdrawn when they do not any more.
+    ringing: Vec<Key>,
+}
 
 /// Something said by the application itself.
 pub fn plain(tag: String, title: String, body: String, cx: &App) {
     if cx.core().read(|s| s.settings.notifications.enabled) {
-        let bubble = Bubble { tag, title, body, sound: false, message: false, lang: cx.lang() };
+        let bubble = Bubble { tag, title, body, sound: false, kind: Kind::Plain, lang: cx.lang() };
         cx.global::<Background>().system.notify(bubble, cx);
     }
 }
@@ -81,7 +109,7 @@ fn text(n: &Notification, lang: Lang) -> String {
 
 /// What using this notification will be about.
 fn remember(tag: String, channel: Option<Key>, message: Option<Snowflake>, cx: &mut App) {
-    let shown = &mut cx.global_mut::<Background>().notify.0;
+    let shown = &mut cx.global_mut::<Background>().notify.about;
     shown.retain(|(t, ..)| *t != tag);
     if shown.len() == MAX_SHOWN {
         shown.pop_front();
@@ -89,8 +117,58 @@ fn remember(tag: String, channel: Option<Key>, message: Option<Snowflake>, cx: &
     shown.push_back((tag, channel, message));
 }
 
+fn call_tag(channel: Key) -> String {
+    format!("call-{}-{}", channel.instance.0, channel.id)
+}
+
+/// Someone calls, or gave up.
+fn call(n: &Notification, cx: &mut App) {
+    let Some(channel) = n.channel else { return };
+    let missed = n.kind == NotificationKind::MissedCall;
+    let name = match (&n.channel_name, n.author.is_empty()) {
+        (Some(group), true) => group.clone(),
+        (Some(group), false) => format!("{group} ({})", n.author),
+        (None, _) => n.author.clone(),
+    };
+    let several = cx.core().read(|s| s.instances.len() > 1);
+    let origin = cx.core().read(|s| s.instance(n.instance).map(|i| i.config.name.clone())).filter(|_| several);
+    let what = cx.t(if missed { calls::MISSED } else { calls::INCOMING });
+    let bubble = Bubble {
+        // Another one: the first is being withdrawn.
+        tag: if missed { format!("missed-{}-{}", channel.instance.0, channel.id) } else { call_tag(channel) },
+        title: name,
+        body: origin.map_or_else(|| what.to_string(), |origin| format!("{what} · {origin}")),
+        sound: false,
+        kind: if missed { Kind::Plain } else { Kind::Call },
+        lang: cx.lang(),
+    };
+    remember(bubble.tag.clone(), n.channel, None, cx);
+    if !missed {
+        cx.global_mut::<Background>().notify.ringing.push(channel);
+    }
+    cx.global::<Background>().system.notify(bubble, cx);
+    attract(cx);
+}
+
+/// Takes away the notifications of calls that do not ring any more.
+pub(super) fn follow_calls(cx: &mut App) {
+    if cx.global::<Background>().notify.ringing.is_empty() {
+        return;
+    }
+    let still: Vec<_> = cx.core().read(|s| s.incoming().into_iter().map(|call| call.channel).collect());
+    let ringing = std::mem::take(&mut cx.global_mut::<Background>().notify.ringing);
+    let (kept, over): (Vec<_>, Vec<_>) = ringing.into_iter().partition(|channel| still.contains(channel));
+    cx.global_mut::<Background>().notify.ringing = kept;
+    for channel in over {
+        system::dismiss(&call_tag(channel), cx);
+    }
+}
+
 /// The core already decided that the user wants it.
 pub fn message(n: Notification, cx: &mut App) {
+    if matches!(n.kind, NotificationKind::Call | NotificationKind::MissedCall) {
+        return call(&n, cx);
+    }
     let place = [n.channel_name.as_ref().map(|c| format!("#{c}")), n.guild_name.clone()];
     let place: Vec<_> = place.into_iter().flatten().collect();
     let title = if place.is_empty() { n.author.clone() } else { format!("{} ({})", n.author, place.join(", ")) };
@@ -100,23 +178,27 @@ pub fn message(n: Notification, cx: &mut App) {
         title,
         body: text(&n, cx.lang()),
         sound: n.sound,
-        message: n.message.is_some(),
+        kind: if n.message.is_some() { Kind::Message } else { Kind::Plain },
         lang: cx.lang(),
     };
     remember(tag, n.channel, n.message, cx);
     cx.global::<Background>().system.notify(bubble, cx);
     if n.message.is_some() {
-        // Taskbars blink, or bounce: whatever they do for this.
-        crate::shared::with_window(cx, |window, _| {
-            if !window.is_window_active() {
-                window.request_attention();
-            }
-        });
+        attract(cx);
     }
 }
 
+/// Taskbars blink, or bounce: whatever they do for this.
+fn attract(cx: &mut App) {
+    crate::shared::with_window(cx, |window, _| {
+        if !window.is_window_active() {
+            window.request_attention();
+        }
+    });
+}
+
 pub(super) fn answered(tag: &str, answer: Answer, cx: &mut App) {
-    let shown = &cx.global::<Background>().notify.0;
+    let shown = &cx.global::<Background>().notify.about;
     let about = shown.iter().find(|(t, ..)| t == tag).map(|(_, channel, message)| (*channel, *message));
     let (channel, message) = about.unwrap_or_default();
     match (answer, channel) {
@@ -137,6 +219,9 @@ pub(super) fn answered(tag: &str, answer: Answer, cx: &mut App) {
             .detach();
         }
         (Answer::MarkRead, Some(channel)) => cx.core().mark_read(channel),
+        (Answer::Decline, Some(channel)) => calls_of::decline(channel, cx),
+        // With the window, which shows with whom one talks.
+        (Answer::PickUp, Some(channel)) => window::show(cx, move |cx| calls_of::answer(channel, cx)),
         (answer, channel) => {
             let place = match channel {
                 Some(channel) => Some(Location::Channel(channel)),
@@ -189,7 +274,7 @@ pub fn test(cx: &App) {
         title: title.into(),
         body: cx.t(t::TRY_TEXT).into(),
         sound,
-        message: false,
+        kind: Kind::Plain,
         lang: cx.lang(),
     };
     cx.global::<Background>().system.notify(bubble, cx);

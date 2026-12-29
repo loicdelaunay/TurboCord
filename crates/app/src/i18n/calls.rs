@@ -7,6 +7,7 @@ texts! {
     CONNECTED = "Voice connected" | "Voix connectée";
     RECONNECTING = "Reconnecting…" | "Reconnexion…";
     OPEN_CHANNEL = "Show the voice channel" | "Afficher le salon vocal";
+    OPEN_CONVERSATION = "Show the conversation" | "Afficher la conversation";
     JOIN = "Join" | "Rejoindre";
     LEAVE = "Leave the call" | "Quitter l’appel";
     JOIN_AGAIN = "Join again" | "Rejoindre";
@@ -55,6 +56,27 @@ texts! {
     MOVE_TO = "Move to" | "Déplacer vers";
     DISCONNECT = "Disconnect" | "Déconnecter de l’appel";
 
+    // Private and group calls.
+    START = "Start a voice call" | "Lancer un appel vocal";
+    CALL_PERSON = "Call" | "Appeler";
+    RINGING = "Ringing…" | "Ça sonne…";
+    RING = "Ring" | "Faire sonner";
+    RING_AGAIN = "Ring again" | "Refaire sonner";
+    STOP_RINGING = "Stop ringing" | "Ne plus faire sonner";
+    ALONE = "Nobody else is here for now" | "Personne d’autre pour l’instant";
+    INCOMING = "Incoming call" | "Appel entrant";
+    ANSWER = "Answer" | "Répondre";
+    DECLINE = "Decline" | "Refuser";
+    already_there(names) = "Incoming call – {names} in it" | "Appel entrant – déjà là : {names}";
+    ONE_MORE = "One more call" | "Encore un appel";
+    MANY_MORE = "{} more calls" | "Encore {} appels";
+    MISSED = "Missed call" | "Appel manqué";
+    IN_CALL = "In a call with you" | "En appel avec vous";
+    CALL_GOING_ON = "Call in progress" | "Appel en cours";
+    CALLS_YOU = "Calling you" | "Vous appelle";
+    CALL_BACK = "Call back" | "Rappeler";
+    CALL_AGAIN = "Call again" | "Rappeler";
+
     // Menus and settings.
     JOIN_VOICE = "Join the call" | "Rejoindre l’appel";
     CREATE_VOICE_CHANNEL = "Create a voice channel" | "Créer un salon vocal";
@@ -68,7 +90,10 @@ texts! {
     kilobits(value) = "{value} kb/s" | "{value} kbit/s";
     CALLS = "Calls" | "Appels";
     TIMER = "Call timer" | "Durée de l’appel";
-    TIMER_DETAIL = "Shows how long you have been in the voice channel, above your name." | "Affiche depuis combien de temps vous êtes dans le salon vocal, au-dessus de votre nom.";
+    TIMER_DETAIL = "Shows how long you have been in the call, above your name." | "Affiche depuis combien de temps vous êtes dans l’appel, au-dessus de votre nom.";
+    SHORTCUT_ANSWER = "Answer a call" | "Répondre à un appel";
+    SHORTCUT_DECLINE = "Decline a call" | "Refuser un appel";
+    SHORTCUT_CALL = "Call in a private conversation" | "Appeler dans une conversation privée";
     SHORTCUT_MUTE = "Mute or unmute" | "Couper ou rouvrir le micro";
     SHORTCUT_DEAFEN = "Deafen or undeafen" | "Couper ou rétablir le son";
 
@@ -86,6 +111,10 @@ texts! {
     INCOMPATIBLE = "The calls of this server do not work with TurboCord." | "Les appels de ce serveur ne fonctionnent pas avec TurboCord.";
     refused(code) = "The voice server refused the connection (code {code})." | "Le serveur vocal a refusé la connexion (code {code}).";
     NO_ROUTE = "Sound cannot reach the server: the network blocks it (UDP)." | "Le son ne passe pas jusqu’au serveur : le réseau le bloque (UDP).";
+    OVER = "The call is over." | "L’appel est terminé.";
+    CANNOT_CALL = "You cannot call here: one of you may have blocked the other, or this server has calls turned off." | "Impossible d’appeler ici : l’un de vous a peut-être bloqué l’autre, ou ce serveur n’accepte pas les appels.";
+    NOBODY_CALLED = "You are in the call, but the others could not be called. Try to ring them again in a moment." | "Vous êtes dans l’appel, mais les autres n’ont pas pu être appelés. Refaites sonner dans un moment.";
+    CONVERSATION_GONE = "You are no longer in this conversation." | "Vous n’êtes plus dans cette conversation.";
     LOST = "The connection was lost for too long." | "La connexion a été perdue trop longtemps.";
     microphone(why) = "Microphone: {why}" | "Micro : {why}";
     speakers(why) = "Speakers: {why}" | "Haut-parleurs : {why}";

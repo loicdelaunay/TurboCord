@@ -6,6 +6,8 @@
 //! cargo run -p turbocord --example demo -- say 3080 amelie general "Hello!"
 //! cargo run -p turbocord --example demo -- type 3080 omar general
 //! cargo run -p turbocord --example demo -- talk 3080 lounge amelie omar kenji   # until Ctrl+C
+//! cargo run -p turbocord --example demo -- call 3080 amelie         # calls loic, until Ctrl+C; or a group
+//! cargo run -p turbocord --example demo -- answer 3080 amelie       # answers whoever calls her
 //! cargo run -p turbocord --example demo -- bots 3090      # pretends to have applications
 //! ```
 //!
@@ -68,9 +70,11 @@ async fn main() -> Result<()> {
             Ok(rest.typing(find(&rest, channel).await?).await?)
         }
         ["talk", port, channel, ref people @ ..] if !people.is_empty() => talk::talk(port, channel, people).await,
+        ["call", port, person, ref channel @ ..] => talk::call(port, person, channel.first().copied()).await,
+        ["answer", port, person] => talk::answer(port, person).await,
         _ => bail!(
             "usage: demo serve PORT NAME [FOLDER] | bots PORT | say PORT PERSON CHANNEL TEXT | type PORT PERSON CHANNEL \
-             | talk PORT CHANNEL PERSON…"
+             | talk PORT CHANNEL PERSON… | call PORT PERSON [GROUP] | answer PORT PERSON"
         ),
     }
 }
@@ -383,6 +387,7 @@ async fn seed(port: &str, server: &str) -> Result<HashMap<String, Snowflake>> {
     say("loic", direct, "Of course. Eight o’clock?").await?;
     say("amelie", direct, "Perfect 🙂").await?;
     let group = loic.open_dm(&[ids["omar"], ids["kenji"], ids["amelie"]]).await?.id;
+    channels.insert("group".into(), group);
     say("kenji", group, "Shall we play on Saturday?").await?;
     for (i, name) in ["hills", "dunes", "ferris_party"].into_iter().enumerate() {
         loic.create_emoji(guild.id, name, &ImageData::new(&picture(40 + i as u32, 128, 128))?).await?;

@@ -150,9 +150,7 @@ impl State {
         let Some(call) = self.call.as_ref().filter(|call| call.channel.instance == person.instance) else {
             return Some(VideoEnd::NoCall);
         };
-        // Those of a private call are to be looked up here too, once there are some.
-        let voice = self.guild(call.guild).and_then(|guild| guild.voice.get(&person.id));
-        let shares = voice.is_some_and(|v| v.channel_id == Some(call.channel.id) && v.self_stream);
+        let shares = self.voice_state(call.channel, person.id).is_some_and(|v| v.self_stream);
         (!shares).then_some(VideoEnd::NothingShared)
     }
 }

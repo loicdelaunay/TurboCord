@@ -66,11 +66,13 @@ pub struct Controls {
     pub monitor: bool,
     /// Of the channel, in bits per second.
     pub bitrate: u32,
+    /// Plays until it is taken away, whatever else is turned off.
+    pub ring: Option<Ring>,
 }
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { muted: true, deafened: false, talking: false, monitor: false, bitrate: 64_000 }
+        Self { muted: true, deafened: false, talking: false, monitor: false, bitrate: 64_000, ring: None }
     }
 }
 
@@ -153,6 +155,15 @@ pub enum Cue {
     Muted,
     Unmuted,
     Disconnected,
+}
+
+/// A telephone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ring {
+    /// Someone calls us.
+    Called,
+    /// We call someone, who did not answer yet. Fainter: we know.
+    Calling,
 }
 
 /// What was heard, counted since the start.

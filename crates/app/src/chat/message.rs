@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     format,
-    i18n::{Lang, Translate, chat as t, shell},
+    i18n::{Lang, Text, Translate, chat as t, shell},
     images, menus,
     plugins::shown,
     popups,
@@ -29,6 +29,7 @@ use turbocord_ui::{
     avatar::RoleBadge,
     base::IconBtn,
     content::{Poll, PollAnswer},
+    controls::{Emphasis, button},
     icons::{Glyph, icon},
     markdown::{TextResolver, parse_inline},
     media::Source,
@@ -106,6 +107,8 @@ struct Known {
     /// The channel and message answered.
     replied: Option<(Key, Snowflake)>,
     system: Option<(Glyph, String)>,
+    /// Of the message of a call: what its button does.
+    call: Option<Text>,
     permissions: Permissions,
     thread: Option<Thread>,
 }
@@ -154,6 +157,7 @@ fn known(state: &State, channel: Key, message: &Message, side: f32, lang: Lang) 
         reply,
         replied,
         system: system::describe(state, channel, message, lang),
+        call: system::call_button(state, channel, message),
         permissions: state.permissions(channel),
         thread,
     })
@@ -217,7 +221,7 @@ impl Row {
         let when =
             if short { format::clock(lang, &time) } else { format::message_time(lang, &time, format::now().date()) };
         if let Some((glyph, text)) = known.system {
-            return self.system(channel, glyph, &known.author, text, when, cx);
+            return self.system(channel, glyph, &known.author, text, when, known.call, cx);
         }
         let id = message.id;
         let sent = matches!(self.key, RowKey::Message(_));
@@ -298,7 +302,17 @@ impl Row {
         row.into_any_element()
     }
 
-    fn system(&self, channel: Key, glyph: Glyph, who: &Author, text: String, when: String, cx: &App) -> AnyElement {
+    #[expect(clippy::too_many_arguments, reason = "one line of the list")]
+    fn system(
+        &self,
+        channel: Key,
+        glyph: Glyph,
+        who: &Author,
+        text: String,
+        when: String,
+        call: Option<Text>,
+        cx: &App,
+    ) -> AnyElement {
         let target = system::target(self, channel);
         let id = self.item.message.id;
         let ink = who.color.map_or_else(|| color(ColorRole::ON_SURFACE).into(), readable);
@@ -316,6 +330,12 @@ impl Row {
                 (_, None) => {}
             });
         let mut row = SystemRow::new(id.0, glyph, when).child(sentence);
+        if let Some(label) = call {
+            let button = button(("call", id.0), cx.t(label), Emphasis::Tonal, cx)
+                .on_click(move |_, _, cx| crate::calls::start(channel, cx));
+            let place = div().debug_selector(move || format!("call-{id}"));
+            row = row.child(place.flex().pt(px(cx.ui().metrics().gap * 0.75)).child(button));
+        }
         if !self.item.message.reactions.is_empty() {
             row = row.child(reactions(channel, &self.item.message, true, cx));
         }

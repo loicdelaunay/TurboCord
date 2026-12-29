@@ -142,6 +142,8 @@ settings! {
         talk_everywhere: bool = false,
         /// Short sounds when someone comes or goes, and when muting oneself.
         cues: bool = true,
+        /// Rings when someone calls us.
+        ring: bool = true,
         /// The people heard otherwise than as they are. Change it with [`Self::hear`].
         people: Vec<PersonSound> = Vec::new(),
     }

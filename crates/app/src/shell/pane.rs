@@ -7,6 +7,7 @@ use super::{
     tabs::TabBar,
 };
 use crate::{
+    bridge::follow,
     calls::VoicePage,
     chat::{Composer, Desk, Messages},
     pages::{Forum, Friends},
@@ -14,7 +15,7 @@ use crate::{
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
-use turbocord_core::{Key, Location, PaneId, State, TabId};
+use turbocord_core::{Change, Key, Location, PaneId, State, TabId};
 use turbocord_plugin_host::Target;
 use turbocord_ui::{
     UiExt,
@@ -80,12 +81,14 @@ pub struct Pane {
     messages: Entity<Messages>,
     composer: Entity<Composer>,
     center: Center,
+    /// The call of the conversation on screen, above its messages.
+    call: Option<Entity<VoicePage>>,
     location: Location,
     setting: Setting,
     /// Where what is being dragged over it would go.
     landing: Option<Zone>,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Pane {
@@ -100,6 +103,11 @@ impl Pane {
             ),
             // Reached with the keyboard: a click says it before, see below.
             cx.on_focus_in(&focus, window, |this, _, cx| this.activate(cx)),
+            follow(cx, |this: &mut Self, batch, cx| {
+                if batch.any(|c| matches!(c, Change::Call | Change::PrivateChannels)) {
+                    this.follow_call(cx);
+                }
+            }),
         ];
         let mut this = Self {
             id,
@@ -108,6 +116,7 @@ impl Pane {
             messages,
             composer,
             center: Center::Nothing,
+            call: None,
             location: Location::default(),
             setting: Setting::default(),
             landing: None,
@@ -122,7 +131,8 @@ impl Pane {
     pub fn whole(this: &Entity<Self>, cx: &App) -> AnyElement {
         // GPUI draws all of a cached view again as soon as one of its parts has changed. People
         // talk all the time: the page of a call keeps its tiles instead.
-        if matches!(this.read(cx).center, Center::Voice(_)) {
+        let pane = this.read(cx);
+        if matches!(pane.center, Center::Voice(_)) || pane.call.is_some() {
             return this.clone().into_any_element();
         }
         this.clone().cached(StyleRefinement::default().size_full()).into_any_element()
@@ -138,7 +148,7 @@ impl Pane {
 
     #[cfg(test)]
     pub fn voice(&self) -> Option<&Entity<VoicePage>> {
-        if let Center::Voice(page) = &self.center { Some(page) } else { None }
+        if let Center::Voice(page) = &self.center { Some(page) } else { self.call.as_ref() }
     }
 
     pub fn is_chat(&self) -> bool {
@@ -206,6 +216,22 @@ impl Pane {
         }
         if !same || self.location != location {
             self.location = location;
+            cx.notify();
+        }
+        self.follow_call(cx);
+    }
+
+    /// The call of a private conversation is above its messages for as long as it lasts, whether we
+    /// are in it or not.
+    fn follow_call(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.location.channel().filter(|_| self.is_chat()).filter(|channel| {
+            cx.core().read(|s| {
+                let ours = s.call.as_ref().is_some_and(|call| call.channel == *channel && call.guild.is_none());
+                ours || s.private_call(*channel).is_some_and(|call| !call.people.is_empty())
+            })
+        });
+        if wanted != self.call.as_ref().map(|page| page.read(cx).channel()) {
+            self.call = wanted.map(|channel| cx.new(|cx| VoicePage::new(channel, cx)));
             cx.notify();
         }
     }
@@ -296,6 +322,19 @@ impl Pane {
             Center::Chat => {
                 // Views are only cached with a known size: the field tells its own.
                 let height = self.composer.read(cx).height();
+                // The messages keep the larger part, the people enough to be recognised.
+                let call = self.call.as_ref().map(|page| {
+                    div()
+                        .debug_selector(|| "call-area".into())
+                        .flex_none()
+                        .w_full()
+                        .h(relative(0.42))
+                        .min_h(px(cx.ui().metrics().touch_target * 4.0))
+                        .max_h(px(460.0))
+                        .overflow_hidden()
+                        .bg(color(ColorRole::SURFACE_CONTAINER_LOWEST))
+                        .child(page.clone())
+                });
                 div()
                     .id("chat")
                     .on_drag_move(cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
@@ -312,6 +351,7 @@ impl Pane {
                     .flex()
                     .flex_col()
                     .size_full()
+                    .children(call)
                     .child(self.messages.clone().cached(StyleRefinement::default().flex_1().min_h_0().w_full()))
                     .child(self.composer.clone().cached(StyleRefinement::default().flex_none().w_full().h(height)))
                     .children(self.location.channel().and_then(|c| plugins::shown::under_composer(c, cx)))

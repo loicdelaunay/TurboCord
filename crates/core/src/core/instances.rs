@@ -317,6 +317,8 @@ impl Core {
             instance.account.status = Some(status);
             instance.account.custom_status.clone_from(&custom_status);
         }
+        // Not to be disturbed: it may be ringing.
+        self.0.order(Order::Refresh);
         self.0.mutes.notify_one();
         self.0.changes.send([Change::Instances], []);
         let edit = SettingsEdit { status: Some(status), custom_status: Some(custom_status), ..Default::default() };
@@ -503,6 +505,7 @@ impl Inner {
             }
         };
         self.update(|state, fx| state.set_connection(id, connection, fx));
+        self.order(Order::Refresh);
         if let Status::Closed(_) = status {
             self.order(Order::Gateway(id, Signal::Closed));
         }
@@ -517,6 +520,14 @@ impl Inner {
     fn dispatched(self: &Arc<Self>, id: InstanceId, event: Event) {
         self.hooks.on_event(id, &event);
         let signal = Signal::of(&event, self.state.read().instance(id).map(|i| i.me.id));
+        // Whether it rings, here or there.
+        let rings = match &event {
+            Event::CallCreate(_) | Event::CallUpdate(_) | Event::CallDelete(_) => true,
+            Event::VoiceStateUpdate(state) => state.guild_id.is_none(),
+            Event::RelationshipAdd(_) | Event::UserSettingsUpdate(_) | Event::UserGuildSettingsUpdate(_) => true,
+            Event::Ready(_) | Event::ChannelDelete(_) => true,
+            _ => false,
+        };
         match event {
             Event::Ready(ready) => {
                 let official = self.state.read().instance(id).is_some_and(|i| i.config.endpoints.quirks.official);
@@ -566,6 +577,9 @@ impl Inner {
         // Once the state says it too.
         if let Some(signal) = signal {
             self.order(Order::Gateway(id, signal));
+        }
+        if rings {
+            self.order(Order::Refresh);
         }
     }
 

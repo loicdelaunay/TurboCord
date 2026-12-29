@@ -99,6 +99,11 @@ fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, c
     if !me && !private {
         entries.push(MenuEntry::new(cx.t(t::MESSAGE), move |_, cx| message(person, cx)).icon(Glyph::Direct));
     }
+    if !me && !bot && relationship != RelationshipKind::Blocked && !calls::is_in(place, cx) {
+        let run =
+            move |_: &mut Window, cx: &mut App| if private { calls::start(place, cx) } else { calls::call(person, cx) };
+        entries.push(MenuEntry::new(cx.t(c::CALL_PERSON), run).icon(Glyph::Call));
+    }
     if relationship == RelationshipKind::Friend {
         entries.push(
             MenuEntry::new(cx.t(social::FRIEND_NICKNAME), move |window, cx| {
@@ -177,8 +182,62 @@ fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, c
     entries
 }
 
-/// About someone in a voice channel: how we hear them, then what we may do to them there.
+/// How we hear someone.
+fn hearing(person: Key, cx: &App) -> Vec<MenuEntry> {
+    let heard = cx.core().read(|s| s.settings.voice.heard(person));
+    let percent = features::percent(cx.lang(), (heard.volume * 100.0).round());
+    let set = move |to: f32, _: &mut Window, cx: &mut App| {
+        // Around what they are, the pointer cannot be that precise.
+        let volume = if (to * MAX_VOLUME - 1.0).abs() < 0.04 { 1.0 } else { to * MAX_VOLUME };
+        let volume = (volume * 100.0).round() / 100.0;
+        let now = cx.core().read(|s| s.settings.voice.heard(person));
+        if now.volume != volume {
+            cx.core().hear_person(PersonSound { volume, ..now });
+        }
+    };
+    let at = (heard.volume / MAX_VOLUME, 1.0 / MAX_VOLUME, 0.025);
+    let volume = MenuEntry::slider(cx.t(c::VOLUME), at, percent, cx.t(c::RESET_VOLUME), set).icon(Glyph::Voice);
+    let mute = MenuEntry::new(cx.t(c::MUTE_HERE), move |_, cx| {
+        let now = cx.core().read(|s| s.settings.voice.heard(person));
+        cx.core().hear_person(PersonSound { muted: !now.muted, ..now });
+    });
+    vec![volume, mute.icon(Glyph::VolumeOff).checked(heard.muted).stays()]
+}
+
+/// About someone of a conversation with a call: how we hear them, or having it ring at them again.
+fn in_private_call(channel: Key, user: Snowflake, me: bool, cx: &App) -> Option<Vec<MenuEntry>> {
+    let (there, ringing) = cx.core().read(|s| {
+        let call = s.private_call(channel)?;
+        Some((call.people.contains_key(&user), call.ringing.contains(&user)))
+    })?;
+    if me {
+        return Some(Vec::new());
+    }
+    if there {
+        return Some(hearing(channel.with(user), cx));
+    }
+    // Only those who are in it call the others.
+    let entry = calls::is_in(channel, cx).then(|| {
+        if ringing {
+            MenuEntry::new(cx.t(c::STOP_RINGING), move |_, cx| {
+                act(cx, |core| async move { core.stop_ringing(channel, user).await });
+            })
+            .icon(Glyph::CallEnd)
+        } else {
+            MenuEntry::new(cx.t(c::RING), move |_, cx| {
+                act(cx, |core| async move { core.ring(channel, Some(user)).await });
+            })
+            .icon(Glyph::Call)
+        }
+    });
+    Some(entry.into_iter().collect())
+}
+
+/// About someone in a call: how we hear them, then what we may do to them in a channel.
 fn voice(place: Key, user: Snowflake, me: bool, cx: &App) -> (Vec<MenuEntry>, Vec<MenuEntry>) {
+    if let Some(entries) = in_private_call(place, user, me, cx) {
+        return (entries, Vec::new());
+    }
     let person = place.with(user);
     let known = cx.core().read(|s| {
         let guild = s.guild(place).map(|_| place).or_else(|| s.guild_of(place))?;
@@ -191,29 +250,10 @@ fn voice(place: Key, user: Snowflake, me: bool, cx: &App) -> (Vec<MenuEntry>, Ve
         let rows = s.channel_rows(guild, true).into_iter().map(|row| row.key);
         let others = rows.filter(voice).filter(|key| open(*key));
         let others: Vec<_> = others.map(|key| (key.id, s.channel_name(key))).collect();
-        Some((guild, there, permissions, others, s.settings.voice.heard(person)))
+        Some((guild, there, permissions, others))
     });
-    let Some((guild, there, permissions, others, heard)) = known else { return Default::default() };
-    let mut hearing = Vec::new();
-    if !me {
-        let percent = features::percent(cx.lang(), (heard.volume * 100.0).round());
-        let set = move |to: f32, _: &mut Window, cx: &mut App| {
-            // Around what they are, the pointer cannot be that precise.
-            let volume = if (to * MAX_VOLUME - 1.0).abs() < 0.04 { 1.0 } else { to * MAX_VOLUME };
-            let volume = (volume * 100.0).round() / 100.0;
-            let now = cx.core().read(|s| s.settings.voice.heard(person));
-            if now.volume != volume {
-                cx.core().hear_person(PersonSound { volume, ..now });
-            }
-        };
-        let at = (heard.volume / MAX_VOLUME, 1.0 / MAX_VOLUME, 0.025);
-        hearing.push(MenuEntry::slider(cx.t(c::VOLUME), at, percent, cx.t(c::RESET_VOLUME), set).icon(Glyph::Voice));
-        let mute = MenuEntry::new(cx.t(c::MUTE_HERE), move |_, cx| {
-            let now = cx.core().read(|s| s.settings.voice.heard(person));
-            cx.core().hear_person(PersonSound { muted: !now.muted, ..now });
-        });
-        hearing.push(mute.icon(Glyph::VolumeOff).checked(heard.muted).stays());
-    }
+    let Some((guild, there, permissions, others)) = known else { return Default::default() };
+    let hearing = if me { Vec::new() } else { hearing(person, cx) };
     let mut silencing = Vec::new();
     let toggle = |label, glyph, on: bool, edit: MemberEdit| {
         MenuEntry::new(cx.t(label), move |_, cx| calls::silence(guild, user, edit.clone(), cx))

@@ -1,8 +1,9 @@
 use super::{window::*, *};
 use crate::{Change, DeleteDecision, Notice, clock::to_iso, composer::query_at, config::RailEntry};
 use serde_json::{Value, json};
+use turbocord_audio::Ring;
 use turbocord_client::{Endpoints, Page};
-use turbocord_model::{Event, Message, MessageFlags, MessagePatch, NotificationLevel, gateway::Ready};
+use turbocord_model::{Event, Message, MessageFlags, MessagePatch, NotificationLevel, Status, gateway::Ready};
 
 mod random;
 
@@ -1685,7 +1686,7 @@ fn video_needs_a_call_a_permission_and_something_to_watch() {
     assert_eq!(world.state.sharing_refused(), Some(VideoEnd::NoCall));
     let call = Call {
         channel: key(LOUNGE),
-        guild: key(GUILD),
+        guild: Some(key(GUILD)),
         status: CallStatus::Connected,
         since: None,
         encrypted: None,
@@ -1717,4 +1718,106 @@ fn video_needs_a_call_a_permission_and_something_to_watch() {
     assert_eq!(world.state.sharing_refused(), Some(VideoEnd::Forbidden));
     // Nobody can refuse it in a private conversation.
     assert!(world.state.permissions(key(DM)).contains(Permissions::STREAM));
+}
+
+/// Our own state in the call of a conversation, or that of the other one.
+fn in_dm(user: u64, channel: Option<u64>) -> Value {
+    json!({ "guild_id": null, "channel_id": channel.map(|c| c.to_string()), "user_id": user.to_string(), "session_id": "x" })
+}
+
+#[test]
+fn a_call_rings_until_it_is_answered_refused_or_given_up() {
+    let mut world = World::new();
+    world.state.view.focused = false;
+    let call = |ringing: &[u64]| {
+        let ringing: Vec<_> = ringing.iter().map(u64::to_string).collect();
+        json!({ "channel_id": DM.to_string(), "message_id": nth(20), "ringing": ringing })
+    };
+    let create = |ringing: &[u64]| {
+        let mut call = call(ringing);
+        call["voice_states"] = json!([in_dm(FRIEND, Some(DM))]);
+        call
+    };
+    let ringing = |world: &World| world.state.incoming().iter().map(|c| c.channel).collect::<Vec<_>>();
+    // It exists before anybody is called.
+    world.receive("CALL_CREATE", create(&[]));
+    assert_eq!((ringing(&world), world.state.telephone()), (vec![], None));
+    assert_eq!(world.state.voice_state(key(DM), Snowflake(FRIEND)).unwrap().user_id, Snowflake(FRIEND));
+    world.receive("CALL_UPDATE", call(&[ME]));
+    assert_eq!((ringing(&world), world.state.telephone()), (vec![key(DM)], Some(Ring::Called)));
+    let told = world.notified().unwrap();
+    assert_eq!((told.kind, told.author.as_str()), (NotificationKind::Call, "Ana"));
+    // Only told once.
+    world.receive("CALL_UPDATE", call(&[ME]));
+    assert_eq!(world.notified(), None);
+    // Refused: what the server still says of the former moment changes nothing.
+    world.state.refuse(key(DM), &mut Fx::default());
+    world.receive("CALL_UPDATE", call(&[ME]));
+    assert!(ringing(&world).is_empty());
+    world.receive("CALL_UPDATE", call(&[]));
+    world.receive("CALL_UPDATE", call(&[ME]));
+    assert_eq!(ringing(&world), [key(DM)], "called again");
+    // Not while the server is away, and never for ever.
+    world.state.set_connection(ONE, Connection::Connecting, &mut Fx::default());
+    assert!(ringing(&world).is_empty() && world.state.telephone().is_none());
+    world.state.set_connection(ONE, Connection::Online, &mut Fx::default());
+    assert_eq!(ringing(&world), [key(DM)]);
+    assert!(world.state.expire_rings(&mut Fx::default()).is_some());
+    // They give up.
+    world.receive("CALL_DELETE", json!({ "channel_id": DM.to_string() }));
+    assert_eq!(world.notified().unwrap().kind, NotificationKind::MissedCall);
+    assert!(world.state.private_call(key(DM)).is_none());
+    // Answered on another device: nothing was missed.
+    world.receive("CALL_CREATE", create(&[ME]));
+    world.receive("VOICE_STATE_UPDATE", in_dm(ME, Some(DM)));
+    assert!(ringing(&world).is_empty());
+    world.receive("CALL_DELETE", json!({ "channel_id": DM.to_string() }));
+    assert_eq!(world.notified(), None);
+}
+
+#[test]
+fn a_call_disturbs_nobody_who_does_not_want_it() {
+    let quiet = |change: &dyn Fn(&mut World)| {
+        let mut world = World::new();
+        world.state.view.focused = false;
+        change(&mut world);
+        let state = in_dm(FRIEND, Some(DM));
+        let ringing = [ME.to_string()];
+        let call = json!({ "channel_id": DM.to_string(), "ringing": ringing, "voice_states": [state] });
+        world.receive("CALL_CREATE", call);
+        let shown = !world.state.incoming().is_empty();
+        assert_eq!((world.state.telephone(), world.notified()), (None, None));
+        world.receive("CALL_DELETE", json!({ "channel_id": DM.to_string() }));
+        assert_eq!(world.notified(), None);
+        shown
+    };
+    assert!(quiet(&|w| w.state.instances[0].account.status = Some(Status::Dnd)));
+    assert!(quiet(&|w| w.state.settings.notifications.enabled = false));
+    assert!(quiet(&|w| _ = w.state.settings.notifications.muted_instances.insert(ONE)));
+    let muted = json!({ "channel_overrides": [{ "channel_id": DM.to_string(), "muted": true }] });
+    assert!(quiet(&|w| w.settings(muted.clone())));
+    let blocked = json!({ "id": FRIEND.to_string(), "type": 2, "user_id": FRIEND.to_string() });
+    assert!(!quiet(&|w| w.receive("RELATIONSHIP_ADD", blocked.clone())), "not even shown");
+}
+
+#[test]
+fn the_calls_of_a_hostile_server_are_bounded() {
+    let mut world = World::new();
+    for n in 0..5000u64 {
+        world.receive("CALL_CREATE", json!({ "channel_id": (n + 10_000).to_string(), "ringing": [ME.to_string()] }));
+        world.receive("VOICE_STATE_UPDATE", in_dm(n, Some(n + 20_000)));
+    }
+    assert_eq!(world.state.instances[0].calls.len(), 200);
+    // One place for each account, whatever is said.
+    world.receive("VOICE_STATE_UPDATE", in_dm(FRIEND, Some(DM)));
+    world.receive("CALL_CREATE", json!({ "channel_id": DM.to_string(), "voice_states": null, "ringing": null }));
+    world.ready(ready());
+    assert!(world.state.instances[0].calls.is_empty());
+    world.receive("VOICE_STATE_UPDATE", in_dm(FRIEND, Some(DM)));
+    assert_eq!(world.state.voice_states(key(DM)).len(), 1);
+    let lounge =
+        json!({ "guild_id": GUILD.to_string(), "channel_id": LOUNGE.to_string(), "user_id": FRIEND.to_string() });
+    world.receive("VOICE_STATE_UPDATE", lounge);
+    assert!(world.state.voice_states(key(DM)).is_empty());
+    assert_eq!(world.state.voice_states(key(LOUNGE)).len(), 1);
 }

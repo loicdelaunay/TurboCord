@@ -26,6 +26,10 @@ pub enum NotificationKind {
     Mention,
     PrivateMessage,
     FriendRequest,
+    /// Someone calls us now. It rings by itself: see [`State::incoming`].
+    Call,
+    /// They gave up.
+    MissedCall,
 }
 
 /// A notification the user wants, ready to be displayed.
@@ -351,13 +355,10 @@ impl State {
             return None;
         }
         let private = info.kind.is_dm();
+        // A call that is for us says so by itself.
         let ordinary = matches!(
             message.kind,
-            MessageKind::Default
-                | MessageKind::Reply
-                | MessageKind::Call
-                | MessageKind::ChatInputCommand
-                | MessageKind::ContextMenuCommand
+            MessageKind::Default | MessageKind::Reply | MessageKind::ChatInputCommand | MessageKind::ContextMenuCommand
         );
         let mentioned = instance.mentions_us(channel.id, message);
         let settings = instance.channel_settings(channel.id);

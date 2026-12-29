@@ -174,6 +174,8 @@ pub enum Tone {
     Danger,
     /// Full and red: hanging up.
     Stop,
+    /// Full and green: answering.
+    Go,
 }
 
 /// Square button holding one icon, as small as the density allows.
@@ -265,6 +267,7 @@ impl RenderOnce for IconBtn {
                 let (container, content) = crate::theme::danger();
                 (Some(container), content)
             }
+            (_, Tone::Go) => (Some(ColorRole::SUCCESS), ColorRole::ON_SUCCESS),
             (true, Tone::Danger) => (Some(ColorRole::SURFACE_CONTAINER_HIGHEST), ColorRole::ERROR),
             (true, _) => (Some(ColorRole::SECONDARY_CONTAINER), ColorRole::ON_SECONDARY_CONTAINER),
             (_, Tone::Standard) => (None, ColorRole::ON_SURFACE_VARIANT),
