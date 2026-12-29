@@ -76,6 +76,25 @@ impl Endpoints {
         host_and_port(&self.api)
     }
 
+    /// The WebSocket of a call, from the endpoint a server just gave, without a scheme. `None` when
+    /// it is not of this instance: the token of the call must not go there.
+    pub(crate) fn voice(&self, endpoint: &str) -> Option<Url> {
+        let scheme = if self.quirks.official || is_encrypted(&self.gateway) { "wss" } else { "ws" };
+        let mut url = Url::parse(&format!("{scheme}://{endpoint}")).ok()?;
+        let host = url.host()?;
+        let ours = match host {
+            Host::Domain(name) if self.quirks.official => is_under(name, "discord.media"),
+            _ if self.quirks.official => false,
+            host => Some(&host) == self.gateway.host().as_ref() || Some(&host) == self.api.host().as_ref(),
+        };
+        if !ours || !url.username().is_empty() || url.password().is_some() {
+            return None;
+        }
+        url.set_fragment(None);
+        url.set_query(Some(&format!("v={}", turbocord_model::voice::VERSION)));
+        Some(url)
+    }
+
     /// The full address of an API path, which must already be percent-encoded.
     pub(crate) fn url(&self, path: &str, query: &[(&str, String)]) -> Result<Url> {
         let mut url = self.api.clone();
@@ -387,6 +406,51 @@ mod tests {
         for bad in ["", "ftp://x", "https://", "a b", "https://user:pw@example.com"] {
             assert!(matches!(candidates(bad), Err(Error::InvalidAddress)), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_token_of_a_call_stays_at_home() {
+        let discord = Endpoints::discord();
+        let address = |endpoints: &Endpoints, endpoint: &str| endpoints.voice(endpoint).map(|url| url.to_string());
+        assert_eq!(address(&discord, "eu1.discord.media:443").unwrap(), "wss://eu1.discord.media/?v=8");
+        assert_eq!(address(&discord, "eu1.discord.media:2053").unwrap(), "wss://eu1.discord.media:2053/?v=8");
+        for elsewhere in [
+            "discord.media",
+            "discord.media.example.org",
+            "evildiscord.media",
+            "example.org/eu1.discord.media",
+            "eu1.discord.media@example.org",
+            "example.org#.discord.media",
+            "me:pw@eu1.discord.media",
+            "discord.com",
+            "162.159.0.1",
+            "",
+            "//",
+        ] {
+            assert_eq!(address(&discord, elsewhere), None, "{elsewhere}");
+        }
+
+        let own = |gateway: &str| Endpoints {
+            name: "ours".into(),
+            api: constant("https://chat.example.org/api/v9"),
+            gateway: constant(gateway),
+            cdn: constant("https://chat.example.org"),
+            quirks: Quirks::default(),
+            remote_auth: None,
+        };
+        let secure = own("wss://gateway.example.org/");
+        assert_eq!(address(&secure, "chat.example.org/voice").unwrap(), "wss://chat.example.org/voice?v=8");
+        assert_eq!(address(&secure, "Gateway.example.org:443/voice?x").unwrap(), "wss://gateway.example.org/voice?v=8");
+        for elsewhere in
+            ["example.org", "other.example.org", "127.0.0.1", "eu1.discord.media", "wss://chat.example.org"]
+        {
+            assert_eq!(address(&secure, elsewhere), None, "{elsewhere}");
+        }
+        assert_eq!(
+            address(&own("ws://127.0.0.1:3001/"), "127.0.0.1:3001/voice").unwrap(),
+            "ws://127.0.0.1:3001/voice?v=8"
+        );
+        assert_eq!(address(&own("ws://[::1]:3001/"), "[::1]:3001/voice").unwrap(), "ws://[::1]:3001/voice?v=8");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 [Français](fr/VOICE.md)
 
-Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`) and the signatures below; nobody can talk yet. **(U)** marks what is known only from unofficial documentation and other clients.
+Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`), the connection for sound (`client::voice`, step 2) and the signatures below; nobody can talk yet. **(U)** marks what is known only from unofficial documentation and other clients.
 
 ## Decisions
 
@@ -42,6 +42,14 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 
   Frames do not travel with the events, unlike the first version of this plan: they come by the hundreds each second and are better dropped than late, while no event may be lost. `Receive` is called straight from the network.
 
+  Two tasks: one owns the WebSocket, the other everything else, so that a stuck WebSocket never holds the sound back. What `client::voice` does when things go wrong:
+
+  - Cut: it resumes by itself, the sound going on meanwhile, and gives up after two minutes (`Unreachable`), or 30 s without a first session. Pings lost three times in a row: it goes on from another UDP port; still nothing after 30 s: `SessionLost`.
+  - A key that does not come within 10 s, or someone who cannot be read for a second, is shown on that person (`Unreadable`). The connection then joins the group again, with another key package, after op 31 if it was someone's sound: at most once every 10 s, then 20, 40, up to 10 minutes, since anybody can send noise.
+  - An op 4 without a usable key, an unknown sealing mode, a senseless address: `Incompatible`. Version 0: `Unencrypted`.
+  - Whoever can read us is in `People`, even when the server says that they left. Only people it once announced are let into the group.
+  - A server that does not answer pings (U) is measured by its heartbeats. `Measures` holds round trip, jitter, packets and bytes, losses and unreadable frames; the inspector shows operations and sizes, never contents.
+
 - **`audio`** (new): devices behind a trait (real, or synthetic for tests), cleaning, Opus, one jitter buffer per person, volume 0 to 400 %, limiter. One thread, gone when the call ends. `Engine` is given `Settings` (saved) and `Controls` (of this call), tells a `Host` what it encoded and what happens, and receives the others through a `Playback`. It decides when speech starts and ends, and adds the frames of silence.
 - **`video`** (new, step 6): capture, H.264, conversion. `moq-video` stays behind our own types.
 - **`core::call`**: joining, moving, ringing, muting, reconnecting. The state shows who is there, who speaks, since when, whether it is encrypted. A call goes on with the window closed, and no update restarts the application during one.
@@ -72,7 +80,8 @@ A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces c
 - **A refused commit**: op 31 before 23. From fewer than half of the others: only the reporter is removed and added again. From half or more, or with no valid commit in 5 s: a new group for all (24, epoch 1), and that author's later commits are ignored, without expelling them. Op 31 after 23 only means "cannot decrypt" and accuses nobody.
 - One person left: 24 with epoch 1, then 21 with transition 0.
 - The MLS group is the channel; for a stream, `rtc_server_id - 1` (U).
-- Resume below 4000 and on 4015; ask the main gateway again on 4006 and 4009; wait for a move on 4014; stop on 4004, 4016, 4017, 4021, 4022.
+- Resume below 4000 and on 4015; ask the main gateway again on 4006 and 4009; wait for a move on 4014; stop on 4004, 4011, 4012, 4016, 4017, 4020, 4021, 4022. Another code: resume. A cut between op 1 and op 4 loses the session, since neither is said twice.
+- A server that closes with a code reads to the end first: gone with something unread, the system throws the code away and the client resumes.
 
 **UDP**, 443 by default (`voice.port`, `voice.address`):
 `RTP header + CSRC + 4-byte extension preamble (clear) | extensions + DAVE frame (sealed) | tag 16 | counter u32`
@@ -110,6 +119,7 @@ Measured on a shared 2.6 GHz Xeon without sound card, whole programs at `opt-lev
 | Microphone to speaker, network excluded | 80 ms; 110 ms with cleaning | 52 to 79; 102 |
 | Client, talking | 4 % of a core; 9 % with cleaning | 3.3 %; 8.1 % with 3 people |
 | Client, 25 people talking | 18 % | 14.5 % |
+| Of which the connection alone, one other person | | 0.6–0.8 % at level `s`; 2.5 MB |
 | After the call | 0 % | under 0.01 % |
 | Client memory | +20 MB sound, +50 MB video | 7–16; 32–40 |
 | Client program | +5 MB for sound | not measured |
@@ -124,7 +134,7 @@ Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/
 Tests run on loopback, with the real server, two or more `Core`, a synthetic microphone (one tone per person) and a UDP forwarder that loses, delays and reorders from a fixed seed. CI checks counts and generous ceilings; CPU limits are measured on one known machine.
 
 1. **Relay.** `rtp`, `server::voice`, states, permissions. *Done when* unmodified discord.js, current `libdave` and `davey` hear each other through joins, resume, revocation, a commit that everybody refuses, a member who never answers and false op 31; the readers survive fuzzing.
-2. **Connection.** `client::voice`. *Done when* two clients exchange every frame, survive a cut and a null endpoint; a missing key is reported as an error.
+2. **Connection.** `client::voice`. *Done when* two clients exchange every frame, survive a cut and a null endpoint; a missing key is reported as an error. **Done** for sound, against a small server of its own tests (`crates/client/tests/voice`); against `turbocord-server` it comes with step 3.
 3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss.
 4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.**
 5. **Calls.** Ringing, answering, refusing, groups, blocked people, answered on another device. *Done when* two accounts call each other, one restarting midway.

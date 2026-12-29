@@ -19,7 +19,7 @@ use tokio_tungstenite::{
     },
 };
 use turbocord_client::*;
-use turbocord_model::{Event, Snowflake, Status as Presence};
+use turbocord_model::{Event, Snowflake, Status as Presence, gateway::UpdateVoiceState};
 use zstd::stream::raw::{Encoder, InBuffer, Operation, OutBuffer};
 
 struct Server(TcpListener);
@@ -433,6 +433,55 @@ async fn commands_survive_reconnections_and_are_grouped() {
     let mut peer = server.accept(30_000).await;
     assert_eq!(peer.ready(json!({})).await["presence"]["status"], "dnd");
     assert_eq!(peer.expect(37).await["subscriptions"].as_object().unwrap().keys().collect::<Vec<_>>(), ["3"]);
+}
+
+#[tokio::test]
+async fn joining_a_call_goes_both_ways_without_showing_its_token() {
+    let server = Server::new().await;
+    let records = Arc::new(Records::default());
+    let options = GatewayOptions { inspector: Some(records.clone()), ..Default::default() };
+    let (handle, mut events) = server.connect(options).await;
+    let state = |channel: Option<u64>, self_mute| UpdateVoiceState {
+        guild_id: Some(Snowflake(5)),
+        channel_id: channel.map(Snowflake),
+        self_mute,
+        ..Default::default()
+    };
+    // Asked before the connection is there: only the last word counts.
+    handle.set_voice_state(state(Some(6), false));
+    handle.set_voice_state(state(Some(7), true));
+    let mut peer = server.accept(30_000).await;
+    peer.ready(json!({})).await;
+    let sent = peer.expect(4).await;
+    let expected =
+        json!({ "guild_id": "5", "channel_id": "7", "self_mute": true, "self_deaf": false, "self_video": false });
+    assert_eq!(sent, expected);
+
+    let place = json!({ "guild_id": "5", "channel_id": "7", "user_id": "1", "session_id": "hush-session" });
+    peer.dispatch(2, "VOICE_STATE_UPDATE", place).await;
+    let to = json!({ "token": "hush-token", "guild_id": "5", "endpoint": "chat.example.org/voice" });
+    peer.dispatch(3, "VOICE_SERVER_UPDATE", to).await;
+    peer.dispatch(4, "VOICE_SERVER_UPDATE", json!({ "token": "hush-token", "guild_id": "5", "endpoint": null })).await;
+    let mut server_update = async || {
+        until(&mut events, |e| if let GatewayEvent::Event(Event::VoiceServerUpdate(v)) = e { Some(v) } else { None })
+            .await
+    };
+    let update = server_update().await;
+    assert_eq!((update.token.expose(), update.endpoint.as_deref()), ("hush-token", Some("chat.example.org/voice")));
+    assert!(!format!("{update:?}").contains("hush"));
+    assert_eq!(server_update().await.endpoint, None);
+    handle.set_voice_state(state(None, true));
+    assert_eq!(peer.expect(4).await["channel_id"], json!(null));
+    assert!(!format!("{:?}", records.0.lock()).contains("hush"));
+
+    // Nothing is said again in a new session.
+    peer.close(4009).await;
+    let mut peer = server.accept(200).await;
+    peer.ready(json!({})).await;
+    for _ in 0..3 {
+        assert_ne!(peer.read().await["op"], 4);
+        peer.send(json!({ "op": 11 })).await;
+    }
 }
 
 #[tokio::test]

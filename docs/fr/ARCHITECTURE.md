@@ -141,6 +141,9 @@ pub trait Inspector: Send + Sync { fn record(&self, entry: Record); fn enabled(&
 - Les requêtes attendent jusqu'à 30 s la fin d'une limite de débit. Les messages d'un même
   salon partent dans l'ordre.
 - Les fichiers sont envoyés avant leur message, et supprimés s'il est refusé ou abandonné.
+- `GatewayHandle::set_voice_state` rejoint, déplace, coupe le micro et quitte : tout notre état, à
+  chaque fois. Il n'est dit qu'une fois : une nouvelle session n'est dans aucun salon tant qu'on
+  ne le redemande pas.
 - Un token renouvelé (`edit_account`, `enable_totp`...) sert aussitôt dans `Rest` ;
   l'appelant l'enregistre et le transmet à `GatewayHandle::set_token`.
 
@@ -159,14 +162,17 @@ pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn vide
 - `Target::guild`, `call` et `stream` nomment le groupe de chiffrement ; tout autre est refusé. Un
   appel sans chiffrement de bout en bout l'est aussi, sauf sur une scène de Discord officiel.
 - `Reason` dit que faire à la fin : `SessionLost` redemande à la gateway principale, une fois ;
-  `Disconnected` attend un déplacement pendant quelques secondes ; les autres s'arrêtent là.
+  `Disconnected` attend un déplacement pendant quelques secondes ; les autres s'arrêtent là. Les
+  coupures se réparent à l'intérieur.
+- `Person::state` vaut pour une personne : une clé en retard ou perdue se voit là, et ne met pas fin
+  à l'appel.
+- Rien ne part tant que personne ne pourrait le lire : `Sender::sound` ne fait alors rien.
 - Un `VOICE_SERVER_UPDATE` dont l'endpoint est nul ne le regarde pas : `core` abandonne le
   handle, et se connecte de nouveau quand arrive le suivant.
 
 ### audio : le son d'un appel
 
-Comme `client::voice`, seulement des types et des signatures pour l'instant : voir
-[VOICE.md](VOICE.md).
+Seulement des types et des signatures pour l'instant : voir [VOICE.md](VOICE.md).
 
 ```rust
 impl Engine {

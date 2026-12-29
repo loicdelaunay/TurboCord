@@ -90,7 +90,7 @@ async fn run(rest: &Rest, states: &mut mpsc::Sender<Result<QrState>>) -> Result<
     url.set_query(Some("v=2"));
     let generated = tokio::task::spawn_blocking(Key::generate).await;
     let key = generated.map_err(|_| Error::Protocol("could not create a key"))??;
-    let mut socket = ws::connect(&url, Some(ORIGIN)).await?;
+    let mut socket = ws::connect(&url, Some(ORIGIN), ws::MAX_MESSAGE).await?;
 
     let mut deadline = Instant::now() + Duration::from_secs(30);
     let mut interval = Duration::from_secs(60);

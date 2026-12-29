@@ -27,9 +27,9 @@ pub(crate) const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Opens a WebSocket. The HTTP client does it, for proxies and certificates to
-/// be handled as they are for the API.
-pub(crate) async fn connect(url: &Url, origin: Option<&'static str>) -> Result<Socket> {
+/// Opens a WebSocket that refuses messages over `max` bytes. The HTTP client does it, for
+/// proxies and certificates to be handled as they are for the API.
+pub(crate) async fn connect(url: &Url, origin: Option<&'static str>, max: usize) -> Result<Socket> {
     let mut address = url.clone();
     let scheme = if is_encrypted(url) { "https" } else { "http" };
     address.set_scheme(scheme).map_err(|()| Error::InvalidAddress)?;
@@ -61,8 +61,8 @@ pub(crate) async fn connect(url: &Url, origin: Option<&'static str>) -> Result<S
     let config = WebSocketConfig::default()
         .read_buffer_size(16 * 1024)
         .write_buffer_size(4 * 1024)
-        .max_message_size(Some(MAX_MESSAGE))
-        .max_frame_size(Some(MAX_MESSAGE));
+        .max_message_size(Some(max))
+        .max_frame_size(Some(max));
     Ok(WebSocketStream::from_raw_socket(stream, Role::Client, Some(config)).await)
 }
 
