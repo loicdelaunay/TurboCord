@@ -247,6 +247,25 @@ needs `iproute2`, `iptables`, `ethtool` and `curl`, and touches nothing outside 
 `cargo test --release -p turbocord-audio costs -- --ignored --nocapture` gives the cost of each step.
 Release builds matter here: see the levels of optimisation in [VOICE.md](VOICE.md#budget).
 
+## Pictures without a screen or a graphics card
+
+`cargo test -p turbocord-video --test video` sends real pictures through a real codec and the process
+that decodes. It starts an `Xvfb`, a `pipewire` and a `dbus-daemon` of its own, and says when it leaves
+tests out for lack of one. OpenH264 is compiled from its source for that, with a C++ compiler; `nasm`
+makes it faster, and is not needed.
+
+To see what a computer can do, and what it costs, with the codec of the system or Cisco's:
+
+```sh
+cargo run --release -p turbocord-video --example share                             # what there is to share
+cargo run --release -p turbocord-video --example share -- 10 screen height=1080 codec=folder still=last.ppm
+```
+
+`folder` holds Cisco's file once unpacked, under the name that `crates/video/src/openh264.rs` gives it.
+
+The two pictures on which a decoder tries itself, `crates/video/src/watch/*.h264`, are written by
+`cargo test -p turbocord-video --lib -- --ignored make_the_samples`.
+
 ## Generated files
 
 **Icons.** `crates/ui/assets/icons/*.svg` come from Material Symbols Rounded

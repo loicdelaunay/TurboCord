@@ -27,6 +27,7 @@ fn main() {
     run_decoder();
     #[cfg(target_os = "linux")]
     let servers = (x11::server(), portal::servers());
+    #[cfg_attr(windows, expect(unused_mut, reason = "the other systems have more"))]
     let mut tests: Vec<(&str, fn())> = vec![
         ("a_decoder_reaches_nothing", a_decoder_reaches_nothing),
         ("every_picture_arrives_in_order", every_picture_arrives_in_order),

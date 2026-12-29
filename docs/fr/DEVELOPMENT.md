@@ -259,6 +259,27 @@ touche à rien hors de ses espaces de noms.
 étape. Les compilations « release » comptent ici : voyez les niveaux d'optimisation dans
 [VOICE.md](VOICE.md#budget).
 
+## Des images sans écran ni carte graphique
+
+`cargo test -p turbocord-video --test video` fait passer de vraies images par un vrai codec et par le
+processus qui décode. Il lance un `Xvfb`, un `pipewire` et un `dbus-daemon` à lui, et dit quand il
+laisse des tests de côté faute de l'un d'eux. OpenH264 est compilé depuis ses sources pour cela, avec
+un compilateur C++ ; `nasm` le rend plus rapide, sans être nécessaire.
+
+Pour voir ce que peut faire un ordinateur, et ce que cela coûte, avec le codec du système ou celui de
+Cisco :
+
+```sh
+cargo run --release -p turbocord-video --example share                             # ce qu'il y a à partager
+cargo run --release -p turbocord-video --example share -- 10 screen height=1080 codec=dossier still=derniere.ppm
+```
+
+`dossier` contient le fichier de Cisco une fois décompressé, sous le nom que lui donne
+`crates/video/src/openh264.rs`.
+
+Les deux images sur lesquelles un décodeur s'essaie, `crates/video/src/watch/*.h264`, sont écrites par
+`cargo test -p turbocord-video --lib -- --ignored make_the_samples`.
+
 ## Fichiers générés
 
 **Icônes.** Les `crates/ui/assets/icons/*.svg` viennent de Material Symbols Rounded

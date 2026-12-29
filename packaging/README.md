@@ -44,3 +44,12 @@ them. They are not in the AppImage.
 Sound needs nothing at start: the application speaks to PulseAudio or PipeWire by itself, and only
 looks for ALSA (`libasound.so.2`) when neither answers. Without any of them, calls say that
 there is no device.
+
+Pictures need nothing at start either: `libpipewire-0.3.so.0` is looked for when a screen is shared
+under Wayland, `libva.so.2` and NVIDIA's libraries when a codec is.
+
+## What some systems lack
+
+Windows without Media Foundation (editions N) and macOS before 14 start the application and cannot
+share, or share less. `crates/app/build.rs` tells the linker so, and `macos/package.sh` checks that
+no recent framework is asked for at start.

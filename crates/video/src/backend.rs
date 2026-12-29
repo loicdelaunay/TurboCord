@@ -59,6 +59,7 @@ pub trait Watching: Send + Sync {
 /// Is given what someone shows, from a thread that must not wait, and must not call the
 /// [`Watching`] back. Only the last picture matters: the ones before may be thrown away.
 pub trait Viewer: Send {
+    /// Not for a picture that is the same as the last one: there would be nothing to draw.
     fn image(&mut self, image: Image);
     fn event(&mut self, event: ViewerEvent);
 }

@@ -51,7 +51,7 @@ pub struct Offers {
     pub windows: Vec<Offer>,
     pub cameras: Vec<Offer>,
     /// The desktop asks which screen or window by itself: only [`Source::Chooser`] can be started,
-    /// and the lists above are empty.
+    /// and the lists of screens and windows are empty.
     pub chooser: bool,
 }
 
@@ -117,8 +117,9 @@ pub struct Format {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Event {
-    /// The capture began, or its size changed with that of the window. Comes before the pictures
-    /// that it describes. The best layer first.
+    /// The capture began, or its size changed with that of the window, or of a camera for which the
+    /// network became too slow. Comes before the pictures that it describes, and even when nobody
+    /// watches. The best layer first.
     Formats(Vec<Format>),
     /// The last one. After [`Error::Cancelled`] or [`Error::Lost`], nothing is broken.
     Stopped(Error),
@@ -126,8 +127,9 @@ pub enum Event {
 
 /// A picture of ours, encoded.
 ///
-/// H.264, constrained baseline profile, as units separated by start codes; a whole picture comes
-/// with its parameter sets. No picture refers to a later one.
+/// H.264, constrained baseline profile from Cisco's codec and up to High from those of the systems,
+/// as units separated by start codes; a whole picture comes with its parameter sets. No picture
+/// refers to a later one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Encoded<'a> {
     pub layer: u8,
