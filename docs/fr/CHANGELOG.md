@@ -27,6 +27,8 @@ La première version à télécharger. Le programme est jeune : lisez ce qui n'a
   automatiquement.
 - Le vocal et la vidéo ont été essayés avec des sons et des images inventés, jamais avec un vrai
   micro ou une vraie caméra.
+- Sous Ubuntu 22.04 sans carte graphique, comme dans une machine virtuelle, la fenêtre reste
+  noire : lancez-la avec `VK_ICD_FILENAMES=/dev/null` devant son nom.
 
 **Quel fichier**
 - Windows : `TurboCord-0.1.0-windows-x86_64.zip`. Extrayez-le et lancez `turbocord.exe` ; si

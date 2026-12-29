@@ -33,6 +33,11 @@ try() {
     screencapture -x "$pictures/$name.png" || echo "no picture of the screen"
   else
     import -window root "$pictures/$name.png"
+    # A window that opens may still be black.
+    if [ "$(identify -format %k "$pictures/$name.png")" -lt 100 ]; then
+      echo "error: $name shows nothing" >&2
+      exit 1
+    fi
   fi
   cat "$work/$name.log"
   if [ "${seen:-0}" -lt 15 ] || ! kill -0 "$pid" 2>/dev/null; then

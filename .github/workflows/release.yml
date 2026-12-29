@@ -89,7 +89,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -qy --no-install-recommends xvfb xdotool imagemagick mesa-vulkan-drivers
-          packaging/try.sh dist "$VERSION" x86_64 pictures
+          # By OpenGL: see "Linux libraries" in packaging/README.md.
+          VK_ICD_FILENAMES=/dev/null packaging/try.sh dist "$VERSION" x86_64 pictures
       - name: Start it
         if: runner.os == 'Windows'
         run: packaging/windows/try.ps1 dist "$env:VERSION" pictures
