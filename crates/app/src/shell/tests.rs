@@ -19,10 +19,13 @@ use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 use tokio::runtime::Runtime;
 use turbocord_core::{
     Core, CoreConfig, InstanceId, Key, Location, LoginStep, MemoryStore, NoHooks, Outgoing, PaneId, Side, State,
+    audio::synthetic::Synthetic,
     client::{Upload, UploadSource},
 };
 use turbocord_server::{Server, admin::Admin, config::Config};
 use turbocord_translate::{Failure, Language, State as Pack};
+
+mod calls;
 
 const PASSWORD: &str = "correct horse battery";
 
@@ -79,6 +82,8 @@ impl<'a> App<'a> {
         let mut config = CoreConfig::new(dir.path().join("data"), "en-US");
         config.runtime = Some(runtime.handle().clone());
         config.secrets = Arc::new(MemoryStore::default());
+        // Never the sound card of whoever runs the tests.
+        config.backends = Arc::new(|| Box::new(Synthetic::voice(140.0).0));
         let (core, changes) = runtime.block_on(Core::start(config, Arc::new(NoHooks))).unwrap();
         let (one, first) = join(&runtime, &core, dir.path().join("one"));
         let (two, second) = join(&runtime, &core, dir.path().join("two"));

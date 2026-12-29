@@ -1,6 +1,6 @@
 //! The panes on the screen, and the dividers between them.
 
-use super::{Shell, shell};
+use super::{Shell, pane::Pane, shell};
 use crate::{
     i18n::{Translate, shell as t},
     keys, look, overlay,
@@ -138,7 +138,7 @@ impl Shell {
             cx.core().tabs(|t| t.resize(&divider.path, &sizes));
         }
         if cx.core().read(|s| s.view.alone) {
-            return self.active(cx).clone().cached(StyleRefinement::default().size_full()).into_any_element();
+            return Pane::whole(self.active(cx), cx);
         }
         let layout = cx.core().read(|s| s.tabs().layout().clone());
         self.place(&layout, &mut Vec::new(), cx)
@@ -147,8 +147,7 @@ impl Shell {
     fn place(&self, layout: &Layout, path: &mut Vec<usize>, cx: &mut Context<Self>) -> AnyElement {
         let split = match layout {
             Layout::Pane(id) => {
-                let pane = self.pane(*id).cloned();
-                let pane = pane.map(|pane| pane.cached(StyleRefinement::default().size_full()));
+                let pane = self.pane(*id).map(|pane| Pane::whole(pane, cx));
                 return div().size_full().children(pane).into_any_element();
             }
             Layout::Split(split) => split,

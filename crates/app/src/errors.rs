@@ -15,8 +15,8 @@ pub fn describe(error: &Error, lang: Lang) -> SharedString {
         Error::Secrets(_) => t::SECRETS,
         Error::Io(_) => t::IO,
         Error::Interrupted => t::INTERRUPTED,
-        // Nothing joins a call from the window yet: they will have words of their own.
-        Error::Call(_) | Error::Sound(_) => t::UNEXPECTED,
+        Error::Call(why) => return crate::calls::end(why, lang).into(),
+        Error::Sound(error) => return crate::calls::sound(error, lang).into(),
         Error::Client(e) => return of_client(e, lang),
     };
     text.get(lang).into()

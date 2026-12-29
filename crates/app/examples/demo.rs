@@ -5,6 +5,7 @@
 //! cargo run -p turbocord --example demo -- serve 3080 "Demo" [folder]
 //! cargo run -p turbocord --example demo -- say 3080 amelie general "Hello!"
 //! cargo run -p turbocord --example demo -- type 3080 omar general
+//! cargo run -p turbocord --example demo -- talk 3080 lounge amelie omar kenji   # until Ctrl+C
 //! cargo run -p turbocord --example demo -- bots 3090      # pretends to have applications
 //! ```
 //!
@@ -14,6 +15,8 @@
 
 #[path = "demo/bots.rs"]
 mod bots;
+#[path = "demo/talk.rs"]
+mod talk;
 
 use anyhow::{Context, Result, bail};
 use image::{ImageFormat, Rgb, RgbImage};
@@ -64,8 +67,10 @@ async fn main() -> Result<()> {
             let rest = known(port, person).await?;
             Ok(rest.typing(find(&rest, channel).await?).await?)
         }
+        ["talk", port, channel, ref people @ ..] if !people.is_empty() => talk::talk(port, channel, people).await,
         _ => bail!(
-            "usage: demo serve PORT NAME [FOLDER] | bots PORT | say PORT PERSON CHANNEL TEXT | type PORT PERSON CHANNEL"
+            "usage: demo serve PORT NAME [FOLDER] | bots PORT | say PORT PERSON CHANNEL TEXT | type PORT PERSON CHANNEL \
+             | talk PORT CHANNEL PERSON…"
         ),
     }
 }
@@ -251,7 +256,17 @@ async fn seed(port: &str, server: &str) -> Result<HashMap<String, Snowflake>> {
     let rules = ChannelEdit { permission_overwrites: Some(vec![closed]), ..Default::default() };
     let rules = make("rules", ChannelKind::Text, Some(fun), rules).await?;
     let history = make("history", ChannelKind::Text, Some(fun), plain()).await?;
+    let voice = make("Voice", ChannelKind::Category, None, plain()).await?;
+    let lounge = make("Lounge", ChannelKind::Voice, Some(voice), plain()).await?;
+    let small = ChannelEdit { user_limit: Some(3), ..Default::default() };
+    let small = make("Small table", ChannelKind::Voice, Some(voice), small).await?;
+    let shut = Overwrite { deny: Permissions::CONNECT, ..hidden };
+    let shut = ChannelEdit { permission_overwrites: Some(vec![shut]), ..Default::default() };
+    let shut = make("Moderators only", ChannelKind::Voice, Some(voice), shut).await?;
     channels.extend([
+        ("lounge".into(), lounge),
+        ("table".into(), small),
+        ("closed".into(), shut),
         ("releases".into(), releases),
         ("design".into(), design),
         ("slow".into(), slow),

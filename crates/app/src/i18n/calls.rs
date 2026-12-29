@@ -1,0 +1,88 @@
+use super::texts;
+
+texts! {
+    // The state of our call.
+    CALL = "Voice call" | "Appel vocal";
+    JOINING = "Joining…" | "Connexion…";
+    CONNECTED = "Voice connected" | "Voix connectée";
+    RECONNECTING = "Reconnecting…" | "Reconnexion…";
+    OPEN_CHANNEL = "Show the voice channel" | "Afficher le salon vocal";
+    JOIN = "Join" | "Rejoindre";
+    LEAVE = "Leave the call" | "Quitter l’appel";
+    JOIN_AGAIN = "Join again" | "Rejoindre";
+    EMPTY = "Nobody is here yet" | "Personne pour l’instant";
+
+    MUTE = "Mute" | "Couper le micro";
+    UNMUTE = "Unmute" | "Rouvrir le micro";
+    DEAFEN = "Deafen" | "Ne plus rien entendre";
+    UNDEAFEN = "Undeafen" | "Entendre à nouveau";
+    MUTED_FOR_ALL = "A moderator muted you here" | "Un modérateur a coupé votre micro ici";
+    DEAFENED_FOR_ALL = "A moderator deafened you here" | "Un modérateur a coupé votre son ici";
+
+    ENCRYPTED = "End-to-end encrypted" | "Chiffré de bout en bout";
+    NOT_ENCRYPTED = "Not encrypted end to end" | "Non chiffré de bout en bout";
+    CODE_DETAIL = "Read these digits to the others another way than here: if they have the same, nobody else can hear this call." | "Lisez ces chiffres aux autres autrement qu’ici : s’ils ont les mêmes, personne d’autre ne peut entendre cet appel.";
+    CODE_LATER = "A code to compare appears here once someone else is in the call." | "Un code à comparer apparaît ici dès qu’une autre personne est dans l’appel.";
+    NOT_ENCRYPTED_DETAIL = "Whoever runs this server can hear this call." | "Les responsables de ce serveur peuvent entendre cet appel.";
+    COPY_CODE = "Copy the code" | "Copier le code";
+
+    // People.
+    SOMEONE = "Someone" | "Quelqu’un";
+    SPEAKING = "Speaking" | "Parle";
+    MUTED = "Microphone off" | "Micro coupé";
+    DEAFENED = "Hears nobody" | "N’entend personne";
+    MUTED_BY_MODERATOR = "Muted by a moderator" | "Micro coupé par un modérateur";
+    DEAFENED_BY_MODERATOR = "Deafened by a moderator" | "Son coupé par un modérateur";
+    MAY_NOT_SPEAK = "Not allowed to speak here" | "N’a pas le droit de parler ici";
+    MUTED_HERE = "Muted for you only" | "Muet pour vous seulement";
+    UNREADABLE = "Cannot be heard" | "Son illisible";
+    UNREADABLE_DETAIL = "Their sound cannot be decrypted. It is being repaired." | "Son impossible à déchiffrer. Réparation en cours.";
+    UNLISTED = "Can still hear you, without being in the list of the server" | "Vous entend encore, sans être dans la liste du serveur";
+    VOLUME = "User volume" | "Volume";
+    RESET_VOLUME = "Back to 100%" | "Revenir à 100 %";
+    MUTE_HERE = "Mute for me" | "Rendre muet pour moi";
+    SERVER_MUTE = "Mute for everybody" | "Couper son micro pour tous";
+    SERVER_DEAFEN = "Keep from hearing" | "L’empêcher d’entendre";
+    MOVE_TO = "Move to" | "Déplacer vers";
+    DISCONNECT = "Disconnect" | "Déconnecter de l’appel";
+
+    // Menus and settings.
+    JOIN_VOICE = "Join the call" | "Rejoindre l’appel";
+    CREATE_VOICE_CHANNEL = "Create a voice channel" | "Créer un salon vocal";
+    KIND_VOICE = "Voice" | "Vocal";
+    KIND_VOICE_D = "Talk together" | "Parler ensemble";
+    USER_LIMIT = "User limit" | "Limite de participants";
+    USER_LIMIT_D = "Those who can move members may still come in." | "Ceux qui peuvent déplacer des membres peuvent quand même entrer.";
+    NO_LIMIT = "No limit" | "Sans limite";
+    BITRATE = "Sound quality" | "Qualité du son";
+    BITRATE_D = "More sounds better, and takes more of everybody’s connection." | "Plus élevée, elle prend davantage de la connexion de chacun.";
+    kilobits(value) = "{value} kb/s" | "{value} kbit/s";
+    CALLS = "Calls" | "Appels";
+    TIMER = "Call timer" | "Durée de l’appel";
+    TIMER_DETAIL = "Shows how long you have been in the voice channel, above your name." | "Affiche depuis combien de temps vous êtes dans le salon vocal, au-dessus de votre nom.";
+    SHORTCUT_MUTE = "Mute or unmute" | "Couper ou rouvrir le micro";
+    SHORTCUT_DEAFEN = "Deafen or undeafen" | "Couper ou rétablir le son";
+
+    // What went wrong.
+    ended(channel, why) = "{channel}: {why}" | "{channel} : {why}";
+    AWAY = "This server is not connected for now. Try again in a moment." | "Ce serveur n’est pas connecté pour l’instant. Réessayez dans un moment.";
+    STAGE = "TurboCord cannot join stage channels yet." | "TurboCord ne peut pas encore rejoindre les conférences.";
+    FORBIDDEN = "You are not allowed to join this channel." | "Vous n’avez pas le droit de rejoindre ce salon.";
+    FULL = "This channel is full." | "Ce salon est complet.";
+    GONE = "This channel no longer exists, or you cannot see it any more." | "Ce salon n’existe plus, ou vous n’y avez plus accès.";
+    NO_ANSWER = "The server did not let you in. It may be full, or have calls turned off." | "Le serveur ne vous a pas fait entrer. Il est peut-être complet, ou n’accepte pas les appels.";
+    DISCONNECTED = "A moderator disconnected you." | "Un modérateur vous a déconnecté.";
+    ELSEWHERE = "You joined a call from another device." | "Vous avez rejoint un appel depuis un autre appareil.";
+    UNENCRYPTED = "The server refused end-to-end encryption, so nothing was sent." | "Le serveur a refusé le chiffrement de bout en bout : rien n’a été envoyé.";
+    INCOMPATIBLE = "The calls of this server do not work with TurboCord." | "Les appels de ce serveur ne fonctionnent pas avec TurboCord.";
+    refused(code) = "The voice server refused the connection (code {code})." | "Le serveur vocal a refusé la connexion (code {code}).";
+    NO_ROUTE = "Sound cannot reach the server: the network blocks it (UDP)." | "Le son ne passe pas jusqu’au serveur : le réseau le bloque (UDP).";
+    LOST = "The connection was lost for too long." | "La connexion a été perdue trop longtemps.";
+    microphone(why) = "Microphone: {why}" | "Micro : {why}";
+    speakers(why) = "Speakers: {why}" | "Haut-parleurs : {why}";
+    NO_DEVICE = "No sound device was found." | "Aucun appareil audio trouvé.";
+    DEVICE_REFUSED = "The system refuses access to the sound: see its privacy settings." | "Le système refuse l’accès au son : voyez ses réglages de confidentialité.";
+    DEVICE_BUSY = "Another program uses the sound device." | "Un autre programme utilise l’appareil audio.";
+    DEVICE_LOST = "The sound device is no longer there." | "L’appareil audio n’est plus là.";
+    device(why) = "The sound system answered: {why}." | "Le système audio a répondu : {why}.";
+}

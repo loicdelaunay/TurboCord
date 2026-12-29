@@ -2,7 +2,7 @@
 
 use crate::{
     errors,
-    i18n::{Text, Translate, common, dialogs as t, manage as mt},
+    i18n::{Text, Translate, calls, common, dialogs as t, manage as mt},
     manage::{
         channel::private_overwrites,
         choose::{self, Choice, row, sorted_roles},
@@ -28,8 +28,9 @@ use turbocord_ui::{
     theme::{ColorRole, Type, TypeExt, color, tint},
 };
 
-const KINDS: [(ChannelKind, Glyph, Text, Text); 4] = [
+const KINDS: [(ChannelKind, Glyph, Text, Text); 5] = [
     (ChannelKind::Text, Glyph::Text, t::KIND_TEXT, t::KIND_TEXT_D),
+    (ChannelKind::Voice, Glyph::Voice, calls::KIND_VOICE, calls::KIND_VOICE_D),
     (ChannelKind::Announcement, Glyph::Announcement, t::KIND_NEWS, t::KIND_NEWS_D),
     (ChannelKind::Forum, Glyph::Forum, t::KIND_FORUM, t::KIND_FORUM_D),
     (ChannelKind::Media, Glyph::Media, t::KIND_MEDIA, t::KIND_MEDIA_D),
@@ -44,6 +45,11 @@ pub fn open(category: Key, window: &mut Window, cx: &mut App) {
 
 pub fn open_in(guild: Key, category: Option<Key>, window: &mut Window, cx: &mut App) {
     show(guild, category, ChannelKind::Text, window, cx);
+}
+
+/// With a kind already chosen.
+pub fn open_kind(guild: Key, category: Option<Key>, kind: ChannelKind, window: &mut Window, cx: &mut App) {
+    show(guild, category, kind, window, cx);
 }
 
 pub fn open_category(guild: Key, window: &mut Window, cx: &mut App) {
@@ -104,7 +110,8 @@ impl CreateChannel {
         let features = cx.core().read(|s| s.guild(self.guild).map(|g| g.info.features.clone())).unwrap_or_default();
         let community = !is_official(self.guild, cx) || features.iter().any(|f| f == "COMMUNITY");
         // Discord keeps the others for communities.
-        KINDS.into_iter().filter(|(kind, ..)| community || *kind == ChannelKind::Text).collect()
+        let always = |kind| matches!(kind, ChannelKind::Text | ChannelKind::Voice);
+        KINDS.into_iter().filter(|(kind, ..)| community || always(*kind)).collect()
     }
 
     fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -123,7 +130,7 @@ impl CreateChannel {
         let name = self.name.read(cx).value().trim().to_owned();
         let category = self.kind == ChannelKind::Category;
         // As the official client does; servers refuse spaces or replace them.
-        let name = if category { name } else { name.to_lowercase().replace(' ', "-") };
+        let name = if category || self.kind.is_voice() { name } else { name.to_lowercase().replace(' ', "-") };
         let guild = self.guild;
         let overwrites = if self.private && !self.inherits {
             let me = cx.core().read(|s| {

@@ -46,6 +46,7 @@ target/debug/examples/demo serve 3190 "Chez Kenji" /tmp/demo-b
 
 target/debug/examples/demo say 3180 omar general "Hello"      # quelqu'un d'autre écrit un message
 target/debug/examples/demo type 3180 omar general             # ou est en train d'écrire
+target/debug/examples/demo talk 3180 lounge amelie omar kenji # des gens parlent à tour de rôle, jusqu'à Ctrl+C
 target/debug/examples/demo bots 3200                          # des applications, voir plus bas
 ```
 
@@ -55,6 +56,11 @@ autocollants, chacun répondant par ce qu'il a reçu. Il garde tout en mémoire 
 les routes nécessaires à cet usage : modifier un message y échoue, par exemple. Il remplace
 aussi KLIPY et GIPHY quand `TURBOCORD_DEV_GIFS=http://127.0.0.1:3200` est défini, avec
 n'importe quel texte comme clé.
+
+`demo talk` met des personnes dans un salon vocal (`lounge`, `table`, qui en accepte trois, ou
+`closed`), chacune avec une voix inventée : les anneaux, la page et le chiffrement se voient sans
+aucun appareil audio. Pour parler soi-même sans micro, lancez l'application avec
+`TURBOCORD_DEV_MICROPHONE=140`, la hauteur de la voix en hertz ; `0` est un ordinateur sans micro.
 
 Compilez les deux en même temps, comme ci-dessus : l'exemple active des fonctionnalités de
 GPUI destinées aux tests, et compiler ensuite l'application seule recompile tout une seconde
@@ -79,7 +85,7 @@ scripts/try-app.sh stop
 
 Ce script s'appuie sur `TURBOCORD_DEV_LOGIN`, qui n'existe que dans les compilations de débogage
 et refuse le Discord officiel. `TURBOCORD_DEV_GIFS` n'existe que là aussi, tout comme
-`TURBOCORD_DEV_PICTURE`, l'image choisie quand le système n'a pas de sélecteur de fichiers.
+`TURBOCORD_DEV_MICROPHONE` et `TURBOCORD_DEV_PICTURE`, l'image choisie quand le système n'a pas de sélecteur de fichiers.
 `TURBOCORD_DATA_DIR` déplace le dossier des données, et `TURBOCORD_LOG` (`info`,
 `turbocord_core=debug`) en dit plus dans le terminal ; les bibliothèques réseau restent
 muettes quelle que soit sa valeur, car elles écriraient des tokens.
@@ -130,6 +136,7 @@ leur propre `dbus-daemon`.
 | Une question avec quelques champs | `dialogs::form::Form`, dans un fichier de `dialogs` |
 | Une fenêtre surgissante à côté d'un bouton | une vue dans un fichier de `popups`, passée à `overlay::popup` |
 | Une vue par-dessus toute la fenêtre | `overlay::dialog` si elle dessine une boîte de dialogue Material, sinon `overlay::cover` |
+| Quelque chose sur un appel | `calls` ; ce qui montre quelqu'un qui parle est une vue à lui, jamais son parent |
 | Une vue qui suit l'état | `bridge::follow`, en examinant le lot avant `cx.notify()` |
 | Une action sur le serveur | `shared::act`, qui prévient l'utilisateur en cas d'échec |
 | Un texte | `i18n`, dans le fichier de son domaine, les deux langues côte à côte |

@@ -56,6 +56,9 @@ actions!(
         LeaveMessages,
         // In the viewer.
         SavePicture,
+        // In a call, and for the next one.
+        ToggleMicrophone,
+        ToggleSound,
         // Windows over the others.
         QuickSwitch,
         ShowShortcuts,
@@ -134,6 +137,8 @@ fn bindings() -> Vec<KeyBinding> {
         command!("g") => OpenGifs,
         command!("s") => OpenStickers,
         "shift-escape" => MarkGuildRead,
+        command!("shift-m") => ToggleMicrophone,
+        command!("shift-d") => ToggleSound,
         command!("shift-i") => ToggleTools,
         command!("shift-p") => TogglePerformance,
         command!("q") => Quit,

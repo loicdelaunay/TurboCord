@@ -18,6 +18,7 @@ mod assets;
 mod background;
 mod bridge;
 mod cache;
+mod calls;
 mod chat;
 mod dev;
 mod dialogs;
@@ -116,7 +117,10 @@ fn launch(args: &[OsString], hidden: bool) -> anyhow::Result<()> {
     if start::update::on_start(&installation, args, || instance = None) {
         return Ok(());
     }
-    let config = CoreConfig::new(&*data_dir, i18n::system_locale());
+    #[cfg_attr(not(debug_assertions), expect(unused_mut, reason = "only developers change it"))]
+    let mut config = CoreConfig::new(&*data_dir, i18n::system_locale());
+    #[cfg(debug_assertions)]
+    accounts::dev::microphone(&mut config);
     let (bridge, mail) = plugins::start(&data_dir, i18n::choose(Default::default(), &i18n::system_locale()));
     let (core, changes) = futures::executor::block_on(Core::start(config, bridge.clone()))?;
     let raised = instance.as_mut().map(|i| std::mem::replace(&mut i.raised, futures::channel::mpsc::unbounded().1));

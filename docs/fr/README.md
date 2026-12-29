@@ -31,7 +31,8 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - Mise en forme complète : code coloré, spoilers, citations, listes, mentions
 - Commandes slash, boutons et menus des bots, accès rapide avec <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIF de plusieurs sources : Discord, KLIPY et GIPHY (avec votre propre clé gratuite), vos favoris et un dossier de votre ordinateur
-- 🔭 Salons vocaux, puis vidéo et partage d'écran, sur Discord et sur votre propre serveur ([ce qui est prévu](ROADMAP.md))
+- Salons vocaux, chiffrés de bout en bout, avec un volume pour chaque personne jusqu'à 400 %. Jamais essayés encore sur Discord même
+- 🔭 Appels privés, puis vidéo et partage d'écran, sur Discord et sur votre propre serveur ([ce qui est prévu](ROADMAP.md))
 
 ### 🎁 Intégré, chaque fonction avec son interrupteur
 <img src="images/translator.webp" alt="Des messages en allemand, en anglais et en espagnol avec leur traduction française dessous, et le contrôle des médias au-dessus du nom">
@@ -98,7 +99,7 @@ Les deux clients de Discord, et les cinq clients de la communauté écrits en Ru
 | Fonction | **TurboCord** | [Discord](https://discord.com) | [Discord Phoenix](https://support.discord.com/hc/en-us/articles/45653406599575) | [Dorion](https://github.com/SpikeHD/Dorion) | [Serein](https://github.com/ViceVerse-cz/Serein) | [Concord](https://github.com/chojs23/concord) | [RustCord](https://github.com/VRonGitHub/RustCord) | [Yapfast](https://github.com/yapfast/yapfast) |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | Texte et fichiers | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Vocal et appels | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Vocal et appels | ⚠️ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Vidéo, partage d'écran | ❌ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | Fils, forums | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | Recherche | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

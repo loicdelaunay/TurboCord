@@ -1,7 +1,8 @@
 use super::{copy_id, copy_link, notifications, open_beside, open_in_tab};
 use crate::{
+    calls,
     dialogs::{self, form::Form},
-    i18n::{Translate, dialogs as d, menus as t},
+    i18n::{Translate, calls as c, dialogs as d, menus as t},
     manage,
     overlay::{self, Confirm},
     shared::{AppExt, act},
@@ -19,6 +20,7 @@ struct Known {
     name: String,
     unread: bool,
     muted: bool,
+    kind: ChannelKind,
     thread: bool,
     follows: bool,
     /// For threads.
@@ -39,6 +41,7 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
             name: s.channel_name(channel),
             unread: badge.unread || badge.mentions > 0 || instance.is_unread(channel.id),
             muted: instance.is_own_muted(channel.id),
+            kind: info.kind,
             thread: info.kind.is_thread(),
             follows: instance.follows(channel.id),
             mine: info.owner_id == Some(instance.me.id),
@@ -51,13 +54,19 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
     });
     let Some(k) = known else { return Vec::new() };
     let manages = k.permissions.contains(Permissions::MANAGE_CHANNELS);
-    let mut entries = vec![
+    // The messages of a voice channel are not shown yet: there is nothing to have read.
+    let first = if !k.kind.is_voice() {
         MenuEntry::new(cx.t(t::MARK_READ), move |_, cx| cx.core().mark_read(channel))
             .icon(Glyph::MarkRead)
-            .disabled(!k.unread),
-        open_in_tab(Location::Channel(channel), cx),
-        open_beside(Location::Channel(channel), cx),
-    ];
+            .disabled(!k.unread)
+    } else if calls::is_in(channel, cx) {
+        MenuEntry::new(cx.t(c::LEAVE), |_, cx| cx.core().leave_call()).icon(Glyph::CallEnd).danger()
+    } else {
+        // When it cannot be, that is said.
+        MenuEntry::new(cx.t(c::JOIN_VOICE), move |_, cx| calls::join(channel, cx)).icon(Glyph::Voice)
+    };
+    let mut entries =
+        vec![first, open_in_tab(Location::Channel(channel), cx), open_beside(Location::Channel(channel), cx)];
     if k.permissions.contains(Permissions::CREATE_INSTANT_INVITE) && !k.thread {
         let invite = MenuEntry::new(cx.t(t::INVITE), move |window, cx| dialogs::invite::open(channel, window, cx));
         entries.push(invite.icon(Glyph::PersonAdd).separated());
@@ -85,9 +94,14 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
             MenuEntry::new(cx.t(t::DUPLICATE_CHANNEL), move |window, cx| duplicate(channel, guild, &name, window, cx))
                 .icon(Glyph::Copy),
         );
+        let (label, kind) = if k.kind.is_voice() {
+            (c::CREATE_VOICE_CHANNEL, ChannelKind::Voice)
+        } else {
+            (t::CREATE_TEXT_CHANNEL, ChannelKind::Text)
+        };
         group.push(
-            MenuEntry::new(cx.t(t::CREATE_TEXT_CHANNEL), move |window, cx| {
-                dialogs::create_channel::open_in(guild, k.category, window, cx);
+            MenuEntry::new(cx.t(label), move |window, cx| {
+                dialogs::create_channel::open_kind(guild, k.category, kind, window, cx);
             })
             .icon(Glyph::Add),
         );
@@ -164,13 +178,18 @@ fn duplicate(channel: Key, guild: Key, name: &str, window: &mut Window, cx: &mut
         // Tags get an identifier of their own.
         let tags = model.available_tags.into_iter().map(|tag| ForumTag { id: Snowflake(0), ..tag });
         let edit = ChannelEdit {
-            name: values.into_iter().next().map(|n| n.to_lowercase().replace(' ', "-")),
+            name: values
+                .into_iter()
+                .next()
+                .map(|n| if model.kind.is_voice() { n } else { n.to_lowercase().replace(' ', "-") }),
             kind: Some(model.kind),
             topic: model.topic.map(Some),
             nsfw: Some(model.nsfw),
             parent_id: Some(model.parent_id),
             rate_limit_per_user: Some(model.rate_limit_per_user),
             permission_overwrites: Some(model.permission_overwrites),
+            bitrate: model.bitrate,
+            user_limit: model.user_limit,
             available_tags: model.kind.is_forum().then(|| tags.collect()),
             default_auto_archive_duration: model.default_auto_archive_duration,
             ..Default::default()

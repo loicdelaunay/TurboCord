@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     bridge::{Batch, follow},
+    calls::{self, Look, PersonView, names_of},
     dialogs,
     i18n::{Translate, shell as t},
     images,
@@ -22,6 +23,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use std::collections::HashMap;
 use turbocord_core::{
     Change, InstanceId, Key, Location, Snowflake, State,
     state::{ChannelRow as Row, FriendList, RowKind},
@@ -30,7 +32,7 @@ use turbocord_model::{ChannelKind, Permissions, RelationshipKind};
 use turbocord_plugin_host::Target;
 use turbocord_ui::{
     UiExt,
-    avatar::{Avatar, Presence},
+    avatar::Presence,
     base::IconBtn,
     channels::{CategoryHeader, ChannelIcon, ChannelRow},
     controls::SearchBox,
@@ -53,6 +55,9 @@ pub struct Sidebar {
     /// The former lists, so that coming back finds the same scroll.
     rows: Rows<RowId>,
     lines: Vec<Line>,
+    /// Those that were on screen, each with what draws it: someone who talks only draws their own.
+    channels: HashMap<Snowflake, Entity<ChannelView>>,
+    people: HashMap<(Snowflake, Snowflake), Entity<PersonView>>,
     find: Entity<InputState>,
     conversations: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -124,8 +129,11 @@ fn movable(row: Row, line: AnyElement, cx: &App) -> AnyElement {
                 }
             })
     };
+    let guild = cx.core().read(|s| s.guild_of(key)).filter(|_| kind.is_voice());
     draggable(("move", key.id.0), dragged, line)
+        .debug_selector(move || format!("channel-{}", key.id))
         .when(may, |d| d.child(half(false)).child(half(true)))
+        .when_some(guild, |d, guild| calls::accept(d, key, guild))
         .into_any_element()
 }
 
@@ -157,15 +165,44 @@ fn dropped(moved: Key, on: Key, on_category: bool, after: bool, cx: &mut App) {
 
 /// Who is in a voice channel comes right below it.
 fn lines(state: &State, guild: Key) -> Vec<Line> {
-    let voice = state.guild(guild).map(|g| &g.voice);
-    let people = |channel: Snowflake| {
-        let mut here: Vec<_> =
-            voice.into_iter().flatten().filter(|(_, v)| v.channel_id == Some(channel)).map(|(user, _)| *user).collect();
-        here.sort_unstable();
-        here.into_iter().map(move |user| Line::Voice { channel, user })
+    let people = |channel: Key| {
+        let voice = state.channel(channel).is_some_and(|c| c.kind.is_voice());
+        let here = if voice { names_of(state, channel) } else { Vec::new() };
+        here.into_iter().map(move |user| Line::Voice { channel: channel.id, user })
     };
     let rows = state.channel_rows(guild, false).into_iter();
-    rows.flat_map(|row| std::iter::once(Line::Channel(row)).chain(people(row.key.id))).collect()
+    rows.flat_map(|row| std::iter::once(Line::Channel(row)).chain(people(row.key))).collect()
+}
+
+/// The line of a channel, drawn again alone.
+pub struct ChannelView {
+    row: Row,
+    #[cfg(test)]
+    pub drawn: usize,
+    _ornaments: Subscription,
+}
+
+impl ChannelView {
+    fn new(row: Row, cx: &mut Context<Self>) -> Self {
+        let ornaments = shown::follow(cx, |this: &Self, t| matches!(t, Target::Channel(c) if *c == this.row.key));
+        Self {
+            row,
+            #[cfg(test)]
+            drawn: 0,
+            _ornaments: ornaments,
+        }
+    }
+}
+
+impl Render for ChannelView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.drawn += 1;
+        }
+        let line = channel(self.row, cx);
+        movable(self.row, line, cx)
+    }
 }
 
 impl Sidebar {
@@ -174,10 +211,8 @@ impl Sidebar {
         let find = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscriptions = vec![
             follow(cx, Self::changed),
-            shown::follow(
-                cx,
-                |this, t| matches!(t, Target::Channel(c) if this.guild.is_none_or(|g| g.instance == c.instance)),
-            ),
+            // The channels of a guild look after theirs.
+            shown::follow(cx, |this, t| matches!(t, Target::Channel(_) if this.guild.is_none())),
             cx.subscribe(&find, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -189,6 +224,8 @@ impl Sidebar {
             guild: None,
             rows: Rows::new(list),
             lines: Vec::new(),
+            channels: HashMap::new(),
+            people: HashMap::new(),
             find,
             conversations: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -214,7 +251,33 @@ impl Sidebar {
         };
         if mine || batch.has(Change::Tabs) || batch.instances() {
             self.refresh(cx);
+        } else if batch.any(|c| matches!(c, Change::Call | Change::Settings | Change::Relationships)) {
+            // Often: who talks. Each one says whether they have to be drawn again.
+            for person in self.people.values() {
+                person.update(cx, |person, cx| person.refresh(cx));
+            }
         }
+    }
+
+    /// Over the user panel, as it was last painted unless it changed.
+    pub fn whole(this: &Entity<Self>, cx: &App) -> AnyElement {
+        // GPUI draws all of a cached view again as soon as one of its parts has changed: while people
+        // talk in there, only the lines are kept.
+        let live = cx.core().read(|s| s.call.as_ref().map(|call| call.guild));
+        if live.is_some() && live == this.read(cx).guild {
+            return div().flex_1().min_h_0().w_full().child(this.clone()).into_any_element();
+        }
+        this.clone().cached(StyleRefinement::default().flex_1().min_h_0().w_full()).into_any_element()
+    }
+
+    #[cfg(test)]
+    pub fn channel_views(&self) -> impl Iterator<Item = (Snowflake, &Entity<ChannelView>)> {
+        self.channels.iter().map(|(id, view)| (*id, view))
+    }
+
+    #[cfg(test)]
+    pub fn person_views(&self) -> impl Iterator<Item = (Snowflake, &Entity<PersonView>)> {
+        self.people.iter().map(|((_, user), view)| (*user, view))
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -231,49 +294,63 @@ impl Sidebar {
             self.rows.update(ids);
         } else {
             self.rows.reset(ids);
+            self.channels.clear();
+            self.people.clear();
         }
         (self.guild, self.lines) = (guild, lines);
+        let (mut channels, mut people) = (std::mem::take(&mut self.channels), std::mem::take(&mut self.people));
+        for line in &self.lines {
+            match line {
+                Line::Channel(row) => {
+                    if let Some(view) = channels.remove(&row.key.id) {
+                        view.update(cx, |view, cx| {
+                            view.row = *row;
+                            cx.notify();
+                        });
+                        self.channels.insert(row.key.id, view);
+                    }
+                }
+                Line::Voice { channel, user } => {
+                    if let Some(view) = people.remove(&(*channel, *user)) {
+                        view.update(cx, |view, cx| view.refresh(cx));
+                        self.people.insert((*channel, *user), view);
+                    }
+                }
+            }
+        }
         cx.notify();
     }
 
     fn line(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(line) = self.lines.get(index).cloned() else { return div().into_any_element() };
+        let m = *cx.ui().metrics();
         let line = match line {
-            Line::Channel(row) => {
-                let line = match row.kind {
-                    RowKind::Category { open } => category(row, open, cx),
-                    RowKind::Channel | RowKind::Thread => channel(row, cx),
-                };
-                movable(row, line, cx)
+            Line::Channel(row) => match row.kind {
+                RowKind::Category { open } => {
+                    let line = category(row, open, cx);
+                    movable(row, line, cx)
+                }
+                RowKind::Channel | RowKind::Thread => {
+                    let view = self.channels.entry(row.key.id);
+                    let view = view.or_insert_with(|| cx.new(|cx| ChannelView::new(row, cx))).clone();
+                    let style = StyleRefinement::default().flex_none().w_full().h(px(m.channel_row));
+                    view.cached(style).into_any_element()
+                }
+            },
+            Line::Voice { channel, user } => {
+                let Some(guild) = self.guild else { return div().into_any_element() };
+                let view = self.people.entry((channel, user)).or_insert_with(|| {
+                    // Under the name of the channel.
+                    let look = Look::Line(m.icon);
+                    cx.new(|cx| PersonView::new(guild.with(channel), guild, user, look, cx))
+                });
+                let view = view.clone();
+                // The density may be another one.
+                view.update(cx, |view, cx| view.set_look(Look::Line(m.icon), cx));
+                PersonView::cached(&view, cx).into_any_element()
             }
-            Line::Voice { channel, user } => self.participant(channel, user, cx),
         };
         div().w_full().px(px(cx.ui().metrics().gap)).pb(px(1.0)).child(line).into_any_element()
-    }
-
-    fn participant(&self, channel: Snowflake, user: Snowflake, cx: &App) -> AnyElement {
-        let m = *cx.ui().metrics();
-        let Some(guild) = self.guild else { return div().into_any_element() };
-        let side = m.avatar_list * 0.75;
-        let found = cx.core().read(|s| {
-            let instance = s.instance(guild.instance)?;
-            let user = s.user(guild.with(user))?;
-            let avatar = images::member_avatar(instance, Some(guild.id), user, side);
-            Some((SharedString::from(s.display_name(guild, user).to_owned()), avatar))
-        });
-        let (name, avatar) = found.unwrap_or_default();
-        div()
-            .id(("voice", channel.0 ^ user.0))
-            .flex()
-            .items_center()
-            .h(px(m.channel_row))
-            .pl(px(m.icon + m.gap * 3.0))
-            .gap(px(m.gap))
-            .type_scale(Type::Small)
-            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-            .child(Avatar::new("avatar", name.clone(), side).image(avatar))
-            .child(div().min_w_0().truncate().child(name))
-            .into_any_element()
     }
 
     fn channels(&mut self, guild: Key, cx: &mut Context<Self>) -> AnyElement {
@@ -438,6 +515,8 @@ fn channel(row: Row, cx: &App) -> AnyElement {
         selected: bool,
         can_invite: bool,
         can_edit: bool,
+        /// How many people are in a voice channel that has a limit.
+        count: Option<SharedString>,
     }
     let shown = cx.core().read(|s| {
         let permissions = s.permissions(key);
@@ -447,10 +526,11 @@ fn channel(row: Row, cx: &App) -> AnyElement {
             selected: s.tabs().active().location.channel() == Some(key),
             can_invite: permissions.contains(Permissions::CREATE_INSTANT_INVITE),
             can_edit: permissions.intersects(Permissions::MANAGE_CHANNELS | Permissions::MANAGE_ROLES),
+            count: calls::count(s, key),
         })
     });
     let Some(shown) = shown else { return div().into_any_element() };
-    let thread = row.kind == RowKind::Thread;
+    let (thread, voice) = (row.kind == RowKind::Thread, shown.kind.is_voice());
     let (invite, edit) = (shown.can_invite && !thread, shown.can_edit && !thread);
     ChannelRow::new(("channel", key.id.0), shown.name, channel_icon(shown.kind))
         .private(row.private && !thread)
@@ -459,6 +539,7 @@ fn channel(row: Row, cx: &App) -> AnyElement {
         .unread(row.badge.unread)
         .mentions(row.badge.mentions)
         .muted(row.muted)
+        .detail(shown.count)
         .ornaments(shown::ornaments(Target::Channel(key), cx))
         .actions(move |cx| {
             let invite = invite.then(|| {
@@ -475,7 +556,13 @@ fn channel(row: Row, cx: &App) -> AnyElement {
             });
             invite.into_iter().chain(edit).collect()
         })
-        .on_click(move |e, _, cx| follow_click(Location::Channel(key), e, cx))
+        .on_click(move |e, _, cx| {
+            follow_click(Location::Channel(key), e, cx);
+            // As on Discord. A tab opened behind only shows who is there.
+            if voice && !e.modifiers().secondary(cx) && !calls::is_in(key, cx) {
+                calls::join(key, cx);
+            }
+        })
         .on_middle_click(move |_, _, cx| open_in_new_tab(Location::Channel(key), false, cx))
         .on_menu(move |at, window, cx| menus::channel::open(key, at, window, cx))
         .into_any_element()

@@ -38,9 +38,18 @@ shapes, state layers, type scale and motion come from Material 3.
   and settings icons on hover. In DMs: search field, Friends, message requests,
   then conversations with avatar, status dot and close (x) on hover.
 - **User panel**, bottom of the sidebar: avatar with status, name, status text,
-  settings gear. Microphone and headset buttons only appear once voice exists. While something
-  plays on this computer, the media controls (TurboCord addition, off by default) are a card
-  right above it, which folds to one line.
+  microphone, headphones, settings gear. The first two also work outside of a call, for the next
+  one. While something plays on this computer, the media controls (TurboCord addition, off by
+  default) are a card above it, which folds to one line.
+- **Voice**: a click on a voice channel joins it and opens its page; Control and click only opens
+  the page. The people are listed below their channel, with a green ring around who talks, a
+  grey mark for what they turned off and a red one for what a moderator did. `3/10` tells how
+  many are there when there is a limit. The card "Voice connected" is right above the user
+  panel, below the media controls: status, channel, guild and server, time spent there (a switch
+  of the features), lock and hanging up. The page has a tile per person, or lines where tiles do
+  not fit, and mute, deafen and leave at the bottom. The lock opens the 30 digits to compare.
+  Volume from 0 to 400 %, muting for oneself and what moderators do are in the menu of the person,
+  who can also be dragged to another voice channel. No button for what does not exist yet.
 - **Channel header**: kind icon, name, topic; on the right, in Discord's order:
   threads, notifications, pins, member list, search field, inbox.
 - **Messages**: cozy layout with 40 px avatar, coloured name, time next to it;
@@ -64,7 +73,7 @@ shapes, state layers, type scale and motion come from Material 3.
 - **Settings**: full window, categories on the left, content in the middle, close
   (Esc) on the right.
 - **Shortcuts**: Discord's own (Ctrl+K, Alt+Up/Down, Ctrl+Alt+Up/Down, Esc, Ctrl+I,
-  Ctrl+U, Ctrl+E, Ctrl+G, Shift+Enter...). Tabs use Ctrl+T, Ctrl+W, Ctrl+Tab.
+  Ctrl+U, Ctrl+E, Ctrl+G, Shift+Enter, Ctrl+Shift+M, Ctrl+Shift+D...). Tabs use Ctrl+T, Ctrl+W, Ctrl+Tab.
   Panes use Ctrl+\, Ctrl+Shift+\, Ctrl+Shift+W, and Alt+Shift with the left and right arrows,
   Page Up and Page Down.
 

@@ -403,6 +403,10 @@ mesures de chaque densité ; `ui` en fait des composants Material 3.
   fichiers, une position de défilement) attend dans `chat::Desk` le prochain volet qui
   montrera la conversation. Ce qui concerne un message passe par
   `with_composer_of(channel)`, jamais par le volet actif.
+- `calls` montre l'appel et n'y change rien : il continue sans fenêtre. Quelqu'un dans un appel
+  est une `PersonView`, et chaque salon de la barre latérale est aussi une vue : `Change::Call`
+  arrive plusieurs fois par seconde quand on parle, et seule la personne concernée est redessinée.
+  Les autres comparent ce qu'elles montreraient à ce qu'elles montrent, et ne bougent pas.
 - `plugins::Bridge` est l'implémentation de `Hooks` donnée à core : il convertit les
   évènements en ceux de `plugin-host`, seulement quand une extension en marche les veut. Ce
   que demandent les extensions revient en un seul lot, de leur thread vers l'interface.

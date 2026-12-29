@@ -31,6 +31,7 @@ pub use user_panel::account;
 use crate::{
     accounts::Accounts,
     bridge::Batch,
+    calls::{self, CallPanel},
     chat::{Composer, Desk},
     dev, dialogs, keys, look,
     overlay::{self, Overlays},
@@ -70,6 +71,7 @@ struct Aside {
 pub struct Shell {
     rail: Entity<rail::Rail>,
     sidebar: Entity<sidebar::Sidebar>,
+    call: Entity<CallPanel>,
     player: Entity<PlayerCard>,
     user: Entity<user_panel::UserPanel>,
     banners: Entity<banners::Banners>,
@@ -143,6 +145,7 @@ impl Shell {
         let mut this = Self {
             rail: cx.new(rail::Rail::new),
             sidebar: cx.new(|cx| sidebar::Sidebar::new(window, cx)),
+            call: cx.new(|cx| CallPanel::new(window, cx)),
             player: cx.new(|cx| PlayerCard::new(window, cx)),
             user: cx.new(user_panel::UserPanel::new),
             banners: cx.new(banners::Banners::new),
@@ -441,8 +444,9 @@ impl Shell {
             .w(px(m.sidebar_width))
             .h_full()
             .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
-            .child(self.sidebar.clone().cached(StyleRefinement::default().flex_1().min_h_0().w_full()))
+            .child(sidebar::Sidebar::whole(&self.sidebar, cx))
             .child(self.player.clone())
+            .child(self.call.clone())
             .child(
                 self.user.clone().cached(StyleRefinement::default().flex_none().w_full().h(px(user_panel::height(cx)))),
             )
@@ -610,6 +614,9 @@ impl Shell {
                     dialogs::shortcuts::open(window, cx);
                 }
             })
+            // Whatever covers the conversations: a microphone does not wait.
+            .on_action(|_: &ToggleMicrophone, _, cx| calls::toggle_microphone(cx))
+            .on_action(|_: &ToggleSound, _, cx| calls::toggle_sound(cx))
             .on_action(|_: &OpenSettings, window, cx| settings::open(settings::Page::default(), window, cx))
             .on_action(|_: &Quit, _, cx| cx.quit())
             .on_action(|_: &ToggleTools, _, cx| {

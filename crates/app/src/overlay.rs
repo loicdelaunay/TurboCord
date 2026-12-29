@@ -198,6 +198,12 @@ pub fn toast(text: impl Into<SharedString>, cx: &mut App) {
     show_toast(text.into(), None, cx);
 }
 
+/// The message on screen.
+#[cfg(test)]
+pub fn said(cx: &App) -> Option<SharedString> {
+    overlays(cx)?.read(cx).toast.as_ref().map(|toast| toast.text.clone())
+}
+
 /// The same with a button. It stays longer: ten seconds, more under the pointer.
 pub fn toast_with(
     text: impl Into<SharedString>,

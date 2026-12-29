@@ -1,6 +1,6 @@
 //! Every shortcut, as a page of the settings and as what Ctrl+/ opens.
 
-use crate::i18n::{Lang, Text, Translate, preferences as t};
+use crate::i18n::{Lang, Text, Translate, calls, preferences as t};
 use gpui_kit::{prelude::*, *};
 use turbocord_ui::{
     UiExt,
@@ -88,6 +88,7 @@ const GROUPS: &[(Text, &[Line])] = &[
             (t::CLOSE_PANE, &["ctrl shift w"]),
         ],
     ),
+    (calls::CALLS, &[(calls::SHORTCUT_MUTE, &["ctrl shift M"]), (calls::SHORTCUT_DEAFEN, &["ctrl shift D"])]),
     (t::WINDOW, &[(t::SETTINGS, &["ctrl ,"]), (t::ZOOM, &["ctrl +", "ctrl -", "ctrl 0"]), (t::HELP, &["ctrl /"])]),
 ];
 
