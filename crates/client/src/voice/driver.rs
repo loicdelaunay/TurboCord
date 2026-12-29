@@ -4,11 +4,14 @@
 //! stop the sound.
 
 use super::{
-    Frame, Options, Person, PersonState, Reason, Route, Shared, SoundFrame, Status, Target, VoiceEvent, Want,
+    Frame, Options, Person, PersonState, Reason, Route, Shared, Shown, SoundFrame, Status, Target, VideoFormat,
+    VideoFrame, VideoUse, VoiceEvent, Want,
     group::{Change, Group},
     link::{Link, LinkEvent},
     path::{self, Arrival, MAX_DATAGRAM, Path, Track},
+    show::{NAMES, Show},
     tunnel::Way,
+    watch::{Complete, Watch},
 };
 use crate::{Direction, Endpoints, Inspector, Record, inspect::watching, jitter};
 use std::{
@@ -24,13 +27,14 @@ use tokio_tungstenite::tungstenite::Message;
 use turbocord_model::{
     Snowflake,
     voice::{
-        ClientMessage, DAVE_VERSION, DaveCommand, DaveEvent, Heartbeat, Identify, PrepareEpoch, ProtocolData, Ready,
-        Resume, SelectProtocol, ServerMessage, SessionDescription, Speaking, SpeakingFlags, Transition, Wants, close,
+        ClientMessage, Codec, DAVE_VERSION, DaveCommand, DaveEvent, Heartbeat, Identify, PrepareEpoch, ProtocolData,
+        Ready, Resume, SelectProtocol, ServerMessage, SessionDescription, Speaking, SpeakingFlags, Stream, Transition,
+        Wants, close,
     },
 };
 use turbocord_rtp::{
-    AUDIO_CLOCK, Header, Kind, Mode, OPUS, Opener, Packet, RENEW_BELOW, Rtcp, SILENCE, Sealer, SessionKey, Side,
-    discovery, is_newer,
+    AUDIO_CLOCK, H264, H264_REPAIR, Header, Kind, Mode, OPUS, Opener, Packet, RENEW_BELOW, Rtcp, SILENCE, Sealer,
+    SessionKey, Side, discovery, h264, is_newer, rtcp,
 };
 use url::Url;
 
@@ -40,6 +44,10 @@ const MAX_PEOPLE: usize = 4096;
 const MAX_SOURCES: usize = 3;
 /// Datagrams read in a row before looking at the rest.
 const BATCH: usize = 32;
+/// Reports read in one packet: the largest one is about thousands of packets.
+const MAX_REPORTS: usize = 8;
+/// Before the first measure.
+const ROUND_TRIP: Duration = Duration::from_millis(80);
 
 const DEFAULT_BEAT: Duration = Duration::from_millis(13_750);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -75,6 +83,7 @@ pub(super) struct Driver {
     shared: Arc<Shared>,
     events: mpsc::Sender<VoiceEvent>,
     frames: mpsc::Receiver<Frame>,
+    pictures: mpsc::Receiver<Shown>,
     target: Target,
     options: Options,
     official: bool,
@@ -102,7 +111,12 @@ pub(super) struct Driver {
     spoken: bool,
     wants: BTreeMap<Snowflake, Want>,
     /// `None` when the last ones may not have arrived.
-    wants_sent: Option<BTreeMap<u32, u8>>,
+    wants_sent: Option<Wants>,
+    formats: Vec<VideoFormat>,
+    /// The server knows what we show, or that we show nothing.
+    shown_sent: bool,
+    show: Option<Show>,
+    watch: Watch,
 
     next_repair: Instant,
     repair_gap: Duration,
@@ -297,6 +311,7 @@ enum Wake {
     Time,
     Link(LinkEvent),
     Frame(Frame),
+    Picture(Shown),
     Path(Arrival),
 }
 
@@ -308,7 +323,7 @@ impl Driver {
         options: Options,
         shared: Arc<Shared>,
         events: mpsc::Sender<VoiceEvent>,
-        frames: mpsc::Receiver<Frame>,
+        (frames, pictures): (mpsc::Receiver<Frame>, mpsc::Receiver<Shown>),
     ) -> Self {
         let now = Instant::now();
         let line = Line {
@@ -329,10 +344,12 @@ impl Driver {
             stuck: false,
             inspector: options.inspector.clone(),
         };
+        let silent = options.video == VideoUse::None;
         Self {
             shared,
             events,
             frames,
+            pictures,
             target,
             options,
             official: endpoints.quirks.official,
@@ -350,8 +367,12 @@ impl Driver {
             speaking_sent: false,
             spoken: false,
             wants: BTreeMap::new(),
-            // Everything is sent by default.
-            wants_sent: Some(BTreeMap::new()),
+            // Everything is sent by default, which is said again where there may be video.
+            wants_sent: silent.then(|| everything(None)),
+            formats: Vec::new(),
+            shown_sent: false,
+            show: None,
+            watch: Watch::new(now.into_std()),
             next_repair: now,
             repair_gap: FIRST_REPAIR,
             started: now,
@@ -368,6 +389,7 @@ impl Driver {
         };
         tracing::debug!(?reason, "voice connection over");
         self.shared.sending.store(false, Ordering::Relaxed);
+        self.shared.showing.store(0, Ordering::Relaxed);
         if let Some(link) = self.line.link.take() {
             link.leave();
         }
@@ -413,6 +435,7 @@ impl Driver {
                 () = sleep_until(deadline) => Wake::Time,
                 event = next(&mut self.line.link), if self.pending.is_empty() => Wake::Link(event),
                 Some(frame) = self.frames.recv() => Wake::Frame(frame),
+                Some(picture) = self.pictures.recv() => Wake::Picture(picture),
                 arrival = receive(path, &mut buffer) => Wake::Path(arrival),
             };
             match wake {
@@ -425,6 +448,7 @@ impl Driver {
                 Wake::Time => self.tick().await?,
                 Wake::Link(event) => self.link_event(event).await?,
                 Wake::Frame(frame) => self.send_sound(frame).await?,
+                Wake::Picture(picture) => self.add_picture(&picture),
                 Wake::Path(arrival) => {
                     self.arrival(arrival, &mut buffer).await?;
                     // Those that came with it, without going round for each.
@@ -435,6 +459,7 @@ impl Driver {
                     }
                 }
             }
+            self.videos().await?;
         }
     }
 
@@ -454,6 +479,8 @@ impl Driver {
             Phase::Talking(call) => {
                 at(Some(call.path.deadline()));
                 at(self.people.values().filter_map(|p| p.keyless).min().map(|since| since + KEY_TIMEOUT));
+                at(self.watch.deadline().map(Instant::from_std));
+                at(self.show.as_ref().and_then(Show::deadline).map(Instant::from_std));
             }
             _ => {}
         }
@@ -526,13 +553,21 @@ impl Driver {
 
     /// Whether to leave.
     fn asked(&mut self) -> bool {
-        let (speaking, wants, poked) = {
+        let now = std::time::Instant::now();
+        let (speaking, wants, formats, broken, dropped, poked) = {
             let mut asked = self.shared.asked.lock();
             if asked.closed {
                 return true;
             }
             let wants = std::mem::take(&mut asked.wants_changed).then(|| asked.wants.clone());
-            (asked.speaking, wants, std::mem::take(&mut asked.poked))
+            (
+                asked.speaking,
+                wants,
+                (asked.formats != self.formats).then(|| asked.formats.clone()),
+                std::mem::take(&mut asked.broken),
+                std::mem::take(&mut asked.dropped),
+                std::mem::take(&mut asked.poked),
+            )
         };
         if speaking != self.speaking {
             self.speaking = speaking;
@@ -544,6 +579,20 @@ impl Driver {
                 source.track.pause();
             }
             self.wants = wants;
+            for user in self.people.keys() {
+                self.watch.want(*user, wants_video(&self.wants, *user), now);
+            }
+        }
+        broken.into_iter().for_each(|user| self.watch.broken(user, now));
+        if let Some(formats) = formats {
+            self.formats = formats;
+            self.shown_sent = false;
+            if let Some(show) = &mut self.show {
+                show.publish(&self.formats);
+            }
+        }
+        if let Some(show) = &mut self.show {
+            (0..dropped.len()).filter(|layer| dropped[*layer]).for_each(|layer| show.failed(layer));
         }
         if poked {
             let now = Instant::now();
@@ -574,18 +623,26 @@ impl Driver {
             self.speaking_sent = true;
             self.spoken = true;
         }
+        // Even with nothing to show, and before anything is received (U).
+        if !self.shown_sent && self.options.video != VideoUse::None {
+            let video = self.show.as_ref().map_or_else(Default::default, |show| show.announcement(call.path.ssrc));
+            self.line.send(&ClientMessage::Video(video));
+            self.shown_sent = true;
+        }
         let unwanted = |source: &Source| self.wants.get(&source.user).is_some_and(|want| !want.sound);
-        let streams: BTreeMap<u32, u8> = self
-            .sources
-            .iter()
-            .filter(|(_, source)| unwanted(source))
-            .map(|(ssrc, _)| (*ssrc, 0))
-            .take(Wants::MAX)
-            .collect();
-        if self.wants_sent.as_ref() != Some(&streams) {
-            let wants = Wants { any: Some(100), streams: streams.clone(), ..Default::default() };
-            self.line.send(&ClientMessage::Wants(wants));
-            self.wants_sent = Some(streams);
+        let mut wants = everything((self.options.video != VideoUse::None && call.ours).then_some(0));
+        let silent = self.sources.iter().filter(|(_, source)| unwanted(source)).map(|(ssrc, _)| (*ssrc, 0));
+        wants.streams = silent.take(Wants::MAX / 2).collect();
+        for (ssrc, user) in self.watch.ssrcs().take(Wants::MAX / 2) {
+            let want = self.wants.get(&user).copied().unwrap_or_default();
+            wants.streams.insert(ssrc, want.video.min(100));
+            if want.video > 0 && want.pixels > 0 {
+                wants.pixels.insert(ssrc, want.pixels);
+            }
+        }
+        if self.wants_sent.as_ref() != Some(&wants) {
+            self.line.send(&ClientMessage::Wants(wants.clone()));
+            self.wants_sent = Some(wants);
         }
     }
 
@@ -644,6 +701,8 @@ impl Driver {
                         session_id: access.session.clone(),
                         token: access.token.clone(),
                         max_dave_protocol_version: DAVE_VERSION,
+                        video: self.options.video != VideoUse::None,
+                        streams: offered(self.options.video),
                         ..Default::default()
                     })
                 } else {
@@ -721,7 +780,8 @@ impl Driver {
                 self.line.deadline = None;
                 // The last changes may have been lost on the way.
                 self.speaking_sent = false;
-                self.wants_sent = self.wants_sent.take().filter(BTreeMap::is_empty);
+                self.wants_sent = self.wants_sent.take().filter(|wants| *wants == everything(None));
+                self.shown_sent = false;
                 self.select();
                 if let Phase::Talking(call) = &mut self.phase {
                     call.path.doubt();
@@ -743,6 +803,7 @@ impl Driver {
             }
             ServerMessage::ClientDisconnect(gone) => {
                 self.people.remove(&gone.user_id);
+                self.watch.forget(gone.user_id);
                 self.sources.retain(|_, source| source.user != gone.user_id);
                 self.people_changed = true;
             }
@@ -768,7 +829,19 @@ impl Driver {
                     self.restart();
                 }
             }
-            // Out of place, or for later: video, codecs.
+            ServerMessage::Video(video) if self.receives_video() => {
+                let user = video.user_id.filter(|user| *user != self.target.access.user);
+                if let Some(user) = user.filter(|user| self.people.contains_key(user)) {
+                    self.watch.announce(user, &video, wants_video(&self.wants, user), now.into_std());
+                    self.people_changed = true;
+                }
+            }
+            ServerMessage::Wants(wants) => {
+                if let Some(show) = &mut self.show {
+                    show.want(&wants);
+                }
+            }
+            // Out of place, or about codecs: ours is always the same.
             _ => {}
         }
         // Someone may have come back with what we do not want of them.
@@ -790,6 +863,14 @@ impl Driver {
         let Some(server) = path::server(&ready.ip, ready.port, self.official).filter(|_| ready.ssrc != 0) else {
             return Err(Reason::Incompatible);
         };
+        if matches!(self.options.video, VideoUse::Camera | VideoUse::Screen) {
+            let screen = self.options.video == VideoUse::Screen;
+            self.show = Show::new(&ready.streams, screen, std::time::Instant::now());
+            match &mut self.show {
+                Some(show) => show.publish(&self.formats),
+                None => tracing::debug!("the voice server takes no video from us"),
+            }
+        }
         let extras = ready.turbocord.as_ref().filter(|_| !self.official);
         let token = extras.and_then(|extras| extras.tunnel_token.clone());
         let way = token.and_then(|token| Way::beside(&self.line.address, token));
@@ -819,7 +900,11 @@ impl Driver {
         let Phase::Finding(mut finding) = std::mem::replace(&mut self.phase, Phase::New) else { return };
         let (route, data) = finding.found.unwrap_or((Route::Udp, ProtocolData::default()));
         finding.path.choose(route, Instant::now());
-        let select = SelectProtocol { protocol: "udp".into(), data, codecs: Vec::new() };
+        let codecs = match self.options.video {
+            VideoUse::None => Vec::new(),
+            _ => Codec::ours(OPUS, H264, H264_REPAIR),
+        };
+        let select = SelectProtocol { protocol: "udp".into(), data, codecs };
         self.line.send(&ClientMessage::SelectProtocol(select));
         self.line.deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
         self.phase = Phase::Choosing { path: finding.path, mode: finding.mode, ours: finding.ours };
@@ -1028,6 +1113,110 @@ impl Driver {
         Ok(())
     }
 
+    /// Whether any video of the others may come.
+    fn receives_video(&self) -> bool {
+        matches!(self.options.video, VideoUse::Watch | VideoUse::Camera)
+    }
+
+    /// Encrypts a picture of ours, to leave when the network can take it.
+    fn add_picture(&mut self, picture: &Shown) {
+        let (Phase::Talking(call), Some(show)) = (&mut self.phase, &mut self.show) else { return };
+        if !show.takes(picture.layer, picture.keyframe, std::time::Instant::now()) {
+            return;
+        }
+        let data = match &mut call.group {
+            Some(group) => {
+                if !group.encrypt_picture(&picture.data, &mut self.clear) {
+                    return show.failed(picture.layer);
+                }
+                self.clear.as_slice()
+            }
+            None => &picture.data,
+        };
+        let packets = h264::split(data, h264::MAX_PAYLOAD);
+        if packets.is_empty() {
+            return show.failed(picture.layer);
+        }
+        show.add(picture.layer, picture.timestamp, packets, picture.keyframe);
+    }
+
+    /// What is due about videos: our packets, our requests, what to tell the application.
+    async fn videos(&mut self) -> Outcome {
+        if self.options.video == VideoUse::None {
+            return Ok(());
+        }
+        let Phase::Talking(call) = &mut self.phase else { return Ok(()) };
+        let now = std::time::Instant::now();
+        let mut sent = (0, 0);
+        let mut reports = Vec::new();
+        if let Some(show) = &mut self.show {
+            show.set_tunneled(call.path.route() == Route::Tunnel);
+            reports = show.tick(now);
+            while show.next(now, &mut self.clear) {
+                self.sealed.clear();
+                let packet = &self.clear;
+                if call.sealer.left() < RENEW_BELOW
+                    || call.sealer.append(&mut self.sealed, |out| out.extend(packet)).is_err()
+                {
+                    return Err(Reason::SessionLost);
+                }
+                if call.path.send(&self.sealed).await {
+                    sent = (sent.0 + 1, sent.1 + self.sealed.len() as u64);
+                }
+            }
+            for event in show.events(now) {
+                // Only the last rate matters, and the last qualities wanted.
+                self.pending.retain(|waiting| {
+                    !matches!(
+                        (waiting, &event),
+                        (VoiceEvent::Bitrate(_), VoiceEvent::Bitrate(_))
+                            | (VoiceEvent::Wanted(_), VoiceEvent::Wanted(_))
+                    ) && *waiting != event
+                });
+                self.pending.push_back(event);
+            }
+        }
+        let round_trip = self.shared.measures.lock().latency.unwrap_or(ROUND_TRIP);
+        let mut lost = Vec::new();
+        reports.extend(self.watch.tick(call.path.ssrc, round_trip, now, &mut lost));
+        for report in reports {
+            self.sealed.clear();
+            if call.sealer.left() >= RENEW_BELOW
+                && call.sealer.append(&mut self.sealed, |out| report.write(out)).is_ok()
+            {
+                call.path.send(&self.sealed).await;
+            }
+        }
+        if sent.0 > 0 {
+            let mut measures = self.shared.measures.lock();
+            measures.packets_sent += sent.0;
+            measures.bytes_sent += sent.1;
+        }
+        lost.into_iter().for_each(|ssrc| self.give_pictures(ssrc));
+        Ok(())
+    }
+
+    /// Gives the application the pictures of a video that are ready.
+    fn give_pictures(&mut self, ssrc: u32) {
+        let now = std::time::Instant::now();
+        while let Some(Complete { user, timestamp, data }) = self.watch.take(ssrc, now) {
+            let Phase::Talking(call) = &mut self.phase else { return };
+            let clear = match &mut call.group {
+                Some(group) => group.decrypt_picture(user.0, &data, &mut self.clear),
+                None => Some(data.as_slice()),
+            };
+            let Some(data) = clear.filter(|data| data.len() <= super::MAX_PICTURE) else {
+                self.watch.broken(user, now);
+                return self.unreadable(user, Instant::now());
+            };
+            let keyframe = h264::is_whole(data);
+            self.options.receiver.video(VideoFrame { user, timestamp, keyframe, data });
+            if let Some(person) = self.people.get_mut(&user) {
+                self.people_changed |= person.trouble.take().is_some_and(|trouble| trouble.lasting);
+            }
+        }
+    }
+
     async fn arrival(&mut self, arrival: Arrival, buffer: &mut [u8]) -> Outcome {
         match arrival {
             Arrival::Datagram(length, by) => self.datagram(&mut buffer[..length], by).await,
@@ -1090,13 +1279,21 @@ impl Driver {
             measures.packets_received += 1;
             measures.bytes_received += size;
         }
-        // Reports are for video.
         if kind != Kind::Rtp {
+            for message in rtcp::read(opened.packet).take(MAX_REPORTS) {
+                self.watch.hear(&message, now.into_std());
+                if let Some(show) = &mut self.show {
+                    show.hear(&message, now.into_std());
+                }
+            }
             return;
         }
         let Some(packet) = Packet::read(opened.packet) else { return };
         let Header { ssrc, sequence, timestamp, payload_type, .. } = packet.header;
         if payload_type != OPUS {
+            if let Some(ssrc) = self.watch.receive(&packet, now.into_std()) {
+                self.give_pictures(ssrc);
+            }
             return;
         }
         // Announced by the server beforehand.
@@ -1198,6 +1395,11 @@ impl Driver {
             _ => false,
         };
         self.shared.sending.store(ready, Ordering::Relaxed);
+        let showing = match (&self.phase, &self.show) {
+            (Phase::Talking(call), Some(show)) if call.group.as_ref().is_none_or(Group::is_ready) => show.taken(),
+            _ => 0,
+        };
+        self.shared.showing.store(showing, Ordering::Relaxed);
     }
 
     fn list(&mut self, now: Instant) -> Vec<Person> {
@@ -1226,8 +1428,33 @@ impl Driver {
                 PersonState::Arriving
             }
         };
-        everyone.into_iter().map(|user| Person { user, state: state(user), video: None }).collect()
+        everyone.into_iter().map(|user| Person { user, state: state(user), video: self.watch.size(user) }).collect()
     }
+}
+
+/// Everything is wanted. `video` is for our own server: see [`Wants::any_video`].
+fn everything(video: Option<u8>) -> Wants {
+    Wants { any: Some(100), any_video: video, ..Default::default() }
+}
+
+fn wants_video(wants: &BTreeMap<Snowflake, Want>, user: Snowflake) -> bool {
+    wants.get(&user).is_some_and(|want| want.video > 0)
+}
+
+/// The qualities we may send, for the server to give them numbers (U).
+fn offered(video: VideoUse) -> Vec<Stream> {
+    let (kind, count) = match video {
+        VideoUse::None | VideoUse::Watch => return Vec::new(),
+        VideoUse::Camera => ("video", NAMES.len()),
+        VideoUse::Screen => ("screen", 1),
+    };
+    let stream = |name: &&str| Stream {
+        kind: Some(kind.into()),
+        rid: (*name).into(),
+        quality: name.parse().unwrap_or(100),
+        ..Default::default()
+    };
+    NAMES.iter().take(count).map(stream).collect()
 }
 
 async fn next(link: &mut Option<Link>) -> LinkEvent {

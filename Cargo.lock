@@ -10641,6 +10641,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "turbocord-client",
  "turbocord-model",
  "turbocord-rtp",
  "zstd",

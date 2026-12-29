@@ -12,22 +12,22 @@ fn start() -> TestServer {
     TestServer::with(|c| c.voice.port = Some(0))
 }
 
-async fn voice_channel(owner: &Client, guild: &str, name: &str) -> String {
+pub async fn voice_channel(owner: &Client, guild: &str, name: &str) -> String {
     let made = owner.post(&format!("/guilds/{guild}/channels"), json!({"name": name, "type": 2})).await.ok();
     made["id"].as_str().unwrap().to_owned()
 }
 
 /// People of one guild, the first one owning it, with a voice channel.
-struct Party {
-    server: TestServer,
-    people: Vec<Client>,
-    gateways: Vec<Gateway>,
-    guild: String,
-    voice: String,
+pub struct Party {
+    pub server: TestServer,
+    pub people: Vec<Client>,
+    pub gateways: Vec<Gateway>,
+    pub guild: String,
+    pub voice: String,
 }
 
 impl Party {
-    async fn of(server: TestServer, count: usize) -> Self {
+    pub async fn of(server: TestServer, count: usize) -> Self {
         let mut people = Vec::new();
         for i in 0..count {
             people.push(server.user(&format!("user{i}")).await);
@@ -44,7 +44,7 @@ impl Party {
         Self { server, people, gateways, guild, voice }
     }
 
-    async fn ask(&mut self, i: usize) -> Way {
+    pub async fn ask(&mut self, i: usize) -> Way {
         ask(&self.people[i], &mut self.gateways[i], &self.guild, &self.voice).await
     }
 
@@ -59,7 +59,7 @@ impl Party {
     }
 
     /// The next voice state of someone, as `i` is told.
-    async fn state(&mut self, i: usize, of: usize) -> Value {
+    pub async fn state(&mut self, i: usize, of: usize) -> Value {
         loop {
             let state = self.gateways[i].expect("VOICE_STATE_UPDATE").await;
             if state["user_id"] == json!(self.people[of].id) {
@@ -68,7 +68,7 @@ impl Party {
         }
     }
 
-    async fn update(&mut self, i: usize, channel: Option<&str>, mute: bool, deaf: bool) {
+    pub async fn update(&mut self, i: usize, channel: Option<&str>, mute: bool, deaf: bool) {
         let wanted = json!({"guild_id": self.guild, "channel_id": channel, "self_mute": mute, "self_deaf": deaf});
         self.gateways[i].send(4, wanted).await;
     }

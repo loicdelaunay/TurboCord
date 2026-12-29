@@ -4,7 +4,7 @@
 //! Every change is made while holding the writer of the database, like the others: see
 //! [`crate::hub`].
 
-use super::{Rules, TicketId};
+use super::{Rules, TicketId, streams};
 use crate::{
     app::{App, Ctx, Tx},
     error::{Error, Result},
@@ -14,7 +14,11 @@ use crate::{
 };
 use serde::Serialize;
 use std::sync::Arc;
-use turbocord_model::{gateway::UpdateVoiceState, voice::close, *};
+use turbocord_model::{
+    gateway::{StreamKey, UpdateVoiceState},
+    voice::close,
+    *,
+};
 
 /// Bits per second of a channel that says nothing, and bounds of what it may say.
 pub const BITRATE: u32 = 64_000;
@@ -46,6 +50,16 @@ pub enum Change {
     },
     Leave {
         user: Snowflake,
+    },
+    /// Someone is not in a stream, whatever they asked.
+    Forsake {
+        user: Snowflake,
+        key: StreamKey,
+    },
+    /// Something about a shared screen.
+    Stream {
+        session: Arc<Session>,
+        ask: streams::Ask,
     },
 }
 
@@ -117,6 +131,7 @@ pub async fn update(app: &Arc<App>, session: &Arc<Session>, wanted: UpdateVoiceS
             ..Default::default()
         };
         settle(&guild, &mut state);
+        state.self_stream = streams::is_sharing(tx.app, &state);
         if let Some(ours) = ours.filter(|p| p.state.channel_id == Some(channel)) {
             let presence = Presence { state, brought: ours.brought };
             // The same thing twice, or nobody at the other end, asks for another connection. A token
@@ -180,6 +195,8 @@ pub fn apply(cx: &Ctx, change: Change) -> Result<()> {
             enter(cx, &session, presence)
         }
         Change::Leave { user } => leave(cx, user, close::DISCONNECTED),
+        Change::Forsake { user, key } => streams::give_up(cx, user, key),
+        Change::Stream { session, ask } => streams::apply(cx, &session, ask),
     }
 }
 
@@ -199,15 +216,18 @@ fn enter(cx: &Ctx, session: &Arc<Session>, presence: Presence) -> Result<()> {
         show(cx, user, Some(presence))?;
     }
     let (token, ticket) = app.voice.admit(app, user, guild_id, channel, &session.id);
-    let ws = &app.urls.ws;
-    let endpoint = format!("{}/voice", ws.split_once("://").map_or(ws.as_str(), |(_, host)| host));
+    let endpoint = super::endpoint(app);
     session.push(&Packet::new("VOICE_SERVER_UPDATE", &Server { token: &token, guild_id, endpoint: &endpoint })?);
+    expect(app, ticket);
+    Ok(())
+}
+
+/// Nobody stays shown in a channel, or in a stream, without ever connecting to it.
+pub fn expect(app: &Arc<App>, ticket: TicketId) {
     let app = app.clone();
-    // Nobody stays shown in a channel without ever connecting to it.
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         runtime.spawn(async move { leave_unless_back(&app, ticket).await });
     }
-    Ok(())
 }
 
 fn leave(cx: &Ctx, user: Snowflake, code: u16) -> Result<()> {
@@ -217,14 +237,28 @@ fn leave(cx: &Ctx, user: Snowflake, code: u16) -> Result<()> {
 }
 
 /// Replaces the place of someone, and tells those who see it.
-fn show(cx: &Ctx, user: Snowflake, presence: Option<Presence>) -> Result<()> {
+fn show(cx: &Ctx, user: Snowflake, mut presence: Option<Presence>) -> Result<()> {
     let before = cx.app.hub.voice(user);
-    if before == presence {
-        return Ok(());
+    if let Some(presence) = &mut presence {
+        presence.state.self_stream = streams::is_sharing(cx.app, &presence.state);
     }
-    let guild = presence.as_ref().or(before.as_ref()).and_then(|p| p.state.guild_id);
-    let member = guild.map(|g| store::member(cx, g, user)).transpose()?.flatten();
-    cx.app.hub.set_voice(user, presence, member)
+    if before != presence {
+        let guild = presence.as_ref().or(before.as_ref()).and_then(|p| p.state.guild_id);
+        let member = guild.map(|g| store::member(cx, g, user)).transpose()?.flatten();
+        cx.app.hub.set_voice(user, presence, member)?;
+    }
+    // Even then: what they may do can have changed alone.
+    streams::follow(cx, user)
+}
+
+/// Someone began or stopped sharing their screen, which is part of what is shown.
+pub fn show_again(cx: &Ctx, user: Snowflake) -> Result<()> {
+    match cx.app.hub.voice(user) {
+        Some(presence) if streams::is_sharing(cx.app, &presence.state) != presence.state.self_stream => {
+            show(cx, user, Some(presence))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// A guild changed: those who may not stay in a channel leave it, and the others are judged again.
@@ -301,8 +335,10 @@ pub async fn leave_unless_back(app: &Arc<App>, ticket: TicketId) {
         return;
     }
     let left = app.write(move |tx| {
-        if let Some(user) = tx.app.voice.unused(&ticket) {
-            tx.voice(Change::Leave { user });
+        match tx.app.voice.unused(&ticket) {
+            Some((user, Some(key))) => tx.voice(Change::Forsake { user, key }),
+            Some((user, None)) => tx.voice(Change::Leave { user }),
+            None => {}
         }
         Ok(())
     });

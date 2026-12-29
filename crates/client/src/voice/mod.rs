@@ -6,24 +6,26 @@
 //!
 //! Where UDP is blocked, the packets go through another WebSocket of our own server.
 //!
-//! Video is not carried yet: what it needs is there, with what it will do, and does nothing. See
-//! steps 6 to 8 of `docs/VOICE.md`. Its types are those of `turbocord-video`, field for field.
+//! Video goes the same way, in H.264: [`show`] is what we send, [`watch`] what we receive. Its types
+//! are those of `turbocord-video`, field for field.
 
 mod driver;
 mod group;
 mod link;
 mod path;
+mod show;
 mod tunnel;
+mod watch;
 
 use crate::{Endpoints, Inspector};
 use driver::Driver;
 use parking_lot::Mutex;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::Duration,
 };
@@ -38,6 +40,8 @@ use turbocord_model::{Secret, Snowflake};
 const QUEUE: usize = 64;
 /// Frames of ours waiting to leave: a third of a second, beyond which they are late anyway.
 const FRAMES: usize = 16;
+/// Pictures of ours waiting for the connection: more would only be late.
+const PICTURES: usize = 4;
 /// The largest frame of Opus. A larger one would not fit in a datagram.
 const MAX_FRAME: usize = 1275;
 /// Qualities of one video, sent side by side. 0 is the best.
@@ -174,16 +178,17 @@ pub fn connect(
 ) -> (VoiceHandle, mpsc::Receiver<VoiceEvent>) {
     let (events, receiver) = mpsc::channel(QUEUE);
     let (frames, sound) = mpsc::channel(FRAMES);
+    let (pictures, shown) = mpsc::channel(PICTURES);
     let shared = Arc::<Shared>::default();
     match endpoints.voice(&target.access.endpoint) {
         Some(address) => {
             // Nothing else is possible on Discord: see `Endpoints::is_behind_proxy`.
             options.udp &= endpoints.quirks.official || !endpoints.is_behind_proxy();
-            rt.spawn(Driver::new(endpoints, address, target, options, shared.clone(), events, sound).run());
+            rt.spawn(Driver::new(endpoints, address, target, options, shared.clone(), events, (sound, shown)).run());
         }
         None => _ = events.try_send(VoiceEvent::Closed(Reason::Misplaced)),
     }
-    (VoiceHandle { sender: Sender { frames, shared } }, receiver)
+    (VoiceHandle { sender: Sender { frames, pictures, shared } }, receiver)
 }
 
 /// What the application and the connection share.
@@ -193,6 +198,8 @@ struct Shared {
     wake: Notify,
     /// Whether a frame of sound could be read by someone. Otherwise it goes no further.
     sending: AtomicBool,
+    /// The same for each quality of our video, one bit for each.
+    showing: AtomicU8,
     measures: Mutex<Measures>,
 }
 
@@ -202,6 +209,11 @@ struct Asked {
     speaking: Option<SpeakingFlags>,
     wants: BTreeMap<Snowflake, Want>,
     wants_changed: bool,
+    formats: Vec<VideoFormat>,
+    /// Whose video cannot be shown any more.
+    broken: BTreeSet<Snowflake>,
+    /// Qualities of ours of which a picture was dropped before it reached the connection.
+    dropped: [bool; MAX_LAYERS],
     poked: bool,
     closed: bool,
 }
@@ -210,6 +222,14 @@ struct Asked {
 struct Frame {
     timestamp: u32,
     opus: Vec<u8>,
+}
+
+/// A picture of ours, on its way to the network.
+struct Shown {
+    layer: usize,
+    timestamp: u32,
+    keyframe: bool,
+    data: Vec<u8>,
 }
 
 /// Few, and none is ever lost: the connection waits for them to be taken.
@@ -318,8 +338,11 @@ impl VoiceHandle {
 
     /// Announces our video, the best quality first, or its end when there is none. Only pictures of
     /// an announced quality leave. To be called again when the size changes; said again by itself
-    /// after a cut. Later: does nothing yet.
-    pub fn publish(&self, _layers: &[VideoFormat]) {}
+    /// after a cut. Only with [`VideoUse::Camera`] and [`VideoUse::Screen`].
+    pub fn publish(&self, layers: &[VideoFormat]) {
+        let formats: Vec<_> = layers.iter().copied().take(MAX_LAYERS).collect();
+        self.sender.shared.change(|asked| asked.formats = formats);
+    }
 
     /// Says what to receive of someone. Kept for when they come back.
     pub fn want(&self, user: Snowflake, want: Want) {
@@ -331,8 +354,10 @@ impl VoiceHandle {
     }
 
     /// The decoder cannot show their video any more. Requests are grouped, and repeated until a
-    /// whole picture comes. Losses on the way need no call. Later: does nothing yet.
-    pub fn ask_keyframe(&self, _user: Snowflake) {}
+    /// whole picture comes. Losses on the way need no call.
+    pub fn ask_keyframe(&self, user: Snowflake) {
+        self.sender.shared.change(|asked| _ = asked.broken.insert(user));
+    }
 
     /// To call when the network changed or the computer woke up: checks the connection at once.
     pub fn poke(&self) {
@@ -364,6 +389,7 @@ impl Shared {
 #[derive(Clone)]
 pub struct Sender {
     frames: mpsc::Sender<Frame>,
+    pictures: mpsc::Sender<Shown>,
     shared: Arc<Shared>,
 }
 
@@ -384,8 +410,20 @@ impl Sender {
     }
 
     /// All of a picture, in one quality. When the network is late it is dropped, with those that
-    /// need it: [`VoiceEvent::KeyframeWanted`] follows. Later: does nothing yet.
-    pub fn video(&self, _layer: u8, _picture: Picture<'_>) {}
+    /// need it: [`VoiceEvent::KeyframeWanted`] follows, as it does for the first one that somebody
+    /// can receive.
+    pub fn video(&self, layer: u8, picture: Picture<'_>) {
+        let Picture { timestamp, keyframe, data } = picture;
+        let ready = layer < 8 && self.shared.showing.load(Ordering::Relaxed) & (1 << layer) != 0;
+        let layer = usize::from(layer);
+        if !ready || layer >= MAX_LAYERS || data.is_empty() {
+            return;
+        }
+        let shown = Shown { layer, timestamp, keyframe, data: data.to_vec() };
+        if data.len() > MAX_PICTURE || self.pictures.try_send(shown).is_err() {
+            self.shared.change(|asked| asked.dropped[layer] = true);
+        }
+    }
 }
 
 /// A picture of ours, encoded.

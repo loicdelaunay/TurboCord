@@ -135,7 +135,8 @@ pub fn listen_for_voice(config: &Config, http: SocketAddr) -> Option<Arc<Relay>>
         return None;
     }
     let address = config.voice_bind_address(http);
-    let bound = Relay::bind(address, u64::from(config.voice.total_mbps) * 1_000_000);
+    let total = u64::from(config.voice.total_mbps) * 1_000_000;
+    let bound = Relay::bind(address, total, config.voice.video_limits().bitrate);
     let relay = bound.inspect_err(|e| {
         tracing::error!(
             "voice channels are off: {e:#}. A proxy with HTTP/3 may hold this port: choose another one with \

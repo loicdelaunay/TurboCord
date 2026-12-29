@@ -335,6 +335,31 @@ pub struct Codec {
     pub decode: bool,
 }
 
+impl Codec {
+    pub const H264: &str = "H264";
+
+    /// What we can send and receive, H.264 being the only video, with the types of its packets and
+    /// of those sent again.
+    pub fn ours(opus: u8, h264: u8, repair: u8) -> Vec<Self> {
+        let sound = Self {
+            name: "opus".into(),
+            kind: "audio".into(),
+            priority: 1000,
+            payload_type: opus,
+            ..Default::default()
+        };
+        let video = Self {
+            name: Self::H264.into(),
+            kind: "video".into(),
+            priority: 1000,
+            payload_type: h264,
+            rtx_payload_type: Some(repair),
+            ..Default::default()
+        };
+        vec![sound, video]
+    }
+}
+
 impl Default for Codec {
     fn default() -> Self {
         Self {
@@ -512,6 +537,10 @@ pub struct Resolution {
 pub struct Wants {
     /// For those that are not listed. Everything is sent by default.
     pub any: Option<u8>,
+    /// The same, for the videos alone. Ours only: between the moment someone turns a camera on and
+    /// the one where their viewers answer, it would otherwise be sent to everybody. Never said to
+    /// Discord.
+    pub any_video: Option<u8>,
     pub streams: BTreeMap<u32, u8>,
     /// How large each one is shown, in pixels (U).
     pub pixels: BTreeMap<u32, u32>,
@@ -524,6 +553,11 @@ impl Wants {
     pub fn quality(&self, ssrc: u32) -> u8 {
         self.streams.get(&ssrc).copied().or(self.any).unwrap_or(100)
     }
+
+    /// The same, for the SSRC of a video.
+    pub fn video_quality(&self, ssrc: u32) -> u8 {
+        self.streams.get(&ssrc).copied().or(self.any_video).or(self.any).unwrap_or(100)
+    }
 }
 
 impl Serialize for Wants {
@@ -531,6 +565,9 @@ impl Serialize for Wants {
         let mut map = s.serialize_map(None)?;
         if let Some(any) = self.any {
             map.serialize_entry("any", &any)?;
+        }
+        if let Some(any) = self.any_video {
+            map.serialize_entry("any_video", &any)?;
         }
         for (ssrc, quality) in &self.streams {
             map.serialize_entry(ssrc, quality)?;
@@ -587,6 +624,8 @@ impl<'de> Deserialize<'de> for Wants {
                 while let Some(key) = map.next_key::<Cow<str>>()? {
                     if key == "any" {
                         wants.any = quality(map.next_value()?);
+                    } else if key == "any_video" {
+                        wants.any_video = quality(map.next_value()?);
                     } else if key == "pixelCounts" {
                         wants.pixels = map.next_value::<Pixels>()?.0;
                     } else if let Ok(ssrc) = key.parse() {

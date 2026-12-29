@@ -45,6 +45,7 @@ pub fn open(tx: &mut Tx, token: &str, presence: Option<(Status, Vec<Activity>)>)
         user: store::full_user(tx, me, true)?.unwrap_or_default(),
         session_id: hex(&random::<16>()),
         resume_gateway_url: Some(tx.app.urls.ws.clone()),
+        video_limits: tx.app.voice.is_on().then(|| tx.app.config.voice.video_limits()),
         ..Default::default()
     };
     // Users and channels referred to elsewhere in the payload.

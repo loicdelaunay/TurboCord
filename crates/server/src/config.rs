@@ -7,6 +7,7 @@ use std::{
     net::{IpAddr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
 };
+use turbocord_model::gateway::VideoLimits;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -80,11 +81,45 @@ pub struct Voice {
     pub people_per_channel: u32,
     /// Everything that calls may send. Video stops before sound does.
     pub total_mbps: u32,
+    /// Screens shared at the same time, on the whole server and in one channel. 0 for none.
+    pub streams: u32,
+    pub streams_per_channel: u32,
+    /// The best video that anyone may send, a screen or a camera.
+    pub video_width: u32,
+    pub video_height: u32,
+    pub video_framerate: u32,
+    pub video_kbps: u32,
+}
+
+impl Voice {
+    /// As clients are told.
+    pub fn video_limits(&self) -> VideoLimits {
+        VideoLimits {
+            width: self.video_width,
+            height: self.video_height,
+            framerate: self.video_framerate,
+            bitrate: self.video_kbps.saturating_mul(1000),
+        }
+    }
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: true, port: None, address: None, people: 100, people_per_channel: 25, total_mbps: 80 }
+        let video = VideoLimits::default();
+        Self {
+            enabled: true,
+            port: None,
+            address: None,
+            people: 100,
+            people_per_channel: 25,
+            total_mbps: 80,
+            streams: 10,
+            streams_per_channel: 3,
+            video_width: video.width,
+            video_height: video.height,
+            video_framerate: video.framerate,
+            video_kbps: video.bitrate / 1000,
+        }
     }
 }
 
@@ -191,6 +226,17 @@ impl Config {
         }
         if !(1..=99).contains(&self.voice.people_per_channel) {
             bail!("voice.people_per_channel must be between 1 and 99");
+        }
+        let video = &self.voice;
+        if !(160..=3840).contains(&video.video_width)
+            || !(90..=2160).contains(&video.video_height)
+            || !(1..=60).contains(&video.video_framerate)
+            || !(100..=20_000).contains(&video.video_kbps)
+        {
+            bail!(
+                "in [voice], video goes from 160 x 90 to 3840 x 2160, from 1 to 60 pictures a second \
+                 (`video_framerate`), and from 100 to 20000 `video_kbps`"
+            );
         }
         Ok(())
     }

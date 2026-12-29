@@ -59,3 +59,5 @@ tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = "0.29"
 # Clients of a call, for the tests. Taken from vendor/davey.
 davey = "=0.2.1"
+# Our own client, for the videos.
+turbocord-client.workspace = true

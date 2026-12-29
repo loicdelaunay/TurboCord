@@ -169,12 +169,27 @@ impl Group {
         self.is_ready() && quietly(|| self.session.encrypt_into(MediaType::AUDIO, Codec::OPUS, opus, out)).is_ok()
     }
 
+    /// A picture. What a relay and a receiver need to cut it and to put it back together stays in
+    /// clear: the parameter sets, the first bytes of each slice. `false` also when the library cannot
+    /// make one without a start code in what it encrypted, or when there are too many slices.
+    pub fn encrypt_picture(&mut self, h264: &[u8], out: &mut Vec<u8>) -> bool {
+        self.is_ready() && quietly(|| self.session.encrypt_into(MediaType::VIDEO, Codec::H264, h264, out)).is_ok()
+    }
+
     /// Only reads people of the group.
     pub fn decrypt<'a>(&mut self, user: u64, frame: &[u8], out: &'a mut Vec<u8>) -> Option<&'a [u8]> {
+        self.open(MediaType::AUDIO, user, frame, out)
+    }
+
+    pub fn decrypt_picture<'a>(&mut self, user: u64, frame: &[u8], out: &'a mut Vec<u8>) -> Option<&'a [u8]> {
+        self.open(MediaType::VIDEO, user, frame, out)
+    }
+
+    fn open<'a>(&mut self, kind: MediaType, user: u64, frame: &[u8], out: &'a mut Vec<u8>) -> Option<&'a [u8]> {
         // Clear text is shorter.
         out.clear();
         out.resize(frame.len(), 0);
-        let length = quietly(|| self.session.decrypt_into(user, MediaType::AUDIO, frame, out)).ok()?;
+        let length = quietly(|| self.session.decrypt_into(user, kind, frame, out)).ok()?;
         out.get(..length)
     }
 }

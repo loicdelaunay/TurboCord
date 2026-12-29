@@ -59,6 +59,8 @@ pub const VOICE_REFUSAL: Rule = rule(22, 6, 60);
 /// Changes of what someone says of their sound and video: each one is told to all the others, and
 /// kept for those who are cut.
 pub const VOICE_SHOWN: Rule = rule(23, 60, 30);
+/// Sharing a screen, watching one, stopping, pausing.
+pub const STREAM: Rule = rule(24, 30, 60);
 
 /// Past this many tracked keys, forget the expired ones, then any.
 const MAX_KEYS: usize = 50_000;
