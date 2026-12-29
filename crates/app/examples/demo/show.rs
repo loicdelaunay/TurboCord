@@ -60,8 +60,11 @@ impl Studio {
     /// To be called once in the call.
     pub fn show(&self, core: &Core, (screen, camera): (bool, bool)) -> turbocord_core::Result<()> {
         if screen {
+            let channel = core.read(|s| s.call.as_ref().map(|call| call.channel));
+            let channel = channel.ok_or(turbocord_core::state::VideoEnd::NoCall)?;
             let settings = Settings { width: SCREEN.0, height: SCREEN.1, ..Settings::default() };
             let share = turbocord_core::state::Share {
+                channel,
                 source: Painter::source(false),
                 name: "Chart".into(),
                 settings,

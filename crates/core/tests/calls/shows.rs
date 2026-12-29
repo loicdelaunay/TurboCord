@@ -198,7 +198,8 @@ impl Person {
         let source = Source::Screen(video::SourceId("screen".into()));
         let settings = self.core.read(|s| s.settings.video.screen());
         let sound = sound.then_some(Heard::Computer);
-        self.core.start_sharing(Share { source, name: "Screen".into(), settings, sound }).unwrap();
+        let channel = self.call().unwrap().channel;
+        self.core.start_sharing(Share { channel, source, name: "Screen".into(), settings, sound }).unwrap();
     }
 
     fn turn_camera(&self, on: bool) {
@@ -351,7 +352,8 @@ async fn a_shared_screen_is_watched_with_its_sound_and_costs_nothing_when_hidden
     // Another source, in the same stream.
     let source = Source::Window(video::SourceId("window".into()));
     let settings = alice.core.read(|s| s.settings.video.screen());
-    alice.core.start_sharing(Share { source, name: "Editor".into(), settings, sound: None }).unwrap();
+    let channel = alice.call().unwrap().channel;
+    alice.core.start_sharing(Share { channel, source, name: "Editor".into(), settings, sound: None }).unwrap();
     let size = |s: &State| s.videos.watched.get(&person).and_then(|w| w.size);
     bob.sees(&[&alice], "the window", |s| size(s) == Some((960, 540))).await;
     other.goes_on(&[&alice], 5).await;
@@ -527,4 +529,28 @@ async fn what_the_server_refuses_is_said() {
     assert!(bob.eyes.captures() == 0 && bob.call().is_some());
     let refused = bob.core.turn_camera(Some((Source::Camera(None), Settings::default()))).unwrap_err();
     assert!(matches!(refused, Error::Video(VideoEnd::Forbidden)));
+}
+
+/// Going elsewhere, or being moved, while one chooses what to share.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_chosen_for_some_people_is_not_shown_to_others() {
+    let world = World::start().await;
+    let (alice, bob, lounge) = in_a_lounge(&world).await;
+    let elsewhere = alice.new_voice_channel(world.guild, "Elsewhere").await;
+    bob.until("the other channel", |s| s.channel(bob.key(elsewhere)).is_some()).await;
+    bob.core.join_call(bob.key(elsewhere)).unwrap();
+    // What is shown is still the lounge.
+    bob.share(false);
+    bob.turn_camera(true);
+    bob.until("there", |s| s.call.as_ref().is_some_and(|c| c.channel.id == elsewhere && c.since.is_some())).await;
+    sleep(Duration::from_secs(1)).await;
+    let videos = bob.core.read(|s| s.videos.clone());
+    assert!(videos.screen.is_none() && videos.camera.is_none(), "{videos:?}");
+    assert_eq!(bob.eyes.captures(), 0);
+    bob.loses_video(VideoEnd::NoCall).await;
+    bob.loses_video(VideoEnd::NoCall).await;
+    // The choice was still open.
+    let (source, settings) = (Source::Chooser, bob.core.read(|s| s.settings.video.screen()));
+    let share = Share { channel: bob.key(lounge), source, name: String::new(), settings, sound: None };
+    assert!(matches!(bob.core.start_sharing(share), Err(Error::Video(VideoEnd::NoCall))));
 }

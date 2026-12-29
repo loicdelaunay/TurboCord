@@ -118,14 +118,16 @@ impl Core {
 
     // ---- What we show ----
 
-    /// Shares a screen or a window with the call where we are, instead of what was shared. Only on a
+    /// Shares a screen or a window with the call of [`Share::channel`], instead of what was shared. Only on a
     /// click. The settings are lowered to [`crate::state::Instance::allowed_video`]. Returns at once:
     /// what follows is in [`crate::state::Videos::screen`], or a [`crate::Notice::VideoEnded`].
     pub fn start_sharing(&self, share: Share) -> Result<()> {
         if share.source.is_camera() {
             return Err(VideoEnd::Failed(video::Error::NoSource).into());
         }
-        self.may_share()?;
+        if self.may_share()? != share.channel {
+            return Err(VideoEnd::NoCall.into());
+        }
         self.show(Ask::Share(Box::new(share)));
         Ok(())
     }
@@ -138,18 +140,23 @@ impl Core {
     /// Turns our camera on, or changes it, with [`Source::Camera`]; `None` turns it off. Only on a
     /// click, never kept from one call to the next. Returns at once, as [`Self::start_sharing`].
     pub fn turn_camera(&self, camera: Option<(Source, Settings)>) -> Result<()> {
-        if let Some((source, _)) = &camera {
-            if !source.is_camera() {
+        let camera = match camera {
+            Some((source, _)) if !source.is_camera() => {
                 return Err(VideoEnd::Failed(video::Error::NoSource).into());
             }
-            self.may_share()?;
-        }
+            Some((source, settings)) => Some((self.may_share()?, source, settings)),
+            None => None,
+        };
         self.show(Ask::Camera(camera));
         Ok(())
     }
 
-    fn may_share(&self) -> Result<()> {
-        self.read(|state| state.sharing_refused()).map_or(Ok(()), |why| Err(why.into()))
+    /// The channel where we may be seen.
+    fn may_share(&self) -> Result<Key> {
+        self.read(|state| match (state.sharing_refused(), &state.call) {
+            (None, Some(call)) => Ok(call.channel),
+            (why, _) => Err(why.unwrap_or(VideoEnd::NoCall).into()),
+        })
     }
 
     /// Looks through a camera without showing it to anybody, to choose one: only on a click, and

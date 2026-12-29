@@ -1040,7 +1040,8 @@ async fn nothing_is_shown_nor_watched_outside_of_a_call() {
         Err(Error::Video(why)) => why,
         other => panic!("{other:?}"),
     };
-    let share = Share { source: Source::Chooser, name: String::new(), settings: Settings::default(), sound: None };
+    let (channel, settings) = (Key::new(InstanceId(1), Snowflake(3)), Settings::default());
+    let share = Share { channel, source: Source::Chooser, name: String::new(), settings, sound: None };
     assert_eq!(why(app.core.start_sharing(share)), VideoEnd::NoCall);
     assert_eq!(why(app.core.turn_camera(Some((Source::Camera(None), Settings::default())))), VideoEnd::NoCall);
     assert_eq!(why(app.core.watch(person)), VideoEnd::NoCall);

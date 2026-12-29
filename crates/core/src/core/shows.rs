@@ -59,7 +59,8 @@ const MOST_DECODED: usize = 25;
 pub(super) enum Ask {
     Share(Box<Share>),
     StopSharing,
-    Camera(Option<(Source, Settings)>),
+    /// With the channel where it is to be seen.
+    Camera(Option<(Key, Source, Settings)>),
     Watch(Key),
     StopWatching(Key),
     /// What is on screen changed.
@@ -460,12 +461,16 @@ impl Line {
 
 impl Calls {
     pub(super) fn show_order(&mut self, inner: &Arc<Inner>, ask: Ask) {
-        let instance = self.here.as_ref().map(|here| here.call.channel.instance);
+        let channel = self.here.as_ref().map(|here| here.call.channel);
+        let instance = channel.map(|channel| channel.instance);
         match ask {
+            // We went elsewhere, or were moved, since it was chosen: other people are there.
+            Ask::Share(share) if Some(share.channel) != channel => Self::misplaced(inner, share.channel, true),
+            Ask::Camera(Some((asked, ..))) if Some(asked) != channel => Self::misplaced(inner, asked, false),
             Ask::Share(share) => self.share(inner, *share),
             Ask::StopSharing => self.end_video(inner, Which::Screen, None, true),
             Ask::Camera(None) => self.end_video(inner, Which::Camera, None, true),
-            Ask::Camera(Some((source, settings))) => self.turn_on(inner, source, settings),
+            Ask::Camera(Some((_, source, settings))) => self.turn_on(inner, source, settings),
             Ask::Watch(person) if Some(person.instance) == instance => {
                 let stream = Stream { unasked: true, lost: Some(Instant::now()), ..Stream::default() };
                 let theirs = || Theirs { size: None, paused: false, viewers: BTreeSet::new(), stream, decoder: None };
@@ -503,8 +508,14 @@ impl Calls {
 
     // ---- What we show ----
 
+    fn misplaced(inner: &Arc<Inner>, channel: Key, screen: bool) {
+        let me = inner.state.read().instance(channel.instance).map(|i| i.key(i.me.id));
+        let video = me.map(|person| VideoId { person, screen });
+        inner.changes.send([], video.map(|video| Notice::VideoEnded { video, why: VideoEnd::NoCall }));
+    }
+
     fn share(&mut self, inner: &Arc<Inner>, share: Share) {
-        let Share { source, name, settings, sound } = share;
+        let Share { channel: _, source, name, settings, sound } = share;
         // The stream goes on with something else in it.
         let former = self.shows.screen.take();
         let Some(mut ours) = self.record(inner, source, name, settings) else {

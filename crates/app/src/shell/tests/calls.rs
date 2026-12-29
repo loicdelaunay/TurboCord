@@ -111,9 +111,11 @@ impl Guest {
         until(|| self.core.read(|s| s.call.as_ref().is_some_and(|c| c.status == CallStatus::Connected)));
     }
 
-    /// The conversation with `alice`, as they see it.
+    /// The conversation with `alice`, a friend, as they see it.
     fn conversation(&self, app: &App) -> Key {
-        let alice = app.core.read(|s| s.instances[0].me.id);
+        let (theirs, alice) = app.core.read(|s| (s.instances[0].id(), s.instances[0].me.id));
+        app._runtime.block_on(app.core.add_friend(Key::new(theirs, self.user))).unwrap();
+        app._runtime.block_on(self.core.add_friend(Key::new(self.id, alice))).unwrap();
         app._runtime.block_on(self.core.private_channel(self.id, vec![alice])).unwrap()
     }
 
@@ -625,7 +627,8 @@ impl Guest {
     fn shares(&self) {
         let source = Source::Screen(SourceId("screen".into()));
         let settings = self.core.read(|s| s.settings.video.screen());
-        self.core.start_sharing(Share { source, name: "Screen".into(), settings, sound: None }).unwrap();
+        let channel = self.core.read(|s| s.call.as_ref().unwrap().channel);
+        self.core.start_sharing(Share { channel, source, name: "Screen".into(), settings, sound: None }).unwrap();
     }
 }
 

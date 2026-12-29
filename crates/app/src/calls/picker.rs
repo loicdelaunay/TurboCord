@@ -11,7 +11,7 @@ use crate::{
 use gpui_kit::{prelude::*, *};
 use std::{collections::HashMap, sync::Arc};
 use turbocord_core::{
-    Change, Error, Settings,
+    Change, Error, Key, Settings,
     audio::share::Heard,
     state::{Share, VideoEnd},
     video::{Codec, Missing, Offer, Offers, Source},
@@ -34,6 +34,8 @@ const LINES: [u32; 5] = [480, 720, 1080, 1440, 2160];
 const RATES: [u32; 3] = [15, 30, 60];
 
 struct Picker {
+    /// Where it will be seen. We may be moved while choosing.
+    channel: Key,
     /// `None` until the system answered.
     offers: Option<Result<Offers, SharedString>>,
     previews: HashMap<Source, Arc<RenderImage>>,
@@ -49,14 +51,18 @@ struct Picker {
 }
 
 pub fn open(window: &mut Window, cx: &mut App) {
-    let limits = cx.core().read(|s| Some(s.instance(s.call.as_ref()?.channel.instance)?.video_limits(false)));
-    let Some(limits) = limits else { return };
+    let call = cx.core().read(|s| {
+        let channel = s.call.as_ref()?.channel;
+        Some((channel, s.instance(channel.instance)?.video_limits(false)))
+    });
+    let Some((channel, limits)) = call else { return };
     let view = cx.new(|cx| {
         cx.on_release(|this: &mut Picker, cx| {
             this.previews.drain().for_each(|(_, picture)| cx.drop_image(picture, None));
         })
         .detach();
         Picker {
+            channel,
             offers: None,
             previews: HashMap::new(),
             windows: false,
@@ -177,7 +183,8 @@ impl Picker {
         let name = offer.map_or_else(String::new, |offer| self.name(offer, index, cx).to_string());
         let heard = heard(offer);
         let video = cx.core().read(|s| s.settings.video.clone());
-        let share = Share { source, name, settings: video.screen(), sound: video.screen_sound.then_some(heard) };
+        let sound = video.screen_sound.then_some(heard);
+        let share = Share { channel: self.channel, source, name, settings: video.screen(), sound };
         let started = cx.core().start_sharing(share);
         window.defer(cx, move |window, cx| {
             overlay::close(window, cx);

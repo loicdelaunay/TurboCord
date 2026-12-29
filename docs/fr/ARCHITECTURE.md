@@ -406,7 +406,7 @@ l'appel, ni ne nous suit dans un autre salon.
 impl Core {
     pub async fn video_offers(&self) -> Result<Offers>; pub async fn video_preview(&self, source: Source, size: (u32, u32)) -> Result<Image>;
     pub async fn video_codecs(&self) -> Result<Codecs>;
-    pub fn start_sharing(&self, share: Share) -> Result<()>; pub fn stop_sharing(&self);   // Share { source, name, settings, sound: Option<Heard> }
+    pub fn start_sharing(&self, share: Share) -> Result<()>; pub fn stop_sharing(&self);   // Share { channel, source, name, settings, sound: Option<Heard> }
     pub fn turn_camera(&self, camera: Option<(Source, Settings)>) -> Result<()>;
     pub fn watch(&self, person: Key) -> Result<()>; pub fn stop_watching(&self, person: Key);
     pub fn video(&self, video: VideoId, size: (u32, u32)) -> Result<VideoFeed>;   // VideoId { person: Key, screen: bool }

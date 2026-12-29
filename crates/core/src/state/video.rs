@@ -43,6 +43,8 @@ impl Videos {
 /// What to share, as chosen by the user.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Share {
+    /// The call that it was chosen for: nobody sees it elsewhere.
+    pub channel: Key,
     pub source: Source,
     /// What it was called when it was chosen, to say later what is being shared.
     pub name: String,
