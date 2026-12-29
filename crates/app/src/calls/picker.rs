@@ -185,6 +185,13 @@ impl Picker {
         let video = cx.core().read(|s| s.settings.video.clone());
         let sound = video.screen_sound.then_some(heard);
         let share = Share { channel: self.channel, source, name, settings: video.screen(), sound };
+        let there = cx.core().read(|s| s.call.as_ref().map(|call| call.channel));
+        if there.is_some_and(|channel| channel != self.channel) {
+            return window.defer(cx, |window, cx| {
+                overlay::close(window, cx);
+                overlay::toast(video::moved(true, cx.lang()), cx);
+            });
+        }
         let started = cx.core().start_sharing(share);
         window.defer(cx, move |window, cx| {
             overlay::close(window, cx);

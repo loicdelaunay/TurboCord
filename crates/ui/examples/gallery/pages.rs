@@ -15,7 +15,7 @@ use turbocord_ui::media::Fit;
 use turbocord_ui::message::MessageRow;
 use turbocord_ui::meter::LevelMeter;
 use turbocord_ui::overlay::{
-    Banner, BannerKind, Menu, MenuEntry, OverlayPanel, bottom_sheet, confirm_dialog, popup_at, snackbar,
+    Banner, BannerKind, Menu, MenuEntry, OverlayPanel, at_the_bottom, bottom_sheet, confirm_dialog, popup_at, snackbar,
 };
 use turbocord_ui::page::{
     EmptyState, NavEntry, SearchPanel, SearchStatus, SettingRow, SettingsPage, message_skeletons, row_skeletons,
@@ -116,11 +116,11 @@ impl Gallery {
                     div()
                         .absolute()
                         .inset_0()
-                        .child(
+                        .child(at_the_bottom(
                             snackbar("snackbar", "Message copied", |_, _| {})
                                 .duration(gpui_kit_material::prelude::SnackbarDuration::Indefinite)
                                 .action("Undo", |_, _, _| {}),
-                        )
+                        ))
                         .into_any_element(),
                 ]
             }

@@ -88,7 +88,12 @@ fn filter(graphics: bool, tells: bool) -> Option<BpfProgram> {
     let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
     // Memory, never to be executed.
     let no_code = SeccompCmpOp::MaskedEq(libc::PROT_EXEC as u64);
-    rules.insert(libc::SYS_mmap, vec![rule(&[(2, no_code.clone(), 0)])?]);
+    let mut memory = vec![(2, no_code.clone(), 0)];
+    if !graphics {
+        // What is shared would not count in the limit of `give_up`.
+        memory.push((3, SeccompCmpOp::MaskedEq(libc::MAP_SHARED as u64), 0));
+    }
+    rules.insert(libc::SYS_mmap, vec![rule(&memory)?]);
     rules.insert(libc::SYS_mprotect, vec![rule(&[(2, no_code, 0)])?]);
     let mut allowed = vec![
         libc::SYS_munmap,
@@ -138,4 +143,17 @@ fn filter(graphics: bool, tells: bool) -> Option<BpfProgram> {
         if graphics || tells { SeccompAction::Errno(libc::EPERM as u32) } else { SeccompAction::KillProcess };
     let arch = TargetArch::try_from(std::env::consts::ARCH).ok()?;
     SeccompFilter::new(rules, otherwise, SeccompAction::Allow, arch).ok()?.try_into().ok()
+}
+
+/// Whether there is a way around the limit of memory. Only asks for it, without filling it.
+#[cfg(feature = "testing")]
+pub fn takes_too_much() -> bool {
+    [libc::MAP_PRIVATE, libc::MAP_SHARED].into_iter().any(|way| {
+        let (size, rights) = (2 * MEMORY as usize, libc::PROT_READ | libc::PROT_WRITE);
+        // SAFETY: new memory, given back at once.
+        unsafe {
+            let at = libc::mmap(std::ptr::null_mut(), size, rights, way | libc::MAP_ANONYMOUS, -1, 0);
+            at != libc::MAP_FAILED && libc::munmap(at, size) == 0
+        }
+    })
 }

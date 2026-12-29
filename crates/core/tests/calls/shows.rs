@@ -480,6 +480,10 @@ async fn a_stream_comes_back_with_its_server() {
     // The line of the viewer gets narrow: they still see something, and so do we know.
     world.network.narrow(500_000, 0);
     alice.sees(&[&alice], "slow", |s| s.videos.screen.as_ref().is_some_and(|sent| sent.slow)).await;
+    // Once nobody looks, nobody is said to see less.
+    view.feed.resize(None);
+    alice.sees(&[&alice], "not slow", |s| s.videos.screen.as_ref().is_some_and(|sent| !sent.slow)).await;
+    view.feed.resize(Some((640, 360)));
     world.network.narrow(0, 0);
     view.goes_on(&[&alice], 5).await;
 }
@@ -553,4 +557,27 @@ async fn what_was_chosen_for_some_people_is_not_shown_to_others() {
     let (source, settings) = (Source::Chooser, bob.core.read(|s| s.settings.video.screen()));
     let share = Share { channel: bob.key(lounge), source, name: String::new(), settings, sound: None };
     assert!(matches!(bob.core.start_sharing(share), Err(Error::Video(VideoEnd::NoCall))));
+}
+
+/// A click for the people of one channel, read once we left it for another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_is_for_those_who_were_there() {
+    let world = World::start().await;
+    let alice = world.owner(TONES[0]).await;
+    let lounge = alice.new_voice_channel(world.guild, "Lounge").await;
+    let garden = alice.new_voice_channel(world.guild, "Garden").await;
+    let (source, settings) = (Source::Screen(video::SourceId("screen".into())), Settings::default());
+    let share = Share { channel: alice.key(lounge), source, name: "Screen".into(), settings, sound: None };
+    for _ in 0..10 {
+        alice.join(alice.key(lounge)).await;
+        alice.core.join_call(alice.key(garden)).unwrap();
+        let asked = alice.core.start_sharing(share.clone()).is_ok();
+        // Otherwise the call was already known to be in the garden: too fast for this test.
+        if asked && alice.core.read(|s| s.call.as_ref().is_some_and(|call| call.channel.id == lounge)) {
+            alice.loses_video(VideoEnd::NoCall).await;
+            assert_eq!(alice.eyes.captures(), 0);
+        }
+        alice.core.stop_sharing();
+        alice.join(alice.key(garden)).await;
+    }
 }

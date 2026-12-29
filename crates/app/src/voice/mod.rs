@@ -99,7 +99,11 @@ pub fn init(cx: &mut App) {
     .detach();
     let left = keys.clone();
     cx.on_window_closed(move |cx, _| left.update(cx, Keys::leave)).detach();
-    cx.on_system_sleep(move |cx| keys.update(cx, Keys::leave)).detach();
+    cx.on_system_sleep(move |cx| {
+        keys.update(cx, Keys::leave);
+        crate::calls::video::asleep(cx);
+    })
+    .detach();
 }
 
 fn stay_awake(cx: &mut App) {

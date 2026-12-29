@@ -60,8 +60,9 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   « Voix connectée », verts tant que les autres voient quelque chose. Sans la permission, ils n'y sont
   pas. Partager ouvre une boîte de dialogue : écrans ou fenêtres avec ce qu'ils montrent, qualité, images
   par seconde, ce qui compte quand la connexion est lente, et un interrupteur pour le son. Pendant un
-  partage, une ligne rouge de la carte dit quoi, avec un bouton pour arrêter, quoi que montre la fenêtre ;
-  l'icône près de l'horloge a un point vert, le dit, et l'arrête aussi. « EN DIRECT », en rouge, est à
+  partage, une ligne rouge de la carte dit quoi, avec un bouton pour arrêter. Là où la carte ne se voit pas,
+  par-dessus les paramètres, dans une fenêtre étroite ou sous une vidéo qui remplit la fenêtre, la même
+  ligne traverse la fenêtre. L'icône près de l'horloge a un point vert, le dit, et l'arrête aussi. « EN DIRECT », en rouge, est à
   côté de qui partage son écran, dans la barre latérale et sur sa tuile, et un clic dessus le regarde. Ce
   qui est partagé a sa propre tuile, avec un bouton pour regarder : les écrans regardés passent alors
   devant, aussi grands que possible, et tous les autres au-dessous, sur une ligne, ou en grille là où la

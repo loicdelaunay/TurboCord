@@ -121,8 +121,12 @@ impl OpenH264 {
         }
         fs::create_dir_all(&self.dir)?;
         let part = self.dir.join(format!("{}.part", build.name));
-        fs::write(&part, &library)?;
-        Ok(fs::rename(part, self.dir.join(build.name))?)
+        let kept = fs::write(&part, &library).and_then(|()| fs::rename(&part, self.dir.join(build.name)));
+        if kept.is_err() {
+            // Half of a file, on a disk that is full.
+            let _ = fs::remove_file(part);
+        }
+        Ok(kept?)
     }
 
     /// The library to load. Read again each time: one that changed on the disk is deleted, and has
@@ -190,6 +194,12 @@ mod tests {
         fs::write(&library, b"something else").unwrap();
         assert_eq!(codec.library(), None);
         assert!(!codec.is_installed(), "deleted, to be offered again");
+
+        // What cannot be written, on a full disk for instance, leaves nothing behind.
+        fs::create_dir(folder.path().join("codecs").join(SMALL.name)).unwrap();
+        assert!(matches!(codec.install(PACKED), Err(InstallError::Io(_))));
+        assert_eq!(fs::read_dir(folder.path().join("codecs")).unwrap().count(), 1);
+        fs::remove_dir(folder.path().join("codecs").join(SMALL.name)).unwrap();
 
         codec.install(PACKED).unwrap();
         codec.remove().unwrap();

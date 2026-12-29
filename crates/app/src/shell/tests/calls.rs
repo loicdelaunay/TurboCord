@@ -8,7 +8,7 @@ use turbocord_core::{
     Snowflake,
     audio::{Activation, synthetic::Ear},
     client::{ChannelEdit, MemberEdit},
-    state::{CallStatus, Share, VideoId},
+    state::{CallStatus, Connection, Share, VideoId},
     video::{Source, SourceId},
 };
 use turbocord_model::{ChannelKind, Overwrite, OverwriteKind, Permissions};
@@ -727,4 +727,138 @@ fn sharing_is_chosen_and_never_forgotten(cx: &mut TestAppContext) {
     app.drawing(&[], |app| app.core.read(|s| s.instances[0].guilds.values().any(|g| g.voice[&me].self_video)));
     app.click("panel-camera", Modifiers::none());
     app.until(|s| s.videos.camera.is_none());
+}
+
+impl App<'_> {
+    /// Two clicks where something is drawn.
+    fn double_click(&mut self, what: &str) {
+        let (position, modifiers, button) = (self.place(what), Modifiers::none(), MouseButton::Left);
+        self.cx.simulate_event(gpui_kit::MouseDownEvent {
+            position,
+            modifiers,
+            button,
+            click_count: 2,
+            first_mouse: false,
+        });
+        self.cx.simulate_event(gpui_kit::MouseUpEvent { position, modifiers, button, click_count: 2 });
+        self.settle();
+    }
+
+    /// Joins, and shares the only screen.
+    fn shares_in(&mut self, channel: Key) {
+        self.cx.update(|_, cx| calls::join(channel, cx));
+        self.connected(channel);
+        self.cx.update(|_, cx| calls::video::choose(cx));
+        self.drawing(&[], |app| app.bounds("offer-0").is_some());
+        self.double_click("offer-0");
+        self.drawing(&[], |app| {
+            app.core.read(|s| s.videos.screen.as_ref().is_some_and(|sent| !sent.formats.is_empty()))
+        });
+    }
+}
+
+/// A moderator may move us while we choose: other people would see it.
+#[gpui_kit::test]
+fn what_is_chosen_for_some_people_is_not_shown_to_others(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let (lounge, garden) = (app.make("Lounge", Default::default()), app.make("Garden", Default::default()));
+    app.cx.update(|_, cx| calls::join(lounge, cx));
+    app.connected(lounge);
+    app.cx.update(|_, cx| calls::video::choose(cx));
+    app.drawing(&[], |app| app.bounds("offer-0").is_some());
+    let (guild, me) = (app.guild(), app.core.read(|s| s.instances[0].me.id));
+    let there = MemberEdit { channel_id: Some(Some(garden.id)), ..Default::default() };
+    app._runtime.block_on(app.core.edit_member(guild, me, there, String::new())).unwrap();
+    app.connected(garden);
+    app.double_click("offer-0");
+    std::thread::sleep(Duration::from_millis(300));
+    app.settle();
+    assert!(app.core.read(|s| s.videos.screen.is_none()), "nobody there was chosen to see it");
+    assert_eq!(app.said(), "Your screen: You are in another channel now.");
+    // A new choice is about those who are there.
+    app.shares_in(garden);
+}
+
+/// Moved while showing something: it stops, and the reason makes sense.
+#[gpui_kit::test]
+fn what_we_show_stops_when_we_are_moved(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let (lounge, garden) = (app.make("Lounge", Default::default()), app.make("Garden", Default::default()));
+    app.shares_in(lounge);
+    let (guild, me) = (app.guild(), app.core.read(|s| s.instances[0].me.id));
+    let there = MemberEdit { channel_id: Some(Some(garden.id)), ..Default::default() };
+    app._runtime.block_on(app.core.edit_member(guild, me, there, String::new())).unwrap();
+    app.connected(garden);
+    assert!(app.core.read(|s| s.videos.screen.is_none()));
+    assert_eq!(app.said(), "Your screen: You are in another channel now.");
+
+    // Nor does a computer that wakes up go on showing.
+    app.shares_in(garden);
+    app.cx.update(|_, cx| calls::video::asleep(cx));
+    app.until(|s| s.videos.screen.is_none());
+    assert!(app.said().starts_with("The computer went to sleep") && app.call() == Some(garden));
+}
+
+/// The camera asked for one call does not come on in the next one.
+#[gpui_kit::test]
+fn a_video_call_that_did_not_begin_leaves_the_camera_off(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.cx.update(|_, cx| voice::init(cx));
+    let bob = app.guest("bob");
+    let theirs = bob.conversation(&app);
+    let dm = app._runtime.block_on(app.core.private_channel(app.channels[0].instance, vec![bob.user])).unwrap();
+    app.until(|s| s.channel(dm).is_some());
+    // The server is away: said, and nothing begins.
+    app.core.disconnect(dm.instance);
+    app.until(|s| s.instances[0].connection != Connection::Online);
+    app.cx.update(|_, cx| calls::video::start_with_camera(dm, cx));
+    app.settle();
+    app._runtime.block_on(app.core.reconnect(dm.instance)).unwrap();
+    app.until(|s| s.instances[0].connection == Connection::Online);
+    // They call, and one answers as usual.
+    bob.calls(&app, theirs);
+    app.until(|s| !s.incoming().is_empty());
+    app.click(&format!("answer-{}", dm.id), Modifiers::none());
+    app.connected(dm);
+    std::thread::sleep(Duration::from_millis(300));
+    app.settle();
+    assert!(app.core.read(|s| s.videos.camera.is_none()), "nobody asked for it in this call");
+    // Asked for this one, it comes.
+    app.cx.update(|_, cx| calls::video::start_with_camera(dm, cx));
+    app.until(|s| s.videos.camera.is_some());
+}
+
+/// Whatever covers the panel of the call, and in a window too narrow for it.
+#[gpui_kit::test]
+fn that_we_share_is_said_wherever_we_look(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let lounge = app.make("Lounge", Default::default());
+    app.shares_in(lounge);
+    // In the panel of the call, or over everything where that is not seen.
+    let said = |app: &mut App| ["sharing", "sharing-strip"].map(|sign| app.bounds(sign).is_some());
+    assert_eq!(said(&mut app), [true, false]);
+    app.cx.update(|window, cx| settings::open(settings::Page::Language, window, cx));
+    assert_eq!(said(&mut app), [false, true], "in the settings");
+    app.press("escape");
+    assert_eq!(said(&mut app), [true, false]);
+    app.cx.simulate_resize(size(px(420.0), px(700.0)));
+    app.core.go(Location::Channel(app.channels[0]));
+    assert_eq!(said(&mut app), [false, true], "in a narrow window");
+    app.click("strip-stop", Modifiers::none());
+    app.until(|s| s.videos.screen.is_none());
+    assert_eq!(said(&mut app), [false, false]);
+}
+
+/// In a narrow window, a long message takes several lines instead of being cut.
+#[gpui_kit::test]
+fn what_is_said_fits_in_a_narrow_window(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.cx.simulate_resize(size(px(420.0), px(700.0)));
+    app.cx.update(|_, cx| overlay::toast(cx.t(crate::i18n::video::DENIED), cx));
+    let toast = app.bounds("snackbar").unwrap();
+    assert!(toast.left() >= px(0.0) && toast.right() <= px(420.0), "{toast:?}");
+    assert!(toast.size.height > px(60.0) && toast.bottom() <= px(700.0), "{toast:?}");
 }

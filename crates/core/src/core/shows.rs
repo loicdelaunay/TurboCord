@@ -57,6 +57,7 @@ const MOST_DECODED: usize = 25;
 
 /// What the task of the call is asked about videos.
 pub(super) enum Ask {
+    /// For the people of its channel: we may be elsewhere by the time it is read.
     Share(Box<Share>),
     StopSharing,
     /// With the channel where it is to be seen.
@@ -397,7 +398,8 @@ impl Shows {
         let Some(instance) = instance else { return Videos::default() };
         let key = |user: &Snowflake| Key::new(instance, *user);
         let sent = |ours: &Ours| {
-            let slow = ours.rate.is_some_and(|rate| rate < SLOW.min(ours.limit / 2));
+            // Without anybody who looks, the last rate stays as it was, and nobody sees less.
+            let slow = ours.wanted.contains(&true) && ours.rate.is_some_and(|rate| rate < SLOW.min(ours.limit / 2));
             Sent { slow: slow && ours.sent.status == VideoStatus::Live, ..ours.sent.clone() }
         };
         let watched = |theirs: &Theirs| Watched {

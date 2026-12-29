@@ -6,7 +6,7 @@ use crate::icons::{Glyph, icon};
 use crate::strings::Label;
 use crate::theme::{ColorRole, Type, TypeExt, UiExt, color, tint};
 use gpui_kit::{prelude::*, *};
-use gpui_kit_material::prelude::{MaterialBottomSheet, MaterialDialog, Snackbar, SnackbarDuration, SnackbarPosition};
+use gpui_kit_material::prelude::{MaterialBottomSheet, MaterialDialog, Snackbar, SnackbarDuration};
 use gpui_kit_material::tokens::state;
 use std::rc::Rc;
 
@@ -574,17 +574,20 @@ impl RenderOnce for OverlayPanel {
     }
 }
 
-/// A short message at the bottom of its positioned parent. It leaves by itself,
-/// then `on_dismiss` is called.
+/// A short message, for [`at_the_bottom`]. It leaves by itself, then `on_dismiss` is called.
 pub fn snackbar(
     id: impl Into<ElementId>,
     message: impl Into<SharedString>,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Snackbar {
-    Snackbar::new(id, message)
-        .duration(SnackbarDuration::Short)
-        .position(SnackbarPosition::Center)
-        .on_dismiss(on_dismiss)
+    Snackbar::new(id, message).debug_name("snackbar").duration(SnackbarDuration::Short).on_dismiss(on_dismiss)
+}
+
+/// The place of a [`snackbar`], in its positioned parent. The kit has one too, where a text longer
+/// than a narrow window is cut: here it takes several lines.
+pub fn at_the_bottom(bar: Snackbar) -> Div {
+    let room = div().flex().flex_col().max_w_full().child(bar);
+    div().absolute().bottom(px(16.0)).left(px(16.0)).right(px(16.0)).flex().flex_col().items_center().child(room)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

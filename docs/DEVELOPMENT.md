@@ -221,13 +221,14 @@ Mesa's software renderer, which alone maps about 100 MB of shared libraries:
 
 | | Resident | Of its own (`RssAnon`) | Processor |
 |---|---|---|---|
-| Window open, idle | 200 MB | 61 MB | 0.4-0.6 % of a core |
+| Window open, idle | 218 MB | 63 MB | 0.4-0.6 % of a core |
 | Window closed | 123 MB | 23 MB | none measured in 20 s |
 | Started with `--hidden` | 31 MB | 4 MB | 10 ms in 40 s |
 
 The window appears about 0.2 s after the start, or after a click on the icon. The program
-is 52 MB (16 MB once compressed with `xz`), of which about 5 MB are the engine of the
-extensions. A real graphics card was never measured.
+is 56 MB (17 MB once compressed with `xz`), of which about 5 MB are the engine of the
+extensions. A real graphics card was never measured, and the last two lines were not measured
+again since there are calls.
 
 The allocator stays the one of the system, which gives its free pages back when the window
 closes (`malloc_trim`). Preloaded in its place, without an equivalent call, mimalloc and

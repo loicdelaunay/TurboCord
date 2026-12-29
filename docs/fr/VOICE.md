@@ -208,7 +208,7 @@ Un processus par vidéo, pour qu'une vidéo hostile ne puisse ni arrêter ni lir
 
 | Système | Ce qu'il peut encore faire |
 |---|---|
-| Linux | Lire son premier tube, écrire dans le second, prendre de la mémoire jusqu'à 768 Mo, jamais exécutable. Tout le reste y met fin : seccomp a la liste d'une vingtaine d'appels, dont aucun n'ouvre quoi que ce soit, si bien que Landlock n'interdirait rien de plus. Avec le codec de la carte graphique (VA-API), également les appels aux appareils qu'il a déjà ouverts, et une erreur au lieu de sa fin |
+| Linux | Lire son premier tube, écrire dans le second, prendre de la mémoire jusqu'à 768 Mo, jamais exécutable. Tout le reste y met fin : seccomp a la liste d'une vingtaine d'appels, dont aucun n'ouvre quoi que ce soit, si bien que Landlock n'interdirait rien de plus. Avec le codec de la carte graphique (VA-API), également les appels aux appareils qu'il a déjà ouverts, une erreur au lieu de sa fin, et deux fois cette mémoire, sans compter celle qu'il partage avec le pilote |
 | Windows | Dans un AppContainer sans aucune capacité : ni nos fichiers ni le réseau, sauf ce programme et la bibliothèque de Cisco, qui lui sont ouverts nommément (une ligne ajoutée aux droits de ces deux fichiers ; Windows garde aussi un dossier au nom du conteneur dans le profil de l'utilisateur). Dans un job d'un seul processus et de 768 Mo ; aucune mémoire exécutable. Là où le conteneur ne peut pas être créé, il s'abaisse lui-même : aucun privilège, l'intégrité la plus basse, le même job. Il n'écrit alors nulle part et ne lance rien, mais **peut encore lire et utiliser le réseau** |
 | macOS | `sandbox_init` où rien n'est permis que calculer. Avec VideoToolbox, également ses services (`com.apple.coremedia.videodecoder`). La fonction est annoncée comme dépassée, et les navigateurs s'en servent encore. **Sa mémoire n'est pas limitée** |
 
@@ -218,7 +218,7 @@ Vu en marche : Linux avec OpenH264, où un test demande au processus de lire un 
 
 | | Comment | Essayé |
 |---|---|---|
-| X11 | Notre propre code : le serveur dit quand quelque chose a été dessiné (Damage), et l'image n'est lue qu'alors, par une mémoire partagée avec lui. Les fenêtres sont lues même derrière d'autres (Composite) | Dans un écran virtuel : déplacée, cachée, redimensionnée, réduite, fermée |
+| X11 | Notre propre code : le serveur dit quand quelque chose a été dessiné (Damage), et l'image n'est lue qu'alors, par une mémoire partagée avec lui. Les fenêtres sont lues même derrière d'autres (Composite), et reconnues à leur numéro et à leur programme : une fois un programme parti, le serveur donne ses numéros à un autre | Dans un écran virtuel : déplacée, cachée, redimensionnée, réduite, fermée |
 | Wayland | Le portail du bureau, qui demande à l'utilisateur, puis PipeWire, cherché à ce moment-là seulement. Les images viennent par une mémoire partagée, non de la carte graphique | Face à un portail écrit pour les tests et à un vrai PipeWire 1.0 ; aucun bureau |
 | Windows | Graphics Capture (Windows 10 2004), par `moq-video`. Sans Media Foundation (éditions N), rien | Compilé seulement |
 | macOS | ScreenCaptureKit à partir de macOS 13, les caméras à partir de 14, par `moq-video`. Les plus anciens ne font que regarder | Compilé seulement |
@@ -247,7 +247,7 @@ Vu en marche : Linux avec OpenH264, où un test demande au processus de lire un 
 ## Sécurité
 
 1. Un token vocal ne va qu'à l'hôte de l'instance, ou à `*.discord.media` pour Discord, toujours en `wss` dans ce cas. Il ouvre une seule session dans les 60 s, pour une personne et un salon, puis ne fait que reprendre cette session. C'est l'exception de la règle 1 de [ARCHITECTURE.md](ARCHITECTURE.md).
-2. Rien n'est capturé sans un clic. Couper le micro le ferme. Ce qui est partagé reste visible.
+2. Rien n'est capturé sans un clic. Couper le micro le ferme. Ce qui est partagé reste visible, et s'adresse aux personnes d'un salon : cela s'arrête avec l'appel, quand nous allons ou sommes déplacés dans un autre salon, et quand l'ordinateur se met en veille, alors que l'appel, lui, revient.
 3. Aucun son ne part avant que la clé DAVE soit prête. La version 0 est refusée, quoi que dise le serveur. La liste des personnes vient du groupe MLS.
 4. **Ce que le chiffrement ne promet pas** : la personne qui tient un serveur peut toujours ajouter un participant visible ou répondre à la place de quelqu'un. Seule la comparaison du code de 30 chiffres, par un autre moyen, le révèle. Le code change à chaque arrivée et à chaque départ.
 5. Le relais applique Se connecter, Parler, Vidéo, la coupure du micro, le débit et le SSRC à chaque paquet. Il reconstruit les extensions d'en-tête, ne transmet aucun RTCP, et limite les entrées et les op 5, 12 et 31. Ce qu'un spectateur peut lui faire renvoyer se limite à la moitié de ce qu'il regarde (ou de 2 Mb/s, si c'est plus), quoi qu'il demande et quoi qu'il dise de sa ligne, et à une image entière par seconde ; 200 rapports par seconde sont lus. Qui envoie dispose d'une fois et demie `video_kbps`, et du nombre de paquets qu'il faut pour cela : les petits coûtent autant de travail que les grands. La taille d'une vidéo n'est que ce qu'en dit son auteur : le relais ne peut pas la voir, et c'est le débit qui coûte. Sans token, ou pour un salon que l'on ne voit pas, rien ne dit qui s'y trouve.

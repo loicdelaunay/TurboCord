@@ -1,6 +1,6 @@
 //! A video in the whole window, or on the whole screen.
 
-use super::{show::Screen, stream, video as words};
+use super::{Strip, show::Screen, stream, video as words};
 use crate::{
     bridge::follow,
     i18n::{Translate, video as t},
@@ -27,6 +27,8 @@ const QUIET: Duration = Duration::from_secs(3);
 struct Cinema {
     video: VideoId,
     screen: Entity<Screen>,
+    /// What we show meanwhile.
+    strip: Entity<Strip>,
     /// The window takes the whole screen because of us.
     full: bool,
     /// Whether the buttons are shown, and what will hide them.
@@ -58,6 +60,7 @@ pub fn open(video: VideoId, window: &mut Window, cx: &mut App) {
         let mut this = Cinema {
             video,
             screen: cx.new(|cx| Screen::new(video, false, cx)),
+            strip: cx.new(Strip::new),
             full: false,
             awake: true,
             resting: None,
@@ -195,6 +198,7 @@ impl Render for Cinema {
             .child(self.screen.clone())
             .children(failed)
             .children(bar)
+            .child(div().absolute().bottom_0().left_0().right_0().child(self.strip.clone()))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                 // Pictures that change below make the system say again where the pointer is.
                 if this.pointer != e.position {

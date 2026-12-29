@@ -31,7 +31,7 @@ pub use user_panel::account;
 use crate::{
     accounts::Accounts,
     bridge::Batch,
-    calls::{self, CallPanel, IncomingCalls},
+    calls::{self, CallPanel, IncomingCalls, Strip},
     chat::{Composer, Desk},
     dev, dialogs, keys, look,
     overlay::{self, Overlays},
@@ -72,6 +72,8 @@ pub struct Shell {
     rail: Entity<rail::Rail>,
     sidebar: Entity<sidebar::Sidebar>,
     call: Entity<CallPanel>,
+    /// What we show, while the panel is not there to say it.
+    strip: Entity<Strip>,
     incoming: Entity<IncomingCalls>,
     player: Entity<PlayerCard>,
     user: Entity<user_panel::UserPanel>,
@@ -147,6 +149,7 @@ impl Shell {
             rail: cx.new(rail::Rail::new),
             sidebar: cx.new(|cx| sidebar::Sidebar::new(window, cx)),
             call: cx.new(|cx| CallPanel::new(window, cx)),
+            strip: cx.new(Strip::new),
             incoming: cx.new(IncomingCalls::new),
             player: cx.new(|cx| PlayerCard::new(window, cx)),
             user: cx.new(user_panel::UserPanel::new),
@@ -534,6 +537,11 @@ impl Render for Shell {
             // Nobody looks: the server can stop sending it.
             cx.core().view(|v| v.members = None);
         }
+        let says_what_we_show = match (&self.page, self.drawer) {
+            (Some(_), _) => false,
+            (None, Some(Drawer::Channels)) => true,
+            (None, _) => panels.sidebar == Placement::Docked,
+        };
         let content = div()
             .key_context(keys::WINDOW)
             .track_focus(&self.focus)
@@ -542,6 +550,7 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .size_full()
+            .children((!says_what_we_show).then(|| self.strip.clone()))
             .child(div().relative().flex_1().min_h_0().w_full().child(window_content))
             .child(self.tools.clone())
             .children(drawer.filter(|_| self.page.is_none()))

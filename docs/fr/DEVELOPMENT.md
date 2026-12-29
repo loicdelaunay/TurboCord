@@ -232,13 +232,14 @@ partagées :
 
 | | Mémoire résidente | Mémoire propre (`RssAnon`) | Processeur |
 |---|---|---|---|
-| Fenêtre ouverte, au repos | 200 Mo | 61 Mo | 0,4 à 0,6 % d'un cœur |
+| Fenêtre ouverte, au repos | 218 Mo | 63 Mo | 0,4 à 0,6 % d'un cœur |
 | Fenêtre fermée | 123 Mo | 23 Mo | rien de mesurable en 20 s |
 | Démarré avec `--hidden` | 31 Mo | 4 Mo | 10 ms en 40 s |
 
 La fenêtre apparaît environ 0,2 s après le démarrage, ou après un clic sur l'icône. Le programme
-pèse 52 Mo (16 Mo une fois compressé avec `xz`), dont environ 5 Mo pour le moteur des extensions.
-Aucune mesure n'a été faite avec une vraie carte graphique.
+pèse 56 Mo (17 Mo une fois compressé avec `xz`), dont environ 5 Mo pour le moteur des extensions.
+Aucune mesure n'a été faite avec une vraie carte graphique, et les deux dernières lignes n'ont pas
+été mesurées de nouveau depuis qu'il y a des appels.
 
 L'allocateur reste celui du système, qui rend ses pages libres à la fermeture de la fenêtre
 (`malloc_trim`). Préchargés à sa place, sans appel équivalent, mimalloc et jemalloc occupaient

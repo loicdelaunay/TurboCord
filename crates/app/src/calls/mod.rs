@@ -12,6 +12,7 @@ mod person;
 mod picker;
 pub mod show;
 pub mod stream;
+mod strip;
 pub mod video;
 
 pub use incoming::{IncomingCalls, first as first_incoming};
@@ -20,6 +21,7 @@ pub use panel::CallPanel;
 #[cfg(test)]
 pub use person::is_movable;
 pub use person::{Look, PersonView, accept, names_of};
+pub use strip::Strip;
 
 use crate::{
     background, errors,
@@ -43,11 +45,18 @@ use turbocord_ui::{channels::VoiceMark, icons::Glyph, theme::ColorRole};
 /// Joins a voice channel or the call of a conversation, leaving the one where we were. What is known
 /// to prevent it is said.
 pub fn join(channel: Key, cx: &mut App) {
+    // Of a video call that never began: this one was not asked for with the camera.
+    video::given_up(cx);
     once_agreed(channel, cx, enter);
 }
 
 /// Calls the people of a conversation, or joins them if there is a call already.
 pub fn start(channel: Key, cx: &mut App) {
+    video::given_up(cx);
+    begin(channel, cx);
+}
+
+fn begin(channel: Key, cx: &mut App) {
     once_agreed(channel, cx, |channel, cx| {
         if cx.core().read(|s| s.instance(channel.instance).is_some_and(|i| i.connection != Connection::Online)) {
             return overlay::toast(cx.t(t::AWAY), cx);
