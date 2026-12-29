@@ -78,6 +78,13 @@ impl Budget {
         Self { burst: rate + PICTURE, left: rate + PICTURE, ..Self::new(rate, now) }
     }
 
+    /// The number of these packets. A small one costs as much work as a large one, for each viewer,
+    /// and the sound waits meanwhile.
+    fn for_video_packets(bitrate: u32, now: Instant) -> Self {
+        let rate = u64::from(bitrate) * 3 / 2 / 8 / 500 + 200;
+        Self { burst: rate + PICTURE / 1000, left: rate + PICTURE / 1000, ..Self::new(rate, now) }
+    }
+
     pub fn rate(&self) -> u64 {
         self.rate
     }
@@ -153,6 +160,7 @@ pub struct Peer {
     pub types: Types,
     sound: Budget,
     video: Budget,
+    video_packets: Budget,
     reports: Budget,
 }
 
@@ -289,6 +297,7 @@ impl Relay {
             types: Types::default(),
             sound: Budget::new(sound_rate(rules.bitrate), now),
             video: Budget::for_video(self.video, now),
+            video_packets: Budget::for_video_packets(self.video, now),
             reports: Budget::new(REPORTS, now),
         };
         table.peers.insert(id, peer);
@@ -728,7 +737,7 @@ impl Table {
         let role = peer.session.ssrcs.role(ssrc)?;
         if role != Role::Sound {
             let fits = packet.header.payload_type != OPUS;
-            (peer.rules.shows && fits && peer.video.take(size, now)).then_some(())?;
+            (peer.rules.shows && fits && peer.video.take(size, now) && peer.video_packets.take(1, now)).then_some(())?;
             return self.videos(now, out, |videos, cx| videos.receive(cx, id, role, &packet));
         }
         let fits = packet.header.payload_type == OPUS && !packet.payload.is_empty();
@@ -760,9 +769,9 @@ impl Table {
     fn hear(&mut self, datagram: &mut [u8], from: &Place, now: Instant, out: &mut Outbox) -> Option<()> {
         let ssrc = u32::from_be_bytes(*datagram.get(4..8)?.first_chunk()?);
         let (id, opened) = self.enter(ssrc, datagram, from)?;
-        self.peers.get_mut(&id)?.reports.take(1, now).then_some(())?;
-        // Few in a packet: each one may be about thousands.
-        for message in rtcp::read(opened.packet).take(8) {
+        // Each one may be about thousands of packets.
+        for message in rtcp::read(opened.packet) {
+            self.peers.get_mut(&id)?.reports.take(1, now).then_some(())?;
             self.videos(now, out, |videos, cx| videos.hear(cx, id, &message));
         }
         Some(())
@@ -1030,7 +1039,7 @@ mod tests {
     fn requests_without_end_cost_neither_the_author_nor_the_server() {
         let relay = relay();
         let (mut a, mut b) = pair(&relay);
-        let media = a.session.ssrcs.video(0);
+        let (own, media) = (b.session.ssrcs.sound(), a.session.ssrcs.video(0));
         let count = film(&mut a, 20_000);
         let mut received = 0;
         while b.hear().is_some() {
@@ -1041,9 +1050,9 @@ mod tests {
         let start = Instant::now();
         // Each one asks for everything again, which is a hundred times larger.
         for i in 0..5000u16 {
-            b.report(&Rtcp::Nack { sender: 2, media, lost: (0..count as u16).collect() });
-            b.report(&Rtcp::Nack { sender: 2, media, lost: (i..i.saturating_add(4000)).collect() });
-            b.report(&Rtcp::Pli { sender: 2, media });
+            b.report(&Rtcp::Nack { sender: own, media, lost: (0..count as u16).collect() });
+            b.report(&Rtcp::Nack { sender: own, media, lost: (i..i.saturating_add(4000)).collect() });
+            b.report(&Rtcp::Pli { sender: own, media });
         }
         let mut again = 0;
         while b.hear_any().is_some() {
@@ -1108,6 +1117,122 @@ mod tests {
         }
         let most = (2 * 6_000_000 / 8 + 2 * PICTURE as usize) / 1000;
         assert!(passed < most, "{passed} of {sent}");
+        relay.stop();
+    }
+
+    /// Gives a datagram to the relay at an invented instant. Returns what leaves for each address.
+    fn give(relay: &Relay, from: &Caller, mut datagram: Vec<u8>, now: Instant) -> Vec<SocketAddr> {
+        let (mut out, place) = (Outbox::default(), Place::Udp(from.socket.local_addr().unwrap()));
+        let table = &mut *relay.table.lock();
+        match Kind::of(&datagram) {
+            Some(Kind::Rtp) => table.relay(&mut datagram, &place, now, &mut out),
+            _ => table.hear(&mut datagram, &place, now, &mut out),
+        };
+        out.packets.into_iter().map(|(to, _)| to).collect()
+    }
+
+    #[test]
+    fn a_dust_of_packets_does_not_become_a_storm() {
+        let relay = relay();
+        let (mut a, _b) = pair(&relay);
+        let (ssrc, start) = (a.session.ssrcs.video(0), Instant::now());
+        let mut passed = 0;
+        for i in 0..100_000 {
+            let packet = a.packet(ssrc, H264, if i == 0 { b"\x67x" } else { b"\x41" });
+            passed += give(&relay, &a, packet, start + Duration::from_secs(5) * i / 100_000).len();
+        }
+        // Each one costs the server as much as a full one, and the sound waits behind it.
+        assert!(passed < 25_000, "{passed} in five seconds");
+        relay.stop();
+    }
+
+    #[test]
+    fn a_picture_without_end_is_not_the_beginning_of_anything() {
+        let relay = relay();
+        let (mut a, b) = pair(&relay);
+        let (ssrc, now) = (a.session.ssrcs.video(0), Instant::now());
+        relay.set_wants(b.session.ssrcs, Wants { any: Some(0), ..Default::default() });
+        let first = a.packet(ssrc, H264, b"\x67x");
+        give(&relay, &a, first, now);
+        // Always the same picture, whose numbers go as far as one likes at once.
+        for _ in 0..10 {
+            a.sequence += 500;
+            let next = a.packet(ssrc, H264, b"\x41x");
+            give(&relay, &a, next, now);
+        }
+        relay.set_wants(b.session.ssrcs, Wants::default());
+        let next = a.packet(ssrc, H264, b"\x41x");
+        assert!(give(&relay, &a, next, now).is_empty(), "goes on from what nobody has any more");
+        // The next one is another one.
+        let header = Header { marker: false, payload_type: H264, sequence: a.sequence + 1, timestamp: 3000, ssrc };
+        let mut whole = Vec::new();
+        let packet = Packet { header, payload: b"\x67x", ..Default::default() };
+        a.sealer.append(&mut whole, |out| packet.write(out)).unwrap();
+        assert!(give(&relay, &a, whole, now).contains(&b.socket.local_addr().unwrap()));
+        relay.stop();
+    }
+
+    #[test]
+    fn whoever_boasts_of_their_line_is_not_sent_everything_again_and_again() {
+        let relay = relay();
+        let (mut a, mut b) = pair(&relay);
+        let (own, media, to) = (b.session.ssrcs.sound(), a.session.ssrcs.video(0), b.socket.local_addr().unwrap());
+        let start = Instant::now();
+        let (mut told, mut sent, mut count, mut again) = (0u16, 0u16, 0u8, 0);
+        for i in 0..1500u16 {
+            let now = start + Duration::from_millis(10) * u32::from(i);
+            let mut came = 0;
+            let packet = a.packet(media, H264, &[&[if i == 0 { 0x67 } else { 0x41 }][..], &[7; 1000]].concat());
+            came += give(&relay, &a, packet, now).iter().filter(|other| **other == to).count();
+            let report = |b: &mut Caller, message: &Rtcp| {
+                let mut out = Vec::new();
+                b.sealer.append(&mut out, |out| message.write(out)).unwrap();
+                give(&relay, b, out, now).iter().filter(|other| **other == to).count()
+            };
+            // Everything came, all of it at the same instant.
+            if i % 10 == 9 {
+                let packets = vec![Some(0); usize::from(sent.wrapping_sub(told))];
+                let feedback = rtcp::Feedback { sender: own, media, count, first: told, reference: 0, packets };
+                (told, count) = (sent, count.wrapping_add(1));
+                came += report(&mut b, &Rtcp::Feedback(feedback));
+            }
+            if i >= 1400 {
+                let lost = (i.saturating_sub(200)..i).collect();
+                came += report(&mut b, &Rtcp::Nack { sender: own, media, lost });
+                let mut out = Outbox::default();
+                relay.table.lock().videos(now, &mut out, |videos, cx| videos.tick(cx));
+                came += out.packets.iter().filter(|(other, _)| *other == to).count();
+                again += came;
+            }
+            sent = sent.wrapping_add(came as u16);
+        }
+        // A video of 0.8 Mb/s, whose 100 packets of this second are among them.
+        assert!(again < 500, "{again} packets in a second");
+        relay.stop();
+    }
+
+    #[test]
+    fn what_is_asked_again_does_not_pile_up_when_nothing_leaves() {
+        // The videos of the others took everything.
+        let relay = Relay::bind("127.0.0.1:0".parse().unwrap(), 0, 4_000_000).unwrap();
+        let (mut a, mut b) = pair(&relay);
+        let (own, media, start) = (b.session.ssrcs.sound(), a.session.ssrcs.video(0), Instant::now());
+        let mut now = start;
+        for i in 0..200 {
+            let packet = a.packet(media, H264, if i == 0 { b"\x67x" } else { b"\x41x" });
+            give(&relay, &a, packet, now);
+        }
+        for i in 0..4000 {
+            now += Duration::from_millis(10);
+            let lost = Rtcp::Nack { sender: own, media, lost: (0..200).collect() };
+            for message in [Rtcp::Pli { sender: own, media }, lost].iter().skip(usize::from(i > 0)) {
+                let mut out = Vec::new();
+                b.sealer.append(&mut out, |out| message.write(out)).unwrap();
+                give(&relay, &b, out, now);
+            }
+        }
+        let waiting = relay.table.lock().videos.waiting(own);
+        assert!(waiting <= 2048, "{waiting}");
         relay.stop();
     }
 

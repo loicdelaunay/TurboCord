@@ -235,6 +235,14 @@ impl Layer {
         })
     }
 
+    /// Whether someone can go on from this whole picture: all that came since is still here, and what
+    /// was before it does not come any more. One may be very old: a picture is said to end by whoever
+    /// sends it.
+    fn holds(&self, whole: &Whole) -> bool {
+        let held = self.holes.highest().is_some_and(|highest| highest - whole.first < KEPT as u64);
+        held && !self.holes.awaits(whole.first - 1)
+    }
+
     /// Whether to ask its author now for a whole picture.
     fn want_whole(&mut self, now: Instant) -> bool {
         self.awaited = true;
@@ -417,6 +425,11 @@ impl Videos {
         (watching as u64 + 1) * WORTHWHILE <= total
     }
 
+    #[cfg(test)]
+    pub fn waiting(&self, id: u32) -> usize {
+        self.viewers.get(&id).map_or(0, |viewer| viewer.queue.len())
+    }
+
     // ---- What comes -------------------------------------------------------
 
     /// A packet of video, from someone who may send some.
@@ -492,7 +505,7 @@ impl Videos {
     fn pass(&mut self, cx: &mut Cx, id: u32, room: Snowflake, index: u8, came: Came, timestamp: u32) -> Option<()> {
         let layer = self.sources.get(&id)?.layers[usize::from(index)].as_ref()?;
         // Not from its middle: what is before may still come.
-        let arriving = layer.whole.filter(|w| w.timestamp == timestamp && !layer.holes.awaits(w.first - 1));
+        let arriving = layer.whole.filter(|w| w.timestamp == timestamp && layer.holds(w));
         for viewer_id in cx.rooms.get(&room)?.iter().filter(|other| **other != id) {
             let Some(viewer) = self.viewers.get_mut(viewer_id) else { continue };
             let Some(feed) = viewer.feeds.get_mut(&id) else { continue };
@@ -528,7 +541,9 @@ impl Videos {
                 for sent_as in lost.iter().take(KEPT / 4).rev() {
                     let Some(number) = track.original(*sent_as) else { continue };
                     let Some(kept) = layer.packets.get(number) else { continue };
-                    if !viewer.repairs.take(kept.payload.len() + 80, now) {
+                    // The queue also stands still while the server sends all that it may.
+                    let full = viewer.queue.len() >= MOST_WAITING;
+                    if full || !viewer.repairs.take(kept.payload.len() + 80, now) {
                         break;
                     }
                     // Before the rest: it is the oldest.
@@ -623,12 +638,11 @@ impl Videos {
         let layer = source.layers[usize::from(index)].get_or_insert_with(|| Layer::new(now));
         let whole = layer.whole.filter(|whole| {
             let fresh = now.saturating_duration_since(whole.at) < FRESH;
-            let held = layer.holes.highest().is_some_and(|highest| highest - whole.first < KEPT as u64);
             let first_time = feed.begun[usize::from(index)] != Some(whole.first);
             // The same one twice only once in a while: it is a thousand times what was asked.
             let again = feed.replayed.is_none_or(|at| now.saturating_duration_since(at) >= WHOLE_EVERY);
             // Whoever sees the other quality would go back in time.
-            feed.live.is_none() && fresh && held && (first_time || again) && !layer.holes.awaits(whole.first - 1)
+            feed.live.is_none() && fresh && (first_time || again) && layer.holds(whole)
         });
         if let Some(whole) = whole {
             feed.replayed = Some(now);
@@ -688,7 +702,8 @@ impl Videos {
         if !viewer.estimator.is_limited() {
             viewer.trial = (now + FIRST_TRIAL, FIRST_TRIAL);
         }
-        viewer.repairs.set(u64::from(viewer.estimator.rate()) / 8 / 2);
+        // Half of what they watch, whatever they say of their line: it is they who measure it.
+        viewer.repairs.set(u64::from(viewer.estimator.rate().min(everything.max(FIRST))) / 8 / 2);
         let carries = if tunneled { viewer.estimator.rate().min(viewer.share) } else { viewer.carries() };
         let mut used: u32 = wishes.iter().filter_map(|w| w.rates.iter().rev().flatten().next()).sum();
         let mut starting = Vec::new();
