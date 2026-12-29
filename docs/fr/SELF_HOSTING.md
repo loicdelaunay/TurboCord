@@ -318,8 +318,8 @@ video_kbps = 4000
 - **La vidéo** prend bien plus : 4,3 Mb/s par personne qui regarde un écran à 4 Mb/s, donc 43 à 10
   (calculé). `total_mbps` est ce que tous les appels réunis peuvent envoyer : mettez-y environ neuf
   dixièmes de ce que votre ligne envoie. Quand il en faudrait plus aux vidéos, tout le monde les voit
-  à un débit plus bas, puis les nouveaux spectateurs sont refusés ; le son passe d'abord et n'est
-  jamais réduit.
+  à un débit plus bas, puis les nouveaux spectateurs d'un écran sont refusés ; le son passe d'abord
+  et n'est jamais réduit.
 - `streams` est le nombre d'écrans partagés en même temps sur tout le serveur, `streams_per_channel`
   dans un salon ; 0 pour aucun. Les caméras n'y comptent pas : la permission *Vidéo* d'un rôle ou
   d'un salon les autorise ou les interdit, comme les écrans.

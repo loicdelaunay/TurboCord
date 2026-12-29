@@ -88,6 +88,7 @@ async fn two_accounts_call_each_other_and_one_starts_again() {
     let (alice, bob) = (world.owner(a).await, world.guest("bob", b).await);
     // Without a window: only the telephone, and what the system shows.
     bob.core.view(|view| (view.visible, view.focused) = (false, false));
+    alice.befriend(&bob).await;
     let dm = alice.conversation(&[&bob]).await;
     alice.calls(dm).await;
     bob.is_called(Some(dm)).await;
@@ -154,6 +155,7 @@ async fn refused_missed_and_not_disturbed() {
     let [a, b, c, _] = TONES;
     let (alice, bob) = (world.owner(a).await, world.guest("bob", b).await);
     let tablet = world.log_in(world.person("tablet", c).await, "bob").await;
+    alice.befriend(&bob).await;
     let dm = alice.conversation(&[&bob]).await;
     let key = bob.key(dm);
     alice.calls(dm).await;
@@ -255,6 +257,8 @@ async fn a_group_and_a_call_from_elsewhere() {
 
     // During the call, one more, from another instance. The first one goes on until the answer.
     let there = bob.core.read(|s| s.instance(other).unwrap().me.id);
+    dave.core.add_friend(dave.key(there)).await.unwrap();
+    bob.core.add_friend(Key::new(other, dave.me())).await.unwrap();
     let dm = dave.core.private_channel(dave.id, vec![there]).await.unwrap().id;
     dave.calls(dm).await;
     let key = Key::new(other, dm);
@@ -304,6 +308,7 @@ async fn a_server_that_goes_away_stops_ringing() {
     let mut world = World::start().await;
     let [a, b, ..] = TONES;
     let (alice, bob) = (world.owner(a).await, world.guest("bob", b).await);
+    alice.befriend(&bob).await;
     let dm = alice.conversation(&[&bob]).await;
     alice.calls(dm).await;
     bob.is_called(Some(dm)).await;

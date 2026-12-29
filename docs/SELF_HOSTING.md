@@ -312,7 +312,7 @@ video_kbps = 4000
 - **Video** takes far more: 4.3 Mb/s for each person who watches a screen at 4 Mb/s, thus 43 with 10
   of them (calculated). `total_mbps` is what all calls may send together: set it to about nine tenths
   of what your line sends. When videos would need more, everybody sees them at a lower rate, then
-  new viewers are refused; sound comes first and is never lowered.
+  new viewers of a screen are refused; sound comes first and is never lowered.
 - `streams` is how many screens may be shared at once on the whole server, `streams_per_channel` in
   one channel; 0 for none. They do not count cameras, which the permission *Video* of a role or of a
   channel allows or forbids, like screens.

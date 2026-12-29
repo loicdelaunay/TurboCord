@@ -61,10 +61,21 @@ fn conversation(cx: &Ctx, user: Snowflake, channel: Snowflake) -> Result<Access>
     if access.guild.is_some() { Err(Error::WRONG_CHANNEL_TYPE) } else { Ok(access) }
 }
 
+/// Whether `user` may ring there. Anybody of a common guild may write to someone, but only rings at
+/// friends, or at those who wrote to them once. The people of a group were brought together by friends.
+fn is_known(cx: &Ctx, user: Snowflake, access: &Access) -> Result<bool> {
+    let other = access.people.iter().find(|u| **u != user).filter(|_| access.channel.kind == ChannelKind::Dm);
+    let Some(other) = other else { return Ok(true) };
+    let friends = store::relationship(cx, *other, user)?.is_some_and(|r| r.kind == RelationshipKind::Friend);
+    let wrote = "SELECT 1 FROM messages WHERE author_id = ? AND channel_id = ?";
+    Ok(friends || cx.exists(wrote, [other.db(), access.channel.id.db()])?)
+}
+
 /// Whether `user` may call there: what a client asks before it does.
 pub fn is_ringable(cx: &Ctx, user: Snowflake, channel: Snowflake) -> Result<bool> {
     let access = conversation(cx, user, channel)?;
-    Ok(cx.app.voice.is_on() && access.people.len() > 1 && refuse(cx, user, &access).is_ok())
+    let possible = cx.app.voice.is_on() && access.people.len() > 1 && refuse(cx, user, &access).is_ok();
+    Ok(possible && is_known(cx, user, &access)?)
 }
 
 /// Checks that `user` may be in the call of a conversation, and announces that call if it is a new
@@ -191,6 +202,9 @@ pub fn ask(tx: &mut Tx, user: Snowflake, channel: Snowflake, named: Option<Vec<S
         return Err(Error::NOT_IN_VOICE);
     }
     let (_, already) = tx.app.voice.private.see(channel).ok_or(Error::NOT_IN_VOICE)?;
+    if !is_known(tx, user, &access)? {
+        return Err(Error::CANNOT_MESSAGE_USER);
+    }
     tx.app.limits.check(limit::RING, user)?;
     let mut called = Vec::new();
     for other in access.people.iter().copied().filter(|other| *other != user && !already.contains(other)) {

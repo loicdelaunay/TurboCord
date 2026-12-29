@@ -260,6 +260,26 @@ async fn those_who_blocked_each_other_do_not_call() {
     assert_eq!(b.expect("CALL_UPDATE").await["ringing"], json!([bob.id]));
 }
 
+/// Anybody of the same guild may write to someone, who then decides whether they know them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stranger_may_write_but_does_not_ring() {
+    let server = start(30);
+    let (alice, mallory) = (server.user("alice").await, server.user("mallory").await);
+    let (_, channel) = alice.guild("Home").await;
+    alice.invite(&channel, &mallory).await;
+    let (mut a, mut m) = (alice.connect().await, mallory.connect().await);
+    let dm = conversation(&mallory, &[&alice]).await;
+    assert_eq!(mallory.get(&format!("/channels/{dm}/call")).await.ok(), json!({"ringable": false}));
+    ask_private(&mallory, &mut m, &dm).await;
+    ring(&mallory, &dm).await.denied(403, 50007);
+    assert!(drain(&mut a).await.iter().all(|e| e["t"] != "CALL_UPDATE"), "it rang");
+    // She answered once: they know each other.
+    alice.post(&format!("/channels/{dm}/messages"), json!({"content": "Who are you?"})).await.ok();
+    assert_eq!(mallory.get(&format!("/channels/{dm}/call")).await.ok(), json!({"ringable": true}));
+    ring(&mallory, &dm).await.ok();
+    assert_eq!(a.expect("CALL_UPDATE").await["ringing"], json!([alice.id]));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_group_changes_during_its_call() {
     let server = start(30);

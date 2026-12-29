@@ -112,7 +112,7 @@ texts! {
     refused(code) = "The voice server refused the connection (code {code})." | "Le serveur vocal a refusé la connexion (code {code}).";
     NO_ROUTE = "Sound cannot reach the server: the network blocks it (UDP)." | "Le son ne passe pas jusqu’au serveur : le réseau le bloque (UDP).";
     OVER = "The call is over." | "L’appel est terminé.";
-    CANNOT_CALL = "You cannot call here: one of you may have blocked the other, or this server has calls turned off." | "Impossible d’appeler ici : l’un de vous a peut-être bloqué l’autre, ou ce serveur n’accepte pas les appels.";
+    CANNOT_CALL = "You cannot call here: this person is not a friend and never wrote to you, one of you blocked the other, or this server has calls turned off." | "Impossible d’appeler ici : cette personne ne fait pas partie de vos amis et ne vous a jamais écrit, l’un de vous a bloqué l’autre, ou ce serveur n’accepte pas les appels.";
     NOBODY_CALLED = "You are in the call, but the others could not be called. Try to ring them again in a moment." | "Vous êtes dans l’appel, mais les autres n’ont pas pu être appelés. Refaites sonner dans un moment.";
     LOST = "The connection was lost for too long." | "La connexion a été perdue trop longtemps.";
     microphone(why) = "Microphone: {why}" | "Micro : {why}";
