@@ -16,7 +16,7 @@ use std::{
 };
 use tokio::{runtime::Handle, time::sleep};
 use turbocord_client::{Endpoints, Quirks, voice::*};
-use turbocord_model::{Secret, Snowflake};
+use turbocord_model::{Secret, Snowflake, voice::close};
 
 /// 60 pictures of 640 x 360, a whole one first.
 const CLIP: &[u8] = include_bytes!("../data/clip.h264");
@@ -676,6 +676,73 @@ async fn a_stream_that_ends_closes_its_connections() {
     p.update(0, None, false, false).await;
     screens[2].until("the end", |s| s.closed == Some(Reason::Ended)).await;
     screens[0].until("the end", |s| s.closed == Some(Reason::Ended)).await;
+    p.server.stop().await;
+}
+
+/// What closes the connection of someone who comes with what they were told before.
+async fn refusal(target: &Target) -> u16 {
+    use crate::caller::{Way, closed, send};
+    let access = &target.access;
+    let way = Way {
+        user: access.user.0,
+        server: target.server.0,
+        channel: target.group,
+        session: access.session.expose().to_owned(),
+        token: access.token.expose().to_owned(),
+        endpoint: access.endpoint.clone(),
+    };
+    let mut socket = way.open().await;
+    send(&mut socket, turbocord_model::voice::ClientMessage::Identify(way.identify())).await;
+    closed(&mut socket).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_way_into_a_stream_is_for_one_person_there_and_only_to_watch() {
+    let (mut p, port) = party(4, |_| {}).await;
+    let network = line(&p, port).await;
+    gather(&mut p).await;
+    let name = key(&p, 0);
+    // It ends before the one who asked comes.
+    create(&mut p, 0).await;
+    let late = watch(&mut p, 1, 0).await;
+    p.gateways[0].send(19, json!({"stream_key": name})).await;
+    p.gateways[1].expect("STREAM_DELETE").await;
+    assert_eq!(refusal(&late).await, close::AUTHENTICATION_FAILED);
+    // Or they left the channel. From outside, a stream and nothing look the same.
+    let owner = Screen::new(create(&mut p, 0).await, VideoUse::Screen, &network);
+    let late = watch(&mut p, 1, 0).await;
+    p.update(1, None, false, false).await;
+    p.gateways[1].expect("STREAM_DELETE").await;
+    assert_eq!(refusal(&late).await, close::AUTHENTICATION_FAILED);
+    for owner in [0, 2] {
+        let asked = json!({"stream_key": key(&p, owner)});
+        p.gateways[1].send(20, asked).await;
+        assert_eq!(p.gateways[1].expect("STREAM_DELETE").await["reason"], "unauthorized");
+    }
+    // With the way of someone else.
+    let theirs = watch(&mut p, 2, 0).await;
+    let mut stolen = theirs.clone();
+    stolen.access.user = Snowflake(p.people[3].id.parse().unwrap());
+    assert_eq!(refusal(&stolen).await, close::AUTHENTICATION_FAILED);
+
+    // Someone who watches shows nothing there, and is not heard.
+    let liar = Screen::new(theirs, VideoUse::Screen, &network);
+    let viewer = Screen::new(watch(&mut p, 3, 0).await, VideoUse::Watch, &network);
+    let _false = Camera::film(&liar, Making::Clip, &[SIZE]);
+    liar.handle.publish(&[SIZE]);
+    liar.handle.sender().speaking(SpeakingFlags::SCREEN);
+    owner.handle.publish(&[SIZE]);
+    let _film = Camera::film(&owner, Making::Clip, &[SIZE]);
+    viewer.until("the liar", |s| s.people.iter().any(|x| x.user.0 == liar.user && x.state == PersonState::Ready)).await;
+    viewer.want(owner.user, 100, 0);
+    viewer.want(liar.user, 100, 0);
+    for i in 0..50 {
+        liar.handle.sender().sound(i * 960, &[0xFC, 1, 2, 3]);
+        sleep(Duration::from_millis(5)).await;
+    }
+    viewer.sees(owner.user, 40).await;
+    assert!(viewer.seen(liar.user).is_empty() && viewer.eye.sounds.load(Relaxed) == 0);
+    assert!(viewer.state.lock().people.iter().all(|x| x.user.0 != liar.user || x.video.is_none()));
     p.server.stop().await;
 }
 

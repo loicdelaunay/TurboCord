@@ -1257,6 +1257,14 @@ mod tests {
             if random() % 3 == 0 {
                 // A video, or a report about one.
                 inside[1] = [H264, H264 | 0x80, H264_REPAIR, 200, 201, 205, 206][random() as usize % 7];
+                if inside[1] >= 200 {
+                    // Those say who they are elsewhere.
+                    inside[0] = 0x80 | [1, 15][random() as usize % 2];
+                    let words = inside.len() as u16 / 4 - 1;
+                    inside[2..4].copy_from_slice(&words.to_be_bytes());
+                    inside.truncate(inside.len() / 4 * 4);
+                    inside[4..8].copy_from_slice(&a.session.ssrcs.sound().to_be_bytes());
+                }
             }
             let mut out = Vec::new();
             if a.sealer.append(&mut out, |out| out.extend(&inside)).is_ok() {
@@ -1266,6 +1274,41 @@ mod tests {
         while b.hear().is_some() {}
         a.say(b"still here");
         assert_eq!(b.hear().as_deref(), Some(&b"still here"[..]));
+        // Reports that hold together, about anything, from someone who watches.
+        let (own, theirs, start) = (b.session.ssrcs.sound(), a.session.ssrcs, Instant::now());
+        for i in 0..20_000u32 {
+            let now = start + Duration::from_millis(5) * i;
+            let media = theirs.sound().wrapping_add(random() % 6);
+            let role = theirs.role(media);
+            if matches!(role, Some(Role::Video(_) | Role::Repair(_))) {
+                a.sequence = a.sequence.wrapping_add([0, 0, 1, 40, 600, 40_000][random() as usize % 6]);
+                let payload = [&[0, 1, 0x67, 0x41, 24, 28][random() as usize % 6..], &[5; 9]].concat();
+                let kind = if matches!(role, Some(Role::Video(_))) { H264 } else { H264_REPAIR };
+                let packet = a.packet(media, kind, &payload);
+                give(&relay, &a, packet, now);
+            }
+            let message = match random() % 4 {
+                0 => Rtcp::Pli { sender: own, media },
+                1 => {
+                    let lost = (0..random() % 40).map(|_| (random() % 300) as u16).collect();
+                    Rtcp::Nack { sender: own, media, lost }
+                }
+                2 => Rtcp::Limit { sender: own, bitrate: random().into(), media: vec![media] },
+                _ => Rtcp::Feedback(rtcp::Feedback {
+                    sender: own,
+                    media,
+                    count: random() as u8,
+                    first: random() as u16 >> (random() % 16),
+                    reference: random() as i32 - (1 << 23),
+                    packets: (0..random() % 90).map(|_| (random() % 3 > 0).then_some(random() as i32 >> 9)).collect(),
+                }),
+            };
+            let mut out = Vec::new();
+            b.sealer.append(&mut out, |out| message.write(out)).unwrap();
+            give(&relay, &b, out, now);
+            let mut out = Outbox::default();
+            relay.table.lock().videos(now, &mut out, |videos, cx| videos.tick(cx));
+        }
         relay.stop();
     }
 
