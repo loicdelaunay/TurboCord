@@ -58,7 +58,7 @@ pub fn standard_pipes() -> (File, File) {
 }
 
 /// What this process can still do: 1 to read a file, 2 to write one, 4 to reach the network, 8 to
-/// start a program.
+/// start a program, 16 to take more memory than it should on Linux.
 #[cfg(feature = "testing")]
 pub fn reach() -> u32 {
     let file = if cfg!(windows) { r"C:\Windows\win.ini" } else { "/etc/hosts" };
@@ -82,5 +82,9 @@ pub fn reach() -> u32 {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .status();
+    #[cfg(target_os = "linux")]
+    {
+        reach |= 16 * u32::from(system::takes_too_much());
+    }
     reach | (8 * u32::from(started.is_ok()))
 }

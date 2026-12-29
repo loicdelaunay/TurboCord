@@ -61,6 +61,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("a_screen_arrives_and_rests", a_screen_arrives_and_rests),
     ("a_window_is_seen_behind_others_until_it_closes", a_window_is_seen_behind_others_until_it_closes),
     ("the_pointer_is_there_when_asked", the_pointer_is_there_when_asked),
+    ("a_window_that_took_the_number_of_another_is_not_shared", a_window_that_took_the_number_of_another_is_not_shared),
 ];
 
 /// A window of another program: only its process number says that it is not ours.
@@ -117,6 +118,13 @@ impl Window {
         self.connection.configure_window(self.id, &how).unwrap().check().unwrap();
     }
 
+    /// Says whose it is, as every toolkit does.
+    fn belongs_to(&self, process: u32) {
+        let name = self.connection.intern_atom(false, b"_NET_WM_PID").unwrap().reply().unwrap().atom;
+        let set = self.connection.change_property32(PropMode::REPLACE, self.id, name, AtomEnum::CARDINAL, &[process]);
+        set.unwrap().check().unwrap();
+    }
+
     fn source(&self) -> Source {
         Source::Window(turbocord_video::SourceId(self.id.to_string()))
     }
@@ -138,13 +146,7 @@ fn screen(system: &System) -> Offer {
 
 fn screens_and_windows_are_listed() {
     let ours = Window::open("Ours", (0, 0, 10, 10));
-    let pid = ours.connection.intern_atom(false, b"_NET_WM_PID").unwrap().reply().unwrap().atom;
-    let us = [std::process::id()];
-    ours.connection
-        .change_property32(PropMode::REPLACE, ours.id, pid, AtomEnum::CARDINAL, &us)
-        .unwrap()
-        .check()
-        .unwrap();
+    ours.belongs_to(std::process::id());
     let theirs = Window::open("Théirs".trim(), (100, 50, 640, 360));
     let system = system();
     let offers = system.offers().unwrap();
@@ -278,4 +280,34 @@ fn the_pointer_is_there_when_asked() {
             });
         }
     }
+}
+
+/// The server gives the numbers of a program that left to the next one that comes: what was chosen
+/// may have become somebody else's window by the time of the click.
+fn a_window_that_took_the_number_of_another_is_not_shared() {
+    let system = system();
+    let chosen = Window::open("Holidays", (0, 0, 640, 360));
+    chosen.belongs_to(4_000_001);
+    let source = system.offers().unwrap().windows.remove(0).source;
+    let id = chosen.id;
+    // Still the same one, whatever it is called now.
+    system.preview(&source, (9, 9)).unwrap();
+    drop(chosen);
+    let mut others = Vec::new();
+    let other = loop {
+        let other = Window::open("Bank", (0, 0, 640, 360));
+        if other.id == id {
+            break other;
+        }
+        others.push(other);
+        assert!(others.len() < 100, "the number never came back");
+    };
+    other.belongs_to(4_000_002);
+    assert_eq!(system.preview(&source, (9, 9)), Err(Error::NoSource));
+    let sent = Log::<Sent>::default();
+    let recording = system.record(source, Settings::default(), Controls::default(), Box::new(sent.clone())).unwrap();
+    let event = sent.wait("a refusal", |sent| sent.events.pop());
+    assert_eq!(event, Event::Stopped(Error::NoSource));
+    assert!(sent.get().pictures.is_empty());
+    drop(recording);
 }

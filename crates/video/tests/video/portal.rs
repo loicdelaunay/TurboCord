@@ -111,6 +111,8 @@ type Options = HashMap<String, OwnedVariant>;
 /// Stands for the desktop.
 struct Portal {
     accepts: Arc<AtomicBool>,
+    /// The user did not choose yet.
+    hesitates: Arc<AtomicBool>,
     node: u32,
     closed: Arc<AtomicBool>,
     /// The last one.
@@ -181,6 +183,9 @@ impl Portal {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) -> fdo::Result<OwnedObjectPath> {
+        if self.hesitates.load(Ordering::Acquire) {
+            return Ok(place("request", &header, &options));
+        }
         let about: HashMap<&str, Variant<'_>> = HashMap::from([("source_type", 1u32.into())]);
         let results = HashMap::from([("streams", vec![(self.node, about)].into())]);
         let code = u32::from(!self.accepts.load(Ordering::Acquire));
@@ -327,7 +332,14 @@ fn what_the_desktop_chose_arrives() {
     let node = told.recv_timeout(LONG).unwrap();
     let (accepts, closed) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let session = Arc::<Mutex<Option<OwnedObjectPath>>>::default();
-    let portal = Portal { accepts: accepts.clone(), node, closed: closed.clone(), session: session.clone() };
+    let hesitates = Arc::new(AtomicBool::new(false));
+    let portal = Portal {
+        accepts: accepts.clone(),
+        hesitates: hesitates.clone(),
+        node,
+        closed: closed.clone(),
+        session: session.clone(),
+    };
     let desktop = futures::executor::block_on(async {
         let bus = zbus::connection::Builder::session();
         bus.serve_at(DESKTOP, portal).name("org.freedesktop.portal.Desktop").build().await.unwrap()
@@ -364,15 +376,20 @@ fn what_the_desktop_chose_arrives() {
     futures::executor::block_on(end).unwrap();
     assert_eq!(sent.wait("its end", stopped), Error::Lost);
 
-    // Or from here: the desktop is told.
-    closed.store(false, Ordering::Release);
+    // Or from here: the desktop is told, also while it still asks the user.
     drop(recording);
-    let recording = record(&Log::default());
-    thread::sleep(Duration::from_millis(100));
-    drop(recording);
-    let end = Instant::now() + LONG;
-    while !closed.load(Ordering::Acquire) {
-        assert!(Instant::now() < end, "the desktop still says that the screen is shared");
-        thread::sleep(Duration::from_millis(5));
+    for asking in [false, true] {
+        hesitates.store(asking, Ordering::Release);
+        closed.store(false, Ordering::Release);
+        let sent = Log::default();
+        let recording = record(&sent);
+        thread::sleep(Duration::from_millis(100));
+        drop(recording);
+        let end = Instant::now() + LONG;
+        while !closed.load(Ordering::Acquire) {
+            assert!(Instant::now() < end, "the desktop still says that the screen is shared, or asks which one");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sent.get().events.iter().all(|event| !matches!(event, Event::Stopped(_))));
     }
 }

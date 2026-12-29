@@ -178,6 +178,10 @@ impl Display {
         Ok(monitors)
     }
 
+    fn atoms(&self) -> Asked<Atoms> {
+        Ok(Atoms::new(&self.connection)?.reply()?)
+    }
+
     fn text(&self, window: Window, name: Atom, kind: Atom) -> Option<String> {
         let property = self.connection.get_property(false, window, name, kind, 0, LONGEST as u32 / 4).ok()?;
         let value = property.reply().ok()?.value;
@@ -191,7 +195,7 @@ impl Display {
 
     /// Those that the window manager lists: what it does not is a menu, a panel or invisible.
     fn windows(&self) -> Asked<Vec<Offer>> {
-        let atoms = Atoms::new(&self.connection)?.reply()?;
+        let atoms = self.atoms()?;
         let list = atoms._NET_CLIENT_LIST;
         let list = self.connection.get_property(false, self.root, list, AtomEnum::WINDOW, 0, 4096)?.reply()?;
         let ids: Vec<Window> = match list.value32() {
@@ -215,7 +219,7 @@ impl Display {
             let application = class.and_then(|class| Some(class.split('\0').nth(1)?.to_owned()));
             let Some(name) = name.or_else(|| application.clone()) else { continue };
             windows.push(Offer {
-                source: Source::Window(SourceId(id.to_string())),
+                source: Source::Window(name_of(id, process)),
                 name,
                 application: application.filter(|name| !name.is_empty()),
                 process,
@@ -225,6 +229,17 @@ impl Display {
         }
         Ok(windows)
     }
+}
+
+/// The number of a window goes to the next program that comes once its own has left: whose window it
+/// was says whether it is still the one that was chosen.
+fn name_of(window: Window, process: Option<u32>) -> SourceId {
+    SourceId(process.map_or_else(|| window.to_string(), |process| format!("{window} {process}")))
+}
+
+fn named(SourceId(name): &SourceId) -> Option<(Window, Option<u32>)> {
+    let Some((window, process)) = name.split_once(' ') else { return Some((name.parse().ok()?, None)) };
+    Some((window.parse().ok()?, Some(process.parse().ok()?)))
 }
 
 enum Target {
@@ -293,11 +308,14 @@ impl Capture {
                 connection.randr_select_input(display.root, events)?;
                 (Target::Monitor(name.clone()), display.root)
             }
-            Source::Window(SourceId(id)) => {
-                let window = id.parse().map_err(|_| Failed(Error::NoSource))?;
+            Source::Window(id) => {
+                let (window, process) = named(id).ok_or(Failed(Error::NoSource))?;
                 // Told of its end before anything is asked about it: another window may get its number.
                 let events = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
                 connection.change_window_attributes(window, &events)?.check()?;
+                if display.number(window, display.atoms()?._NET_WM_PID) != process {
+                    return Err(Failed(Error::NoSource));
+                }
                 connection.composite_redirect_window(window, composite::Redirect::AUTOMATIC)?.check()?;
                 (Target::Window { window, pixmap: None }, window)
             }
