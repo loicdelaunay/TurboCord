@@ -53,7 +53,12 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 
 - **`audio`** (new): devices behind a trait (real, or synthetic for tests), cleaning, Opus, one jitter buffer per person, volume 0 to 400 %, limiter. One thread at work, and one that only opens devices, since that can take a second; both gone when the call ends. `Engine` is given `Settings` (saved) and `Controls` (of this call), tells a `Host` what it encoded and what happens, and receives the others through a `Playback`. It decides when speech starts and ends, and adds the frames of silence. Being sure of a voice takes up to 100 ms, so a sound that stands out is sent at once and dropped if it is no voice 200 ms later.
 - **`video`** (new, step 6): capture, H.264, conversion. `moq-video` stays behind our own types.
-- **`core::call`**: joining, moving, ringing, muting, reconnecting. The state shows who is there, who speaks, since when, whether it is encrypted. A call goes on with the window closed, and no update restarts the application during one.
+- **`core::call`**: joining, moving, ringing (step 5), muting, reconnecting. The state shows who is there, who speaks, since when, whether it is encrypted. A call goes on with the window closed, and no update is to restart the application during one. What the window reads and calls is in [ARCHITECTURE.md](ARCHITECTURE.md). The rules it follows:
+
+  - Only events that name our own session of the main gateway count. Until the server has confirmed the place asked for, what it says of another channel is about the former one.
+  - An answer is awaited 10 s (a full channel gives none), a move 5 s after a 4014, another server 60 s after a null endpoint. Five minutes without a connection end the call.
+  - A new session of the main gateway asks for the place again, and the sound goes on meanwhile if it can. After a lost voice session it asks once more, not twice in a row.
+  - Going to another instance starts another sound engine: the numbers of people would be mixed up.
 - **`app`** draws and asks. Plugins receive no sound, picture or key.
 - **`server::voice`**: `states` (who is where, in the hub), `socket` (voice WebSocket), `dave` and `mls` (encryption service), `relay`. It never decodes or mixes. Everyone has Video and voice activity in new guilds (`DEFAULT_EVERYONE`), and in those that existed (`005.sql`).
 
@@ -85,6 +90,7 @@ Our server answers operation 4 with both events, in that order. The same state s
 - The MLS group is the channel; for a stream, `rtc_server_id - 1` (U).
 - A token waits 60 s, an interrupted connection 30 s, during which sound goes on. Someone shown in a channel without a connection for 60 s leaves it.
 - Resume below 4000 and on 4015; ask the main gateway again on 4006 and 4009; wait for a move on 4014; stop on 4004, 4011, 4012, 4016, 4017, 4020, 4021, 4022. Another code: resume. A cut between op 1 and op 4 loses the session, since neither is said twice.
+- Our server says what makes someone leave (a permission, a channel or a guild less) before it says that they left.
 - A server that closes with a code reads to the end first: gone with something unread, the system throws the code away and the client resumes.
 
 **UDP**, 443 by default (`voice.port`, `voice.address`):
@@ -133,6 +139,7 @@ Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` thro
 
 Bandwidth (calculated): 14 Mb/s for 50 people in voice; 43 Mb/s for one 4 Mb/s stream with 10 viewers, 107 with 25.
 Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/s, 80 Mb/s in total; video is refused before voice suffers.
+
 **Levels of optimisation.** With the release profile as it is (`s`, `lto = "fat"`), the limits above are exceeded: 6.5 %, 11 % and 22 to 24 %. Raising chosen crates is enough, contrary to what was first measured: the crates of the Fourier transform and ours must be among them. In microseconds for 10 ms of sound (100 is 1 % of a core), and the size of the example `talk`, all before the effort of the encoder was lowered from 9 to 7:
 
 | Release profile | Microphone, all cleaning | 25 people heard | Size |
@@ -145,15 +152,15 @@ Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/
 | `s`, `thin`, these crates at 3 | 216 | 748 | 3.90 MB |
 | `s`, `off`, these crates at 3 | 304 | 765 | 3.91 MB |
 
-Proposed, once `core` uses the sound, and to be checked on the size of the whole application: `opt-level = 2` in `[profile.release.package]` for `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` and `turbocord-audio`; everything else stays at `s`.
+Proposed now that `core` uses the sound, and to be checked on the size of the whole application, which has not been built with it: `opt-level = 2` in `[profile.release.package]` for `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` and `turbocord-audio`; everything else stays at `s`.
 
 ## Steps
 
 Tests run on loopback, with the real server, two or more `Core`, a synthetic microphone (one tone per person) and a UDP forwarder that loses, delays and reorders from a fixed seed. CI checks counts and generous ceilings; CPU limits are measured on one known machine.
 
 1. **Relay** (built). `rtp`, `server::voice`, states, permissions, moving and disconnecting, limits, Docker and the guide. The tunnel, AFK channels and events in a voice channel are not there. *Done when* unmodified discord.js, current `libdave` and `davey` hear each other through joins, resume, revocation, a commit that everybody refuses, a member who never answers and false op 31; the readers survive fuzzing.
-2. **Connection.** `client::voice`. *Done when* two clients exchange every frame, survive a cut and a null endpoint; a missing key is reported as an error. **Done** for sound, against a small server of its own tests (`crates/client/tests/voice`); against `turbocord-server` it comes with step 3.
-3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss.
+2. **Connection.** `client::voice`. *Done when* two clients exchange every frame, survive a cut and a null endpoint; a missing key is reported as an error. **Done** for sound, against a small server of its own tests (`crates/client/tests/voice`), then against `turbocord-server` and next to discord.js.
+3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss. **Built** except the window, the computer kept awake and the system permissions: `crates/core/tests/calls` has up to four applications hear one another, through moves, moderators, cuts, a restarted server and 5 % of loss each way.
 4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.**
 5. **Calls.** Ringing, answering, refusing, groups, blocked people, answered on another device. *Done when* two accounts call each other, one restarting midway.
 6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane.

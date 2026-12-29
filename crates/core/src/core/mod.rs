@@ -1,11 +1,13 @@
 //! The application: instances, their connections, and one method per action.
 
 mod actions;
+mod call;
 mod instances;
 mod messages;
 mod places;
 mod read_all;
 
+pub use call::{Backends, CallMeasures};
 pub use instances::{LoginSession, LoginStep, QrStep};
 pub use messages::{Outgoing, Unfinished};
 pub use places::Forum;
@@ -32,7 +34,7 @@ use std::{
 };
 use tokio::{
     runtime::{Handle, Runtime},
-    sync::Notify,
+    sync::{Notify, mpsc},
 };
 use turbocord_client::{Rest, Token};
 
@@ -44,12 +46,20 @@ pub struct CoreConfig {
     /// Language of the system, such as `fr` or `en-US`.
     pub locale: String,
     pub secrets: Arc<dyn SecretStore>,
+    /// Where sound comes from and goes to, during calls.
+    pub backends: Backends,
 }
 
 impl CoreConfig {
     /// Uses the keyring of the system.
     pub fn new(data_dir: impl Into<PathBuf>, locale: impl Into<String>) -> Self {
-        Self { data_dir: data_dir.into(), runtime: None, locale: locale.into(), secrets: Arc::new(SystemKeyring) }
+        Self {
+            data_dir: data_dir.into(),
+            runtime: None,
+            locale: locale.into(),
+            secrets: Arc::new(SystemKeyring),
+            backends: Arc::new(turbocord_audio::system),
+        }
     }
 }
 
@@ -88,6 +98,10 @@ pub(crate) struct Inner {
     /// Where and when we last told that we are typing.
     typed: Mutex<Option<(Key, tokio::time::Instant)>>,
     http: OnceLock<reqwest::Client>,
+    backends: Backends,
+    /// To the task that holds the call.
+    calls: mpsc::UnboundedSender<call::Order>,
+    live: Mutex<call::Live>,
 }
 
 impl Drop for Inner {
@@ -128,6 +142,7 @@ impl Core {
         state.saved.next_instance = state.saved.next_instance.max(highest);
         state.instances = file.instances.into_iter().map(|i| Instance::new(i, Connection::Off)).collect();
         let (changes, receiver) = changes::channel();
+        let (calls, orders) = mpsc::unbounded_channel();
         let core = Self(Arc::new(Inner {
             state: RwLock::new(state),
             links: Mutex::default(),
@@ -145,7 +160,11 @@ impl Core {
             unsent: Mutex::default(),
             typed: Mutex::default(),
             http: OnceLock::new(),
+            backends: config.backends,
+            calls,
+            live: Mutex::default(),
         }));
+        core.0.rt.spawn(call::run(Arc::downgrade(&core.0), orders));
         core.0.start_tasks();
         Ok((core, receiver))
     }
@@ -171,6 +190,7 @@ impl Core {
         let _ = self
             .run(async move {
                 inner.release();
+                inner.hang_up().await;
                 let _ = tokio::time::timeout(Duration::from_secs(3), inner.flush_acks()).await;
                 inner.links.lock().clear();
                 let _ = tokio::task::spawn_blocking(move || inner.save()).await;
@@ -197,13 +217,16 @@ impl Core {
 
     pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) {
         let inner = &self.0;
-        let changed = {
+        let (changed, sound) = {
             let mut state = inner.state.write();
             let before = state.settings.clone();
             f(&mut state.settings);
             inner.tools.enable(state.settings.developer_mode);
-            before != state.settings
+            (before != state.settings, before.voice != state.settings.voice)
         };
+        if sound {
+            inner.order(call::Order::Refresh);
+        }
         if changed {
             inner.disk.changed(File::Config);
             inner.changes.send([Change::Settings], []);

@@ -200,9 +200,9 @@ impl Core {
 /// channel: whatever happens accumulates into one batch until it is taken.
 pub struct ChangeReceiver;
 /// A part of the state to look at again; only sent for what is displayed, badges excepted.
-pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), Presence, Relationships, Settings, Tabs, Secrets }
+pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), Presence, Relationships, Settings, Tabs, Call, Secrets }
 /// Something that happens once: a notification, an expired login, a form to fill...
-pub enum Notice { Notify(Notification), LoginExpired(InstanceId), Form(Box<Form>), .. }
+pub enum Notice { Notify(Notification), LoginExpired(InstanceId), Form(Box<Form>), CallEnded { channel: Key, why: CallEnd }, .. }
 
 /// Called synchronously from the network side, without any lock, must return fast. All have a default.
 pub trait Hooks: Send + Sync {
@@ -257,8 +257,45 @@ Numbers of one instance mean nothing on another. A message forwarded elsewhere g
 through `markup::portable`, which writes mentions, channels, roles and custom emoji
 by their name, and it leaves without the right to notify anyone.
 
+**The call.** There is one at most, whatever the number of accounts and panes. One task (`core::call`)
+holds it: it asks the main gateway for a place, then joins `client::voice` to the sound engine. It
+sleeps without a call, and knows nothing of the window: closing it changes nothing.
+
+```rust
+impl Core {
+    pub fn join_call(&self, channel: Key) -> Result<()>;      // leaves the former one, on any instance; also moves
+    pub fn leave_call(&self);
+    pub fn mute_self(&self, muted: bool); pub fn deafen_self(&self, deafened: bool);   // kept from one call to the next
+    pub fn hear_person(&self, sound: PersonSound);            // { person: Key, volume: 0 to 4, muted }, for us only
+    pub fn push_to_talk(&self, held: bool); pub fn test_microphone(&self, on: bool);   // the test works without a call too
+    pub async fn sound_devices(&self) -> Result<Devices>;
+    pub fn sound_levels(&self) -> Option<Levels>; pub fn call_measures(&self) -> CallMeasures;   // asked while displayed
+}
+pub struct Call { pub channel: Key, pub guild: Key, pub status: CallStatus /* Joining | Connected | Reconnecting */,
+                  pub since: Option<u64> /* Unix ms: the timer */, pub encrypted: Option<bool>, pub code: Option<String>,
+                  pub people: BTreeMap<Snowflake, InCall /* { state, speaking } */>, pub speaking: bool }
+```
+
+- To read: `State::call`, `State::sound` (our devices, and whether one failed), `Saved::muted` and
+  `deafened`, `Settings::voice` (devices, cleaning, threshold or key to talk, volumes, all in
+  `config.toml`; change it with `update_settings`, a call follows at once). All of it is announced by
+  `Change::Call`, except settings. `GuildState::voice` says who is in each channel, and who is muted.
+- `since` starts when we are connected to a channel. A cut or another voice server does not change
+  it, another channel does. It says nothing of how long the others have been there: no event we read tells it.
+- `State::call_refused` says beforehand why a channel cannot be joined. Afterwards, it is a
+  `Notice::CallEnded`, never sent for what the user did.
+- `people` are those of the encryption group, who may differ from those the server shows.
+  `encrypted: Some(false)` and `PersonState::Unreadable` are to be shown as problems.
+- Someone silenced by the server, or without the permission to speak, is not captured either: the
+  microphone closes.
+- When a connection is lost: `client::voice` repairs what it can; a lost session is asked for again,
+  once; a new session of the main gateway asks for the place again. After five minutes without a
+  connection, the call is over. Another device of the account that joins ends it here.
+- `CoreConfig::backends` gives the sound devices: those of the computer, or `Synthetic`. Tests of
+  whole calls are in `crates/core/tests/calls`, through a network that is cut and loses packets.
+
 Data directory: `config.toml` (settings, instances, no secrets), `state.json`
-(tabs and panes, last channels, drafts, GIF favourites), `plugins/`, `themes/`, `translator/`
+(tabs and panes, last channels, drafts, GIF favourites, whether we are muted), `plugins/`, `themes/`, `translator/`
 (language packs), `cache/`
 (pictures already seen, oldest out first, within the size chosen in the settings).
 

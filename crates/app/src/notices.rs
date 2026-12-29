@@ -11,6 +11,8 @@ pub fn received(notice: Notice, cx: &mut App) {
         Notice::Notify(notification) => background::notify::message(notification, cx),
         // The banner of the instance says it, for as long as it lasts.
         Notice::LoginExpired(_) => {}
+        // Nothing joins a call from the window yet.
+        Notice::CallEnded { .. } => {}
         Notice::ActionRequired(_, message) => toast(message, cx),
         Notice::SaveFailed => toast(cx.t(crate::i18n::errors::SAVE_FAILED), cx),
         Notice::Autocomplete { nonce, choices, .. } => {

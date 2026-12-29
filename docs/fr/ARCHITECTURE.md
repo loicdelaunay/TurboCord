@@ -216,9 +216,9 @@ impl Core {
 /// n'est pas un canal : tout ce qui se passe s'accumule dans un seul lot jusqu'à ce qu'il soit pris.
 pub struct ChangeReceiver;
 /// Une partie de l'état à regarder de nouveau ; envoyé seulement pour ce qui est affiché, sauf les pastilles.
-pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), Presence, Relationships, Settings, Tabs, Secrets }
+pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), Presence, Relationships, Settings, Tabs, Call, Secrets }
 /// Ce qui n'arrive qu'une fois : une notification, une connexion expirée, un formulaire à remplir...
-pub enum Notice { Notify(Notification), LoginExpired(InstanceId), Form(Box<Form>), .. }
+pub enum Notice { Notify(Notification), LoginExpired(InstanceId), Form(Box<Form>), CallEnded { channel: Key, why: CallEnd }, .. }
 
 /// Appelés de façon synchrone côté réseau, sans aucun verrou ; doivent répondre vite. Tous ont une implémentation par défaut.
 pub trait Hooks: Send + Sync {
@@ -279,8 +279,50 @@ Les identifiants d'une instance ne veulent rien dire sur une autre. Un message t
 ailleurs passe par `markup::portable`, qui écrit les mentions, les salons, les rôles et les
 emojis personnalisés par leur nom, et il part sans le droit de notifier qui que ce soit.
 
+**L'appel.** Il y en a un au plus, quel que soit le nombre de comptes et de volets. Une seule tâche
+(`core::call`) le détient : elle demande une place à la gateway principale, puis relie
+`client::voice` au moteur de son. Elle dort quand il n'y a pas d'appel, et ne sait rien de la
+fenêtre : la fermer n'y change rien.
+
+```rust
+impl Core {
+    pub fn join_call(&self, channel: Key) -> Result<()>;      // quitte l'appel précédent, sur n'importe quelle instance ; sert aussi à se déplacer
+    pub fn leave_call(&self);
+    pub fn mute_self(&self, muted: bool); pub fn deafen_self(&self, deafened: bool);   // gardés d'un appel à l'autre
+    pub fn hear_person(&self, sound: PersonSound);            // { person: Key, volume: 0 à 4, muted }, pour vous seul
+    pub fn push_to_talk(&self, held: bool); pub fn test_microphone(&self, on: bool);   // le test marche aussi sans appel
+    pub async fn sound_devices(&self) -> Result<Devices>;
+    pub fn sound_levels(&self) -> Option<Levels>; pub fn call_measures(&self) -> CallMeasures;   // demandés tant qu'ils sont affichés
+}
+pub struct Call { pub channel: Key, pub guild: Key, pub status: CallStatus /* Joining | Connected | Reconnecting */,
+                  pub since: Option<u64> /* ms Unix : le chronomètre */, pub encrypted: Option<bool>, pub code: Option<String>,
+                  pub people: BTreeMap<Snowflake, InCall /* { state, speaking } */>, pub speaking: bool }
+```
+
+- À lire : `State::call`, `State::sound` (vos appareils, et si l'un est en panne), `Saved::muted` et
+  `deafened`, `Settings::voice` (appareils, nettoyage, seuil ou touche pour parler, volumes, le tout
+  dans `config.toml` ; à changer par `update_settings`, l'appel suit aussitôt). `Change::Call`
+  annonce tout cela, sauf les réglages. `GuildState::voice` dit qui est dans chaque salon, et qui a
+  son micro coupé.
+- `since` part du moment où vous êtes connecté à un salon. Une coupure ou un autre serveur vocal n'y
+  change rien, un autre salon si. Il ne dit pas depuis quand les autres sont là : aucun des
+  évènements lus ne l'indique.
+- `State::call_refused` dit d'avance pourquoi un salon ne peut pas être rejoint. Ensuite, c'est un
+  `Notice::CallEnded`, jamais envoyé pour ce que l'utilisateur a fait lui-même.
+- `people` contient les personnes du groupe de chiffrement, qui peuvent différer de celles que montre
+  le serveur. `encrypted: Some(false)` et `PersonState::Unreadable` sont à montrer comme des problèmes.
+- Une personne rendue muette par le serveur, ou qui n'a pas la permission de parler, n'est pas
+  enregistrée non plus : son micro se ferme.
+- Quand une connexion est perdue : `client::voice` répare ce qu'il peut ; une session perdue est
+  redemandée, une fois ; une nouvelle session de la gateway principale redemande la place. Après cinq
+  minutes sans connexion, l'appel est terminé. Un autre appareil du compte qui rejoint un appel met
+  fin à celui-ci.
+- `CoreConfig::backends` donne les appareils de son : ceux de l'ordinateur, ou `Synthetic`. Les tests
+  d'appels entiers sont dans `crates/core/tests/calls`, à travers un réseau que l'on coupe et qui
+  perd des paquets.
+
 Dossier de données : `config.toml` (réglages, instances, aucun secret), `state.json`
-(onglets et volets, derniers salons, brouillons, GIF favoris), `plugins/`, `themes/`,
+(onglets et volets, derniers salons, brouillons, GIF favoris, micro et son coupés ou non), `plugins/`, `themes/`,
 `translator/` (packs de langue), `cache/` (images déjà vues, les plus anciennes partent d'abord, dans la limite de taille
 choisie dans les réglages).
 

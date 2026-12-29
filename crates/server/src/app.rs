@@ -143,6 +143,7 @@ impl App {
         transaction.commit()?;
 
         let cx = Ctx { app: self, conn: &conn };
+        let changed: Vec<_> = reloaded.iter().map(|(id, _)| *id).collect();
         for (id, state) in reloaded {
             for revealed in self.hub.replace_guild(id, state)? {
                 voice::states::reveal(&cx, revealed.user, &revealed.hidden, false)?;
@@ -154,7 +155,6 @@ impl App {
                     gateway::ThreadListSync { guild_id: id, channel_ids: Some(revealed.channels), threads, members };
                 self.hub.publish(&Audience::user(revealed.user), &Packet::new("THREAD_LIST_SYNC", &sync)?);
             }
-            voice::states::review(&cx, id)?;
             self.refresh_lists(id);
         }
         for user in effects.friends {
@@ -162,6 +162,10 @@ impl App {
         }
         for (audience, packet) in effects.events {
             self.hub.publish(&audience, &packet);
+        }
+        // Whoever has to leave a call was first told why: a permission, a channel or a guild less.
+        for id in changed {
+            voice::states::review(&cx, id)?;
         }
         for change in effects.voices {
             voice::states::apply(&cx, change)?;

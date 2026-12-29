@@ -239,6 +239,10 @@ cargo run --release -p turbocord-audio --example talk -- 10 people=3  # s'entend
 cargo run --release -p turbocord-audio --example talk -- 10 in=voice.wav out=result.wav   # avec des fichiers seulement
 ```
 
+`cargo test -p turbocord-core --test calls` fait passer des appels entiers entre plusieurs
+applications et le vrai serveur, dans le temps qu'ils prennent. Un de ces tests, ignoré, rejoint un
+appel avec autre chose : un bot, ou un autre client.
+
 `cargo test --release -p turbocord-audio costs -- --ignored --nocapture` donne le coût de chaque
 étape. Les compilations « release » comptent ici : voyez les niveaux d'optimisation dans
 [VOICE.md](VOICE.md#budget).

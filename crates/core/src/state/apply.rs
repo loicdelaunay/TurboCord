@@ -320,8 +320,9 @@ impl State {
             | Event::CommandsChanged(_)
             | Event::RateLimited(_)
             | Event::WebhooksUpdate(_)
-            // Calls are still to come: see docs/VOICE.md.
+            // For `core::call`.
             | Event::VoiceServerUpdate(_)
+            // Calls of private channels, video and streams are still to come: see docs/VOICE.md.
             | Event::CallCreate(_)
             | Event::CallUpdate(_)
             | Event::CallDelete(_)

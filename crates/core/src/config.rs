@@ -71,6 +71,7 @@ settings! {
         chat: ChatSettings = ChatSettings::default(),
         extensions: ExtensionSettings = ExtensionSettings::default(),
         features: FeatureSettings = FeatureSettings::default(),
+        voice: VoiceSettings = VoiceSettings::default(),
     }
 
     NotificationSettings {
@@ -129,6 +130,18 @@ settings! {
         languages_read: BTreeSet<String> = BTreeSet::new(),
     }
 
+    /// Of every call, whatever the server.
+    VoiceSettings {
+        /// Devices, their volume, cleaning, and when the microphone is sent.
+        sound: turbocord_audio::Settings = turbocord_audio::Settings::default(),
+        /// The key to hold to talk, as the interface writes it.
+        talk_key: Option<String> = None,
+        /// Short sounds when someone comes or goes, and when muting oneself.
+        cues: bool = true,
+        /// The people heard otherwise than as they are. Change it with [`Self::hear`].
+        people: Vec<PersonSound> = Vec::new(),
+    }
+
     ExtensionSettings {
         /// The list of extensions that comes with TurboCord.
         own_list: bool = true,
@@ -145,6 +158,45 @@ settings! {
         folder: Option<PathBuf> = None,
         /// Leaves out what the providers find unsuitable for everyone.
         safe: bool = true,
+    }
+}
+
+/// How we chose to hear someone. A number of one server means nothing on another: it goes with
+/// the instance.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct PersonSound {
+    pub person: Key,
+    /// From 0 to [`turbocord_audio::MAX_VOLUME`], 1 being as they are.
+    pub volume: f32,
+    #[serde(default)]
+    pub muted: bool,
+}
+
+impl PersonSound {
+    fn unchanged(person: Key) -> Self {
+        Self { person, volume: 1.0, muted: false }
+    }
+}
+
+impl VoiceSettings {
+    /// The oldest choices go first.
+    const MAX_PEOPLE: usize = 1000;
+
+    /// How we hear someone.
+    pub fn heard(&self, person: Key) -> PersonSound {
+        self.people.iter().find(|p| p.person == person).copied().unwrap_or(PersonSound::unchanged(person))
+    }
+
+    /// Chooses how to hear someone, from now on.
+    pub fn hear(&mut self, mut sound: PersonSound) {
+        sound.volume =
+            if sound.volume.is_finite() { sound.volume.clamp(0.0, turbocord_audio::MAX_VOLUME) } else { 1.0 };
+        self.people.retain(|p| p.person != sound.person);
+        if sound != PersonSound::unchanged(sound.person) {
+            self.people.push(sound);
+        }
+        let excess = self.people.len().saturating_sub(Self::MAX_PEOPLE);
+        self.people.drain(..excess);
     }
 }
 
@@ -240,6 +292,9 @@ pub struct Saved {
     pub gif_favourites: Vec<GifItem>,
     /// Most recent first.
     pub recent_emojis: Vec<String>,
+    /// Our microphone and the others, in calls: kept from one to the next. Being deafened mutes too.
+    pub muted: bool,
+    pub deafened: bool,
     /// Position of the window or anything else that only the interface understands.
     pub interface: Value,
 }
@@ -337,9 +392,36 @@ mod tests {
             connect: true,
             endpoints: Endpoints::discord(),
         });
-        let text = toml::to_string_pretty(&config).unwrap();
-        let (read, lost) = tolerant::<ConfigFile>(toml::from_str(&text).unwrap());
-        assert_eq!((read, lost), (config, false));
+        let voice = &mut config.settings.voice;
+        voice.sound.input = Some(turbocord_audio::DeviceId("a card".into()));
+        voice.hear(PersonSound { person: Key::new(InstanceId(1), Snowflake(5)), volume: 1.25, muted: true });
+        use turbocord_audio::Activation::{PushToTalk, Voice};
+        for activation in [Voice { threshold: None }, Voice { threshold: Some(-42.5) }, PushToTalk { release: 200 }] {
+            config.settings.voice.sound.activation = activation;
+            let text = toml::to_string_pretty(&config).unwrap();
+            let (read, lost) = tolerant::<ConfigFile>(toml::from_str(&text).unwrap());
+            assert_eq!((read, lost), (config.clone(), false));
+        }
+    }
+
+    #[test]
+    fn how_people_are_heard_belongs_to_one_instance() {
+        let mut voice = VoiceSettings::default();
+        let [here, there] = [1, 2].map(|instance| Key::new(InstanceId(instance), Snowflake(5)));
+        let sound = |person, volume| PersonSound { person, volume, muted: false };
+        voice.hear(sound(here, 0.5));
+        voice.hear(sound(here, 1.5));
+        assert_eq!((voice.heard(here).volume, voice.heard(there).volume), (1.5, 1.0));
+        voice.hear(sound(there, f32::NAN));
+        voice.hear(sound(here, -3.0));
+        assert_eq!(voice.people, [sound(here, 0.0)]);
+        voice.hear(sound(here, 1.0));
+        assert!(voice.people.is_empty());
+        for id in 0..2000 {
+            voice.hear(sound(here.with(Snowflake(id)), 2.0));
+        }
+        assert_eq!((voice.people.len(), voice.heard(here).volume), (1000, 1.0));
+        assert_eq!(voice.heard(here.with(Snowflake(1999))).volume, 2.0);
     }
 
     #[test]

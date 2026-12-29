@@ -26,15 +26,18 @@ mod tabs;
 pub use changes::{Change, ChangeReceiver, Changes, Form, Notice};
 pub use config::{
     Animations, Appearance, ChatSettings, Density, ExtensionList, ExtensionSettings, FeatureSettings, GifSettings,
-    InstanceConfig, Language, NotificationSettings, RailEntry, RailFolder, RailSection, Saved, Settings,
-    UpdateSettings,
+    InstanceConfig, Language, NotificationSettings, PersonSound, RailEntry, RailFolder, RailSection, Saved, Settings,
+    UpdateSettings, VoiceSettings,
 };
-pub use core::{Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, Unfinished, WeakCore};
+pub use core::{
+    Backends, CallMeasures, Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, Unfinished, WeakCore,
+};
 pub use error::{Error, Result};
 pub use hooks::{DeleteDecision, Hooks, NoHooks};
 pub use panes::{Axis, Layout, MAX_PANES, PaneId, Part, Side, Split};
 pub use secrets::{MemoryStore, SecretStore, SystemKeyring};
 pub use state::{State, View};
 pub use tabs::{Location, Pane, Tab, TabId, Tabs};
+pub use turbocord_audio as audio;
 pub use turbocord_client as client;
 pub use turbocord_model::{InstanceId, Key, Snowflake};

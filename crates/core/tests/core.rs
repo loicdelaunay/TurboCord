@@ -10,7 +10,7 @@ use turbocord_core::{
     client::{CustomStatus, Upload},
     clock,
     gif::GifSource,
-    state::{Connection, Delivery, RailItem, SendFailure},
+    state::{CallEnd, CallStatus, Connection, Delivery, RailItem, SendFailure},
 };
 use turbocord_model::{Event, Message, Status};
 
@@ -902,4 +902,65 @@ async fn the_address_of_another_server_does_not_redirect_an_account() {
     app.until(|c| c.read(|s| s.instance(id).unwrap().connection == Connection::Online)).await;
     assert_eq!(evil.tokens(), Vec::<String>::new());
     assert!(evil.commands(2).is_empty(), "the token went to the other server");
+}
+
+/// What a hostile or a broken server can say about a call. Real ones are in `calls`.
+#[tokio::test]
+async fn a_call_only_follows_its_own_server_and_session() {
+    const LOUNGE: u64 = 20;
+    let (red, blue) = (Server::start("red").await, Server::start("blue").await);
+    let mut app = App::plain().await;
+    let (r, b) = (app.join(&red).await, app.join(&blue).await);
+    let lounge = |id: u64| json!({ "id": id.to_string(), "type": 2, "name": "Lounge", "guild_id": GUILD.to_string() });
+    for server in [&red, &blue] {
+        server.dispatch("CHANNEL_CREATE", lounge(LOUNGE));
+        server.dispatch("CHANNEL_CREATE", lounge(LOUNGE + 1));
+    }
+    let (here, there) = (key(r, LOUNGE), key(b, LOUNGE));
+    app.until(|c| c.read(|s| s.channel(here).is_some() && s.channel(there).is_some())).await;
+    assert!(matches!(app.core.join_call(key(r, GENERAL)), Err(Error::Call(CallEnd::Gone))));
+    assert!(matches!(app.core.join_call(key(r, 99)), Err(Error::Call(CallEnd::Gone))));
+    let state = |session: &str, channel: Option<u64>| {
+        let channel = channel.map(|c| c.to_string());
+        json!({ "guild_id": GUILD.to_string(), "user_id": ME.to_string(), "session_id": session, "channel_id": channel })
+    };
+    let offer =
+        |endpoint: Option<&str>| json!({ "token": "hush", "guild_id": GUILD.to_string(), "endpoint": endpoint });
+
+    app.core.join_call(here).unwrap();
+    app.until(|_| red.commands(4).len() == 1).await;
+    let asked =
+        json!({ "guild_id": "10", "channel_id": "20", "self_mute": false, "self_deaf": false, "self_video": false });
+    assert_eq!((red.commands(4)[0].clone(), blue.commands(4).len()), (asked, 0));
+    // Another server, another device, another channel, then nothing to connect to.
+    blue.dispatch("VOICE_SERVER_UPDATE", offer(Some("example.org")));
+    blue.dispatch("VOICE_STATE_UPDATE", state("session-of-red", None));
+    red.dispatch("VOICE_STATE_UPDATE", state("another", Some(LOUNGE)));
+    red.dispatch("VOICE_STATE_UPDATE", state("session-of-red", Some(LOUNGE + 1)));
+    red.dispatch("VOICE_STATE_UPDATE", state("session-of-red", None));
+    red.dispatch("VOICE_STATE_UPDATE", state("session-of-red", Some(LOUNGE)));
+    red.dispatch("VOICE_SERVER_UPDATE", offer(None));
+    red.dispatch("CHANNEL_CREATE", lounge(LOUNGE + 2));
+    app.until(|c| c.read(|s| s.channel(key(r, LOUNGE + 2)).is_some())).await;
+    app.drain().await;
+    let call = app.core.read(|s| s.call.clone()).unwrap();
+    assert_eq!((call.channel, call.status, call.since), (here, CallStatus::Joining, None));
+    // The token of a call only goes to its own server.
+    red.dispatch("VOICE_SERVER_UPDATE", offer(Some("voice.example.org:443")));
+    app.until(|c| c.read(|s| s.call.is_none())).await;
+    let (changes, notices) = app.drain().await;
+    assert!(changes.contains(&Change::Call));
+    assert_eq!(notices, [Notice::CallEnded { channel: here, why: CallEnd::Incompatible }]);
+    app.until(|_| red.commands(4).last().is_some_and(|c| c["channel_id"].is_null())).await;
+
+    // Muted beforehand, which the server is told. Then it does not answer.
+    app.core.mute_self(true);
+    app.core.join_call(there).unwrap();
+    app.until(|_| blue.commands(4).len() == 1).await;
+    assert_eq!(blue.commands(4)[0]["self_mute"], true);
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    assert!(app.core.read(|s| s.call.is_some()));
+    app.until(|c| c.read(|s| s.call.is_none())).await;
+    assert_eq!(app.drain().await.1, [Notice::CallEnded { channel: there, why: CallEnd::NoAnswer }]);
+    assert_eq!((red.commands(4).len(), blue.commands(4).len()), (2, 2));
 }

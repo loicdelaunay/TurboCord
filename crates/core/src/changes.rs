@@ -1,6 +1,9 @@
 //! What tells the interface to look at the state again.
 
-use crate::{InstanceId, Key, state::Notification};
+use crate::{
+    InstanceId, Key,
+    state::{CallEnd, Notification},
+};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -38,6 +41,9 @@ pub enum Change {
     Relationships,
     Settings,
     Tabs,
+    /// The call, who talks in it, or our devices. Who comes and goes in the channels of a guild is
+    /// a [`Self::Channels`].
+    Call,
     /// The keyring stopped or started working.
     Secrets,
 }
@@ -59,6 +65,8 @@ pub enum Notice {
     InteractionDone { instance: InstanceId, nonce: Option<String> },
     /// An application did not answer.
     InteractionFailed { instance: InstanceId, nonce: Option<String> },
+    /// The call is over, or never began, for a reason that is not the user's.
+    CallEnded { channel: Key, why: CallEnd },
     /// Settings could not be written on the disk.
     SaveFailed,
 }

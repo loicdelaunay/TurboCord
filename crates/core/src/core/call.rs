@@ -1,0 +1,945 @@
+//! The call: at most one, whatever the number of accounts. Asks the main gateway for a place, then
+//! joins the voice connection of the client and the sound engine, and keeps them going.
+//!
+//! One task owns all of it and takes orders one at a time: those of the user, what the gateways say
+//! about us, and what the engine tells. It does not know whether there is a window.
+
+use super::{Core, Inner};
+use crate::{
+    Change, Error, InstanceId, Key, Notice, PersonSound, Result,
+    clock::now_ms,
+    devtools::Probe,
+    disk::File,
+    state::{Call, CallEnd, CallStatus, Connection, InCall, Sound, State},
+};
+use parking_lot::Mutex;
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::{Instant, sleep_until},
+};
+use turbocord_audio::{
+    self as audio, Backend, Controls, Cue, Devices, Encoded, Engine, Host, Levels, Received, Source,
+};
+use turbocord_client::voice::{
+    self, Access, Options, Reason, Receive, Sender, SoundFrame, SpeakingFlags, Status, Target, VoiceEvent, VoiceHandle,
+    Want,
+};
+use turbocord_model::{
+    Event, Secret, Snowflake, VoiceState,
+    gateway::{UpdateVoiceState, VoiceServerUpdate},
+    voice::close,
+};
+
+/// For the main gateway to answer. A full channel gets no answer at all.
+const ANSWER: Duration = Duration::from_secs(10);
+/// For it to say where we were moved, once the voice server let go of us.
+const MOVE: Duration = Duration::from_secs(5);
+/// For another voice server, once told that the former one went away.
+const REPLACEMENT: Duration = Duration::from_secs(60);
+/// Without a connection for that long, we have left.
+const LOST: Duration = Duration::from_secs(300);
+/// A connection that lasted this long was a good one: the next failure is a new one.
+const STABLE: Duration = Duration::from_secs(30);
+/// Of the last sound, before the devices close.
+const FAREWELL: Duration = Duration::from_millis(900);
+/// Some sound servers never answer.
+const DEVICES: Duration = Duration::from_secs(5);
+
+/// Opens the devices of the computer, or others in tests.
+pub type Backends = Arc<dyn Fn() -> Box<dyn Backend> + Send + Sync>;
+
+pub(super) enum Order {
+    Join {
+        channel: Key,
+        guild: Key,
+    },
+    /// Answers once it is done.
+    Leave(Option<oneshot::Sender<()>>),
+    /// The settings changed, or whether we are muted.
+    Refresh,
+    /// The key to talk is held, or not any more.
+    Talk(bool),
+    Test(bool),
+    Gateway(InstanceId, Signal),
+    /// From the engine of that number.
+    Engine(u64, audio::Event),
+}
+
+/// What the main gateway of an instance says that matters to a call.
+pub(super) enum Signal {
+    /// A new session, under that name: we are in no channel.
+    Session(Secret),
+    /// The same session is back.
+    Resumed,
+    /// Our own place, on this device or another one.
+    Place(Box<VoiceState>),
+    Server(VoiceServerUpdate),
+    /// Channels changed.
+    Channels,
+    /// The user went offline, or removed the account.
+    Closed,
+}
+
+impl Signal {
+    /// `me` is only known once the first session started.
+    pub fn of(event: &Event, me: Option<Snowflake>) -> Option<Self> {
+        Some(match event {
+            Event::Ready(ready) => Self::Session(Secret::new(ready.session_id.clone())),
+            Event::VoiceStateUpdate(state) if Some(state.user_id) == me => Self::Place(Box::new(state.clone())),
+            Event::VoiceServerUpdate(update) => Self::Server(update.clone()),
+            Event::GuildDelete(_) | Event::ChannelDelete(_) | Event::ChannelUpdate(_) => Self::Channels,
+            _ => return None,
+        })
+    }
+}
+
+/// What others may look at, without asking the task.
+#[derive(Default)]
+pub(super) struct Live {
+    engine: Option<Arc<Engine>>,
+    line: Option<Arc<VoiceHandle>>,
+}
+
+impl Live {
+    /// The network changed, or the computer woke up.
+    pub fn poke(&self) {
+        if let Some(line) = &self.line {
+            line.poke();
+        }
+    }
+}
+
+/// For the developer mode.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct CallMeasures {
+    pub network: Option<voice::Measures>,
+    pub sound: Option<audio::Measures>,
+}
+
+impl Core {
+    /// Joins a voice channel, leaving the one where we were, on any instance. Returns at once: what
+    /// follows is in [`State::call`], or a [`Notice::CallEnded`].
+    pub fn join_call(&self, channel: Key) -> Result<()> {
+        let guild = self.read(|state| {
+            let instance = state.instance(channel.instance).ok_or(Error::UnknownInstance)?;
+            if instance.connection != Connection::Online {
+                return Err(Error::LoggedOut);
+            }
+            if state.call.as_ref().is_some_and(|call| call.channel == channel) {
+                return Ok(None);
+            }
+            match state.call_refused(channel) {
+                Some(why) => Err(why.into()),
+                None => Ok(state.guild_of(channel)),
+            }
+        })?;
+        if let Some(guild) = guild {
+            self.0.order(Order::Join { channel, guild });
+        }
+        Ok(())
+    }
+
+    pub fn leave_call(&self) {
+        self.0.order(Order::Leave(None));
+    }
+
+    /// Closes our microphone, in this call and the next ones. Speaking again means hearing again.
+    pub fn mute_self(&self, muted: bool) {
+        self.switch(|saved| (muted, saved.1 && muted));
+    }
+
+    /// Hears nobody any more, and closes the microphone meanwhile.
+    pub fn deafen_self(&self, deafened: bool) {
+        self.switch(|saved| (saved.0, deafened));
+    }
+
+    fn switch(&self, change: impl FnOnce((bool, bool)) -> (bool, bool)) {
+        {
+            let saved = &mut self.0.state.write().saved;
+            let before = (saved.muted, saved.deafened);
+            (saved.muted, saved.deafened) = change(before);
+            if before == (saved.muted, saved.deafened) {
+                return;
+            }
+        }
+        self.0.disk.changed(File::State);
+        self.0.changes.send([Change::Call], []);
+        self.0.order(Order::Refresh);
+    }
+
+    /// How we hear someone, now and in the next calls on that instance.
+    pub fn hear_person(&self, sound: PersonSound) {
+        self.update_settings(|settings| settings.voice.hear(sound));
+    }
+
+    /// The key to talk is held, or not any more. Only matters when the settings ask for one.
+    pub fn push_to_talk(&self, held: bool) {
+        self.0.order(Order::Talk(held));
+    }
+
+    /// Lets us hear our own microphone. During a call, nobody else hears it meanwhile.
+    pub fn test_microphone(&self, on: bool) {
+        self.0.order(Order::Test(on));
+    }
+
+    /// To be asked while it is displayed, at the pace of the display. `None` outside of a call or a test.
+    pub fn sound_levels(&self) -> Option<Levels> {
+        self.0.live.lock().engine.as_ref().map(|engine| engine.levels())
+    }
+
+    pub fn call_measures(&self) -> CallMeasures {
+        let live = self.0.live.lock();
+        CallMeasures {
+            network: live.line.as_ref().map(|line| line.measures()),
+            sound: live.engine.as_ref().map(|engine| engine.measures()),
+        }
+    }
+
+    /// The microphones and speakers of this computer, to choose one in the settings.
+    pub async fn sound_devices(&self) -> Result<Devices> {
+        let (backends, (answer, answered)) = (self.0.backends.clone(), oneshot::channel());
+        // A thread of its own, to be left behind if the sound server never answers.
+        std::thread::Builder::new().name("sound-devices".into()).spawn(move || {
+            let _ = answer.send(backends().devices());
+        })?;
+        let wait = self.run(async move { tokio::time::timeout(DEVICES, answered).await }).await?;
+        let devices = wait.ok().and_then(|answer| answer.ok());
+        Ok(devices.unwrap_or_else(|| Err(audio::Error::Other("the sound system does not answer".into())))?)
+    }
+}
+
+impl Inner {
+    pub(super) fn order(&self, order: Order) {
+        // Refused once everything is closing.
+        let _ = self.calls.send(order);
+    }
+
+    /// Leaves the call, and waits for the server to be told.
+    pub(super) async fn hang_up(&self) {
+        let (done, left) = oneshot::channel();
+        self.order(Order::Leave(Some(done)));
+        let _ = tokio::time::timeout(Duration::from_secs(1), left).await;
+    }
+}
+
+/// Runs for as long as the application, and does nothing without a call.
+pub(super) async fn run(inner: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<Order>) {
+    let mut calls = Calls {
+        inner,
+        sessions: HashMap::new(),
+        here: None,
+        sound: None,
+        numbers: 0,
+        devices: Sound::default(),
+        heard: BTreeSet::new(),
+        talking: false,
+        testing: false,
+    };
+    loop {
+        let deadline = calls.deadline();
+        let events = calls.here.as_mut().and_then(|here| here.line.as_mut()).map(|line| &mut line.events);
+        let wake = tokio::select! {
+            order = orders.recv() => match order {
+                Some(order) => Wake::Order(order),
+                None => return,
+            },
+            event = next(events) => Wake::Line(event),
+            () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => Wake::Time,
+        };
+        let Some(inner) = calls.inner.upgrade() else { return };
+        let mut done = None;
+        match wake {
+            Wake::Order(Order::Leave(answer)) => {
+                calls.end(&inner, None, true);
+                done = answer;
+            }
+            Wake::Order(order) => calls.order(&inner, order),
+            Wake::Line(Some(event)) => calls.line_event(&inner, event),
+            // It always says why it ends: this is for a runtime that is closing.
+            Wake::Line(None) => calls.closed(&inner, Reason::Unreachable),
+            Wake::Time => calls.time(&inner),
+        }
+        calls.settle(&inner);
+        calls.show(&inner);
+        if let Some(done) = done {
+            let _ = done.send(());
+        }
+    }
+}
+
+enum Wake {
+    Order(Order),
+    Line(Option<VoiceEvent>),
+    Time,
+}
+
+async fn next(events: Option<&mut mpsc::Receiver<VoiceEvent>>) -> Option<VoiceEvent> {
+    match events {
+        Some(events) => events.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+struct Calls {
+    inner: Weak<Inner>,
+    /// How each main gateway names our connection: it tells our places from those of other devices.
+    sessions: HashMap<InstanceId, Secret>,
+    here: Option<Here>,
+    sound: Option<Running>,
+    /// Numbers the engines.
+    numbers: u64,
+    devices: Sound,
+    /// Those whom the engine plays now.
+    heard: BTreeSet<Snowflake>,
+    talking: bool,
+    testing: bool,
+}
+
+/// The call, from the moment it is wanted.
+struct Here {
+    /// As shown.
+    call: Call,
+    /// Our place, once the server confirmed it.
+    place: Option<VoiceState>,
+    line: Option<Line>,
+    /// Where to connect, received before our place.
+    offer: Option<Offer>,
+    /// By when the main gateway must have said something, and what it means otherwise.
+    expected: Option<(Instant, CallEnd)>,
+    /// To be asked once the main gateway is back.
+    unasked: bool,
+    /// Asked once more after a failure: not twice in a row.
+    again: bool,
+    /// Without a connection since.
+    lost: Option<Instant>,
+    /// Muted and deafened, as last told to the server.
+    told: (bool, bool),
+}
+
+struct Offer {
+    token: Secret,
+    endpoint: String,
+}
+
+/// A voice connection.
+struct Line {
+    handle: Arc<VoiceHandle>,
+    events: mpsc::Receiver<VoiceEvent>,
+    ears: Arc<Ears>,
+    connected: Option<Instant>,
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.ears.closed.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The sound engine, and what it was last told.
+struct Running {
+    number: u64,
+    engine: Arc<Engine>,
+    /// Where our frames go.
+    mouth: Arc<Mutex<Option<Sender>>>,
+    settings: audio::Settings,
+    controls: Controls,
+    /// Numbers of people only mean something on one instance.
+    instance: Option<InstanceId>,
+    volumes: BTreeMap<Snowflake, f32>,
+    /// Nothing needs it any more: it only finishes the last sound.
+    until: Option<Instant>,
+}
+
+/// Gives the engine what the network receives.
+struct Ears {
+    playback: audio::Playback,
+    /// Some frames may still come from a connection that was replaced.
+    closed: AtomicBool,
+}
+
+impl Receive for Ears {
+    fn sound(&self, frame: SoundFrame<'_>) {
+        if !self.closed.load(Ordering::Relaxed) {
+            self.playback.push(Received {
+                source: Source { person: frame.user.0, screen: frame.screen },
+                ssrc: frame.ssrc,
+                sequence: frame.sequence,
+                timestamp: frame.timestamp,
+                data: frame.data,
+            });
+        }
+    }
+}
+
+/// What the engine calls, from its thread.
+struct Mouth {
+    number: u64,
+    sender: Arc<Mutex<Option<Sender>>>,
+    /// Weak: the engine must not keep the application open.
+    orders: mpsc::WeakUnboundedSender<Order>,
+}
+
+impl Host for Mouth {
+    fn encoded(&mut self, frame: Encoded<'_>) {
+        if let Some(sender) = &*self.sender.lock() {
+            sender.sound(frame.timestamp, frame.data);
+        }
+    }
+
+    fn event(&mut self, event: audio::Event) {
+        if let Some(orders) = self.orders.upgrade() {
+            let _ = orders.send(Order::Engine(self.number, event));
+        }
+    }
+}
+
+impl Here {
+    fn new(channel: Key, guild: Key) -> Self {
+        Self {
+            call: Call {
+                channel,
+                guild,
+                status: CallStatus::Joining,
+                since: None,
+                encrypted: None,
+                code: None,
+                people: BTreeMap::new(),
+                speaking: false,
+            },
+            place: None,
+            line: None,
+            offer: None,
+            expected: None,
+            unasked: false,
+            again: false,
+            lost: Some(Instant::now()),
+            told: (false, false),
+        }
+    }
+
+    /// The connection is over, and another one is to come.
+    fn cut(&mut self) {
+        self.line = None;
+        self.lost.get_or_insert_with(Instant::now);
+        self.call.status = if self.call.since.is_some() { CallStatus::Reconnecting } else { CallStatus::Joining };
+    }
+}
+
+impl Calls {
+    fn deadline(&self) -> Option<Instant> {
+        let here = self.here.as_ref();
+        let expected = here.and_then(|here| here.expected.as_ref()).map(|(at, _)| *at);
+        let lost = here.and_then(|here| here.lost).map(|since| since + LOST);
+        let farewell = self.sound.as_ref().and_then(|sound| sound.until);
+        [expected, lost, farewell].into_iter().flatten().min()
+    }
+
+    fn time(&mut self, inner: &Arc<Inner>) {
+        let now = Instant::now();
+        if self.sound.as_ref().is_some_and(|sound| sound.until.is_some_and(|until| until <= now)) {
+            self.silence(inner);
+        }
+        let Some(here) = &mut self.here else { return };
+        if let Some((_, why)) = here.expected.take_if(|(at, _)| *at <= now) {
+            let why = match why {
+                CallEnd::NoAnswer => inner.state.read().call_refused(here.call.channel).unwrap_or(CallEnd::NoAnswer),
+                why => why,
+            };
+            self.end(inner, Some(why), true);
+        } else if here.lost.is_some_and(|since| since + LOST <= now) {
+            self.end(inner, Some(CallEnd::Lost), true);
+        }
+    }
+
+    fn order(&mut self, inner: &Arc<Inner>, order: Order) {
+        match order {
+            Order::Join { channel, guild } => self.join(inner, channel, guild),
+            Order::Leave(_) | Order::Refresh => {}
+            Order::Talk(held) => self.talking = held,
+            Order::Test(on) => self.testing = on,
+            Order::Gateway(instance, signal) => self.signal(inner, instance, signal),
+            Order::Engine(number, event) => {
+                if self.sound.as_ref().is_some_and(|sound| sound.number == number) {
+                    self.engine_event(event);
+                }
+            }
+        }
+    }
+
+    fn engine_event(&mut self, event: audio::Event) {
+        let call = self.here.as_mut().map(|here| &mut here.call);
+        match event {
+            audio::Event::Input(state) => self.devices.microphone = state,
+            audio::Event::Output(state) => self.devices.speakers = state,
+            audio::Event::Speaking { source: None, on } => {
+                if let Some(call) = call {
+                    call.speaking = on;
+                }
+            }
+            audio::Event::Speaking { source: Some(source), on } => {
+                let user = Snowflake(source.person);
+                if on {
+                    self.heard.insert(user);
+                } else {
+                    self.heard.remove(&user);
+                }
+                if let Some(person) = call.and_then(|call| call.people.get_mut(&user)) {
+                    person.speaking = on;
+                }
+            }
+        }
+    }
+
+    // ---- The main gateway ----
+
+    fn join(&mut self, inner: &Arc<Inner>, channel: Key, guild: Key) {
+        if let Some(former) = self.here.take() {
+            if former.call.channel == channel {
+                self.here = Some(former);
+                return;
+            }
+            self.forget_people(&former.call);
+            if former.call.channel.instance != channel.instance {
+                Self::tell(inner, former.call.channel.instance, UpdateVoiceState::default());
+            }
+        }
+        self.here = Some(Here::new(channel, guild));
+        self.ask(inner);
+    }
+
+    /// Asks for the place we want, now or once the main gateway is back.
+    fn ask(&mut self, inner: &Arc<Inner>) {
+        let Some(here) = &mut self.here else { return };
+        let instance = here.call.channel.instance;
+        let online = inner.state.read().instance(instance).is_some_and(|i| i.connection == Connection::Online);
+        here.unasked = !online;
+        here.expected = online.then(|| (Instant::now() + ANSWER, CallEnd::NoAnswer));
+        if online {
+            self.announce(inner);
+        }
+    }
+
+    /// Tells the server where we are, and whether we are muted.
+    fn announce(&mut self, inner: &Arc<Inner>) {
+        let Some(here) = &mut self.here else { return };
+        here.told = switches(&inner.state.read());
+        let state = UpdateVoiceState {
+            guild_id: Some(here.call.guild.id),
+            channel_id: Some(here.call.channel.id),
+            self_mute: here.told.0,
+            self_deaf: here.told.1,
+            self_video: false,
+        };
+        Self::tell(inner, here.call.channel.instance, state);
+    }
+
+    fn tell(inner: &Arc<Inner>, instance: InstanceId, state: UpdateVoiceState) {
+        if let Some(link) = inner.links.lock().get(&instance) {
+            link.gateway.set_voice_state(state);
+        }
+    }
+
+    fn signal(&mut self, inner: &Arc<Inner>, instance: InstanceId, signal: Signal) {
+        if let Signal::Session(session) = &signal {
+            self.sessions.insert(instance, session.clone());
+        }
+        let Some(here) = self.here.as_mut().filter(|here| here.call.channel.instance == instance) else { return };
+        match signal {
+            Signal::Session(_) => {
+                // The server forgot our place. The sound goes on until it says where to connect.
+                here.place = None;
+                here.offer = None;
+                self.look(inner);
+                self.ask(inner);
+            }
+            Signal::Resumed if here.unasked => self.ask(inner),
+            Signal::Resumed => {}
+            Signal::Place(state) => self.placed(inner, *state),
+            Signal::Server(update) if update.guild_id == Some(here.call.guild.id) => {
+                let Some(endpoint) = update.endpoint else {
+                    // Another one is being found.
+                    here.cut();
+                    here.offer = None;
+                    here.expected = Some((Instant::now() + REPLACEMENT, CallEnd::Lost));
+                    return;
+                };
+                here.offer = Some(Offer { token: update.token, endpoint });
+                self.connect(inner);
+            }
+            Signal::Server(_) => {}
+            Signal::Channels => self.look(inner),
+            Signal::Closed => self.end(inner, None, false),
+        }
+    }
+
+    /// Whether the channel of the call is still there.
+    fn look(&mut self, inner: &Arc<Inner>) {
+        let Some(here) = &self.here else { return };
+        let channel = here.call.channel;
+        let there = inner.state.read().instance(channel.instance).is_some_and(|i| i.has_channel(channel.id));
+        if !there {
+            self.end(inner, Some(CallEnd::Gone), false);
+        }
+    }
+
+    /// The server says where our account is.
+    fn placed(&mut self, inner: &Arc<Inner>, state: VoiceState) {
+        let Some(here) = &mut self.here else { return };
+        if state.guild_id != Some(here.call.guild.id) {
+            return;
+        }
+        let ours = self.sessions.get(&here.call.channel.instance).is_some_and(|s| s.expose() == state.session_id);
+        // Until our place is confirmed, what comes is about where we were before asking.
+        let confirmed = here.place.is_some();
+        match state.channel_id {
+            Some(_) if !ours && confirmed => self.end(inner, Some(CallEnd::Elsewhere), false),
+            _ if !ours => {}
+            Some(channel) if channel == here.call.channel.id => {
+                here.place = Some(state);
+                self.connect(inner);
+            }
+            // Moved by someone. The server to connect to comes next.
+            Some(channel) if confirmed => {
+                let (channel, guild) = (here.call.channel.with(channel), here.call.guild);
+                let moved = Here {
+                    place: Some(state),
+                    expected: Some((Instant::now() + ANSWER, CallEnd::NoAnswer)),
+                    told: here.told,
+                    ..Here::new(channel, guild)
+                };
+                let former = std::mem::replace(here, moved);
+                self.forget_people(&former.call);
+            }
+            None if confirmed => {
+                let channel = here.call.channel;
+                let why = inner.state.read().call_refused(channel).filter(|why| *why != CallEnd::Full);
+                self.end(inner, Some(why.unwrap_or(CallEnd::Disconnected)), false);
+            }
+            _ => {}
+        }
+    }
+
+    /// Ends the call, and says why unless it was asked. `leaving` tells the server too.
+    fn end(&mut self, inner: &Arc<Inner>, why: Option<CallEnd>, leaving: bool) {
+        let Some(here) = self.here.take() else { return };
+        let channel = here.call.channel;
+        self.forget_people(&here.call);
+        if leaving {
+            Self::tell(inner, channel.instance, UpdateVoiceState::default());
+        }
+        if let Some(why) = why {
+            tracing::info!(%why, "call over");
+            inner.changes.send([], [Notice::CallEnded { channel, why }]);
+        }
+        self.play(inner, Cue::Disconnected);
+    }
+
+    // ---- The voice connection ----
+
+    /// Connects where the server said, once it confirmed our place.
+    fn connect(&mut self, inner: &Arc<Inner>) {
+        let Some(here) = self.here.as_mut().filter(|here| here.place.is_some() && here.offer.is_some()) else { return };
+        let instance = here.call.channel.instance;
+        let known = {
+            let state = inner.state.read();
+            state.instance(instance).map(|i| (i.config.endpoints.clone(), i.me.id))
+        };
+        let Some(((endpoints, user), session)) = known.zip(self.sessions.get(&instance).cloned()) else { return };
+        let Some(sound) = &self.sound else { return };
+        let Some(Offer { token, endpoint }) = here.offer.take() else { return };
+        here.expected = None;
+        here.unasked = false;
+        if here.line.is_some() {
+            here.cut();
+        }
+        let ears = Arc::new(Ears { playback: sound.engine.playback(), closed: AtomicBool::new(false) });
+        let target = Target::guild(here.call.guild.id, here.call.channel.id, Access { user, session, token, endpoint });
+        let options = Options {
+            inspector: Some(Arc::new(Probe { tools: inner.tools.clone(), instance })),
+            ..Options::new(ears.clone())
+        };
+        let (handle, events) = voice::connect(&inner.rt, &endpoints, target, options);
+        handle.sender().speaking(SpeakingFlags::MICROPHONE);
+        for person in &inner.state.read().settings.voice.people {
+            if person.muted && person.person.instance == instance {
+                handle.want(person.person.id, SILENT);
+            }
+        }
+        *sound.mouth.lock() = Some(handle.sender());
+        here.line = Some(Line { handle: Arc::new(handle), events, ears, connected: None });
+    }
+
+    fn line_event(&mut self, inner: &Arc<Inner>, event: VoiceEvent) {
+        let Some(here) = &mut self.here else { return };
+        match event {
+            VoiceEvent::Status(Status::Connected { encrypted, .. }) => {
+                if let Some(line) = &mut here.line {
+                    line.connected = Some(Instant::now());
+                }
+                here.lost = None;
+                here.call.status = CallStatus::Connected;
+                here.call.encrypted = Some(encrypted);
+                if here.call.since.is_none() {
+                    here.call.since = Some(now_ms());
+                    self.play(inner, Cue::Joined);
+                }
+            }
+            VoiceEvent::Status(Status::Connecting) => {}
+            VoiceEvent::Status(Status::Reconnecting) => {
+                here.lost.get_or_insert_with(Instant::now);
+                here.call.status = CallStatus::Reconnecting;
+            }
+            VoiceEvent::People(people) => {
+                let known = std::mem::take(&mut here.call.people);
+                let now = people.iter().map(|person| {
+                    (person.user, InCall { state: person.state, speaking: self.heard.contains(&person.user) })
+                });
+                here.call.people = now.collect();
+                let gone: Vec<_> = known.keys().filter(|u| !here.call.people.contains_key(u)).copied().collect();
+                let came = here.call.people.keys().any(|user| !known.contains_key(user));
+                // Those who were there before us did not just come.
+                let settled = here.line.as_ref().is_some_and(|line| line.connected.is_some_and(is_past));
+                if let Some(sound) = &self.sound {
+                    gone.iter().for_each(|user| sound.forget(*user));
+                }
+                if settled && came {
+                    self.play(inner, Cue::Joined);
+                } else if settled && !gone.is_empty() {
+                    self.play(inner, Cue::Left);
+                }
+            }
+            VoiceEvent::Code(code) => here.call.code = code,
+            VoiceEvent::Closed(reason) => self.closed(inner, reason),
+            // Who speaks is told by the engine, from what is heard. The rest is for video.
+            VoiceEvent::Speaking { .. } | VoiceEvent::KeyframeWanted | VoiceEvent::Bitrate(_) => {}
+        }
+    }
+
+    /// The voice connection ended for good.
+    fn closed(&mut self, inner: &Arc<Inner>, reason: Reason) {
+        let Some(here) = &mut self.here else { return };
+        let stable = here.line.as_ref().and_then(|line| line.connected).is_some_and(|at| at.elapsed() > STABLE);
+        here.again &= !stable;
+        here.cut();
+        // Another server is about to be given.
+        if here.expected.is_some() || here.unasked {
+            return;
+        }
+        let why = match reason {
+            // A token serves once: refused means that a former attempt used it.
+            Reason::SessionLost | Reason::Refused(close::AUTHENTICATION_FAILED) if !here.again => {
+                here.again = true;
+                return self.ask(inner);
+            }
+            Reason::Disconnected => {
+                here.expected = Some((Instant::now() + MOVE, CallEnd::Disconnected));
+                return;
+            }
+            Reason::Unreachable => {
+                let instance = here.call.channel.instance;
+                let online = inner.state.read().instance(instance).is_some_and(|i| i.connection == Connection::Online);
+                if !online {
+                    // The whole server is away, or the network.
+                    here.unasked = true;
+                    return;
+                }
+                CallEnd::Lost
+            }
+            Reason::Requested | Reason::SessionLost => CallEnd::Lost,
+            Reason::Ended => CallEnd::Gone,
+            Reason::Refused(code) => CallEnd::Refused(code),
+            Reason::Unencrypted => CallEnd::Unencrypted,
+            Reason::Incompatible | Reason::Misplaced => CallEnd::Incompatible,
+            Reason::NoRoute => CallEnd::NoRoute,
+        };
+        self.end(inner, Some(why), true);
+    }
+
+    // ---- The sound ----
+
+    /// Has the engine, the connection and the server follow what is wanted now.
+    fn settle(&mut self, inner: &Arc<Inner>) {
+        let (settings, muted, bitrate, volumes, silent) = {
+            let state = inner.state.read();
+            let settings = &state.settings.voice;
+            let channel = self.here.as_ref().map(|here| here.call.channel);
+            let theirs = || settings.people.iter().filter(|p| channel.is_some_and(|c| c.instance == p.person.instance));
+            (
+                settings.sound.clone(),
+                switches(&state),
+                channel.and_then(|channel| state.channel(channel)).and_then(|channel| channel.bitrate),
+                theirs().map(|p| (p.person.id, p.volume)).collect::<BTreeMap<_, _>>(),
+                theirs().filter(|p| p.muted).map(|p| p.person.id).collect::<Vec<_>>(),
+            )
+        };
+        if self.here.as_ref().is_some_and(|here| here.place.is_some() && here.told != muted) {
+            self.announce(inner);
+            let cue = if muted.0 { Cue::Muted } else { Cue::Unmuted };
+            self.play(inner, cue);
+        }
+        self.devices.testing = self.testing;
+        if self.here.is_none() && !self.testing {
+            // Kept for its last sound, if any.
+            if self.sound.as_ref().is_some_and(|sound| sound.until.is_none()) {
+                self.silence(inner);
+            }
+            return;
+        }
+        let instance = self.here.as_ref().map(|here| here.call.channel.instance);
+        // Another instance names other people with the same numbers.
+        if self.sound.as_ref().is_some_and(|sound| instance.is_some() && sound.instance != instance) {
+            self.silence(inner);
+        }
+        let mut controls = Controls { talking: self.talking, monitor: self.testing, ..Controls::default() };
+        controls.deafened = true;
+        if let Some(here) = &self.here {
+            // What the server silences is not even captured.
+            let place = here.place.as_ref();
+            controls.muted = here.call.since.is_none() || muted.0 || place.is_some_and(|p| p.mute || p.suppress);
+            controls.deafened = muted.1 || place.is_some_and(|p| p.deaf);
+            controls.bitrate = bitrate.unwrap_or(controls.bitrate);
+        }
+        if self.sound.is_none() && !self.start(inner, &settings, controls, instance) {
+            return;
+        }
+        let Some(sound) = &mut self.sound else { return };
+        sound.until = None;
+        if sound.settings != settings {
+            sound.engine.configure(settings.clone());
+            sound.settings = settings;
+        }
+        if sound.controls != controls {
+            sound.engine.control(controls);
+            sound.controls = controls;
+        }
+        let person = |user: Snowflake| Source { person: user.0, screen: false };
+        for (user, volume) in &volumes {
+            if sound.volumes.get(user) != Some(volume) {
+                sound.engine.set_volume(person(*user), *volume);
+            }
+        }
+        for user in sound.volumes.keys().filter(|user| !volumes.contains_key(user)) {
+            sound.engine.set_volume(person(*user), 1.0);
+        }
+        sound.volumes = volumes;
+        if let Some(here) = &self.here
+            && let Some(line) = &here.line
+        {
+            for user in here.call.people.keys() {
+                line.handle.want(*user, if silent.contains(user) { SILENT } else { Want::default() });
+            }
+        }
+        // It may have been waiting for the engine.
+        self.connect(inner);
+    }
+
+    fn start(
+        &mut self,
+        inner: &Arc<Inner>,
+        settings: &audio::Settings,
+        controls: Controls,
+        instance: Option<InstanceId>,
+    ) -> bool {
+        self.numbers += 1;
+        let (number, mouth) = (self.numbers, Arc::<Mutex<Option<Sender>>>::default());
+        let host = Mouth { number, sender: mouth.clone(), orders: inner.calls.downgrade() };
+        match Engine::start((inner.backends)(), settings.clone(), controls, Box::new(host)) {
+            Ok(engine) => {
+                self.sound = Some(Running {
+                    number,
+                    engine: Arc::new(engine),
+                    mouth,
+                    settings: settings.clone(),
+                    controls,
+                    instance,
+                    volumes: BTreeMap::new(),
+                    until: None,
+                });
+                true
+            }
+            Err(error) => {
+                tracing::error!(%error, "no sound engine");
+                self.testing = false;
+                self.end(inner, Some(CallEnd::NoSound(error)), true);
+                false
+            }
+        }
+    }
+
+    /// Closes the devices.
+    fn silence(&mut self, inner: &Arc<Inner>) {
+        self.sound = None;
+        self.heard.clear();
+        inner.live.lock().engine = None;
+        self.devices = Sound { testing: self.testing, ..Sound::default() };
+    }
+
+    /// Plays a short sound. The last one of a call keeps the speakers open until it is over.
+    fn play(&mut self, inner: &Arc<Inner>, cue: Cue) {
+        let Some(sound) = self.sound.as_mut().filter(|_| inner.state.read().settings.voice.cues) else { return };
+        sound.engine.play(cue);
+        if self.here.is_none() {
+            *sound.mouth.lock() = None;
+            sound.controls = Controls { deafened: true, ..Controls::default() };
+            sound.engine.control(sound.controls);
+            sound.until = Some(Instant::now() + FAREWELL);
+        }
+    }
+
+    fn forget_people(&self, call: &Call) {
+        if let Some(sound) = &self.sound {
+            *sound.mouth.lock() = None;
+            call.people.keys().for_each(|user| sound.forget(*user));
+        }
+    }
+
+    // ---- What is shown ----
+
+    fn show(&mut self, inner: &Arc<Inner>) {
+        {
+            let live = &mut *inner.live.lock();
+            live.engine = self.sound.as_ref().map(|sound| sound.engine.clone());
+            live.line = self.here.as_ref().and_then(|here| here.line.as_ref()).map(|line| line.handle.clone());
+        }
+        let call = self.here.as_ref().map(|here| &here.call);
+        inner.update(|state, fx| {
+            if state.call.as_ref() != call || state.sound != self.devices {
+                // Without a window, only that there is a call matters.
+                if state.view.visible || state.call.is_some() != call.is_some() {
+                    fx.changes.insert(Change::Call);
+                }
+                state.call = call.cloned();
+                state.sound = self.devices.clone();
+            }
+        });
+    }
+}
+
+impl Running {
+    fn forget(&self, user: Snowflake) {
+        for screen in [false, true] {
+            self.engine.playback().forget(Source { person: user.0, screen });
+        }
+    }
+}
+
+/// Nothing of someone.
+const SILENT: Want = Want { sound: false, video: 0, pixels: 0 };
+
+/// Whether the server is to be told that we are muted, and deafened.
+fn switches(state: &State) -> (bool, bool) {
+    (state.saved.muted || state.saved.deafened, state.saved.deafened)
+}
+
+/// Long enough after connecting for those who were there to have been named.
+fn is_past(connected: Instant) -> bool {
+    connected.elapsed() > Duration::from_secs(1)
+}

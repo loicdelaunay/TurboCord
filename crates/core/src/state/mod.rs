@@ -2,6 +2,7 @@
 
 mod apply;
 mod badge;
+mod call;
 mod expressions;
 mod members;
 mod names;
@@ -14,6 +15,7 @@ mod window;
 mod tests;
 
 pub use badge::{Badge, ChannelSettings, Notification, NotificationKind};
+pub use call::{Call, CallEnd, CallStatus, InCall, Sound};
 pub use expressions::{ExpressionRules, Locked};
 pub use members::{MemberList, MemberRow};
 pub(crate) use reading::Reading;
@@ -352,6 +354,10 @@ pub struct State {
     pub saved: Saved,
     /// In the order of the guild rail.
     pub instances: Vec<Instance>,
+    /// The one going on, of any instance: there is never a second one.
+    pub call: Option<Call>,
+    /// Our devices, during a call or a test of the microphone.
+    pub sound: Sound,
     /// Some secrets could not be stored in the system keyring.
     pub secrets_for_session_only: bool,
     /// GIF providers whose key the user gave.
@@ -654,6 +660,7 @@ impl State {
         saved.last_channels.retain(|(k, _)| k.instance != id);
         saved.drafts.retain(|(k, _)| k.instance != id);
         self.settings.notifications.muted_instances.remove(&id);
+        self.settings.voice.people.retain(|p| p.person.instance != id);
     }
 
     /// Whether the server says that this channel does not exist, or not for us.
@@ -678,6 +685,7 @@ impl State {
             Change::Presence,
             Change::Relationships,
             Change::Tabs,
+            Change::Call,
         ];
         for location in self.on_screen().map(|p| &p.active().location) {
             all.extend(location.channel().into_iter().flat_map(|c| [Change::Messages(c), Change::Typing(c)]));

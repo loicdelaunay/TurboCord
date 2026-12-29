@@ -1,0 +1,721 @@
+//! Whole calls: several applications, the real server, and a microphone that hears one tone for
+//! each person. Nothing leaves this computer, and no sound card is needed.
+//!
+//! These tests take the time that the sound takes. Their limits are wide: the narrow ones are in
+//! `turbocord-audio`, with a simulated clock.
+
+mod network;
+
+use network::Network;
+use parking_lot::Mutex;
+use std::{path::Path, sync::Arc, time::Duration};
+use tokio::{sync::oneshot, task::JoinHandle, time::sleep};
+use turbocord_core::{
+    ChangeReceiver, Core, CoreConfig, Error, InstanceId, Key, LoginStep, MemoryStore, NoHooks, Notice, PersonSound,
+    State,
+    audio::{
+        DeviceState,
+        synthetic::{Ear, Synthetic},
+    },
+    client::{ChannelEdit, MemberEdit, Password, RoleEdit, auth, voice::PersonState},
+    state::{Call, CallEnd, CallStatus, Connection},
+};
+use turbocord_model::{ChannelKind, Permissions, Snowflake, VoiceState};
+use turbocord_server::{Server, admin::Admin, config::Config};
+
+const PASSWORD: &str = "correct horse battery";
+/// One for each person, far enough from one another.
+const TONES: [f32; 4] = [440.0, 620.0, 880.0, 1250.0];
+/// What tells a tone that is there from one that is not. It is sent at -12 decibels.
+const HEARD: f32 = -18.0;
+const SILENT: f32 = -45.0;
+
+struct World {
+    dir: tempfile::TempDir,
+    config: Config,
+    network: Network,
+    running: Option<Running>,
+    guild: Snowflake,
+}
+
+struct Running {
+    admin: Admin,
+    stop: oneshot::Sender<()>,
+    done: JoinHandle<()>,
+}
+
+/// One application, with a sound card of its own.
+struct Person {
+    core: Core,
+    changes: Mutex<ChangeReceiver>,
+    notices: Mutex<Vec<Notice>>,
+    ears: Arc<Mutex<Vec<Ear>>>,
+    /// Their first account.
+    id: InstanceId,
+}
+
+impl World {
+    async fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut world = Self::open(dir, true).await;
+        let admin = &world.running.as_ref().unwrap().admin;
+        let owner = admin.add_user("alice", PASSWORD, true).unwrap();
+        world.guild = admin.create_guild(owner, "Home").unwrap();
+        world
+    }
+
+    async fn open(dir: tempfile::TempDir, run: bool) -> Self {
+        let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let network = Network::start(web.port()).await;
+        let config = Config {
+            data_dir: dir.path().join("server"),
+            bind: Some(web),
+            public_url: Some(format!("http://127.0.0.1:{}", network.port)),
+            ..Default::default()
+        };
+        let mut world = Self { dir, config, network, running: None, guild: Snowflake(0) };
+        if run {
+            world.run();
+        }
+        world
+    }
+
+    fn run(&mut self) {
+        let voice = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        self.config.voice.port = Some(voice);
+        self.network.lead_to(voice);
+        let server = Server::bind(self.config.clone()).unwrap();
+        let (admin, (stop, stopped)) = (server.admin(), oneshot::channel::<()>());
+        let done = tokio::spawn(async move {
+            let over = async move { _ = stopped.await };
+            server.run(over).await.unwrap();
+        });
+        self.running = Some(Running { admin, stop, done });
+    }
+
+    /// Stops the server. What it saved remains.
+    async fn stop(&mut self) {
+        let Running { admin, stop, done } = self.running.take().unwrap();
+        drop(admin);
+        stop.send(()).unwrap();
+        done.await.unwrap();
+    }
+
+    fn admin(&self) -> &Admin {
+        &self.running.as_ref().unwrap().admin
+    }
+
+    /// Opens an application whose microphone hears that tone.
+    async fn person(&self, name: &str, tone: f32) -> Person {
+        let ears = Arc::<Mutex<Vec<Ear>>>::default();
+        let mut config = CoreConfig::new(self.dir.path().join(name), "en-US");
+        config.runtime = Some(tokio::runtime::Handle::current());
+        config.secrets = Arc::new(MemoryStore::default());
+        let opened = ears.clone();
+        config.backends = Arc::new(move || {
+            let (devices, ear) = Synthetic::new(Some(tone));
+            opened.lock().push(ear);
+            Box::new(devices)
+        });
+        let (core, changes) = Core::start(config, Arc::new(NoHooks)).await.unwrap();
+        core.update_settings(|settings| settings.voice.sound = Synthetic::settings());
+        let (changes, notices) = (Mutex::new(changes), Mutex::default());
+        Person { core, changes, notices, ears, id: InstanceId(0) }
+    }
+
+    async fn owner(&self, tone: f32) -> Person {
+        self.log_in(self.person("alice", tone).await, "alice").await
+    }
+
+    async fn log_in(&self, mut person: Person, user: &str) -> Person {
+        person.id = person.join_server(self, user).await;
+        person
+    }
+
+    /// Someone new, who joins the guild.
+    async fn guest(&self, name: &str, tone: f32) -> Person {
+        let mut person = self.person(name, tone).await;
+        let invite = self.admin().invite(1, 60, Some(self.guild)).unwrap();
+        let registration = auth::Registration {
+            username: name.into(),
+            password: Password::new(PASSWORD),
+            email: None,
+            invite: Some(invite),
+            date_of_birth: None,
+            consent: true,
+        };
+        let session = person.core.log_in(person.discover(self).await).unwrap();
+        person.id = session.register(registration).await.unwrap();
+        person.ready(person.id).await;
+        person
+    }
+}
+
+impl Person {
+    async fn discover(&self, world: &World) -> turbocord_core::client::Endpoints {
+        self.core.discover(&format!("127.0.0.1:{}", world.network.port)).await.unwrap()
+    }
+
+    /// Logs in on one more server.
+    async fn join_server(&self, world: &World, user: &str) -> InstanceId {
+        let session = self.core.log_in(self.discover(world).await).unwrap();
+        let step = session.password(user, PASSWORD).await.unwrap();
+        let LoginStep::Done(id) = step else { panic!("{step:?}") };
+        self.ready(id).await;
+        id
+    }
+
+    async fn ready(&self, id: InstanceId) {
+        self.until("ready", |s| s.instance(id).is_some_and(|i| i.ready && !i.guilds.is_empty())).await;
+    }
+
+    fn key(&self, id: Snowflake) -> Key {
+        Key::new(self.id, id)
+    }
+
+    fn me(&self) -> Snowflake {
+        self.core.read(|s| s.instance(self.id).unwrap().me.id)
+    }
+
+    async fn until(&self, what: &str, check: impl Fn(&State) -> bool) {
+        for _ in 0..3000 {
+            if self.core.read(&check) {
+                return;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        panic!("never happened: {what}, {:?}, {:?}", self.call(), self.ended());
+    }
+
+    async fn new_voice_channel(&self, guild: Snowflake, name: &str) -> Snowflake {
+        let edit = ChannelEdit { name: Some(name.into()), kind: Some(ChannelKind::Voice), ..Default::default() };
+        self.core.create_channel(self.key(guild), edit).await.unwrap().id
+    }
+
+    async fn join(&self, channel: Key) {
+        self.until("the channel", |s| s.channel(channel).is_some()).await;
+        self.core.join_call(channel).unwrap();
+        self.until("connected", |s| {
+            s.call.as_ref().is_some_and(|c| c.channel == channel && c.status == CallStatus::Connected)
+        })
+        .await;
+    }
+
+    fn call(&self) -> Option<Call> {
+        self.core.read(|s| s.call.clone())
+    }
+
+    /// Waits until exactly these people can be heard.
+    async fn with(&self, people: &[Snowflake]) {
+        self.until("everybody in the call", |s| {
+            s.call.as_ref().is_some_and(|c| {
+                c.status == CallStatus::Connected
+                    && c.people.len() == people.len()
+                    && people.iter().all(|p| c.people.get(p).is_some_and(|p| p.state == PersonState::Ready))
+            })
+        })
+        .await;
+    }
+
+    /// Of the last sound card opened: a test of the settings may have opened others.
+    fn ear(&self) -> Ear {
+        self.ears.lock().last().expect("no call yet").clone()
+    }
+
+    fn level(&self, tone: f32) -> f32 {
+        // Closed, the speakers only remember.
+        if self.ear().open().1 { self.ear().level(tone, Duration::from_millis(400)) } else { -100.0 }
+    }
+
+    /// Waits for these tones and no other to come out of the speakers.
+    async fn hears(&self, tones: &[f32]) {
+        let mut levels = [0.0; TONES.len()];
+        for _ in 0..200 {
+            levels = TONES.map(|tone| self.level(tone));
+            let right = |(tone, level): (&f32, &f32)| {
+                if tones.contains(tone) { *level > HEARD } else { *level < SILENT }
+            };
+            if TONES.iter().zip(&levels).all(right) {
+                return;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        panic!("hears {levels:?}, expected {tones:?}, in {:?}", self.call());
+    }
+
+    /// Checks that it stays so for a while.
+    async fn keeps_hearing(&self, tones: &[f32]) {
+        self.hears(tones).await;
+        for _ in 0..5 {
+            sleep(Duration::from_millis(100)).await;
+            for tone in TONES {
+                let level = self.level(tone);
+                assert_eq!(level > HEARD, tones.contains(&tone), "{tone} Hz at {level}");
+            }
+        }
+    }
+
+    fn ended(&self) -> Option<CallEnd> {
+        let mut notices = self.notices.lock();
+        if let Some(changes) = self.changes.lock().try_recv() {
+            notices.extend(changes.notices);
+        }
+        notices.iter().rev().find_map(|n| if let Notice::CallEnded { why, .. } = n { Some(why.clone()) } else { None })
+    }
+
+    async fn ends(&self, expected: CallEnd) {
+        self.until("the end of the call", |s| s.call.is_none()).await;
+        assert_eq!(self.ended(), Some(expected));
+        self.notices.lock().clear();
+        self.closes_devices().await;
+    }
+
+    async fn closes_devices(&self) {
+        for _ in 0..300 {
+            if self.ear().open() == (false, false) && self.core.sound_levels().is_none() {
+                return;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the devices are still open: {:?}", self.ear().open());
+    }
+
+    /// Our own state, as the server shows it.
+    fn place(&self) -> Option<VoiceState> {
+        let me = self.me();
+        self.core.read(|s| s.instance(self.id)?.guilds.values().find_map(|g| g.voice.get(&me).cloned()))
+    }
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn everybody_hears_the_others_and_not_themselves() {
+    let world = World::start().await;
+    let [a, b, c, _] = TONES;
+    let (alice, bob, carol) = (world.owner(a).await, world.guest("bob", b).await, world.guest("carol", c).await);
+    let lounge = alice.new_voice_channel(world.guild, "Lounge").await;
+    let before = turbocord_core::clock::now_ms();
+    // The list of devices opens none, and asks for no call.
+    assert_eq!(alice.core.sound_devices().await.unwrap().inputs.len(), 1);
+    assert_eq!(alice.ear().open(), (false, false));
+
+    alice.join(alice.key(lounge)).await;
+    assert!(!alice.core.read(|s| s.sound.testing));
+    bob.join(bob.key(lounge)).await;
+    // The window can be closed.
+    bob.core.view(|view| view.visible = false);
+    carol.join(carol.key(lounge)).await;
+    alice.with(&[bob.me(), carol.me()]).await;
+    bob.with(&[alice.me(), carol.me()]).await;
+    carol.with(&[alice.me(), bob.me()]).await;
+    alice.keeps_hearing(&[b, c]).await;
+    bob.keeps_hearing(&[a, c]).await;
+    carol.keeps_hearing(&[a, b]).await;
+
+    // What is shown.
+    let calls = [&alice, &bob, &carol].map(|p| p.call().unwrap());
+    for call in &calls {
+        assert_eq!((call.encrypted, call.speaking), (Some(true), true));
+        assert_eq!(call.code.as_ref().map(String::len), calls[0].code.as_ref().map(String::len));
+        assert!(call.people.values().all(|p| p.speaking), "{:?}", call.people);
+        let since = call.since.unwrap();
+        assert!((before..=turbocord_core::clock::now_ms()).contains(&since));
+    }
+    assert!(calls[0].code.is_some() && calls.iter().all(|call| call.code == calls[0].code));
+    assert!(matches!(alice.core.read(|s| s.sound.microphone.clone()), DeviceState::Open(_)));
+    let measures = alice.core.call_measures();
+    assert!(measures.network.unwrap().packets_received > 50 && measures.sound.unwrap().heard > 48_000);
+    let there = |s: &State| s.guild(alice.key(world.guild)).unwrap().voice.len();
+    assert_eq!(alice.core.read(there), 3);
+
+    // Joining where we are changes nothing.
+    alice.core.join_call(alice.key(lounge)).unwrap();
+    assert_eq!(alice.call().unwrap().since, calls[0].since);
+
+    // Volumes, for one person and not the others.
+    let person = alice.key(bob.me());
+    alice.core.hear_person(PersonSound { person, volume: 2.0, muted: false });
+    sleep(Duration::from_millis(800)).await;
+    let (loud, usual) = (alice.level(b), alice.level(c));
+    assert!((loud - usual - 6.0).abs() < 1.5, "{loud} and {usual}");
+    alice.core.hear_person(PersonSound { person, volume: 9.0, muted: false });
+    assert_eq!(alice.core.read(|s| s.settings.voice.heard(person).volume), 4.0);
+    alice.core.hear_person(PersonSound { person, volume: 1.0, muted: true });
+    alice.keeps_hearing(&[c]).await;
+    carol.keeps_hearing(&[a, b]).await;
+    alice.core.hear_person(PersonSound { person, volume: 1.0, muted: false });
+    assert!(alice.core.read(|s| s.settings.voice.people.is_empty()));
+    alice.keeps_hearing(&[b, c]).await;
+
+    // Muted, the microphone is closed, and everybody sees it.
+    alice.core.mute_self(true);
+    bob.hears(&[c]).await;
+    bob.until("alice muted", |s| s.guild(bob.key(world.guild)).unwrap().voice[&alice.me()].self_mute).await;
+    assert_eq!(alice.ear().open(), (false, true));
+    alice.keeps_hearing(&[b, c]).await;
+    // Deafened, so are the speakers. Speaking again means hearing again.
+    alice.core.deafen_self(true);
+    alice.hears(&[]).await;
+    bob.until("alice deafened", |s| s.guild(bob.key(world.guild)).unwrap().voice[&alice.me()].self_deaf).await;
+    alice.core.mute_self(false);
+    alice.keeps_hearing(&[b, c]).await;
+    bob.keeps_hearing(&[a, c]).await;
+    let kept = alice.call().unwrap();
+    assert_eq!((kept.since, kept.status), (calls[0].since, CallStatus::Connected));
+
+    // Hearing oneself is for oneself.
+    alice.core.test_microphone(true);
+    alice.hears(&[a, b, c]).await;
+    bob.hears(&[c]).await;
+    alice.core.test_microphone(false);
+    bob.hears(&[a, c]).await;
+
+    // Leaving.
+    carol.core.leave_call();
+    alice.with(&[bob.me()]).await;
+    alice.keeps_hearing(&[b]).await;
+    carol.closes_devices().await;
+    assert_eq!((carol.call(), carol.ended()), (None, None));
+    assert_ne!(alice.call().unwrap().code, calls[0].code);
+    bob.core.shutdown().await;
+    alice.with(&[]).await;
+    assert_eq!(alice.core.read(there), 1);
+    // The account taken away from the application ends the call too.
+    alice.core.disconnect(alice.id);
+    alice.closes_devices().await;
+    assert_eq!((alice.call(), alice.ended()), (None, None));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn holding_a_key_to_talk_and_testing_alone() {
+    let world = World::start().await;
+    let [a, b, ..] = TONES;
+    let (alice, bob) = (world.owner(a).await, world.guest("bob", b).await);
+    let lounge = alice.new_voice_channel(world.guild, "Lounge").await;
+    // Without a call, only for oneself, whether muted or not.
+    alice.core.mute_self(true);
+    alice.core.test_microphone(true);
+    alice.until("the test", |s| s.sound.testing && matches!(s.sound.microphone, DeviceState::Open(_))).await;
+    alice.hears(&[a]).await;
+    let levels = alice.core.sound_levels().unwrap();
+    assert!(levels.microphone.is_none_or(|level| level > HEARD));
+    alice.core.test_microphone(false);
+    alice.closes_devices().await;
+    alice.core.mute_self(false);
+
+    alice.core.update_settings(|settings| {
+        settings.voice.sound.activation = turbocord_core::audio::Activation::PushToTalk { release: 100 };
+    });
+    alice.join(alice.key(lounge)).await;
+    bob.join(bob.key(lounge)).await;
+    bob.with(&[alice.me()]).await;
+    alice.keeps_hearing(&[b]).await;
+    bob.keeps_hearing(&[]).await;
+    alice.core.push_to_talk(true);
+    bob.keeps_hearing(&[a]).await;
+    assert!(alice.call().unwrap().speaking);
+    alice.core.push_to_talk(false);
+    bob.keeps_hearing(&[]).await;
+    assert!(!alice.call().unwrap().speaking);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_moderators_and_permissions() {
+    let world = World::start().await;
+    let [a, b, c, _] = TONES;
+    let (alice, bob, carol) = (world.owner(a).await, world.guest("bob", b).await, world.guest("carol", c).await);
+    let guild = alice.key(world.guild);
+    let lounge = alice.new_voice_channel(world.guild, "Lounge").await;
+    let attic = alice.new_voice_channel(world.guild, "Attic").await;
+    alice.join(alice.key(lounge)).await;
+    bob.join(bob.key(lounge)).await;
+    carol.join(carol.key(attic)).await;
+    alice.hears(&[b]).await;
+    carol.hears(&[]).await;
+
+    // Of one's own will: never in two places.
+    let since = bob.call().unwrap().since;
+    bob.join(bob.key(attic)).await;
+    bob.keeps_hearing(&[c]).await;
+    carol.hears(&[b]).await;
+    alice.keeps_hearing(&[]).await;
+    assert!(bob.call().unwrap().since > since, "another call");
+    // Changing one's mind before the answer.
+    bob.core.join_call(bob.key(lounge)).unwrap();
+    bob.core.join_call(bob.key(attic)).unwrap();
+    bob.core.leave_call();
+    bob.join(bob.key(lounge)).await;
+    bob.keeps_hearing(&[a]).await;
+    assert_eq!(bob.ended(), None);
+
+    // By a moderator.
+    let edit = |edit: MemberEdit, who: Snowflake| alice.core.edit_member(guild, who, edit, String::new());
+    edit(MemberEdit { channel_id: Some(Some(attic)), ..Default::default() }, bob.me()).await.unwrap();
+    bob.until("moved", |s| s.call.as_ref().is_some_and(|call| call.channel.id == attic)).await;
+    bob.with(&[carol.me()]).await;
+    bob.keeps_hearing(&[c]).await;
+    carol.keeps_hearing(&[b]).await;
+    edit(MemberEdit { mute: Some(true), ..Default::default() }, bob.me()).await.unwrap();
+    carol.keeps_hearing(&[]).await;
+    assert_eq!(bob.ear().open(), (false, true), "not even captured");
+    bob.hears(&[c]).await;
+    edit(MemberEdit { mute: Some(false), deaf: Some(true), ..Default::default() }, bob.me()).await.unwrap();
+    carol.keeps_hearing(&[b]).await;
+    bob.hears(&[]).await;
+    edit(MemberEdit { deaf: Some(false), ..Default::default() }, bob.me()).await.unwrap();
+    bob.hears(&[c]).await;
+    edit(MemberEdit { channel_id: Some(None), ..Default::default() }, bob.me()).await.unwrap();
+    bob.ends(CallEnd::Disconnected).await;
+    carol.keeps_hearing(&[]).await;
+
+    // A permission removed while talking.
+    bob.join(bob.key(attic)).await;
+    carol.hears(&[b]).await;
+    let everyone = |permissions| RoleEdit { permissions: Some(permissions), ..Default::default() };
+    let usual = Permissions::VIEW_CHANNEL | Permissions::CONNECT | Permissions::USE_VAD;
+    alice.core.edit_role(guild, world.guild, everyone(usual)).await.unwrap();
+    carol.keeps_hearing(&[]).await;
+    assert_eq!(bob.ear().open(), (false, true));
+    assert!(bob.place().unwrap().suppress);
+    alice.core.edit_role(guild, world.guild, everyone(usual | Permissions::SPEAK)).await.unwrap();
+    carol.keeps_hearing(&[b]).await;
+    alice.core.edit_role(guild, world.guild, everyone(Permissions::VIEW_CHANNEL)).await.unwrap();
+    bob.ends(CallEnd::Forbidden).await;
+    carol.ends(CallEnd::Forbidden).await;
+    assert!(matches!(bob.core.join_call(bob.key(attic)), Err(Error::Call(CallEnd::Forbidden))));
+    alice.core.edit_role(guild, world.guild, everyone(usual | Permissions::SPEAK)).await.unwrap();
+    bob.until("allowed", |s| s.call_refused(bob.key(attic)).is_none()).await;
+
+    // No place left.
+    let edit = ChannelEdit { user_limit: Some(1), ..Default::default() };
+    alice.core.edit_channel(alice.key(attic), edit).await.unwrap();
+    bob.join(bob.key(attic)).await;
+    carol.until("full", |s| s.call_refused(carol.key(attic)) == Some(CallEnd::Full)).await;
+    assert!(matches!(carol.core.join_call(carol.key(attic)), Err(Error::Call(CallEnd::Full))));
+
+    // The channel, then the guild, are taken away.
+    alice.core.delete_channel(alice.key(attic)).await.unwrap();
+    bob.ends(CallEnd::Gone).await;
+    bob.join(bob.key(lounge)).await;
+    alice.with(&[bob.me()]).await;
+    alice.core.kick(guild, bob.me(), String::new()).await.unwrap();
+    bob.ends(CallEnd::Gone).await;
+    alice.with(&[]).await;
+    assert!(matches!(bob.core.join_call(bob.key(lounge)), Err(Error::Call(CallEnd::Gone))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn four_people_on_a_poor_network() {
+    let world = World::start().await;
+    let [a, b, c, d] = TONES;
+    let people = [
+        world.owner(a).await,
+        world.guest("bob", b).await,
+        world.guest("carol", c).await,
+        world.guest("dave", d).await,
+    ];
+    let lounge = people[0].new_voice_channel(world.guild, "Lounge").await;
+    world.network.disturb(5, 30);
+    for person in &people {
+        person.join(person.key(lounge)).await;
+    }
+    for (index, person) in people.iter().enumerate() {
+        let others: Vec<_> = (0..4).filter(|i| *i != index).collect();
+        person.with(&others.iter().map(|i| people[*i].me()).collect::<Vec<_>>()).await;
+        person.hears(&others.iter().map(|i| TONES[*i]).collect::<Vec<_>>()).await;
+    }
+    sleep(Duration::from_secs(4)).await;
+    for person in &people {
+        let measures = person.core.call_measures();
+        let (network, sound) = (measures.network.unwrap(), measures.sound.unwrap());
+        let lost = network.packets_lost as f64 / (network.packets_received + network.packets_lost) as f64;
+        // Lost twice: on the way there, and on the way back.
+        assert!((0.05..0.16).contains(&lost), "{lost}");
+        // Those that came before their key, when someone arrived.
+        assert!(network.unreadable < 20, "{}", network.unreadable);
+        let invented = sound.invented as f64 / sound.heard as f64;
+        // Opus says nothing again for a steady tone: each loss is filled.
+        assert!(invented < 0.3, "{invented}");
+        assert!(person.call().unwrap().people.values().all(|p| p.speaking && p.state == PersonState::Ready));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_network_then_a_restarted_server() {
+    let mut world = World::start().await;
+    let [a, b, ..] = TONES;
+    let (alice, bob) = (world.owner(a).await, world.guest("bob", b).await);
+    let lounge = alice.new_voice_channel(world.guild, "Lounge").await;
+    alice.join(alice.key(lounge)).await;
+    bob.join(bob.key(lounge)).await;
+    alice.keeps_hearing(&[b]).await;
+    bob.keeps_hearing(&[a]).await;
+    let since = alice.call().unwrap().since;
+
+    world.network.cut(true);
+    alice.until("cut", |s| s.call.as_ref().is_some_and(|c| c.status == CallStatus::Reconnecting)).await;
+    bob.hears(&[]).await;
+    // The window is told, and a click still does something.
+    bob.core.mute_self(true);
+    bob.core.mute_self(false);
+    let forwarded = world.network.forwarded();
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(world.network.forwarded(), forwarded);
+    world.network.cut(false);
+    for (person, other, tone) in [(&alice, &bob, b), (&bob, &alice, a)] {
+        person.with(&[other.me()]).await;
+        person.keeps_hearing(&[tone]).await;
+        assert_eq!(person.ended(), None);
+        let call = person.call().unwrap();
+        assert!(call.speaking && call.people.values().all(|p| p.speaking), "{call:?}");
+    }
+    assert_eq!(alice.call().unwrap().since, since, "the same call");
+
+    // A restart ends the sessions, those of the main gateway included.
+    world.stop().await;
+    alice.until("offline", |s| s.instance(alice.id).unwrap().connection != Connection::Online).await;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(alice.call().unwrap().status, CallStatus::Reconnecting);
+    world.run();
+    for (person, other, tone) in [(&alice, &bob, b), (&bob, &alice, a)] {
+        person.with(&[other.me()]).await;
+        person.keeps_hearing(&[tone]).await;
+        assert_eq!(person.ended(), None);
+    }
+    assert_eq!(alice.call().unwrap().since, since);
+    let there = |s: &State| s.guild(alice.key(world.guild)).unwrap().voice.len();
+    alice.until("both shown", |s| there(s) == 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_device_takes_the_call_over() {
+    let world = World::start().await;
+    let [a, b, c, _] = TONES;
+    let (desk, bob) = (world.owner(a).await, world.guest("bob", b).await);
+    let laptop = world.log_in(world.person("laptop", c).await, "alice").await;
+    let lounge = desk.new_voice_channel(world.guild, "Lounge").await;
+    desk.join(desk.key(lounge)).await;
+    bob.join(bob.key(lounge)).await;
+    bob.hears(&[a]).await;
+    laptop.join(laptop.key(lounge)).await;
+    desk.ends(CallEnd::Elsewhere).await;
+    laptop.keeps_hearing(&[b]).await;
+    bob.keeps_hearing(&[c]).await;
+    // The former device has no say in it any more.
+    desk.core.leave_call();
+    desk.core.mute_self(true);
+    bob.keeps_hearing(&[c]).await;
+}
+
+/// Two servers with the same identifiers for everything: one is a copy of the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_servers_with_the_same_numbers() {
+    let mut first = World::start().await;
+    let [a, b, c, _] = TONES;
+    let alice = first.owner(a).await;
+    let lounge = alice.new_voice_channel(first.guild, "Lounge").await;
+    drop(first.guest("bob", b).await);
+    first.stop().await;
+    let mut second = World::open(tempfile::tempdir().unwrap(), false).await;
+    copy(&first.config.data_dir, &second.config.data_dir);
+    second.guild = first.guild;
+    first.run();
+    second.run();
+
+    // Bob is there twice, once on each, and not with the same voice.
+    let bob = first.log_in(first.person("bob-1", b).await, "bob").await;
+    let twin = second.log_in(second.person("bob-2", c).await, "bob").await;
+    assert_eq!(bob.me(), twin.me());
+    bob.join(bob.key(lounge)).await;
+    twin.join(twin.key(lounge)).await;
+
+    alice.until("back", |s| s.instance(alice.id).unwrap().connection == Connection::Online).await;
+    let other = alice.join_server(&second, "alice").await;
+    assert_ne!(other, alice.id);
+    let (here, there) = (alice.key(lounge), Key::new(other, lounge));
+    alice.core.hear_person(PersonSound { person: here.with(bob.me()), volume: 0.5, muted: false });
+    alice.join(here).await;
+    alice.keeps_hearing_softly(b, -18.0).await;
+    bob.keeps_hearing(&[a]).await;
+    twin.keeps_hearing(&[]).await;
+
+    // Joining there leaves here, and the volume chosen here stays here.
+    alice.join(there).await;
+    alice.keeps_hearing(&[c]).await;
+    assert!((alice.level(c) + 12.0).abs() < 1.5, "{}", alice.level(c));
+    twin.keeps_hearing(&[a]).await;
+    bob.keeps_hearing(&[]).await;
+    let voices = |instance| alice.core.read(|s| s.guild(Key::new(instance, first.guild)).unwrap().voice.len());
+    assert_eq!((voices(alice.id), voices(other)), (1, 2));
+
+    // Losing the first server is nothing to a call on the second one.
+    first.stop().await;
+    alice.keeps_hearing(&[c]).await;
+    alice.core.disconnect(alice.id);
+    alice.keeps_hearing(&[c]).await;
+    assert_eq!(alice.call().unwrap().channel, there);
+    alice.core.remove_instance(other).await.unwrap();
+    alice.closes_devices().await;
+    assert_eq!(alice.call(), None);
+}
+
+impl Person {
+    async fn keeps_hearing_softly(&self, tone: f32, expected: f32) {
+        self.with(&[self.me_other()]).await;
+        sleep(Duration::from_millis(1200)).await;
+        let level = self.level(tone);
+        assert!((level - expected).abs() < 1.5, "{level}");
+    }
+
+    fn me_other(&self) -> Snowflake {
+        *self.call().unwrap().people.keys().next().unwrap()
+    }
+}
+
+/// Our application in a call with another one, to be run by hand: it joins `CALL_CHANNEL` of
+/// `CALL_SERVER` as `CALL_USER`, sends the first tone, and says which ones it hears until it is
+/// alone again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a server and someone in the channel"]
+async fn another_implementation() {
+    let given = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let world = World::open(tempfile::tempdir().unwrap(), false).await;
+    let mut person = world.person("by-hand", TONES[0]).await;
+    let endpoints = person.core.discover(&given("CALL_SERVER")).await.unwrap();
+    let step = person.core.log_in(endpoints).unwrap().password(&given("CALL_USER"), &given("CALL_PASSWORD")).await;
+    let LoginStep::Done(id) = step.unwrap() else { panic!("a second factor") };
+    person.id = id;
+    person.ready(id).await;
+    person.join(person.key(Snowflake(given("CALL_CHANNEL").parse().unwrap()))).await;
+    let (mut told, mut code, mut met, mut alone) = (Vec::new(), None, false, 0);
+    while alone < 3 {
+        sleep(Duration::from_millis(50)).await;
+        let call = person.call().expect("still in the call");
+        met |= !call.people.is_empty();
+        alone = if call.people.is_empty() && met { alone + 1 } else { 0 };
+        if call.code != code {
+            code = call.code;
+            println!("code {}", code.as_deref().unwrap_or("none"));
+        }
+        let heard: Vec<_> = TONES.into_iter().filter(|tone| person.level(*tone) > HEARD).collect();
+        sleep(Duration::from_millis(500)).await;
+        // Twice in a row: a tone that starts or ends spreads over the others.
+        if heard != told && heard == TONES.into_iter().filter(|tone| person.level(*tone) > HEARD).collect::<Vec<_>>() {
+            told = heard;
+            println!("\nhears {}", told.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "));
+        }
+    }
+    let unreadable = person.core.call_measures().network.unwrap().unreadable;
+    assert!(unreadable < 50, "{unreadable}");
+}

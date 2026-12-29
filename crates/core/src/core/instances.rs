@@ -1,6 +1,9 @@
 //! Accounts and connections.
 
-use super::{Core, Inner};
+use super::{
+    Core, Inner,
+    call::{Order, Signal},
+};
 use crate::{
     Change, DeleteDecision, Error, InstanceConfig, InstanceId, Key, Notice, Result,
     devtools::Probe,
@@ -223,6 +226,7 @@ impl Core {
             instance.config.connect = false;
         }
         inner.links.lock().remove(&instance);
+        inner.order(Order::Gateway(instance, Signal::Closed));
         inner.disk.changed(File::Config);
         inner.update(|state, fx| state.set_connection(instance, Connection::Off, fx));
     }
@@ -233,6 +237,7 @@ impl Core {
         let config = inner.state.read().instance(instance).ok_or(Error::UnknownInstance)?.config.clone();
         self.run(async move {
             let link = inner.links.lock().remove(&instance);
+            inner.order(Order::Gateway(instance, Signal::Closed));
             if let Some(link) = link {
                 // The token is forgotten here whatever the server says.
                 if let Err(e) = auth::logout(&link.rest).await {
@@ -296,6 +301,7 @@ impl Core {
     pub fn network_changed(&self) {
         self.0.mutes.notify_one();
         self.0.links.lock().values().for_each(|l| l.gateway.poke());
+        self.0.live.lock().poke();
     }
 
     /// Sets the status of an account, here and on its other devices.
@@ -497,7 +503,11 @@ impl Inner {
             }
         };
         self.update(|state, fx| state.set_connection(id, connection, fx));
+        if let Status::Closed(_) = status {
+            self.order(Order::Gateway(id, Signal::Closed));
+        }
         if resumed {
+            self.order(Order::Gateway(id, Signal::Resumed));
             // No `READY` will tell to load what was opened meanwhile.
             self.state.write().forget_failures(id);
             self.sync();
@@ -506,6 +516,7 @@ impl Inner {
 
     fn dispatched(self: &Arc<Self>, id: InstanceId, event: Event) {
         self.hooks.on_event(id, &event);
+        let signal = Signal::of(&event, self.state.read().instance(id).map(|i| i.me.id));
         match event {
             Event::Ready(ready) => {
                 let official = self.state.read().instance(id).is_some_and(|i| i.config.endpoints.quirks.official);
@@ -552,6 +563,10 @@ impl Inner {
                 self.show_status(id);
             }
             event => self.update(|state, fx| state.apply(id, event, fx)),
+        }
+        // Once the state says it too.
+        if let Some(signal) = signal {
+            self.order(Order::Gateway(id, signal));
         }
     }
 

@@ -13,6 +13,12 @@ edit! {
         roles: Vec<Snowflake>,
         /// ISO 8601 date, 28 days ahead at most. `Some(None)` ends the timeout.
         communication_disabled_until: Option<String>,
+        /// By a moderator, for everybody and until told otherwise. This one, `deaf` and
+        /// `channel_id` are refused for someone who is in no voice channel.
+        mute: bool,
+        deaf: bool,
+        /// Moves them to another voice channel of the guild. `Some(None)` disconnects them.
+        channel_id: Option<Snowflake>,
     }
 
     /// Ourselves, in one guild.

@@ -19,6 +19,11 @@ pub enum Error {
     Secrets(String),
     #[error("could not use the data directory: {0}")]
     Io(#[from] io::Error),
+    /// No call there.
+    #[error(transparent)]
+    Call(#[from] crate::state::CallEnd),
+    #[error("sound: {0}")]
+    Sound(#[from] turbocord_audio::Error),
     /// The application is closing.
     #[error("interrupted")]
     Interrupted,

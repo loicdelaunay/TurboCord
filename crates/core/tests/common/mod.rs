@@ -16,7 +16,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::broadcast};
 use turbocord_core::{
     Change, ChangeReceiver, Core, CoreConfig, Hooks, InstanceId, Key, Location, MemoryStore, NoHooks, Notice,
-    Snowflake, client::Endpoints,
+    Snowflake, audio::synthetic::Synthetic, client::Endpoints,
 };
 
 pub const ME: u64 = 1;
@@ -298,6 +298,7 @@ impl App {
         let mut config = CoreConfig::new(dir.path(), "fr");
         config.runtime = Some(tokio::runtime::Handle::current());
         config.secrets = secrets.clone();
+        config.backends = Arc::new(|| Box::new(Synthetic::new(None).0));
         let (core, changes) = Core::start(config, hooks).await.unwrap();
         Self { core, changes, dir, secrets }
     }

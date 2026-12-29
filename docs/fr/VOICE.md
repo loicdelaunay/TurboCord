@@ -53,7 +53,12 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 
 - **`audio`** (nouveau) : appareils derrière un trait (réels, ou synthétiques pour les tests), nettoyage, Opus, un tampon de gigue par personne, volume de 0 à 400 %, limiteur. Un thread qui travaille, et un autre qui ne fait qu'ouvrir les appareils, car cela peut prendre une seconde ; tous deux disparaissent à la fin de l'appel. `Engine` reçoit des `Settings` (enregistrés) et des `Controls` (propres à l'appel), dit à un `Host` ce qu'il a encodé et ce qui arrive, et reçoit les autres par un `Playback`. C'est lui qui décide quand la parole commence et finit, et qui ajoute les trames de silence. Être sûr d'entendre une voix prend jusqu'à 100 ms : un son qui se détache part donc tout de suite, et s'arrête si ce n'est toujours pas une voix 200 ms plus tard.
 - **`video`** (nouveau, étape 6) : capture, H.264, conversion. `moq-video` reste derrière nos propres types.
-- **`core::call`** : rejoindre, se déplacer, sonner, couper le micro, se reconnecter. L'état montre qui est là, qui parle, depuis quand, et si l'appel est chiffré. Un appel continue fenêtre fermée, et aucune mise à jour ne redémarre l'application pendant ce temps.
+- **`core::call`** : rejoindre, se déplacer, sonner (étape 5), couper le micro, se reconnecter. L'état montre qui est là, qui parle, depuis quand, et si l'appel est chiffré. Un appel continue fenêtre fermée, et aucune mise à jour ne doit redémarrer l'application pendant ce temps. Ce que la fenêtre lit et appelle est dans [ARCHITECTURE.md](ARCHITECTURE.md). Les règles suivies :
+
+  - Seuls comptent les évènements qui nomment notre propre session de la gateway principale. Tant que le serveur n'a pas confirmé la place demandée, ce qu'il dit d'un autre salon concerne la précédente.
+  - Une réponse est attendue 10 s (un salon plein n'en donne aucune), un déplacement 5 s après un 4014, un autre serveur 60 s après un endpoint nul. Cinq minutes sans connexion mettent fin à l'appel.
+  - Une nouvelle session de la gateway principale redemande la place, et le son continue pendant ce temps s'il le peut. Après une session vocale perdue, la place est redemandée une fois, pas deux de suite.
+  - Aller sur une autre instance démarre un autre moteur de son : les numéros des personnes se mélangeraient.
 - **`app`** dessine et demande. Les extensions ne reçoivent ni son, ni image, ni clé.
 - **`server::voice`** : `states` (qui est où, dans le hub), `socket` (WebSocket vocal), `dave` et `mls` (service de chiffrement), `relay`. Il ne décode ni ne mélange jamais. Tout le monde a la vidéo et la détection de la voix dans les nouvelles guildes (`DEFAULT_EVERYONE`), et dans celles qui existaient (`005.sql`).
 
@@ -85,6 +90,7 @@ Notre serveur répond à l'opération 4 par les deux évènements, dans cet ordr
 - Le groupe MLS est le salon ; pour un partage, `rtc_server_id - 1` (U).
 - Un token attend 60 s, une connexion interrompue 30 s, pendant lesquelles le son continue. Une personne affichée dans un salon sans y être connectée le quitte au bout de 60 s.
 - Reprenez en dessous de 4000 et sur 4015 ; redemandez à la gateway principale sur 4006 et 4009 ; attendez un déplacement sur 4014 ; arrêtez sur 4004, 4011, 4012, 4016, 4017, 4020, 4021 et 4022. Tout autre code : reprenez. Une coupure entre l'op 1 et l'op 4 perd la session, car aucune des deux n'est dite deux fois.
+- Notre serveur dit ce qui fait partir quelqu'un (une permission, un salon ou une guilde de moins) avant de dire que cette personne est partie.
 - Un serveur qui ferme avec un code lit d'abord jusqu'au bout : s'il part en laissant quelque chose de non lu, le système jette le code et le client reprend.
 
 **UDP**, 443 par défaut (`voice.port`, `voice.address`) :
@@ -133,6 +139,7 @@ Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à 
 
 Bande passante (calculée) : 14 Mb/s pour 50 personnes en vocal ; 43 Mb/s pour un partage à 4 Mb/s avec 10 spectateurs, 107 avec 25.
 Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 à 4 Mb/s, 80 Mb/s au total ; la vidéo est refusée avant que la voix n'en souffre.
+
 **Niveaux d'optimisation.** Avec le profil de publication actuel (`s`, `lto = "fat"`), les limites ci-dessus sont dépassées : 6,5 %, 11 % et 22 à 24 %. Il suffit d'augmenter le niveau de crates choisis, contrairement à ce qui avait d'abord été mesuré : ceux de la transformée de Fourier et le nôtre doivent en faire partie. En microsecondes pour 10 ms de son (100 valent 1 % d'un cœur), avec la taille de l'exemple `talk`, le tout avant de baisser l'effort de l'encodeur de 9 à 7 :
 
 | Profil de publication | Micro, tout le nettoyage | 25 personnes entendues | Taille |
@@ -145,15 +152,15 @@ Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 �
 | `s`, `thin`, ces crates en 3 | 216 | 748 | 3,90 Mo |
 | `s`, `off`, ces crates en 3 | 304 | 765 | 3,91 Mo |
 
-Proposé, quand `core` utilisera le son, et à vérifier sur la taille de l'application entière : `opt-level = 2` dans `[profile.release.package]` pour `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`.
+Proposé maintenant que `core` utilise le son, et à vérifier sur la taille de l'application entière, qui n'a pas été construite avec lui : `opt-level = 2` dans `[profile.release.package]` pour `opusic-sys`, `neteq`, `sonora`, `sonora-aec3`, `sonora-agc2`, `sonora-common-audio`, `sonora-fft`, `sonora-ns`, `sonora-simd`, `nnnoiseless`, `earshot`, `rustfft`, `realfft`, `easyfft` et `turbocord-audio` ; tout le reste demeure en `s`.
 
 ## Étapes
 
 Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, un micro synthétique (une note par personne) et un relais UDP qui perd, retarde et mélange les paquets à partir d'une graine fixe. La CI vérifie des comptes et des plafonds généreux ; les limites de processeur se mesurent sur une machine connue.
 
 1. **Relais** (fait). `rtp`, `server::voice`, états, permissions, déplacer et déconnecter, limites, Docker et le guide. Le tunnel, les salons d'inactivité (AFK) et les évènements dans un salon vocal n'y sont pas. *Terminé quand* discord.js non modifié, la `libdave` actuelle et `davey` s'entendent à travers les arrivées, les reprises, les révocations, un commit que tous refusent, un membre qui ne répond jamais et de fausses op 31 ; et quand les lecteurs résistent aux données aléatoires.
-2. **Connexion.** `client::voice`. *Terminé quand* deux clients échangent toutes leurs trames et survivent à une coupure et à un endpoint nul ; et quand une clé manquante est signalée comme une erreur. **Terminé** pour le son, face à un petit serveur propre à ses tests (`crates/client/tests/voice`) ; face à `turbocord-server`, cela vient avec l'étape 3.
-3. **Son et salons.** Appareils, test du micro, seuil de la voix, touche pour parler dans la fenêtre, se couper ou couper une personne, volumes, sons d'arrivée et de départ, ordinateur gardé éveillé, nombre de places, mentions des licences, texte de macOS pour le micro. *Terminé quand* chaque note ressort chez les autres, avec moins de 1 % de son inventé sur un réseau propre et moins de 5 % avec 5 % de pertes.
+2. **Connexion.** `client::voice`. *Terminé quand* deux clients échangent toutes leurs trames et survivent à une coupure et à un endpoint nul ; et quand une clé manquante est signalée comme une erreur. **Terminé** pour le son, face à un petit serveur propre à ses tests (`crates/client/tests/voice`), puis face à `turbocord-server` et à côté de discord.js.
+3. **Son et salons.** Appareils, test du micro, seuil de la voix, touche pour parler dans la fenêtre, se couper ou couper une personne, volumes, sons d'arrivée et de départ, ordinateur gardé éveillé, nombre de places, mentions des licences, texte de macOS pour le micro. *Terminé quand* chaque note ressort chez les autres, avec moins de 1 % de son inventé sur un réseau propre et moins de 5 % avec 5 % de pertes. **Fait** sauf la fenêtre, l'ordinateur gardé éveillé et les autorisations du système : `crates/core/tests/calls` fait s'entendre jusqu'à quatre applications, à travers les déplacements, les modérateurs, les coupures, un serveur redémarré et 5 % de pertes dans chaque sens.
 4. **Vie réelle.** Déplacer et déconnecter quelqu'un, limites, repli sur le WebSocket, touche globale pour parler là où le système le permet, Docker (`443:443/udp`), pare-feu, guide (l'UDP 443 est peut-être déjà pris par un proxy en HTTP/3). *Terminé quand* un appel marche avec l'UDP bloqué. **Première version publiée : les salons vocaux.**
 5. **Appels.** Sonner, répondre, refuser, groupes, personnes bloquées, réponse sur un autre appareil. *Terminé quand* deux comptes s'appellent, l'un des deux redémarrant en cours de route.
 6. **Regarder.** H.264 dans un volet, image complète après une perte, rien de reçu quand c'est caché. *Terminé quand* les images d'un fichier enregistré correspondent à 0 et 2 % de pertes, et qu'une vidéo abîmée n'arrête que son propre volet.
