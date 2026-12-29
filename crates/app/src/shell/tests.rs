@@ -395,6 +395,29 @@ fn a_hidden_pane_takes_no_draft(cx: &mut TestAppContext) {
     assert_eq!((app.core.read(|s| s.view.alone), app.field(left).0.as_str()), (false, ""));
 }
 
+#[gpui_kit::test]
+fn a_long_text_that_did_not_leave_is_a_draft_after_quitting(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let [channel, _] = app.channels;
+    app.core.go(Location::Channel(channel));
+    app.until(|s| s.messages(channel).is_some_and(|w| w.ready));
+    app.settle();
+    let desk = {
+        let (shell, pane) = (app.shell.clone(), app.pane());
+        app.cx.update(|_, cx| shell.read(cx).pane(pane).unwrap().read(cx).composer().read(cx).desk().clone())
+    };
+    let words = (0..2000).map(|n| format!("word{n:04} ")).collect::<String>();
+    app.write(&words);
+    app.press("enter");
+    app.until(|_| desk.leaving(channel).is_some_and(|l| l.place > 1));
+    app.press("m o r e");
+    let place = desk.leaving(channel).unwrap().place;
+    app.cx.quit();
+    let draft = app.core.read(|s| s.draft(channel).map(str::to_owned)).unwrap_or_default();
+    let first = format!("word{:04}", place * 222);
+    assert!(draft.starts_with(&first) && draft.ends_with("word1999\nmore"), "{first} {draft}");
+}
+
 /// A picture of one colour, as a file.
 fn picture(name: &str) -> Upload {
     let mut png = std::io::Cursor::new(Vec::new());

@@ -162,7 +162,7 @@ scrolled when it has to be loaded further, and one draft, the text of one pane.
 Marking everything as read shows at once, and servers are only told once it can no longer be
 undone: `read_everything` and `undo_read_everything`. What a server could not be told is
 unread again. A long text leaves through `send_in_turn`, cut by `split`: each message waits for
-the one before, and what did not leave comes back in the field.
+the one before, and what did not leave comes back in the field, or is the draft when quitting.
 
 What the account knows wins over this computer. A mute ends when its date passes,
 wherever it was set, and so does a custom status. A status chosen elsewhere applies here. The order of the

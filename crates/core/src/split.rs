@@ -143,8 +143,10 @@ impl<'a> Scanner<'a> {
         const FENCE: &str = "```";
         let Some(after) = self.rest().strip_prefix(FENCE) else { return false };
         let Some(len) = after.find(FENCE).filter(|len| *len > 0) else { return false };
-        let is_language = |l: &&str| l.chars().all(|c| c.is_ascii_alphanumeric() || "_+-.#".contains(c));
+        let is_language =
+            |l: &&str| l.trim_end_matches('\r').chars().all(|c| c.is_ascii_alphanumeric() || "_+-.#".contains(c));
         let content = &after[..len];
+        // Texts from Windows end their lines with `\r\n`.
         let language =
             content.split_once('\n').filter(|(_, code)| !code.is_empty()).map(|(l, _)| l).filter(is_language);
         let line = &self.text[self.line_start(self.at)..self.at];
@@ -154,10 +156,10 @@ impl<'a> Scanner<'a> {
         self.skip(start - self.at);
         while self.at < end {
             let letter = self.rest().graphemes(true).next().map_or(1, str::len);
-            if self.rest().starts_with('\n') {
+            if self.rest().starts_with('\n') || self.rest().starts_with("\r\n") {
                 let (at, chars) = (self.at, self.chars);
-                self.at += 1;
-                self.chars += 1;
+                self.at += letter;
+                self.chars += letter;
                 self.cut(Level::Line, at, chars);
             } else {
                 let space = self.rest().starts_with(' ');
@@ -170,7 +172,7 @@ impl<'a> Scanner<'a> {
         self.skip(FENCE.len());
         self.spans.push(Span {
             inside: start..end,
-            open: format!("{quote}{FENCE}{}\n", language.unwrap_or_default()),
+            open: format!("{quote}{FENCE}{}\n", language.unwrap_or_default().trim_end_matches('\r')),
             close: format!("\n{quote}{FENCE}"),
             code: true,
         });
@@ -420,6 +422,9 @@ mod tests {
         assert_eq!(texts(code, 36), ["Look:\n```rust\nfn a() {\n    b();\n```", "```rust\n}\nfn c() {}\n```\nDone"]);
         assert_eq!(texts("```\none two\nthree\n```", 18), ["```\none two\n```", "```\nthree\n```"]);
         assert_eq!(texts("> ```\n> one\n> two\n> ```", 18), ["> ```\n> one\n> ```", "> ```\n> two\n> ```"]);
+        // As the clipboard of Windows gives it.
+        let windows = texts("```rust\r\none two\r\nthree four\r\nfive\r\n```", 32);
+        assert_eq!(windows, ["```rust\r\none two\r\nthree four\n```", "```rust\nfive\r\n```"]);
         // Without its end it is not code.
         assert_eq!(texts("```rust\none\ntwo", 12), ["```rust\none", "two"]);
     }

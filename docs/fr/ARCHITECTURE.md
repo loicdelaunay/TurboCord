@@ -175,7 +175,8 @@ seul brouillon, le texte d'un seul volet.
 Tout marquer comme lu se voit aussitôt, et les serveurs ne l'apprennent que lorsqu'on ne peut
 plus l'annuler : `read_everything` et `undo_read_everything`. Ce qu'un serveur n'a pas pu
 apprendre redevient non lu. Un texte long part par `send_in_turn`, découpé par `split` : chaque
-message attend le précédent, et ce qui n'est pas parti revient dans le champ.
+message attend le précédent, et ce qui n'est pas parti revient dans le champ, ou devient le
+brouillon si vous quittez.
 
 Ce que sait le compte l'emporte sur cet ordinateur. Une mise en sourdine prend fin à la date
 prévue, où qu'elle ait été réglée, et un statut personnalisé aussi. Un statut choisi ailleurs
