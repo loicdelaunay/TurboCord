@@ -81,6 +81,7 @@ pub fn init(cx: &mut App) {
     let following = keys.clone();
     cx.subscribe(&hub, move |_, batch: &Batch, cx| {
         if batch.has(Change::Call) {
+            crate::calls::video::follow_call(cx);
             stay_awake(cx);
         }
         if batch.has(Change::Call) || batch.has(Change::Settings) {

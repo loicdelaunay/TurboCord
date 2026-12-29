@@ -30,8 +30,8 @@ pub use config::{
     UpdateSettings, VideoSettings, VoiceSettings,
 };
 pub use core::{
-    Backends, CODECS, CallMeasures, Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, SharedSounds,
-    Unfinished, VideoFeed, WeakCore,
+    Backends, CODECS, CallMeasures, CameraTest, Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep,
+    SharedSounds, Unfinished, VideoFeed, WeakCore,
 };
 pub use error::{Error, Result};
 pub use hooks::{DeleteDecision, Hooks, NoHooks};

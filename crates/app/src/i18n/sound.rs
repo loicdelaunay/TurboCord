@@ -1,7 +1,7 @@
 use super::texts;
 
 texts! {
-    TITLE = "Voice" | "Voix";
+    TITLE = "Voice and video" | "Voix et vidéo";
     INTRO = "For every call, whatever the server." | "Pour tous les appels, quel que soit le serveur.";
 
     DEVICES = "Devices" | "Périphériques";

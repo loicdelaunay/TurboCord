@@ -63,17 +63,14 @@ impl Tray {
 
     fn show(&self, look: Look) {
         let former = self.look.replace(look);
-        if (former.mentions > 0, former.unread) != (look.mentions > 0, look.unread) {
+        let drawn = |look: &Look| (look.mentions > 0, look.unread, look.sharing || look.camera);
+        if drawn(&former) != drawn(&look) {
             let _ = self.icon.set_icon(picture(look));
         }
-        let text = match look.mentions {
-            0 if look.unread => format!("TurboCord – {}", t::NEW_ACTIVITY.get(look.lang)),
-            0 => "TurboCord".to_owned(),
-            n => format!("TurboCord – {}", crate::i18n::labels::text(look.lang, turbocord_ui::Label::Mentions(n))),
-        };
+        let text = look.says().map_or_else(|| "TurboCord".to_owned(), |text| format!("TurboCord – {text}"));
         let _ = self.icon.set_tooltip(Some(text));
         self.silence.set_checked(look.silent);
-        if (former.lang, former.calling, former.called) != (look.lang, look.calling, look.called) {
+        if former.menu() != look.menu() {
             self.silence.set_text(Command::Silence.label(look).get(look.lang));
             for (command, entry) in &self.entries {
                 entry.set_text(command.label(look).get(look.lang));

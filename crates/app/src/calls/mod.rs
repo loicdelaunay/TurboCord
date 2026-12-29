@@ -2,11 +2,16 @@
 //! calls us.
 //! The call itself is in the core, and goes on without any of this.
 
+pub mod cinema;
 mod code;
+pub mod codec;
 mod incoming;
 mod page;
 mod panel;
 mod person;
+mod picker;
+pub mod show;
+pub mod stream;
 pub mod video;
 
 pub use incoming::{IncomingCalls, first as first_incoming};
@@ -18,7 +23,7 @@ pub use person::{Look, PersonView, accept, names_of};
 
 use crate::{
     background, errors,
-    i18n::{Lang, Text, Translate, calls as t},
+    i18n::{Lang, Text, Translate, calls as t, video as i18n_video},
     interface,
     overlay::{self, Confirm},
     shared::{AppExt, act, act_then, with_window},
@@ -176,6 +181,9 @@ pub fn mark(state: &State, channel: Key, lang: Lang) -> Option<VoiceMark> {
     } else {
         (Glyph::Voice, t::CALL_GOING_ON, ColorRole::ON_SURFACE_VARIANT)
     };
+    let me = state.instance(channel.instance).map(|i| i.me.id);
+    let shares = call.people.values().any(|v| v.self_stream && Some(v.user_id) != me);
+    let (glyph, label) = if shares { (Glyph::ScreenShare, i18n_video::LIVE_DETAIL) } else { (glyph, label) };
     Some(VoiceMark { glyph, label: label.get(lang).into(), role })
 }
 
@@ -190,6 +198,7 @@ pub fn count(state: &State, channel: Key) -> Option<SharedString> {
 
 /// The call ended without us asking for it.
 pub fn ended(channel: Key, why: &CallEnd, cx: &mut App) {
+    video::given_up(cx);
     let gone = matches!(why, CallEnd::Gone);
     let private = cx.core().read(|s| s.channel(channel).is_some_and(|c| c.kind.is_dm()));
     // One that is gone may still be known for a moment, or not any more: said in the same way.

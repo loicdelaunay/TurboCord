@@ -1,11 +1,11 @@
 use super::copy_id;
 use crate::{
-    calls,
+    calls::{self, stream},
     dialogs::{
         group,
         moderate::{self, Action, Moderated},
     },
-    i18n::{Translate, calls as c, dialogs as d, features, menus as t, moderation as mt, social},
+    i18n::{Translate, calls as c, dialogs as d, features, menus as t, moderation as mt, social, video},
     manage,
     overlay::{self, Confirm},
     popups,
@@ -201,7 +201,20 @@ fn hearing(person: Key, cx: &App) -> Vec<MenuEntry> {
         let now = cx.core().read(|s| s.settings.voice.heard(person));
         cx.core().hear_person(PersonSound { muted: !now.muted, ..now });
     });
-    vec![volume, mute.icon(Glyph::VolumeOff).checked(heard.muted).stays()]
+    let mut entries = vec![volume, mute.icon(Glyph::VolumeOff).checked(heard.muted).stays()];
+    let (watched, shares) = cx.core().read(|s| (stream::is_watched(s, person), s.watching_refused(person).is_none()));
+    if watched {
+        entries.push(stream::volume_entry(person, cx));
+        entries.push(
+            MenuEntry::new(cx.t(video::LEAVE_STREAM), move |_, cx| cx.core().stop_watching(person)).icon(Glyph::Close),
+        );
+    } else if shares {
+        entries.push(
+            MenuEntry::new(cx.t(video::WATCH_SCREEN), move |_, cx| calls::video::watch(person, cx))
+                .icon(Glyph::ScreenShare),
+        );
+    }
+    entries
 }
 
 /// About someone of a conversation with a call: how we hear them, or having it ring at them again.

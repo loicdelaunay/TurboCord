@@ -18,7 +18,8 @@ use std::{
 use tokio::sync::{Notify, oneshot};
 use turbocord_audio::share::{Heard, Listener, Sharing, Why};
 use turbocord_video::{
-    self as video, Backend, Codecs, Image, Offers, OpenH264, Settings, Source, System, openh264::InstallError,
+    self as video, Backend, Codecs, Content, Controls, Encoded, Event, Host, Image, Offers, OpenH264, Recording,
+    Settings, Source, SourceId, System, openh264::InstallError,
 };
 
 /// Some systems ask the user first, others never answer.
@@ -151,6 +152,18 @@ impl Core {
         self.read(|state| state.sharing_refused()).map_or(Ok(()), |why| Err(why.into()))
     }
 
+    /// Looks through a camera without showing it to anybody, to choose one: only on a click, and
+    /// until what is returned is dropped. `size` is how large it is drawn, in real pixels.
+    pub fn try_camera(&self, camera: Option<SourceId>, size: (u32, u32)) -> Result<CameraTest> {
+        let (feed, failed) = (Arc::<Feed>::default(), Arc::<Mutex<Option<video::Error>>>::default());
+        let settings = Settings { width: size.0, height: size.1, content: Content::Motion, ..Settings::default() };
+        let controls = Controls { wanted: [false; video::MAX_LAYERS], preview: Some(size), ..Controls::default() };
+        let mirror = Box::new(Mirror { feed: feed.clone(), failed: failed.clone() });
+        let recording = self.0.video.record(Source::Camera(camera), settings, controls, mirror);
+        let _recording = recording.map_err(VideoEnd::from)?;
+        Ok(CameraTest { feed, failed, _recording })
+    }
+
     // ---- What the others show ----
 
     /// Watches what someone of our call shares. Joins their stream, whether it is on screen or not:
@@ -200,22 +213,47 @@ pub struct VideoFeed {
     inner: Weak<Inner>,
 }
 
+/// What our camera sees, for us alone.
+pub struct CameraTest {
+    feed: Arc<Feed>,
+    failed: Arc<Mutex<Option<video::Error>>>,
+    _recording: Box<dyn Recording>,
+}
+
+impl CameraTest {
+    /// The next picture, from any executor, or why there is none any more.
+    pub async fn next(&mut self) -> Result<Image, video::Error> {
+        let lost = || self.failed.lock().clone().unwrap_or(video::Error::Lost);
+        self.feed.next().await.ok_or_else(lost)
+    }
+}
+
+/// Is given what the camera sees during a [`CameraTest`].
+struct Mirror {
+    feed: Arc<Feed>,
+    failed: Arc<Mutex<Option<video::Error>>>,
+}
+
+impl Host for Mirror {
+    fn encoded(&mut self, _: Encoded<'_>) {}
+
+    fn preview(&mut self, image: Image) {
+        self.feed.put(image);
+    }
+
+    fn event(&mut self, event: Event) {
+        if let Event::Stopped(error) = event {
+            *self.failed.lock() = Some(error);
+            self.feed.close();
+        }
+    }
+}
+
 impl VideoFeed {
     /// The last picture not taken yet, or the next one, from any executor. Those that came in
     /// between are lost. `None` once the video is over.
     pub async fn next(&mut self) -> Option<Image> {
-        loop {
-            {
-                let slot = &mut *self.feed.slot.lock();
-                if let Some(image) = slot.image.take() {
-                    return Some(image);
-                }
-                if slot.closed {
-                    return None;
-                }
-            }
-            self.feed.wake.notified().await;
-        }
+        self.feed.next().await
     }
 
     /// It is drawn larger or smaller, or not any more: `None` stops everything until the next size.
@@ -300,11 +338,9 @@ impl Feeds {
 
     pub fn put(&self, video: VideoId, image: Image) {
         let feed = self.0.lock().get(&video).cloned();
-        let Some(feed) = feed else { return };
-        let former = feed.slot.lock().image.replace(image);
-        feed.wake.notify_one();
-        // Megabytes: not while the lock is held.
-        drop(former);
+        if let Some(feed) = feed {
+            feed.put(image);
+        }
     }
 
     pub fn look(&self, video: VideoId) -> Option<Look> {
@@ -315,6 +351,28 @@ impl Feeds {
 }
 
 impl Feed {
+    async fn next(&self) -> Option<Image> {
+        loop {
+            {
+                let slot = &mut *self.slot.lock();
+                if let Some(image) = slot.image.take() {
+                    return Some(image);
+                }
+                if slot.closed {
+                    return None;
+                }
+            }
+            self.wake.notified().await;
+        }
+    }
+
+    fn put(&self, image: Image) {
+        let former = self.slot.lock().image.replace(image);
+        self.wake.notify_one();
+        // Megabytes: not while the lock is held.
+        drop(former);
+    }
+
     fn close(&self) {
         self.slot.lock().closed = true;
         self.wake.notify_one();

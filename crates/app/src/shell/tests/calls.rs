@@ -8,7 +8,8 @@ use turbocord_core::{
     Snowflake,
     audio::{Activation, synthetic::Ear},
     client::{ChannelEdit, MemberEdit},
-    state::CallStatus,
+    state::{CallStatus, Share, VideoId},
+    video::{Source, SourceId},
 };
 use turbocord_model::{ChannelKind, Overwrite, OverwriteKind, Permissions};
 
@@ -17,6 +18,8 @@ struct Guest {
     core: Core,
     id: InstanceId,
     ear: Ear,
+    /// Draws what their screen and their camera see.
+    hand: Hand,
     user: Snowflake,
 }
 
@@ -52,6 +55,8 @@ impl App<'_> {
         config.runtime = Some(self._runtime.handle().clone());
         config.secrets = Arc::new(MemoryStore::default());
         config.backends = Arc::new(move || Box::new(devices.lock().take().unwrap_or_else(|| Synthetic::new(None).0)));
+        let (computer, hand) = video::Synthetic::new();
+        config.video = Arc::new(computer);
         let (core, id) = self._runtime.block_on(async {
             let (core, _) = Core::start(config, Arc::new(NoHooks)).await.unwrap();
             core.update_settings(|s| s.voice.sound = Synthetic::settings());
@@ -61,7 +66,7 @@ impl App<'_> {
             (core, id)
         });
         until(|| core.read(|s| s.guild(Key::new(id, guild)).is_some()));
-        Guest { core, id, ear, user }
+        Guest { core, id, ear, hand, user }
     }
 
     #[track_caller]
@@ -585,4 +590,138 @@ fn a_missed_call_can_be_returned(cx: &mut TestAppContext) {
     app.until(|s| !s.incoming().is_empty());
     app.press("ctrl-enter");
     app.connected(dm);
+}
+
+impl App<'_> {
+    /// Everybody's screens and cameras go on, until something happens.
+    #[track_caller]
+    fn drawing(&mut self, guests: &[&Guest], done: impl Fn(&mut Self) -> bool) {
+        for _ in 0..1500 {
+            guests.iter().map(|guest| &guest.hand).chain([&self.hand]).for_each(|hand| _ = hand.draw());
+            self.settle();
+            if done(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it never happened");
+    }
+
+    fn received(&mut self) -> usize {
+        self.cx.update(|_, cx| calls::show::received(cx))
+    }
+
+    /// Whether the pictures of a stream are on the page of the call.
+    fn sees(&mut self, user: Snowflake) -> bool {
+        self.cx.update(|_, cx| {
+            let pane = self.shell.read(cx).active(cx).read(cx);
+            let screen = pane.voice().and_then(|page| page.read(cx).screen_of(user).cloned());
+            screen.is_some_and(|screen| screen.read(cx).is_there(cx))
+        })
+    }
+}
+
+impl Guest {
+    fn shares(&self) {
+        let source = Source::Screen(SourceId("screen".into()));
+        let settings = self.core.read(|s| s.settings.video.screen());
+        self.core.start_sharing(Share { source, name: "Screen".into(), settings, sound: None }).unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn a_shared_screen_is_only_received_while_it_is_seen(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let lounge = app.make("Lounge", Default::default());
+    let guest = app.guest("bob");
+    guest.join(lounge);
+    guest.shares();
+    let (bob, person) = (guest.user, lounge.with(guest.user));
+    app.drawing(&[&guest], |app| app.core.read(|s| s.voice_state(lounge, bob).is_some_and(|v| v.self_stream)));
+    let (offer, tile) = (format!("watch-{bob}"), format!("stream-{bob}"));
+    // From outside, one sees that there is something, without a way in.
+    let command = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
+    app.click(&row(lounge), command);
+    app.press("ctrl-tab");
+    app.settle();
+    assert!(app.bounds(&tile).is_some() && app.bounds(&offer).is_none());
+
+    app.cx.update(|_, cx| calls::join(lounge, cx));
+    app.connected(lounge);
+    let small = app.bounds(&tile).unwrap().size;
+    app.click(&offer, Modifiers::none());
+    app.drawing(&[&guest], |app| app.sees(bob));
+    assert_eq!(app.received(), 1);
+    assert!(app.bounds(&tile).unwrap().size.width > small.width, "in front of the others");
+
+    // In the whole window, then back.
+    let at = app.place(&tile);
+    let video = VideoId { person, screen: true };
+    app.cx.update(|window, cx| calls::cinema::open(video, window, cx));
+    assert!(app.bounds("cinema").unwrap().contains(&at));
+    app.press("escape");
+    assert!(app.bounds("cinema").is_none() && app.sees(bob));
+
+    // Behind the settings nobody sees it: what comes then is the last of it.
+    app.cx.update(|window, cx| settings::open(settings::Page::Language, window, cx));
+    app.drawing(&[&guest], |app| app.received() == 0);
+    assert!(app.core.read(|s| s.videos.watched.contains_key(&person)), "it is still heard");
+    app.press("escape");
+    app.drawing(&[&guest], |app| app.sees(bob) && app.received() == 1);
+    // Nor in another tab.
+    app.core.go(Location::Channel(app.channels[0]));
+    app.drawing(&[&guest], |app| app.received() == 0);
+
+    guest.core.stop_sharing();
+    app.until(|s| s.videos.watched.is_empty());
+    assert_eq!(app.said(), "bob stopped sharing their screen.");
+    assert!(app.call().is_some());
+}
+
+#[gpui_kit::test]
+fn sharing_is_chosen_and_never_forgotten(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let lounge = app.make("Lounge", Default::default());
+    app.click(&row(lounge), Modifiers::none());
+    app.connected(lounge);
+    app.click("panel-share", Modifiers::none());
+    // The previews come after the names.
+    app.drawing(&[], |app| app.bounds("offer-0").is_some());
+    assert!(app.core.read(|s| s.videos.screen.is_none()), "nothing is shared by choosing");
+    let at = app.place("offer-0");
+    app.cx.simulate_event(gpui_kit::MouseDownEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    app.cx.simulate_event(gpui_kit::MouseUpEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 2,
+    });
+    let me = app.core.read(|s| s.instances[0].me.id);
+    app.drawing(&[], |app| app.sees(me));
+    app.core.read(|s| {
+        let sent = s.videos.screen.as_ref().unwrap();
+        assert_eq!((sent.name.as_str(), sent.formats[0].height), ("Screen 1", 720));
+    });
+    // Said wherever we are, with a way to stop.
+    app.core.go(Location::Friends);
+    app.settle();
+    assert!(app.bounds("sharing").is_some());
+    // What is lost is said, and the call goes on.
+    app.hand.stop(turbocord_core::video::Error::Lost);
+    app.until(|s| s.videos.screen.is_none());
+    assert_eq!(app.said(), "Your screen: What you were sharing was closed or unplugged.");
+    assert!(app.bounds("sharing").is_none() && app.call() == Some(lounge));
+
+    app.click("panel-camera", Modifiers::none());
+    app.drawing(&[], |app| app.core.read(|s| s.instances[0].guilds.values().any(|g| g.voice[&me].self_video)));
+    app.click("panel-camera", Modifiers::none());
+    app.until(|s| s.videos.camera.is_none());
 }

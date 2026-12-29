@@ -29,6 +29,7 @@ pub mod rail;
 mod strings;
 pub mod tabs;
 pub mod theme;
+pub mod video;
 
 pub use media::Media;
 pub use strings::{Label, Strings};

@@ -13,7 +13,7 @@ pub use call::{Backends, CallMeasures};
 pub use instances::{LoginSession, LoginStep, QrStep};
 pub use messages::{Outgoing, Unfinished};
 pub use places::Forum;
-pub use video::{CODECS, SharedSounds, VideoFeed};
+pub use video::{CODECS, CameraTest, SharedSounds, VideoFeed};
 
 use crate::{
     Change, ChangeReceiver, Error, Hooks, InstanceId, Key, Language, Notice, Result, SecretStore, Settings, State,

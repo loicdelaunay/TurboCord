@@ -14,7 +14,7 @@ pub fn received(notice: Notice, cx: &mut App) {
         Notice::LoginExpired(_) => {}
         Notice::CallEnded { channel, why } => calls::ended(channel, &why, cx),
         Notice::NobodyCalled { .. } => toast(cx.t(crate::i18n::calls::NOBODY_CALLED), cx),
-        Notice::VideoEnded { why, .. } => toast(calls::video::end(&why, cx.lang()), cx),
+        Notice::VideoEnded { video, why } => calls::video::ended(video, &why, cx),
         Notice::ActionRequired(_, message) => toast(message, cx),
         Notice::SaveFailed => toast(cx.t(crate::i18n::errors::SAVE_FAILED), cx),
         Notice::Autocomplete { nonce, choices, .. } => {

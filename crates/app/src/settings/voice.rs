@@ -44,7 +44,7 @@ const FIRST_THRESHOLD: f32 = -45.0;
 /// How long the microphone stays open once the key is let go, in milliseconds.
 const FIRST_RELEASE: u16 = 200;
 /// In a window narrower than that, controls go under their text.
-const NARROW: f32 = 700.0;
+pub const NARROW: f32 = 700.0;
 /// Letters of a name in the button of a device. A longer one is cut there, and in full next to it.
 const LONGEST: usize = 30;
 
@@ -59,6 +59,7 @@ pub struct Voice {
     other: Activation,
     /// How the devices are, as last drawn.
     sound: Sound,
+    video: Entity<super::video::Video>,
     _looking: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -129,6 +130,7 @@ impl Voice {
             release,
             other,
             sound: Sound::default(),
+            video: cx.new(super::video::Video::new),
             _looking: Self::look(cx),
             _subscriptions: subscriptions,
         }
@@ -383,7 +385,7 @@ impl Voice {
     }
 }
 
-fn shortened(name: &str) -> String {
+pub fn shortened(name: &str) -> String {
     match name.char_indices().nth(LONGEST) {
         Some((end, _)) => format!("{}…", name[..end].trim_end()),
         None => name.to_owned(),
@@ -403,7 +405,7 @@ fn failure(error: &audio::Error, lang: Lang) -> String {
 }
 
 /// A row, and what is wrong with it under it.
-fn with_problem(row: SettingRow, problem: Option<String>, cx: &App) -> AnyElement {
+pub fn with_problem(row: SettingRow, problem: Option<String>, cx: &App) -> AnyElement {
     let Some(problem) = problem else { return row.into_any_element() };
     let m = cx.ui().metrics();
     let problem = div()
@@ -478,6 +480,7 @@ impl Render for Voice {
             .child(setting_group(Some(cx.t(t::TALKING)), talking, cx))
             .child(setting_group(Some(cx.t(t::CLEANING)), cleaning, cx))
             .child(setting_group(Some(cx.t(t::SOUNDS)), cues, cx))
+            .child(self.video.clone())
     }
 }
 

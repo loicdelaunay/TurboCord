@@ -1,7 +1,7 @@
 //! People in a voice channel or on the telephone, each with an invented voice, so that calls can be
-//! seen and heard without a microphone. They take turns, as people do.
+//! seen and heard without a microphone. They take turns, as people do, and some show something.
 
-use super::{PASSWORD, known, left, line};
+use super::{PASSWORD, known, left, line, show::Studio};
 use anyhow::{Context, Result};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::time::sleep;
@@ -16,19 +16,30 @@ struct Talker {
     core: Core,
     /// Silences their microphone, once it was opened.
     ear: Arc<parking_lot::Mutex<Option<Ear>>>,
+    /// What they show, once they are in the call.
+    studio: Studio,
+    shows: (bool, bool),
+}
+
+/// `zoe:screen`, `zoe:camera` or `zoe:screen:camera`: who, and what they show.
+fn who(person: &str) -> (&str, (bool, bool)) {
+    let mut parts = person.split(':');
+    let name = parts.next().unwrap_or_default();
+    let shows: Vec<_> = parts.collect();
+    (name, (shows.contains(&"screen"), shows.contains(&"camera")))
 }
 
 /// Until Ctrl+C.
 pub async fn talk(port: &str, channel: &str, people: &[&str]) -> Result<()> {
     let folder = tempfile::tempdir()?;
-    let channel = super::find(&known(port, people[0]).await?, channel).await?;
+    let channel = super::find(&known(port, who(people[0]).0).await?, channel).await?;
     let mut talkers = Vec::new();
     for (i, person) in people.iter().enumerate() {
         let (talker, id) = open(folder.path(), port, person, 110.0 + 45.0 * i as f32).await?;
         let (core, channel) = (&talker.core, Key::new(id, channel));
         until(|| core.read(|s| s.channel(channel).is_some())).await.context("no such channel")?;
         core.join_call(channel)?;
-        until(|| talker.is_there()).await.context("the call does not connect")?;
+        talker.arrive().await?;
         println!("{person} is there");
         talkers.push(talker);
     }
@@ -56,7 +67,7 @@ pub async fn call(port: &str, person: &str, channel: Option<&str>) -> Result<()>
     };
     until(|| core.read(|s| s.channel(channel).is_some())).await.context("no such conversation")?;
     core.start_call(channel).await?;
-    until(|| talker.is_there()).await.context("the call does not connect")?;
+    talker.arrive().await?;
     println!("{person} calls");
     talker.talk().await;
     core.shutdown().await;
@@ -74,7 +85,7 @@ pub async fn answer(port: &str, person: &str) -> Result<()> {
             if let Some(call) = talker.core.read(|s| s.incoming().into_iter().next()) {
                 sleep(Duration::from_secs(4)).await;
                 let still = talker.core.read(|s| s.incoming().contains(&call));
-                if still && talker.core.join_call(call.channel).is_ok() {
+                if still && talker.core.join_call(call.channel).is_ok() && talker.arrive().await.is_ok() {
                     println!("{person} answers");
                 }
             }
@@ -94,6 +105,12 @@ impl Talker {
         self.core.read(|s| s.call.as_ref().is_some_and(|c| c.status == CallStatus::Connected))
     }
 
+    /// Waits to be in the call, then shows what there is to show.
+    async fn arrive(&self) -> Result<()> {
+        until(|| self.is_there()).await.context("the call does not connect")?;
+        Ok(self.studio.show(&self.core, self.shows)?)
+    }
+
     async fn talk(&self) {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
@@ -104,10 +121,13 @@ impl Talker {
 
 /// An application without a window, whose microphone hears an invented voice.
 async fn open(folder: &Path, port: &str, person: &str, pitch: f32) -> Result<(Talker, InstanceId)> {
+    let (person, shows) = who(person);
+    let studio = Studio::new(person.len(), shows);
     let heard = Arc::<parking_lot::Mutex<Option<Ear>>>::default();
     let mut config = CoreConfig::new(folder.join(person), "en-US");
     config.runtime = Some(tokio::runtime::Handle::current());
     config.secrets = Arc::new(MemoryStore::default());
+    config.video = Arc::new(studio.backend());
     let last = heard.clone();
     config.backends = Arc::new(move || {
         let (devices, ear) = Synthetic::voice(pitch);
@@ -121,7 +141,7 @@ async fn open(folder: &Path, port: &str, person: &str, pitch: f32) -> Result<(Ta
     let id = log_in(&core, port, person).await?;
     let online = |s: &State| s.instance(id).is_some_and(|i| i.connection == Connection::Online);
     until(|| core.read(online)).await.context("the server does not answer")?;
-    Ok((Talker { name: person.to_owned(), core, ear: heard }, id))
+    Ok((Talker { name: person.to_owned(), core, ear: heard, studio, shows }, id))
 }
 
 async fn log_in(core: &Core, port: &str, person: &str) -> Result<InstanceId> {

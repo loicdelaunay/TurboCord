@@ -21,6 +21,7 @@ use turbocord_core::{
     Core, CoreConfig, InstanceId, Key, Location, LoginStep, MemoryStore, NoHooks, Outgoing, PaneId, Side, State,
     audio::synthetic::Synthetic,
     client::{Upload, UploadSource},
+    video::synthetic::{self as video, Hand},
 };
 use turbocord_server::{Server, admin::Admin, config::Config};
 use turbocord_translate::{Failure, Language, State as Pack};
@@ -35,6 +36,8 @@ struct App<'a> {
     core: Core,
     shell: Entity<Shell>,
     cx: &'a mut VisualTestContext,
+    /// Draws what our screen and our camera see.
+    hand: Hand,
     dir: tempfile::TempDir,
     _servers: [Admin; 2],
     // Last: what is above still uses it when it goes.
@@ -84,6 +87,9 @@ impl<'a> App<'a> {
         config.secrets = Arc::new(MemoryStore::default());
         // Never the sound card of whoever runs the tests.
         config.backends = Arc::new(|| Box::new(Synthetic::voice(140.0).0));
+        // Nor their screen.
+        let (computer, hand) = video::Synthetic::new();
+        config.video = Arc::new(computer);
         let (core, changes) = runtime.block_on(Core::start(config, Arc::new(NoHooks))).unwrap();
         let (one, first) = join(&runtime, &core, dir.path().join("one"));
         let (two, second) = join(&runtime, &core, dir.path().join("two"));
@@ -109,7 +115,7 @@ impl<'a> App<'a> {
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         let channels = [first, second];
-        Self { channels, core, shell, cx, dir, _servers: [one, two], _runtime: runtime }
+        Self { channels, core, shell, cx, hand, dir, _servers: [one, two], _runtime: runtime }
     }
 
     /// The conversation of each server in a pane, the one of the second being active.

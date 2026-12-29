@@ -18,6 +18,10 @@ texts! {
     KEEP_CALL = "Your call goes on too, with your microphone." | "Votre appel continue aussi, avec votre micro.";
     CALL_GOES_ON = "Your call goes on" | "Votre appel continue";
     CALL_OVER = "Your call is over" | "Votre appel est terminé";
+    VIDEO_OVER = "You are not showing this any more" | "Vous ne montrez plus ceci";
+    STILL_SHARING = "The others still see your screen." | "Les autres voient toujours votre écran.";
+    STILL_FILMED = "The others still see your camera." | "Les autres voient toujours votre caméra.";
+    STILL_BOTH = "The others still see your screen and your camera." | "Les autres voient toujours votre écran et votre caméra.";
     still_there(channel) = "You are still in {channel}, and your microphone is on. Open TurboCord to leave." | "Vous êtes toujours dans {channel}, et votre micro est ouvert. Ouvrez TurboCord pour quitter l’appel.";
     still_there_muted(channel) = "You are still in {channel}. Your microphone is off." | "Vous êtes toujours dans {channel}. Votre micro est coupé.";
     still_with(name) = "You are still in the call with {name}, and your microphone is on. Open TurboCord to leave." | "Vous êtes toujours dans l’appel avec {name}, et votre micro est ouvert. Ouvrez TurboCord pour le quitter.";

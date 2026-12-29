@@ -14,7 +14,7 @@ mod system;
 use crate::{
     bridge::Batch,
     calls,
-    i18n::{Lang, Text, Translate, background as t, calls as calls_text},
+    i18n::{Lang, Text, Translate, background as t, calls as calls_text, labels, video as video_text},
     interface, overlay,
     shared::{AppExt, Shared},
     shell::window,
@@ -49,8 +49,11 @@ pub(crate) enum Command {
     /// These two are only there while someone calls us.
     Answer,
     Decline,
-    /// This one and the next are only there during a call.
+    /// This one and hanging up are only there during a call.
     Microphone,
+    /// Only while we share our screen, then while our camera is on.
+    StopSharing,
+    CameraOff,
     HangUp,
     Silence,
     CheckUpdates,
@@ -58,11 +61,13 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Open,
         Self::Answer,
         Self::Decline,
         Self::Microphone,
+        Self::StopSharing,
+        Self::CameraOff,
         Self::HangUp,
         Self::Silence,
         Self::CheckUpdates,
@@ -76,6 +81,8 @@ impl Command {
             Self::Decline => calls_text::DECLINE,
             Self::Microphone if matches!(look.calling, Some(true)) => calls_text::UNMUTE,
             Self::Microphone => calls_text::MUTE,
+            Self::StopSharing => video_text::STOP_SHARING,
+            Self::CameraOff => video_text::CAMERA_OFF,
             Self::HangUp => calls_text::LEAVE,
             Self::Silence => t::SILENCE,
             Self::CheckUpdates => t::CHECK_UPDATES,
@@ -86,6 +93,8 @@ impl Command {
     pub const fn is_possible(self, look: Look) -> bool {
         match self {
             Self::Microphone | Self::HangUp => look.calling.is_some(),
+            Self::StopSharing => look.sharing,
+            Self::CameraOff => look.camera,
             Self::Answer | Self::Decline => look.called,
             _ => true,
         }
@@ -104,8 +113,29 @@ pub(crate) struct Look {
     pub silent: bool,
     /// During a call, whether our microphone is off.
     pub calling: Option<bool>,
+    /// The others see our screen, and our camera.
+    pub sharing: bool,
+    pub camera: bool,
     /// Someone calls us.
     pub called: bool,
+}
+
+impl Look {
+    /// What changes the entries of the menu.
+    pub fn menu(&self) -> impl PartialEq + use<> {
+        (self.lang, self.calling, self.sharing, self.camera, self.called)
+    }
+
+    /// The same in words, when there is something to say.
+    pub fn says(&self) -> Option<String> {
+        Some(match self.mentions {
+            _ if self.sharing => video_text::SHARING.get(self.lang).to_owned(),
+            _ if self.camera => video_text::FILMED.get(self.lang).to_owned(),
+            0 if self.unread => t::NEW_ACTIVITY.get(self.lang).to_owned(),
+            0 => return None,
+            n => labels::text(self.lang, turbocord_ui::Label::Mentions(n)),
+        })
+    }
 }
 
 pub struct Background {
@@ -124,16 +154,18 @@ pub struct Background {
 impl Global for Background {}
 
 fn look(cx: &App) -> Look {
-    let (badge, silent, calling, called) = cx.core().read(|s| {
+    let (badge, silent, calling, called, sharing, camera) = cx.core().read(|s| {
         let badge = if s.settings.notifications.badge { s.total_badge() } else { Badge::default() };
         (
             badge,
             !s.settings.notifications.enabled,
             s.call.as_ref().map(|_| s.saved.muted || s.saved.deafened),
             !s.incoming().is_empty(),
+            s.videos.screen.is_some(),
+            s.videos.camera.is_some(),
         )
     });
-    Look { lang: cx.lang(), mentions: badge.mentions, unread: badge.unread, silent, calling, called }
+    Look { lang: cx.lang(), mentions: badge.mentions, unread: badge.unread, silent, calling, sharing, camera, called }
 }
 
 /// `hidden`: the display was not even opened.
@@ -217,6 +249,8 @@ fn run(command: Command, cx: &mut App) {
             }
         }
         Command::Microphone => calls::toggle_microphone(cx),
+        Command::StopSharing => cx.core().stop_sharing(),
+        Command::CameraOff => _ = cx.core().turn_camera(None),
         Command::HangUp => {
             cx.core().leave_call();
             system::dismiss(CALL, cx);
@@ -263,25 +297,45 @@ pub fn closing(window: &mut Window, cx: &mut App) -> bool {
 fn still_calling(cx: &App) {
     let call = cx.core().read(|s| {
         let call = s.call.as_ref()?;
-        Some((s.channel_name(call.channel), call.guild.is_none(), s.saved.muted || s.saved.deafened))
+        let shows = (s.videos.screen.is_some(), s.videos.camera.is_some());
+        Some((s.channel_name(call.channel), call.guild.is_none(), s.saved.muted || s.saved.deafened, shows))
     });
-    if let Some((name, private, muted)) = call {
+    if let Some((name, private, muted, shows)) = call {
         let lang = cx.lang();
-        let text = match (private, muted) {
+        let mut text = match (private, muted) {
             (false, false) => t::still_there(lang, name),
             (false, true) => t::still_there_muted(lang, name),
             (true, false) => t::still_with(lang, name),
             (true, true) => t::still_with_muted(lang, name),
         };
+        let shown = match shows {
+            (true, true) => Some(t::STILL_BOTH),
+            (true, false) => Some(t::STILL_SHARING),
+            (false, true) => Some(t::STILL_FILMED),
+            (false, false) => None,
+        };
+        if let Some(shown) = shown {
+            text.push(' ');
+            text.push_str(shown.get(lang));
+        }
         notify::plain(CALL.into(), cx.t(t::CALL_GOES_ON).into(), text, cx);
     }
 }
 
 /// The call ended without us. Said by the system when there is no window to say it.
 pub fn call_ended(text: &str, cx: &App) -> bool {
+    without_window(t::CALL_OVER, text, cx)
+}
+
+/// The same for what we were showing: the call goes on.
+pub fn video_ended(text: &str, cx: &App) -> bool {
+    without_window(t::VIDEO_OVER, text, cx)
+}
+
+fn without_window(title: Text, text: &str, cx: &App) -> bool {
     let unseen = cx.shared().window.is_none();
     if unseen {
-        notify::plain(CALL.into(), cx.t(t::CALL_OVER).into(), text.to_owned(), cx);
+        notify::plain(CALL.into(), cx.t(title).into(), text.to_owned(), cx);
     }
     unseen
 }
@@ -434,8 +488,16 @@ mod tests {
 
     #[test]
     fn a_call_adds_to_the_menu() {
-        let look =
-            |calling| Look { lang: Lang::English, mentions: 0, unread: false, silent: false, calling, called: false };
+        let look = |calling| Look {
+            lang: Lang::English,
+            mentions: 0,
+            unread: false,
+            silent: false,
+            calling,
+            sharing: false,
+            camera: false,
+            called: false,
+        };
         let shown = |calling| {
             let possible = Command::ALL.into_iter().filter(|c| c.is_possible(look(calling)));
             possible.map(|c| c.label(look(calling)).get(Lang::English)).collect::<Vec<_>>()
@@ -444,6 +506,10 @@ mod tests {
         assert_eq!(shown(None), usual);
         assert_eq!(shown(Some(false))[..3], ["Open TurboCord", "Mute", "Leave the call"]);
         assert_eq!(shown(Some(true))[1], "Unmute");
+        let sharing = Look { sharing: true, camera: true, ..look(Some(false)) };
+        let possible: Vec<_> = Command::ALL.into_iter().filter(|c| c.is_possible(sharing)).collect();
+        assert_eq!(possible[2..5], [Command::StopSharing, Command::CameraOff, Command::HangUp]);
+        assert_eq!(sharing.says().as_deref(), Some("You are sharing your screen"));
         let ringing = Look { called: true, ..look(None) };
         let possible: Vec<_> = Command::ALL.into_iter().filter(|c| c.is_possible(ringing)).collect();
         assert_eq!(possible[..3], [Command::Open, Command::Answer, Command::Decline]);

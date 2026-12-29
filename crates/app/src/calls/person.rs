@@ -1,14 +1,18 @@
 //! Someone in a call, below their channel or on its page. Each one is a view of its own: people
 //! start and stop talking all the time, and only what shows them is drawn again.
 
-use super::move_to;
+use super::{move_to, show::Screen};
 use crate::{
-    i18n::{Lang, Text, Translate, calls as t},
+    i18n::{Lang, Text, Translate, calls as t, video as video_text},
     images, menus, popups,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
-use turbocord_core::{Key, Snowflake, State, client::voice::PersonState, state::CallStatus};
+use turbocord_core::{
+    Key, Location, Snowflake, State,
+    client::voice::PersonState,
+    state::{CallStatus, VideoId},
+};
 use turbocord_model::{Permissions, VoiceState};
 use turbocord_ui::{
     UiExt,
@@ -38,6 +42,10 @@ struct Shown {
     away: bool,
     /// By us.
     movable: bool,
+    /// Their camera, when it can be shown.
+    camera: bool,
+    /// They share their screen, and whether a click may lead to it.
+    live: Option<bool>,
 }
 
 pub struct PersonView {
@@ -47,6 +55,8 @@ pub struct PersonView {
     user: Snowflake,
     look: Look,
     shown: Shown,
+    /// Of their camera, in a tile.
+    screen: Option<Entity<Screen>>,
     #[cfg(test)]
     pub drawn: usize,
 }
@@ -54,6 +64,11 @@ pub struct PersonView {
 /// Where the people of a channel are named.
 pub fn place(state: &State, channel: Key) -> Key {
     state.guild_of(channel).unwrap_or(channel)
+}
+
+/// What the page of a call is on: above the messages of a conversation, or in a pane of its own.
+pub fn ground(channel: Key, place: Key) -> ColorRole {
+    if place == channel { ColorRole::SURFACE_CONTAINER_LOWEST } else { ColorRole::SURFACE }
 }
 
 /// The people whom the server shows in a channel or in a private call, by name.
@@ -109,7 +124,7 @@ fn silences(place: &VoiceState, lang: Lang) -> Vec<VoiceMark> {
     microphone.into_iter().chain(sound).collect()
 }
 
-fn shown(state: &State, channel: Key, place: Key, user: Snowflake, side: f32, lang: Lang) -> Shown {
+fn shown(state: &State, channel: Key, place: Key, user: Snowflake, (side, tile): (f32, bool), lang: Lang) -> Shown {
     let Some(instance) = state.instance(channel.instance) else { return Shown::default() };
     let person = place.with(user);
     let known = state.user(person);
@@ -157,6 +172,24 @@ fn shown(state: &State, channel: Key, place: Key, user: Snowflake, side: f32, la
         marks.push(mark(Glyph::VolumeOff, t::MUTED_HERE, ColorRole::ON_SURFACE_VARIANT, lang));
     }
     marks.extend(there.into_iter().flat_map(|there| silences(there, lang)));
+    let videos = &state.videos;
+    let video = VideoId { person: channel.with(user), screen: false };
+    // What we are not in cannot be shown, but it is said all the same.
+    let camera = call.is_some()
+        && !videos.failed.contains_key(&video)
+        && if me {
+            videos.camera.as_ref().is_some_and(|sent| !sent.formats.is_empty())
+        } else {
+            videos.cameras.contains_key(&video.person)
+        };
+    if !camera && there.is_some_and(|there| there.self_video) || camera && !tile {
+        marks.push(mark(Glyph::Camcorder, video_text::HAS_CAMERA, ColorRole::ON_SURFACE_VARIANT, lang));
+    }
+    if let Some(error) = videos.failed.get(&video).filter(|_| call.is_some()) {
+        note = note.or(Some((super::video::failure(error, lang).into(), ColorRole::ERROR)));
+    }
+    let shares = if me && call.is_some() { videos.screen.is_some() } else { there.is_some_and(|v| v.self_stream) };
+    let watches = || !me && call.is_some() && !videos.watched.contains_key(&video.person);
     Shown {
         name: known.map_or_else(|| t::SOMEONE.get(lang).into(), |u| state.display_name(place, u).to_owned().into()),
         avatar: known.and_then(|u| images::member_avatar(instance, state.guild_of(channel).map(|g| g.id), u, side)),
@@ -165,6 +198,8 @@ fn shown(state: &State, channel: Key, place: Key, user: Snowflake, side: f32, la
         note,
         away,
         movable: listed && is_movable(state, channel, user),
+        camera,
+        live: shares.then(watches),
     }
 }
 
@@ -187,6 +222,7 @@ impl PersonView {
             user,
             look,
             shown: Shown::default(),
+            screen: None,
             #[cfg(test)]
             drawn: 0,
         };
@@ -196,11 +232,11 @@ impl PersonView {
 
     fn now(&self, cx: &App) -> Shown {
         // As large as it can be drawn: servers only have a few sizes.
-        let side = match self.look {
-            Look::Line(_) => cx.ui().metrics().avatar_list,
-            Look::Tile(_) => 112.0,
+        let look = match self.look {
+            Look::Line(_) => (cx.ui().metrics().avatar_list, false),
+            Look::Tile(_) => (112.0, true),
         };
-        cx.core().read(|s| shown(s, self.channel, self.place, self.user, side, cx.lang()))
+        cx.core().read(|s| shown(s, self.channel, self.place, self.user, look, cx.lang()))
     }
 
     /// Draws again only when something it shows has changed.
@@ -238,7 +274,16 @@ impl Render for PersonView {
         // Again: the language may be another one.
         self.shown = self.now(cx);
         let shown = self.shown.clone();
+        // Received for as long as it is drawn.
+        let seen = shown.camera && matches!(self.look, Look::Tile(_));
+        if seen != self.screen.is_some() {
+            let video = VideoId { person: channel.with(user), screen: false };
+            self.screen = seen.then(|| cx.new(|cx| Screen::new(video, true, cx)));
+        }
+        let picture = self.screen.clone().filter(|screen| screen.read(cx).is_there(cx));
+        let waiting = self.screen.clone().filter(|_| picture.is_none());
         let person = Speaker::new("person", shown.name.clone())
+            .picture(picture, ground(channel, place))
             .avatar(shown.avatar.clone())
             .speaking(shown.speaking.then(|| cx.t(t::SPEAKING)))
             .marks(shown.marks)
@@ -246,6 +291,22 @@ impl Render for PersonView {
             .away(shown.away)
             .on_click(move |e, window, cx| popups::profile::open(place, user, e.position(), window, cx))
             .on_menu(move |at, window, cx| menus::user::open(place, user, at, window, cx));
+        let person = match shown.live {
+            Some(true) => person.live(
+                cx.t(video_text::LIVE),
+                cx.t(video_text::LIVE_WATCH),
+                Some(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    super::video::watch(channel.with(user), cx);
+                    cx.core().reveal(Location::Channel(channel));
+                }),
+            ),
+            Some(false) => person.live(
+                cx.t(video_text::LIVE),
+                cx.t(video_text::LIVE_DETAIL),
+                None::<fn(&ClickEvent, &mut Window, &mut App)>,
+            ),
+            None => person,
+        };
         let person = match self.look {
             Look::Line(indent) => person.indent(indent),
             Look::Tile(size) => person.tile(size),
@@ -259,6 +320,9 @@ impl Render for PersonView {
             grip: Point::default(),
         };
         let whole = div().id("place").debug_selector(move || format!("person-{user}")).size_full().child(person);
+        // The first picture has to be asked for, by a place that is painted.
+        let whole =
+            whole.relative().children(waiting.map(|screen| div().absolute().inset_0().opacity(0.0).child(screen)));
         let whole = if shown.movable {
             whole.on_drag(held, |held, grip, _, cx| cx.new(|_| DraggedPerson { grip, ..held.clone() }))
         } else {

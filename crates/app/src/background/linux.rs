@@ -133,12 +133,7 @@ impl Item {
     #[zbus(property)]
     fn tool_tip(&self) -> (String, Pixmaps, String, String) {
         let look = *self.look.lock();
-        let text = match (look.mentions, look.unread) {
-            (0, false) => String::new(),
-            (0, true) => t::NEW_ACTIVITY.get(look.lang).to_owned(),
-            (n, _) => crate::i18n::labels::text(look.lang, turbocord_ui::Label::Mentions(n)),
-        };
-        (String::new(), Vec::new(), "TurboCord".into(), text)
+        (String::new(), Vec::new(), "TurboCord".into(), look.says().unwrap_or_default())
     }
 
     #[zbus(property)]
@@ -461,8 +456,7 @@ async fn serve(
                     let emitter = item.signal_emitter();
                     Item::new_icon(emitter).await?;
                     Item::new_tool_tip(emitter).await?;
-                    if (former.silent, former.lang, former.calling, former.called)
-                        != (new.silent, new.lang, new.calling, new.called) {
+                    if (former.silent, former.menu()) != (new.silent, new.menu()) {
                         Menu::layout_updated(menu.signal_emitter(), 1, 0).await?;
                         let changed = {
                             let entries = menu.get().await;
@@ -562,7 +556,7 @@ mod tests {
     #[test]
     fn the_menu_has_every_command() {
         let shown: Vec<_> = Menu::ids().collect();
-        assert_eq!(shown, [1, 2, 3, 4, 5, 6, SEPARATOR, 7, 8]);
+        assert_eq!(shown, [1, 2, 3, 4, 5, 6, 7, 8, SEPARATOR, 9, 10]);
         assert_eq!(shown.iter().filter_map(|id| Menu::command(*id)).collect::<Vec<_>>(), Command::ALL);
         assert_eq!(Menu::command(0), None);
     }

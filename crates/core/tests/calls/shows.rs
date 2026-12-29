@@ -426,6 +426,13 @@ async fn cameras_of_a_private_call_with_a_screen_beside() {
     back.goes_on(&[&alice, &bob], 5).await;
     assert_eq!((alice.eyes.decoded(), bob.eyes.captures()), (2, 2));
 
+    // Trying a camera shows it to nobody.
+    let mut test = bob.core.try_camera(None, (320, 180)).unwrap();
+    let image = while_drawing(&[&bob], test.next()).await.unwrap();
+    assert_eq!((image.width, bob.eyes.captures()), (320, 3));
+    drop(test);
+    assert_eq!(bob.eyes.captures(), 2);
+
     // A camera that is pulled out, and a source that nobody chose.
     alice.eyes.hand().stop(video::Error::Lost);
     alice.loses_video(VideoEnd::Failed(video::Error::Lost)).await;

@@ -328,9 +328,12 @@ impl Pane {
                         .debug_selector(|| "call-area".into())
                         .flex_none()
                         .w_full()
-                        .h(relative(0.42))
+                        // A shared screen is there to be read.
+                        .map(|d| match page.read(cx).is_watching() {
+                            true => d.h(relative(0.62)),
+                            false => d.h(relative(0.42)).max_h(px(460.0)),
+                        })
                         .min_h(px(cx.ui().metrics().touch_target * 4.0))
-                        .max_h(px(460.0))
                         .overflow_hidden()
                         .bg(color(ColorRole::SURFACE_CONTAINER_LOWEST))
                         .child(page.clone())

@@ -7,7 +7,13 @@ use crate::{
 };
 use gpui_kit::{App, AsyncApp};
 use std::sync::Arc;
-use turbocord_core::{CoreConfig, Location, audio::synthetic::Synthetic};
+use turbocord_core::{
+    CoreConfig, Location,
+    audio::synthetic::Synthetic,
+    video::{
+        self, Backend, Codecs, Controls, Host, Image, Offer, Offers, Recording, Source, SourceId, Viewer, Watching,
+    },
+};
 
 /// `TURBOCORD_DEV_MICROPHONE=140`: an invented voice of that pitch, in hertz, instead of the devices
 /// of this computer. `0` is a computer without a microphone. Nothing comes out of its speakers.
@@ -19,6 +25,66 @@ pub fn microphone(config: &mut CoreConfig) {
         let (devices, _) = if pitch > 0.0 { Synthetic::voice(pitch) } else { Synthetic::new(None) };
         Box::new(devices)
     });
+}
+
+/// `TURBOCORD_DEV_CAMERA="title"`: a camera that films the window of that title, for computers without one.
+/// What it gives is encoded and sent for real.
+pub fn camera(config: &mut CoreConfig) {
+    if let Ok(title) = std::env::var("TURBOCORD_DEV_CAMERA") {
+        config.video = Arc::new(Filmed { system: config.video.clone(), title });
+    }
+}
+
+struct Filmed {
+    system: Arc<dyn Backend>,
+    title: String,
+}
+
+impl Backend for Filmed {
+    fn offers(&self) -> video::Result<Offers> {
+        let mut offers = self.system.offers()?;
+        offers.windows.retain(|window| window.name != self.title);
+        offers.cameras.push(Offer {
+            source: Source::Camera(Some(SourceId(self.title.clone()))),
+            name: self.title.clone(),
+            application: None,
+            process: None,
+            size: None,
+            is_default: true,
+        });
+        Ok(offers)
+    }
+
+    fn preview(&self, source: &Source, size: (u32, u32)) -> video::Result<Image> {
+        self.system.preview(source, size)
+    }
+
+    fn codecs(&self) -> Codecs {
+        self.system.codecs()
+    }
+
+    fn record(
+        &self,
+        source: Source,
+        settings: video::Settings,
+        controls: Controls,
+        host: Box<dyn Host>,
+    ) -> video::Result<Box<dyn Recording>> {
+        let filmed = |offers: Offers| offers.windows.into_iter().find(|window| window.name == self.title);
+        let source = match source {
+            // Elsewhere: the list may wait, which the task of the call cannot.
+            Source::Camera(_) => {
+                let offers = std::thread::scope(|scope| scope.spawn(|| self.system.offers()).join());
+                offers.ok().and_then(Result::ok).and_then(filmed).ok_or(video::Error::NoSource)?.source
+            }
+            source => source,
+        };
+        self.system.record(source, settings, controls, host)
+    }
+
+    fn watch(&self, viewer: Box<dyn Viewer>) -> video::Result<Box<dyn Watching>> {
+        self.system.watch(viewer)
+    }
 }
 
 /// Never for official Discord. `TURBOCORD_DEV_LOGIN="http://127.0.0.1:3080 name password; …"`, where the

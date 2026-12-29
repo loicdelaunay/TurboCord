@@ -114,6 +114,9 @@ impl Gallery {
                 ])
                 .into_any_element(),
             speaker(3, "Omar").away(true).into_any_element(),
+            speaker(4, "Zoé")
+                .live("LIVE", "Shares their screen", Some(|_: &ClickEvent, _: &mut Window, _: &mut App| ()))
+                .into_any_element(),
             row(10, "Town hall", ChannelIcon::Stage, self, cx).into_any_element(),
         ];
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {

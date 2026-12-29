@@ -302,6 +302,12 @@ impl Render for Header {
                     actions.push(Action::new("call", Glyph::Call, label, move |_, _, cx| {
                         crate::calls::start(channel, cx)
                     }));
+                    if !going_on {
+                        let label = cx.t(crate::i18n::video::VIDEO_CALL);
+                        actions.push(Action::new("video-call", Glyph::Camcorder, label, move |_, _, cx| {
+                            crate::calls::video::start_with_camera(channel, cx);
+                        }));
+                    }
                 }
                 let label = cx.t(crate::i18n::social::ADD_PEOPLE);
                 actions.push(Action::new("add-people", Glyph::GroupAdd, label, move |_, window, cx| {

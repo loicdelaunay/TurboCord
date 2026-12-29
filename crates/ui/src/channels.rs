@@ -1,12 +1,15 @@
 //! Rows of the sidebar and of the member list.
 
 use crate::avatar::{Avatar, Presence, RoleBadge};
-use crate::base::{Buttons, IconBtn, InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip, tip_with};
+use crate::base::{
+    Buttons, IconBtn, InputExt, OnClick, OnMenu, StatesExt, count_badge, focus_ring, ripple, tag, tip, tip_with,
+};
 use crate::icons::{Glyph, icon};
 use crate::media::Source;
 use crate::ornament::Ornament;
 use crate::strings::Label;
-use crate::theme::{ColorRole, Type, TypeExt, UiExt, color};
+use crate::theme::{ColorRole, Type, TypeExt, UiExt, color, danger, tint};
+use crate::video::corners;
 use gpui_kit::{prelude::*, *};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -389,8 +392,28 @@ pub struct Speaker {
     away: bool,
     tile: Option<Size<Pixels>>,
     indent: f32,
+    live: Option<Live>,
+    picture: Option<(AnyElement, ColorRole)>,
     on_click: Option<OnClick>,
     on_menu: Option<OnMenu>,
+}
+
+/// The word that says that someone shares their screen, and what a click on it does.
+struct Live {
+    word: SharedString,
+    label: SharedString,
+    on_click: Option<OnClick>,
+}
+
+/// "LIVE", red and full wherever it is.
+pub fn live_tag(word: impl Into<SharedString>) -> Div {
+    let (container, content) = danger();
+    tag(word, container, content)
+}
+
+/// What is written over a picture that may have any colour: on a ground of its own.
+pub fn over_picture() -> Div {
+    div().bg(tint(ColorRole::SURFACE_CONTAINER_HIGHEST, 0.94)).text_color(color(ColorRole::ON_SURFACE))
 }
 
 impl Speaker {
@@ -406,6 +429,8 @@ impl Speaker {
             away: false,
             tile: None,
             indent: 0.0,
+            live: None,
+            picture: None,
             on_click: None,
             on_menu: None,
         }
@@ -445,6 +470,24 @@ impl Speaker {
         self
     }
 
+    /// Shares their screen: a word, and what it means. A click may lead there.
+    pub fn live(
+        mut self,
+        word: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        on_click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+    ) -> Self {
+        let on_click = on_click.map(|f| Box::new(f) as OnClick);
+        self.live = Some(Live { word: word.into(), label: label.into(), on_click });
+        self
+    }
+
+    /// Their camera, which fills a tile instead of their avatar. `ground` is what the tile is on.
+    pub fn picture(mut self, picture: Option<impl IntoElement>, ground: ColorRole) -> Self {
+        self.picture = picture.map(|picture| (picture.into_any_element(), ground));
+        self
+    }
+
     /// Not there yet.
     pub fn away(mut self, away: bool) -> Self {
         self.away = away;
@@ -475,6 +518,24 @@ impl RenderOnce for Speaker {
                 .on(on)
         };
         let name = div().id("name").min_w_0().truncate().tip(self.name.clone()).child(self.name.clone());
+        let spoken = self.live.as_ref().map(|live| live.label.clone());
+        let live = self.live.map(|Live { word, label, on_click }| {
+            let badge = live_tag(word).id("live").tip(label.clone());
+            match on_click {
+                Some(f) => badge
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .focus_visible(|s| s.shadow(focus_ring()))
+                    // Not the person around it.
+                    .on_click(move |e, window, cx| {
+                        cx.stop_propagation();
+                        f(e, window, cx);
+                    }),
+                None => badge,
+            }
+        });
         let (radius, row) = match self.tile {
             None => {
                 let radius = cx.ui().radius(m.channel_row / 2.0);
@@ -491,7 +552,34 @@ impl RenderOnce for Speaker {
                     .when(self.speaking.is_some(), |d| d.text_color(color(ColorRole::ON_SURFACE)))
                     .child(avatar(m.avatar_list * 0.75, ColorRole::SURFACE_CONTAINER_LOW))
                     .child(name.flex_1())
+                    .children(live)
                     .child(marks);
+                (radius, row)
+            }
+            Some(size) if self.picture.is_some() => {
+                let radius = cx.ui().radius(12.0);
+                let said = over_picture()
+                    .absolute()
+                    .left(px(m.gap * 0.75))
+                    .bottom(px(m.gap * 0.75))
+                    .max_w(size.width - px(m.gap * 1.5))
+                    .flex()
+                    .items_center()
+                    .gap(px(m.gap * 0.5))
+                    .px(px(m.gap * 0.75))
+                    .py(px(2.0))
+                    .rounded(cx.ui().radius(8.0))
+                    .type_scale(Type::Small)
+                    .child(name)
+                    .children(live)
+                    .child(marks);
+                let ring = self.speaking.is_some().then(|| {
+                    div().absolute().inset_0().rounded(radius).border_2().border_color(color(ColorRole::SUCCESS))
+                });
+                let picture = self.picture.map(|(picture, ground)| {
+                    div().absolute().inset_0().overflow_hidden().child(picture).child(corners(radius, ground))
+                });
+                let row = div().relative().w(size.width).h(size.height).children(picture).children(ring).child(said);
                 (radius, row)
             }
             Some(size) => {
@@ -500,6 +588,8 @@ impl RenderOnce for Speaker {
                 let note = self.note.map(|(note, role)| {
                     div().w_full().truncate().text_center().type_scale(Type::Small).text_color(color(role)).child(note)
                 });
+                // The name first.
+                let live = live.filter(|_| size.width > px(150.0));
                 let row = div()
                     .flex()
                     .flex_col()
@@ -520,13 +610,15 @@ impl RenderOnce for Speaker {
                             .gap(px(m.gap * 0.5))
                             .type_scale(Type::Label)
                             .child(name)
+                            .children(live)
                             .child(marks),
                     )
                     .children(note);
                 (radius, row)
             }
         };
-        let described: Vec<_> = self.speaking.into_iter().chain(self.marks.into_iter().map(|m| m.label)).collect();
+        let described: Vec<_> =
+            self.speaking.into_iter().chain(spoken).chain(self.marks.into_iter().map(|m| m.label)).collect();
         let container = self.tile.map(|_| ColorRole::SURFACE_CONTAINER_HIGH);
         let row = row
             .id(self.id.clone())

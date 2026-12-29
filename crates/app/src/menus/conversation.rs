@@ -1,7 +1,7 @@
 use super::{copy_id, notifications, open_beside, open_in_tab};
 use crate::{
     dialogs::group,
-    i18n::{Translate, calls, menus as t, social},
+    i18n::{Translate, calls, menus as t, social, video},
     overlay, popups,
     shared::{AppExt, act},
 };
@@ -51,6 +51,14 @@ fn entries(channel: Key, at: Point<Pixels>, cx: &App) -> Vec<MenuEntry> {
             }
             _ => MenuEntry::new(cx.t(calls::START), move |_, cx| crate::calls::start(channel, cx)).icon(Glyph::Call),
         });
+        if !ours && !going_on {
+            entries.push(
+                MenuEntry::new(cx.t(video::VIDEO_CALL), move |_, cx| {
+                    crate::calls::video::start_with_camera(channel, cx)
+                })
+                .icon(Glyph::Camcorder),
+            );
+        }
     }
     if let Some(user) = person {
         entries.push(

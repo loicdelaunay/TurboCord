@@ -1,11 +1,11 @@
 //! "Voice connected", above our name: where we talk, for how long, and the way out. It is there
 //! whatever the window shows, as long as the call lasts.
 
-use super::{code, own_trouble};
+use super::{code, own_trouble, video};
 use crate::{
     bridge::follow,
     format,
-    i18n::{Lang, Text, Translate, calls as t},
+    i18n::{Lang, Text, Translate, calls as t, video as video_text},
     shared::AppExt,
     shell,
 };
@@ -16,7 +16,7 @@ use turbocord_ui::{
     UiExt,
     base::{IconBtn, Tone, tip},
     icons::{Glyph, icon},
-    theme::{ColorRole, Type, TypeExt, color, tint},
+    theme::{ColorRole, Type, TypeExt, color, danger, tint},
 };
 
 /// Everything that is drawn: who talks is not in it.
@@ -32,6 +32,11 @@ struct Shown {
     encrypted: Option<bool>,
     since: Option<u64>,
     trouble: Option<SharedString>,
+    /// What we share, and whether our camera is on.
+    sharing: Option<SharedString>,
+    camera: bool,
+    /// Whether we may show anything here.
+    shows: bool,
 }
 
 fn shown(state: &State, lang: Lang) -> Option<Shown> {
@@ -51,7 +56,10 @@ fn shown(state: &State, lang: Lang) -> Option<Shown> {
         origin,
         encrypted: call.encrypted,
         since: call.since.filter(|_| state.settings.features.call_timer),
-        trouble: own_trouble(state, lang),
+        trouble: own_trouble(state, lang).or_else(|| video::trouble(state, lang)),
+        sharing: video::sharing(state, lang),
+        camera: state.videos.camera.is_some(),
+        shows: state.sharing_refused().is_none(),
     })
 }
 
@@ -196,6 +204,35 @@ impl Render for CallPanel {
         let trouble = shown.trouble.map(|trouble| {
             div().px(px(2.0)).type_scale(Type::Small).text_color(color(ColorRole::ERROR)).child(trouble)
         });
+        // Red and full: it is not to be forgotten.
+        let sharing = shown.sharing.clone().map(|what| {
+            let (container, content) = danger();
+            div()
+                .id("sharing")
+                .debug_selector(|| "sharing".into())
+                .role(Role::Status)
+                .flex()
+                .items_center()
+                .w_full()
+                .gap(px(m.gap * 0.75))
+                .mt(px(m.gap * 0.5))
+                .pl(px(m.gap))
+                .pr(px(2.0))
+                .py(px(2.0))
+                .rounded(cx.ui().radius(8.0))
+                .bg(color(container))
+                .text_color(color(content))
+                .tooltip(tip(what.clone()))
+                .child(icon(Glyph::ScreenShare, px(m.icon_small)))
+                .child(div().flex_1().min_w_0().truncate().type_scale(Type::Small).child(what))
+                .child(
+                    IconBtn::new("stop-sharing", Glyph::StopSharing, cx.t(video_text::STOP_SHARING))
+                        .size(side)
+                        .icon_size(m.icon_small)
+                        .tone(Tone::Stop)
+                        .on_click(|_, _, cx| cx.core().stop_sharing()),
+                )
+        });
         let card = div()
             .id("call")
             .debug_selector(|| "call-panel".into())
@@ -210,9 +247,62 @@ impl Render for CallPanel {
             .child(head)
             .child(place)
             .children(shown.origin.map(|origin| line(origin).px(px(2.0))))
+            .children(sharing)
+            .children(shown.shows.then(|| buttons(shown.camera, shown.sharing.is_some(), cx)))
             .children(trouble);
         div().flex_none().w_full().px(px(m.gap)).pt(px(m.gap)).bg(color(ColorRole::SURFACE_CONTAINER_LOW)).child(card)
     }
+}
+
+/// Showing our camera, and our screen: the whole width, for them to be found at once.
+fn buttons(camera: bool, sharing: bool, cx: &App) -> Div {
+    let m = *cx.ui().metrics();
+    let one = |id: &'static str, glyph, label, short, on: bool, run: fn(&mut App)| {
+        let (container, content) = if on {
+            (ColorRole::SUCCESS, ColorRole::ON_SUCCESS)
+        } else {
+            (ColorRole::SECONDARY_CONTAINER, ColorRole::ON_SECONDARY_CONTAINER)
+        };
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .role(Role::Button)
+            .aria_label(cx.t(label))
+            .aria_toggled(on.into())
+            .tab_index(0)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .justify_center()
+            .gap(px(m.gap * 0.5))
+            .h(px(m.touch_target.min(32.0)))
+            .px(px(m.gap * 0.75))
+            .rounded(cx.ui().radius(if on { 8.0 } else { 16.0 }))
+            .bg(color(container))
+            .text_color(color(content))
+            .type_scale(Type::Small)
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.88))
+            .focus_visible(|s| s.shadow(turbocord_ui::base::focus_ring()))
+            .tooltip(tip(cx.t(label)))
+            .child(icon(glyph, px(m.icon_small)))
+            .child(div().min_w_0().truncate().child(cx.t(short)))
+            .on_click(move |_, _, cx| run(cx))
+    };
+    let (eye, eye_label) = match camera {
+        true => (Glyph::Camcorder, video_text::CAMERA_OFF),
+        false => (Glyph::CamcorderOff, video_text::CAMERA_ON),
+    };
+    let label = if sharing { video_text::CHANGE_SOURCE } else { video_text::SHARE };
+    div()
+        .flex()
+        .w_full()
+        .gap(px(m.gap * 0.75))
+        .pt(px(m.gap * 0.75))
+        .child(one("panel-camera", eye, eye_label, video_text::CAMERA_SHORT, camera, video::toggle_camera))
+        // Stopping is right above: this one shares something else.
+        .child(one("panel-share", Glyph::ScreenShare, label, video_text::SHARE_SHORT, sharing, video::choose))
 }
 
 /// How long the call has lasted. Only this is drawn again each second, and only while it is seen.

@@ -26,6 +26,7 @@ pub mod profile;
 mod server_invites;
 mod translator;
 mod updates;
+mod video;
 mod voice;
 mod whose;
 

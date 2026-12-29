@@ -8,6 +8,7 @@
 //! cargo run -p turbocord --example demo -- talk 3080 lounge amelie omar kenji   # until Ctrl+C
 //! cargo run -p turbocord --example demo -- call 3080 amelie         # calls loic, until Ctrl+C; or a group
 //! cargo run -p turbocord --example demo -- answer 3080 amelie       # answers whoever calls her
+//! cargo run -p turbocord --example demo -- talk 3080 lounge amelie:screen zoe:camera   # with something to see
 //! cargo run -p turbocord --example demo -- bots 3090      # pretends to have applications
 //! ```
 //!
@@ -17,6 +18,8 @@
 
 #[path = "demo/bots.rs"]
 mod bots;
+#[path = "demo/show.rs"]
+mod show;
 #[path = "demo/talk.rs"]
 mod talk;
 
@@ -51,6 +54,7 @@ const PEOPLE: [(&str, &str); 7] = [
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    turbocord_core::video::run_decoder();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
@@ -74,7 +78,8 @@ async fn main() -> Result<()> {
         ["answer", port, person] => talk::answer(port, person).await,
         _ => bail!(
             "usage: demo serve PORT NAME [FOLDER] | bots PORT | say PORT PERSON CHANNEL TEXT | type PORT PERSON CHANNEL \
-             | talk PORT CHANNEL PERSON… | call PORT PERSON [GROUP] | answer PORT PERSON"
+             | talk PORT CHANNEL PERSON… | call PORT PERSON [GROUP] | answer PORT PERSON, where a person may show \
+             something: zoe:screen, zoe:camera, zoe:screen:camera"
         ),
     }
 }
