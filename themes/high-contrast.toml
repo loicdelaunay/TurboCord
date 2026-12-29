@@ -1,0 +1,32 @@
+id = "high-contrast"
+name = "High contrast"
+author = "TurboCord"
+seed = "#0057D9"
+variant = "tonal_spot"
+contrast = 1.0
+mode = "auto"
+
+[font]
+size = 15
+
+[chat]
+mention = { light = "#8A4B00", dark = "#FFD600" }
+deleted = { light = "#A00000", dark = "#FF9E9E" }
+
+[overrides.light]
+surface = "#FFFFFF"
+surface_container_lowest = "#FFFFFF"
+surface_container_low = "#FFFFFF"
+on_surface = "#000000"
+on_surface_variant = "#1A1A1A"
+outline = "#000000"
+outline_variant = "#4D4D4D"
+
+[overrides.dark]
+surface = "#000000"
+surface_container_lowest = "#000000"
+surface_container_low = "#000000"
+on_surface = "#FFFFFF"
+on_surface_variant = "#EDEDED"
+outline = "#FFFFFF"
+outline_variant = "#A6A6A6"

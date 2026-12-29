@@ -1,0 +1,88 @@
+# TurboCord server configuration. Everything is optional; the values shown are
+# the defaults. Any setting can also be given as an environment variable:
+# TURBOCORD_DOMAIN, TURBOCORD_LIMITS__FILE_MB (two underscores for a section).
+
+# Name shown to people.
+name = "TurboCord"
+
+# Public DNS name of the server. With it, HTTPS is automatic: the certificate is
+# requested and renewed by the server itself, which needs port 443 open.
+# domain = "chat.example.org"
+
+# Where messages, accounts and files are kept. Relative to the working directory.
+data_dir = "data"
+
+# "auto": automatic HTTPS when `domain` is set.
+# "off": plain HTTP, for use behind a reverse proxy that provides HTTPS.
+tls = "auto"
+
+# Listening address. Defaults to all addresses on port 443 with automatic HTTPS,
+# to 127.0.0.1:3080 (this machine only) otherwise.
+# In a container, 127.0.0.1 is the container itself: nothing outside reaches it,
+# even with a published port. Without automatic HTTPS, set there
+# `bind = "0.0.0.0:3080"`, `allow_plain_http = true`, and `domain` or `public_url`.
+# bind = "127.0.0.1:3080"
+
+# Where http:// visitors are redirected to https://. Defaults to port 80.
+# redirect_bind = "0.0.0.0:80"
+
+# Address given to clients, when it cannot be told from `domain`.
+# public_url = "https://chat.example.org"
+
+# Serve unencrypted HTTP to a network. Passwords and messages can then be read
+# by anyone on the way: only for a trusted local network, or inside a container
+# whose port is published on 127.0.0.1 only, or not at all.
+# allow_plain_http = false
+
+# Reverse proxies allowed to tell the address of clients (X-Forwarded-For).
+# trusted_proxies = ["127.0.0.1/32"]
+
+[acme]
+# The certificate authority writes there when something is wrong.
+# email = "you@example.org"
+# Another authority than Let's Encrypt, or its test environment:
+# directory = "https://acme-staging-v02.api.letsencrypt.org/directory"
+# Certificates (PEM) to trust for a private authority:
+# ca_file = "/etc/ssl/my-authority.pem"
+
+[registration]
+# Accounts are only created with an invitation to this server
+# (`turbocord-server invite create`). Set to true to also accept the invitations
+# that members create for their guilds.
+guild_invites = false
+
+[limits]
+# Largest file, in megabytes.
+file_mb = 25
+# Files kept for each account, then for the whole server. The latter also counts
+# avatars, emojis and other pictures.
+user_storage_mb = 2000
+total_storage_mb = 20000
+# Guilds each account can own.
+guilds_per_user = 20
+
+[voice]
+# Voice channels. `false` closes the port below.
+enabled = true
+# UDP port of the calls, to be opened in the firewall. 443 unless something else has it, such as
+# a proxy with HTTP/3. Clients come to it directly, even behind a reverse proxy; only those whose
+# network blocks UDP go through HTTPS instead, with more delay. `turbocord-server check` tells
+# what is wrong with it.
+# port = 443
+# Where clients send their packets, when `domain` does not lead to this machine itself.
+# address = "203.0.113.7"
+# People in a voice channel at the same time: on the whole server, and in each channel (99 at most).
+people = 100
+people_per_channel = 25
+# How long a private call rings at someone who does not answer, in seconds (120 at most).
+ring_seconds = 30
+# Everything that calls may send, in megabits per second. Video stops before sound suffers.
+total_mbps = 80
+# Screens shared at once, on the whole server and in one channel. 0 for none.
+streams = 10
+streams_per_channel = 3
+# The best screen or camera that anyone may send, up to 3840 x 2160, 60 pictures a second, 20000.
+video_width = 1920
+video_height = 1080
+video_framerate = 30
+video_kbps = 4000

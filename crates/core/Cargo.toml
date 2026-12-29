@@ -1,0 +1,39 @@
+[package]
+name = "turbocord-core"
+description = "Headless application state and per-instance routing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+turbocord-model.workspace = true
+turbocord-client.workspace = true
+turbocord-audio.workspace = true
+turbocord-video.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+futures.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+reqwest = { workspace = true, features = ["query"] }
+tempfile.workspace = true
+toml.workspace = true
+time = { version = "0.3", features = ["formatting", "parsing"] }
+unicode-segmentation = "1"
+url = "2.5"
+# Secret Service over zbus on Linux, Keychain on macOS, Credential Manager on
+# Windows: no C library to install.
+keyring = "4.2"
+
+[dev-dependencies]
+# The real one: see tests/interop.rs.
+turbocord-server.workspace = true
+aws-lc-rs = { version = "1.13", default-features = false, features = ["aws-lc-sys", "alloc"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json"] }

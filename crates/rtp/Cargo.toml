@@ -1,0 +1,17 @@
+[package]
+name = "turbocord-rtp"
+description = "What a call sends over UDP: packets, reports, sealing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+# The crypto rustls already brings in. It has no XChaCha20.
+aws-lc-rs = { version = "1.13", default-features = false, features = ["aws-lc-sys", "alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }

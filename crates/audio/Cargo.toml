@@ -1,0 +1,54 @@
+[package]
+name = "turbocord-audio"
+description = "Sound of a call: devices, cleaning, Opus, mixing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hound = "3.5"
+parking_lot.workspace = true
+rtrb = "0.4"
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+# Young or recently changed: exact versions, and nothing of them in our own signatures.
+earshot = "=2.0.0"
+neteq = { version = "=1.0.4", default-features = false }
+nnnoiseless = { version = "=0.5.2", default-features = false }
+opus = "=0.4.0"
+sonora = "=0.3.0"
+
+# Without any library of the system at build time, nor any that must be there at start.
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8"
+pulseaudio = "=0.3.2"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "=0.18.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+libc = "0.2"
+objc2 = "0.6"
+objc2-core-audio-types = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-media = "0.3"
+objc2-foundation = "0.3"
+objc2-screen-capture-kit = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "=0.29.0"
+# The one of `wasapi`.
+windows-core = "0.101"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile.workspace = true

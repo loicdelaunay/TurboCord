@@ -1,0 +1,9 @@
+[package]
+name = "jpeg-encoder"
+description = "Stands for a crate that is never used: see README.md"
+version = "0.7.1"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]

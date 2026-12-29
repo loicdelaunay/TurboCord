@@ -1,0 +1,4 @@
+# The runtime of Microsoft's compiler is not on every computer: without it the program would not
+# start. `packaging/windows/package.ps1` checks the result.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,101 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["extensions", "crates/translate/engine", "vendor"]
+# The GUI is heavy to build: `cargo build` alone builds what a user runs.
+default-members = ["crates/app", "crates/server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+repository = "https://github.com/loicdelaunay/TurboCord"
+
+[workspace.dependencies]
+turbocord-model = { path = "crates/model" }
+turbocord-rtp = { path = "crates/rtp" }
+turbocord-client = { path = "crates/client" }
+turbocord-audio = { path = "crates/audio" }
+turbocord-video = { path = "crates/video" }
+turbocord-core = { path = "crates/core" }
+turbocord-server = { path = "crates/server" }
+turbocord-plugin-host = { path = "crates/plugin-host" }
+turbocord-translate = { path = "crates/translate" }
+turbocord-update = { path = "crates/update" }
+turbocord-theme = { path = "crates/theme" }
+turbocord-ui = { path = "crates/ui" }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+bitflags = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "sync", "net", "fs", "io-util"] }
+futures = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+parking_lot = "0.12"
+base64 = "0.22"
+sha2 = "0.10"
+semver = "1"
+toml = "0.9"
+tempfile = "3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "multipart", "stream", "gzip", "http2", "socks", "system-proxy"] }
+
+# Pinned on purpose: gpui-kit-material is pre-stable and must match its Kit.
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "x11"] }
+gpui-kit-material = { version = "=0.7.0", default-features = false, features = ["full"] }
+gpui-material-symbols = { version = "0.6", default-features = false, features = ["gpui-kit"] }
+
+# Until a release newer than 0.2.1: see vendor/davey/README.md.
+[patch.crates-io]
+davey = { path = "vendor/davey" }
+# An empty one, see vendor/jpeg-encoder/README.md.
+jpeg-encoder = { path = "vendor/jpeg-encoder" }
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+# Its debug assertions panic on truncated MLS messages, where a release returns an error.
+[profile.dev.package.tls_codec]
+debug-assertions = false
+
+# Size matters more than the last few percent of speed: less code is less RAM.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+# The sound of a call, worked out a hundred times a second: twice as fast for 0.4 MB more, see
+# docs/VOICE.md. The crates of the Fourier transform count as much as the others.
+[profile.release.package]
+opusic-sys.opt-level = 2
+neteq.opt-level = 2
+sonora.opt-level = 2
+sonora-aec3.opt-level = 2
+sonora-agc2.opt-level = 2
+sonora-common-audio.opt-level = 2
+sonora-fft.opt-level = 2
+sonora-ns.opt-level = 2
+sonora-simd.opt-level = 2
+nnnoiseless.opt-level = 2
+earshot.opt-level = 2
+rustfft.opt-level = 2
+realfft.opt-level = 2
+easyfft.opt-level = 2
+turbocord-audio.opt-level = 2
+# And its pictures: making them smaller takes three times less.
+fast_image_resize.opt-level = 2
+moq-video.opt-level = 2
+turbocord-video.opt-level = 2
+yuv.opt-level = 2

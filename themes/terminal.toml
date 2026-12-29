@@ -1,0 +1,33 @@
+id = "terminal"
+name = "Terminal"
+author = "TurboCord"
+seed = "#35D07F"
+variant = "vibrant"
+mode = "dark"
+density = "compact"
+
+[shape]
+scale = 0
+
+[font]
+family = "JetBrains Mono"
+mono = "JetBrains Mono"
+size = 13
+
+[chat]
+mention = "#E5C07B"
+deleted = "#E06C75"
+
+[overrides.dark]
+surface = "#0B0F0C"
+surface_dim = "#070A08"
+surface_bright = "#1F2A22"
+surface_container_lowest = "#070A08"
+surface_container_low = "#0E130F"
+surface_container = "#111813"
+surface_container_high = "#172019"
+surface_container_highest = "#1D2920"
+surface_variant = "#1D2920"
+on_surface = "#C9EFD6"
+on_surface_variant = "#8FBF9F"
+outline_variant = "#26382B"

@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=TurboCord
+GenericName=Chat
+GenericName[fr]=Discussion
+Comment=Light chat client for Discord-compatible servers
+Comment[fr]=Client de discussion léger pour les serveurs compatibles Discord
+Exec=turbocord
+Icon=io.github.loicdelaunay.TurboCord
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=chat;message;discord;
+Keywords[fr]=discussion;message;discord;
+StartupNotify=true
+StartupWMClass=io.github.loicdelaunay.TurboCord

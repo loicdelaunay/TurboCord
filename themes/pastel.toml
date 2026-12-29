@@ -1,0 +1,21 @@
+id = "pastel"
+name = "Pastel"
+author = "TurboCord"
+seed = "#D8A7D9"
+variant = "tonal_spot"
+mode = "light"
+
+[shape]
+scale = 1.5
+
+[chat]
+mention = "#F2A65A"
+own_message = "#F6E3F5"
+
+[overrides.light]
+surface = "#FFF9FE"
+surface_container_lowest = "#FFFFFF"
+surface_container_low = "#FDF2FB"
+surface_container = "#F9ECF7"
+surface_container_high = "#F4E5F2"
+surface_container_highest = "#EFDFED"

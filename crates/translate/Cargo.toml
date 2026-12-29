@@ -1,0 +1,30 @@
+[package]
+name = "turbocord-translate"
+description = "Translations made on this computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = "1"
+futures.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# The version of `turbocord-plugin-host`, for one engine in the program.
+wasmtime = { version = "48.0.12", default-features = false, features = ["runtime", "std", "cranelift"] }
+# Both are small and wrong at different times: see `detect.rs`.
+whatlang = "0.18"
+whichlang = "0.1.1"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }

@@ -1,0 +1,42 @@
+id = "deleted-messages"
+version = "0.1.0"
+authors = ["TurboCord"]
+api = "0.1"
+repo = "loicdelaunay/TurboCord#deleted-messages"
+permissions = ["messages.read", "messages.deleted", "ui.decorations"]
+
+[name]
+en = "Deleted messages"
+fr = "Messages supprimés"
+
+[description]
+en = "Leaves deleted messages on screen, marked with the time of the deletion. They are only kept in memory and disappear with the application."
+fr = "Laisse à l'écran les messages supprimés, avec l'heure de suppression. Ils ne sont gardés qu'en mémoire et disparaissent avec l'application."
+
+[[settings]]
+key = "ignore-own"
+type = "bool"
+default = true
+label = { en = "Ignore my messages", fr = "Ignorer mes messages" }
+
+[[settings]]
+key = "ignore-bots"
+type = "bool"
+default = true
+label = { en = "Ignore bots", fr = "Ignorer les bots" }
+
+[[settings]]
+key = "max-messages"
+type = "number"
+default = 200
+min = 10
+max = 1000
+step = 10
+label = { en = "Messages kept", fr = "Messages conservés" }
+help = { en = "The oldest ones go first", fr = "Les plus anciens partent en premier" }
+
+[[settings]]
+key = "edit-history"
+type = "bool"
+default = true
+label = { en = "Show former versions of edited messages", fr = "Afficher les anciennes versions des messages modifiés" }

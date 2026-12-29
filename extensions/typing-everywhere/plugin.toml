@@ -1,0 +1,36 @@
+id = "typing-everywhere"
+version = "0.1.0"
+authors = ["TurboCord"]
+api = "0.1"
+repo = "loicdelaunay/TurboCord#typing-everywhere"
+permissions = ["typing", "ui.decorations"]
+
+[name]
+en = "Typing everywhere"
+fr = "Saisie partout"
+
+[description]
+en = "Shows who is typing next to channels and servers, not only in the open channel."
+fr = "Affiche qui est en train d'écrire à côté des salons et des serveurs, pas seulement dans le salon ouvert."
+
+[[settings]]
+key = "hide-own"
+type = "bool"
+default = true
+label = { en = "Hide myself", fr = "Me masquer" }
+help = { en = "When you type on another device", fr = "Quand vous écrivez depuis un autre appareil" }
+
+[[settings]]
+key = "max-avatars"
+type = "number"
+default = 3
+min = 1
+max = 5
+label = { en = "Avatars per row", fr = "Avatars par ligne" }
+help = { en = "Further people are counted", fr = "Les personnes suivantes sont comptées" }
+
+[[settings]]
+key = "guild-badges"
+type = "bool"
+default = true
+label = { en = "Show on servers", fr = "Afficher sur les serveurs" }

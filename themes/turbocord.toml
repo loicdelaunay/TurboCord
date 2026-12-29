@@ -1,0 +1,11 @@
+# The default theme. Copy this file, change `id`, `name` and `seed`, and you
+# have your own. Every option is described in docs/THEMES.md.
+id = "turbocord"
+name = "TurboCord"
+author = "TurboCord"
+seed = "#0E9F9A"
+variant = "tonal_spot"
+mode = "auto"
+
+[chat]
+mention = "#E8A33D"

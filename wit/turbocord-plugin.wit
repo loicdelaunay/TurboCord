@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: MIT
+//
+// The contract between TurboCord and its plugins.
+//
+// A plugin receives the events its permissions cover and answers with
+// decorations and a few actions. It has no clock, network, file system or
+// token of its own: everything goes through the `host` interface.
+package turbocord:plugin@0.1.0;
+
+interface types {
+  /// An identifier together with the server that issued it: two servers can
+  /// issue the same snowflake.
+  record id {
+    instance: u16,
+    snowflake: u64,
+  }
+
+  record user {
+    id: id,
+    /// Name to display.
+    name: string,
+    bot: bool,
+    /// The user of this application.
+    me: bool,
+  }
+
+  record message {
+    id: id,
+    channel: id,
+    /// Absent in private conversations.
+    guild: option<id>,
+    author: user,
+    content: string,
+    /// Milliseconds since the Unix epoch.
+    sent-at: u64,
+  }
+
+  record typing {
+    user: user,
+    channel: id,
+    guild: option<id>,
+  }
+
+  record message-edit {
+    /// The message as it is now.
+    message: message,
+    /// Its former text, when the application still had it.
+    previous: option<string>,
+    edited-at: u64,
+  }
+
+  record message-removal {
+    message: id,
+    channel: id,
+    guild: option<id>,
+  }
+
+  /// What the user is looking at.
+  record place {
+    channel: option<id>,
+    guild: option<id>,
+  }
+
+  enum status { online, idle, dnd, offline }
+
+  record presence {
+    user: id,
+    status: status,
+  }
+
+  /// A command of this plugin, typed by the user.
+  record command {
+    name: string,
+    arguments: string,
+    channel: id,
+    guild: option<id>,
+    /// Allows one `send-message` in this channel, for a short time.
+    activation: u64,
+  }
+
+  record http-reply {
+    status: u16,
+    body: list<u8>,
+  }
+
+  record http-response {
+    /// What `fetch` returned.
+    request: u64,
+    outcome: result<http-reply, string>,
+  }
+
+  variant event {
+    /// `typing`. Sent again every few seconds while the user keeps typing.
+    typing-start(typing),
+    /// `typing`. Not guaranteed: servers only announce the start, so forget
+    /// someone 10 seconds after their last `typing-start`.
+    typing-stop(typing),
+    /// `messages.read`.
+    message-create(message),
+    /// `messages.read`.
+    message-update(message-edit),
+    /// `messages.read`.
+    message-delete(message-removal),
+    /// `presence`.
+    presence(presence),
+    /// `ui.decorations`.
+    focus(place),
+    /// `commands`.
+    command(command),
+    /// `http`.
+    http-response(http-response),
+    /// The timer set with `set-timer` elapsed.
+    timer,
+    /// A setting or the language of the application changed.
+    settings-changed,
+  }
+
+  /// `messages.deleted`: a message about to disappear from the screen.
+  record deletion {
+    message: message,
+    deleted-at: u64,
+  }
+
+  /// Where a decoration is drawn.
+  variant target {
+    channel(id),
+    guild(id),
+    /// Below the message field of a channel.
+    composer(id),
+    /// A user, in the member list.
+    member(id),
+    message(id),
+  }
+
+  /// A colour of the current theme, so that decorations fit any of them.
+  enum color { neutral, primary, secondary, tertiary, error }
+
+  record label {
+    /// At most 256 bytes in a badge, 2000 in a line.
+    text: string,
+    /// Written after the text, in the user's own time format.
+    time: option<u64>,
+  }
+
+  record decoration {
+    color: color,
+    /// Users whose avatar is shown, at most 10.
+    avatars: list<id>,
+    badge: option<label>,
+    /// Lines below a message, at most 20. Ignored elsewhere.
+    lines: list<label>,
+    tooltip: option<string>,
+  }
+
+  variant delete-decision {
+    remove,
+    /// Leave the message on screen, decorated, until `forget-message`.
+    keep(decoration),
+  }
+
+  variant value {
+    %bool(bool),
+    number(s64),
+    /// Also the selected value of a choice.
+    text(string),
+  }
+
+  enum level { debug, info, warn, error }
+
+  enum http-method { get, head, post, put, patch, delete }
+
+  record http-request {
+    method: http-method,
+    /// HTTPS only, on a domain declared in the manifest.
+    url: string,
+    headers: list<tuple<string, string>>,
+    body: list<u8>,
+  }
+
+  enum error {
+    /// The manifest does not declare the permission.
+    permission-denied,
+    /// `send-message` without a valid activation.
+    activation-required,
+    invalid-argument,
+    quota-exceeded,
+  }
+}
+
+interface host {
+  use types.{id, value, level, target, decoration, http-request, error};
+
+  /// Written to the plugin console of the developer mode.
+  log: func(level: level, text: string);
+  /// Milliseconds since the Unix epoch.
+  now: func() -> u64;
+  /// Language of the application: "fr" or "en".
+  language: func() -> string;
+  /// The current value of a setting declared in the manifest.
+  setting: func(key: string) -> option<value>;
+  /// Sends `timer` once, after at least one second. Replaces the previous one;
+  /// `none` cancels it.
+  set-timer: func(delay-ms: option<u32>);
+
+  /// `ui.decorations`. Replaces the decoration of a target; `none` removes it.
+  decorate: func(target: target, decoration: option<decoration>) -> result<_, error>;
+  /// `messages.deleted`. Removes a message this plugin had kept.
+  forget-message: func(message: id) -> result<_, error>;
+
+  /// `commands`. A message only this user sees, not stored anywhere.
+  show-local-message: func(channel: id, text: string) -> result<_, error>;
+  /// `messages.send`. Only as the reaction to a command, in its channel.
+  send-message: func(channel: id, text: string, activation: u64) -> result<_, error>;
+  /// `notifications`. A short text inside the window.
+  toast: func(text: string) -> result<_, error>;
+  /// `notifications`. A notification of the system.
+  notify: func(title: string, body: string) -> result<_, error>;
+  /// `http`. The answer arrives as an `http-response` event.
+  fetch: func(request: http-request) -> result<u64, error>;
+
+  /// `storage`. Values survive restarts; 1 MB in total.
+  storage-get: func(key: string) -> result<option<string>, error>;
+  /// `none` deletes the key.
+  storage-set: func(key: string, value: option<string>) -> result<_, error>;
+  storage-keys: func() -> result<list<string>, error>;
+}
+
+world plugin {
+  use types.{event, deletion, delete-decision};
+
+  import host;
+
+  /// Called once, before any event.
+  export init: func();
+  export on-event: func(event: event);
+  /// Must answer at once: past a few milliseconds the message is removed.
+  export on-delete: func(deletion: deletion) -> delete-decision;
+}
