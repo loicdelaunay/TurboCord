@@ -96,6 +96,10 @@ async fn carry(socket: &mut WebSocket, relay: &Relay, tunnel: &Arc<Tunnel>) -> u
         let (mut second, mut count) = (Instant::now(), 0);
         loop {
             let Ok(message) = timeout(SILENT_FOR, from_client.next()).await else { return close::SESSION_TIMED_OUT };
+            // The other half does not see it while it waits for someone who reads nothing.
+            if tunnel.is_closed() {
+                return 1000;
+            }
             if second.elapsed() >= Duration::from_secs(1) {
                 (second, count) = (Instant::now(), 0);
             }
@@ -143,5 +147,45 @@ async fn carry(socket: &mut WebSocket, relay: &Relay, tunnel: &Arc<Tunnel>) -> u
     tokio::select! {
         code = receiving => code,
         code = sending => code,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Router, routing::get};
+    use tokio::sync::oneshot;
+
+    /// Someone who left, reads nothing, and goes on talking.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stuck_tunnel_ends_with_the_call() {
+        let relay = Relay::bind("127.0.0.1:0".parse().unwrap(), 80_000_000).unwrap();
+        let tunnel = Arc::new(Tunnel::new(8));
+        let (over, ended) = oneshot::channel();
+        let given = Arc::new(Mutex::new(Some((relay.clone(), tunnel.clone(), over))));
+        let connect = async move |upgrade: WebSocketUpgrade| {
+            let (relay, tunnel, over) = given.lock().take().unwrap();
+            upgrade.on_upgrade(async move |mut socket| _ = over.send(carry(&mut socket, &relay, &tunnel).await))
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, Router::new().route("/", get(connect))).into_future());
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{address}/")).await.unwrap();
+        let talking = tokio::spawn(async move {
+            while client.send(tokio_tungstenite::tungstenite::Message::binary(vec![1])).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        // More than the system keeps, before the first mark is missed.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(900) {
+            (0..64).for_each(|_| tunnel.send(&[0; MAX_DATAGRAM]));
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(!tunnel.queue.lock().take(Instant::now()).is_empty(), "nothing is stuck");
+        tunnel.close();
+        timeout(Duration::from_secs(5), ended).await.expect("it goes on without a call").unwrap();
+        timeout(Duration::from_secs(5), talking).await.expect("the connection is still there").unwrap();
+        relay.stop();
     }
 }
