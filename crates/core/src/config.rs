@@ -136,6 +136,8 @@ settings! {
         sound: turbocord_audio::Settings = turbocord_audio::Settings::default(),
         /// The key to hold to talk, as the interface writes it.
         talk_key: Option<String> = None,
+        /// Follows that key while another program has the keyboard too.
+        talk_everywhere: bool = false,
         /// Short sounds when someone comes or goes, and when muting oneself.
         cues: bool = true,
         /// The people heard otherwise than as they are. Change it with [`Self::hear`].

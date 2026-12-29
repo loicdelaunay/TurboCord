@@ -137,6 +137,9 @@ pub enum DeviceState {
 pub struct Levels {
     /// Once cleaned. `None` while it is closed.
     pub microphone: Option<f32>,
+    /// Whether what it hears is loud enough, or voice enough: sent during a call, and only played
+    /// back during the test.
+    pub passing: bool,
     /// Whether it is being sent.
     pub sending: bool,
     pub sources: Vec<(Source, f32)>,

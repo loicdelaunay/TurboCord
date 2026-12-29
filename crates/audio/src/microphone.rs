@@ -172,6 +172,11 @@ impl Microphone {
         self.sending == Sending::Speech
     }
 
+    /// Whether the last sound was let through, wherever it went.
+    pub fn is_passing(&self) -> bool {
+        self.open > 0
+    }
+
     pub fn level(&self) -> f32 {
         decibels(self.level)
     }
