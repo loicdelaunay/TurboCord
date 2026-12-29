@@ -19,6 +19,9 @@ contiennent ni `turbocord.json`, ni les premières extensions.
      --public crates/update/keys/app.pub --secret ~/turbocord.key
    ```
 
+   Sans Rust, [minisign](https://jedisct1.github.io/minisign/) fabrique la même paire :
+   `minisign -G -W -p app.pub -s turbocord.key`.
+
 2. Sauvegardez `~/turbocord.key` hors ligne, par exemple dans un gestionnaire de mots de passe
    et sur une clé USB. Quiconque possède ce fichier peut envoyer du code à tous les
    utilisateurs ; si vous le perdez, vous ne pourrez plus mettre à jour personne. Il n'est pas
@@ -55,14 +58,14 @@ discussion.
 ## À chaque version
 
 1. Changez `version` dans la section `[workspace.package]` de `Cargo.toml`, lancez `cargo check`
-   pour mettre à jour `Cargo.lock`, puis faites un commit. Augmentez aussi `version` dans
+   pour mettre à jour `Cargo.lock`, puis faites un commit. Dites ce qui change dans
+   `docs/CHANGELOG.md` et ses traductions : la section de la version, en anglais, devient les
+   notes de version, que l'application affiche aussi. Augmentez aussi `version` dans
    `extensions/*/plugin.toml` pour les extensions qui ont changé.
-2. Créez l'étiquette et envoyez-la. Son message devient les notes de version, que l'application
-   affiche aussi. Pour la liste des changements établie par GitHub, créez plutôt une étiquette
-   sans message : `git tag v0.2.0`.
+2. Regardez la dernière répétition (ci-dessous), puis créez l'étiquette et envoyez-la.
 
    ```sh
-   git tag -a v0.2.0 && git push origin v0.2.0
+   git tag v0.2.0 && git push origin v0.2.0
    ```
 
 3. Approuvez l'environnement `release` si vous l'avez demandé, puis vérifiez la page de la
@@ -71,8 +74,17 @@ discussion.
 Une version avec un suffixe, comme `0.3.0-rc.1`, devient une préversion : elle n'est pas
 proposée aux applications installées, et l'étiquette Docker `latest` ne bouge pas.
 
-Le workflow refuse une étiquette qui ne correspond pas à `Cargo.toml`, et une clé secrète qui
-ne correspond pas à `app.pub`.
+Le workflow refuse une étiquette qui ne correspond pas à `Cargo.toml` ou que le journal des
+versions ne connaît pas, un programme qui n'ouvre pas de fenêtre sur son système, et une clé
+secrète qui ne correspond pas à `app.pub`.
+
+### Les répétitions
+
+Un changement de l'empaquetage, envoyé sur `main` ou `claude/**`, lance le même workflow sans
+rien publier : tous les fichiers sont fabriqués, l'application est lancée sur chaque système, et
+le tout est signé avec une clé créée pour l'occasion. La page de l'exécution garde les fichiers
+et une image de chaque fenêtre pendant sept jours. **Actions › Release › Run workflow** en lance
+une à tout moment, une fois le workflow sur `main`.
 
 ### Ce qui est publié
 

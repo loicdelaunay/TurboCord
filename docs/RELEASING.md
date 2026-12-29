@@ -18,6 +18,9 @@ updates are disabled, makes no request for them, and releases contain neither
      --public crates/update/keys/app.pub --secret ~/turbocord.key
    ```
 
+   Without Rust, [minisign](https://jedisct1.github.io/minisign/) makes the same pair:
+   `minisign -G -W -p app.pub -s turbocord.key`.
+
 2. Back up `~/turbocord.key` offline, for instance in a password manager and on a USB
    stick. Whoever has it can send code to every user; whoever loses it can no longer
    update anyone. It is not protected by a password.
@@ -50,13 +53,14 @@ Never commit the `.key` file, and never paste it in an issue or a chat.
 ## Each release
 
 1. Set `version` in `[workspace.package]` of `Cargo.toml`, run `cargo check` to update
-   `Cargo.lock`, and commit. Raise `version` in `extensions/*/plugin.toml` for the
+   `Cargo.lock`, and commit. Say what changes in `docs/CHANGELOG.md` and its translations:
+   the section of the version, in English, becomes the release notes, which the app also
+   shows. Raise `version` in `extensions/*/plugin.toml` for the
    plugins that changed.
-2. Tag and push. The message of the tag becomes the release notes, which the app also
-   shows. For GitHub's list of changes instead, make a tag without a message: `git tag v0.2.0`.
+2. Look at the last rehearsal (below), then tag and push.
 
    ```sh
-   git tag -a v0.2.0 && git push origin v0.2.0
+   git tag v0.2.0 && git push origin v0.2.0
    ```
 
 3. Approve the `release` environment if you asked for it, and check the page of the
@@ -65,8 +69,17 @@ Never commit the `.key` file, and never paste it in an issue or a chat.
 A version with a suffix, like `0.3.0-rc.1`, becomes a pre-release: it is not offered
 to installed copies, and the Docker tag `latest` does not move.
 
-The workflow refuses a tag that differs from `Cargo.toml`, and a secret key that does
+The workflow refuses a tag that differs from `Cargo.toml` or that the changelog does not
+know, a program that does not open a window on its system, and a secret key that does
 not match `app.pub`.
+
+### Rehearsals
+
+A change of the packaging, pushed to `main` or `claude/**`, runs the same workflow without
+publishing anything: every file is built, the application is started on each system, and all is
+signed with a key made for the occasion. The page of the run keeps the files and a picture of
+each window for seven days. **Actions › Release › Run workflow** does it at any time, once the
+workflow is on `main`.
 
 ### What it publishes
 

@@ -10,6 +10,8 @@ runs all of it; see `docs/RELEASING.md`.
 | `macos/` | `Info.plist`, `.app` bundle with an ad hoc signature, what it may ask for (`entitlements.plist`) |
 | `THIRD-PARTY.txt` | Licences of the works we include, shipped with the application. To be changed along with the versions it names |
 | `windows/` | Archives |
+| `try.sh`, `windows/try.ps1` | Start what people download, and look whether a window opens |
+| `sign.sh`, `notes.sh` | Signatures and checksums; notes of a version, out of `docs/CHANGELOG.md` |
 | `docker/` | Image of the server |
 
 The identifier of the app is `io.github.loicdelaunay.TurboCord`. The window must use
@@ -34,6 +36,9 @@ fn main() {
 
 `#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]` at
 the top of `crates/app/src/main.rs` keeps a console from opening with the window.
+
+The runtime of Microsoft's compiler is inside the program (`.cargo/config.toml`), since a new
+computer does not have it.
 
 ## Linux libraries
 

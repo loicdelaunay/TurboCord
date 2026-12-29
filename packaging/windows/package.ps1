@@ -6,6 +6,10 @@
 param([string]$Binary, [string]$Version, [string]$Out)
 $ErrorActionPreference = 'Stop'
 
+# Not every computer has the runtime of Microsoft's compiler: see .cargo/config.toml.
+$text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $Binary)))
+if ($text -match '(VCRUNTIME|MSVCP)\d+(_\d)?\.dll') { throw "the program would need $($Matches[0]) at start" }
+
 New-Item -ItemType Directory -Force $Out | Out-Null
 $work = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid()))
 try {

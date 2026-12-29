@@ -162,9 +162,18 @@ As of 28 December 2026, from public code, releases and articles: none of the oth
 
 ## 📦 Install
 
-There is no ready-made version yet. They will appear in the [Releases](https://github.com/loicdelaunay/TurboCord/releases).
+The first version is being prepared: it will appear in the [Releases](https://github.com/loicdelaunay/TurboCord/releases), and there is nothing there before.
 
-To try it right now, you need [Rust](https://rustup.rs) and, on Linux, the packages listed in the [development guide](docs/DEVELOPMENT.md):
+| System | File | First start |
+|---|---|---|
+| **Windows** 10, 11 | `TurboCord-…-windows-x86_64.zip` | Extract it, start `turbocord.exe`. If Windows warns: **More info**, **Run anyway** |
+| **macOS**, Apple chip | `TurboCord-…-macos-aarch64.zip` | After the refusal: **System Settings › Privacy & Security › Open Anyway** |
+| **macOS**, Intel | `TurboCord-…-macos-x86_64.zip` | The same |
+| **Linux** | `TurboCord-…-linux-x86_64.AppImage` | Make it executable, then start it. Ubuntu 22.04, Debian 12, Fedora 36 or newer |
+
+The warnings come from certificates that Microsoft and Apple sell, and that this project does not have. What each version changes is in the [changelog](docs/CHANGELOG.md).
+
+To build it yourself, you need [Rust](https://rustup.rs) and, on Linux, the packages listed in the [development guide](docs/DEVELOPMENT.md):
 
 ```sh
 git clone https://github.com/loicdelaunay/TurboCord

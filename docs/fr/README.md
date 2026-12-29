@@ -162,9 +162,18 @@ Les deux clients de Discord, et les cinq clients de la communauté écrits en Ru
 
 ## 📦 Installer
 
-Il n'y a pas encore de version prête à l'emploi. Elles paraîtront dans les [Releases](https://github.com/loicdelaunay/TurboCord/releases).
+La première version est en préparation : elle paraîtra dans les [Releases](https://github.com/loicdelaunay/TurboCord/releases), où il n'y a rien avant cela.
 
-Pour essayer dès maintenant, il faut [Rust](https://rustup.rs) et, sous Linux, les paquets listés dans le [guide de développement](DEVELOPMENT.md) :
+| Système | Fichier | Premier lancement |
+|---|---|---|
+| **Windows** 10, 11 | `TurboCord-…-windows-x86_64.zip` | Extrayez-le, lancez `turbocord.exe`. Si Windows prévient : **Informations complémentaires**, **Exécuter quand même** |
+| **macOS**, puce Apple | `TurboCord-…-macos-aarch64.zip` | Après le refus : **Réglages Système › Confidentialité et sécurité › Ouvrir quand même** |
+| **macOS**, Intel | `TurboCord-…-macos-x86_64.zip` | De même |
+| **Linux** | `TurboCord-…-linux-x86_64.AppImage` | Rendez-le exécutable, puis lancez-le. Ubuntu 22.04, Debian 12, Fedora 36 ou plus récent |
+
+Ces avertissements viennent de certificats que Microsoft et Apple vendent, et que ce projet n'a pas. Ce que change chaque version est dans le [journal des versions](CHANGELOG.md).
+
+Pour le compiler vous-même, il faut [Rust](https://rustup.rs) et, sous Linux, les paquets listés dans le [guide de développement](DEVELOPMENT.md) :
 
 ```sh
 git clone https://github.com/loicdelaunay/TurboCord
