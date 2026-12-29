@@ -112,6 +112,10 @@ pub fn ended(video: VideoId, why: &VideoEnd, cx: &mut App) {
         VideoEnd::NothingShared if !me => t::stopped_sharing(lang, name(video.person, cx)),
         // It ended because we went elsewhere, and not for lack of a call.
         VideoEnd::NoCall if me => moved(video.screen, lang),
+        // There is no camera at all, rather than the chosen one.
+        VideoEnd::Failed(Error::NoSource) if !video.screen && cx.core().read(|s| s.settings.video.camera.is_none()) => {
+            t::ended(lang, t::YOUR_CAMERA.get(lang), t::NO_CAMERA.get(lang))
+        }
         why => {
             let what = match (me, video.screen) {
                 (true, true) => t::YOUR_SCREEN,

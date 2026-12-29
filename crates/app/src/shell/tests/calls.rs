@@ -848,3 +848,14 @@ fn that_we_share_is_said_wherever_we_look(cx: &mut TestAppContext) {
     app.until(|s| s.videos.screen.is_none());
     assert_eq!(said(&mut app), [false, false]);
 }
+
+/// In a narrow window, a long message takes several lines instead of being cut.
+#[gpui_kit::test]
+fn what_is_said_fits_in_a_narrow_window(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.cx.simulate_resize(size(px(420.0), px(700.0)));
+    app.cx.update(|_, cx| overlay::toast(cx.t(crate::i18n::video::DENIED), cx));
+    let toast = app.bounds("snackbar").unwrap();
+    assert!(toast.left() >= px(0.0) && toast.right() <= px(420.0), "{toast:?}");
+    assert!(toast.size.height > px(60.0) && toast.bottom() <= px(700.0), "{toast:?}");
+}

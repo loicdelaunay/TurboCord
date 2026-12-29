@@ -158,7 +158,7 @@ pub fn notice(cx: &App) -> impl IntoElement + use<> {
         .flex_wrap()
         .items_center()
         .type_scale(Type::Small)
-        .child(div().child(format!("{NOTICE} ({VERSION})")))
+        .child(div().max_w_full().child(format!("{NOTICE} ({VERSION})")))
         .child(button("licence", cx.t(t::LICENCE), Emphasis::Text, cx).on_click(|_, window, cx| {
             let view = cx.new(|_| Licence);
             overlay::dialog(view, window, cx);

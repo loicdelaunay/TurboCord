@@ -13,7 +13,7 @@ use crate::shared::AppExt;
 use gpui_kit::{base::input::InputState, prelude::*, *};
 use gpui_kit_material::components::SnackbarDuration;
 use std::rc::Rc;
-use turbocord_ui::overlay::{Menu, MenuEntry, confirm_dialog, popup_at, snackbar};
+use turbocord_ui::overlay::{Menu, MenuEntry, at_the_bottom, confirm_dialog, popup_at, snackbar};
 
 type Entries = Rc<dyn Fn(&mut Window, &mut App) -> Vec<MenuEntry>>;
 type Header = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -328,7 +328,7 @@ impl Render for Overlays {
                 }),
                 None => bar,
             };
-            deferred(bar).with_priority(usize::MAX / 4)
+            deferred(at_the_bottom(bar)).with_priority(usize::MAX / 4)
         });
         // Nothing below reacts any more: no tooltip comes over a menu.
         let shield = (!self.layers.is_empty()).then(|| div().absolute().inset_0().occlude());

@@ -397,7 +397,8 @@ impl Shows {
         let Some(instance) = instance else { return Videos::default() };
         let key = |user: &Snowflake| Key::new(instance, *user);
         let sent = |ours: &Ours| {
-            let slow = ours.rate.is_some_and(|rate| rate < SLOW.min(ours.limit / 2));
+            // Without anybody who looks, the last rate stays as it was, and nobody sees less.
+            let slow = ours.wanted.contains(&true) && ours.rate.is_some_and(|rate| rate < SLOW.min(ours.limit / 2));
             Sent { slow: slow && ours.sent.status == VideoStatus::Live, ..ours.sent.clone() }
         };
         let watched = |theirs: &Theirs| Watched {

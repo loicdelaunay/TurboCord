@@ -478,6 +478,10 @@ async fn a_stream_comes_back_with_its_server() {
     // The line of the viewer gets narrow: they still see something, and so do we know.
     world.network.narrow(500_000, 0);
     alice.sees(&[&alice], "slow", |s| s.videos.screen.as_ref().is_some_and(|sent| sent.slow)).await;
+    // Once nobody looks, nobody is said to see less.
+    view.feed.resize(None);
+    alice.sees(&[&alice], "not slow", |s| s.videos.screen.as_ref().is_some_and(|sent| !sent.slow)).await;
+    view.feed.resize(Some((640, 360)));
     world.network.narrow(0, 0);
     view.goes_on(&[&alice], 5).await;
 }
