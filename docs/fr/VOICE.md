@@ -125,6 +125,25 @@ Notre serveur répond à l'opération 4 par les deux évènements, dans cet ordr
 10. Les lecteurs de paquets et de MLS ne contiennent pas d'`unsafe`, ne paniquent jamais (`panic = "abort"` arrêterait tout) et sont éprouvés avec des données aléatoires.
 11. Sur Discord : vrai nom, seulement sur un clic, seulement la qualité à laquelle le compte a droit.
 
+## La touche pour parler, et un ordinateur qui reste éveillé
+
+Dans la fenêtre, n'importe quelle touche convient, ou les boutons du milieu et des côtés de la souris.
+Elle se relâche quand la fenêtre perd le clavier. Quand un autre programme est devant, elle n'est suivie que si
+l'utilisateur l'a demandé, pendant un appel au micro ouvert (et sur la page des paramètres, pour l'essayer).
+Le système est alors interrogé toutes les 15 ms sur l'état de cette touche : ni crochet (« hook »), ni journal.
+
+| Système | Comment | Essayé |
+|---|---|---|
+| Windows | `GetAsyncKeyState`, une seule touche. Muet devant un programme lancé en administrateur | Seulement compilé |
+| macOS | `CGEventSourceKeyState`, une seule touche, une fois l'accord donné dans « Surveillance de l'entrée ». Le système le demande quand l'option est activée, jamais avant | Seulement compilé |
+| X11 | `QueryKeymap`, qui donne toutes les touches d'un coup : les bits de la nôtre sont lus, le reste est jeté. Pour la souris, l'état de ses boutons | Dans un écran virtuel |
+| Wayland | Portail GlobalShortcuts (KDE Plasma, GNOME 48, Hyprland) : le bureau demande quelle touche, et dit quand elle est maintenue. Ailleurs, la page dit que la touche ne marche que dans la fenêtre | Face à un portail écrit pour les tests |
+
+Pendant un appel, l'ordinateur ne se met pas en veille tout seul ; son écran le peut, et l'utilisateur aussi.
+Linux : le gestionnaire de session de GNOME, sinon `org.freedesktop.PowerManagement.Inhibit`, sinon le portail
+Inhibit, sinon systemd. Windows : `SetThreadExecutionState`. macOS : une activité de `NSProcessInfo`. Une mise
+à jour prête attend la fin de l'appel pour proposer de redémarrer.
+
 ## Budget
 
 Mesuré sur un Xeon partagé à 2,6 GHz sans carte son. Son : `crates/audio` à travers PulseAudio 16 et PipeWire 1.0 jouant dans le vide, ses crates en `opt-level = 2`. Serveur : tel que publié, en boucle locale, 29 décembre 2026 (`measure_fifty_people` dans ses tests).
@@ -165,7 +184,7 @@ Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, 
 
 1. **Relais** (fait). `rtp`, `server::voice`, états, permissions, déplacer et déconnecter, limites, Docker et le guide. Le tunnel, les salons d'inactivité (AFK) et les évènements dans un salon vocal n'y sont pas. *Terminé quand* discord.js non modifié, la `libdave` actuelle et `davey` s'entendent à travers les arrivées, les reprises, les révocations, un commit que tous refusent, un membre qui ne répond jamais et de fausses op 31 ; et quand les lecteurs résistent aux données aléatoires.
 2. **Connexion.** `client::voice`. *Terminé quand* deux clients échangent toutes leurs trames et survivent à une coupure et à un endpoint nul ; et quand une clé manquante est signalée comme une erreur. **Terminé** pour le son, face à un petit serveur propre à ses tests (`crates/client/tests/voice`), puis face à `turbocord-server` et à côté de discord.js.
-3. **Son et salons.** Appareils, test du micro, seuil de la voix, touche pour parler dans la fenêtre, se couper ou couper une personne, volumes, sons d'arrivée et de départ, ordinateur gardé éveillé, nombre de places, mentions des licences, texte de macOS pour le micro. *Terminé quand* chaque note ressort chez les autres, avec moins de 1 % de son inventé sur un réseau propre et moins de 5 % avec 5 % de pertes. **Fait** sauf la fenêtre, l'ordinateur gardé éveillé et les autorisations du système : `crates/core/tests/calls` fait s'entendre jusqu'à quatre applications, à travers les déplacements, les modérateurs, les coupures, un serveur redémarré et 5 % de pertes dans chaque sens.
+3. **Son et salons.** Appareils, test du micro, seuil de la voix, touche pour parler dans la fenêtre, se couper ou couper une personne, volumes, sons d'arrivée et de départ, ordinateur gardé éveillé, nombre de places, mentions des licences, texte de macOS pour le micro. *Terminé quand* chaque note ressort chez les autres, avec moins de 1 % de son inventé sur un réseau propre et moins de 5 % avec 5 % de pertes. **Fait** sauf les salons dans la fenêtre et les autorisations du système : `crates/core/tests/calls` fait s'entendre jusqu'à quatre applications, à travers les déplacements, les modérateurs, les coupures, un serveur redémarré et 5 % de pertes dans chaque sens.
 4. **Vie réelle.** Déplacer et déconnecter quelqu'un, limites, repli sur le WebSocket, touche globale pour parler là où le système le permet, Docker (`443:443/udp`), pare-feu, guide (l'UDP 443 est peut-être déjà pris par un proxy en HTTP/3). *Terminé quand* un appel marche avec l'UDP bloqué. **Première version publiée : les salons vocaux.**
 5. **Appels.** Sonner, répondre, refuser, groupes, personnes bloquées, réponse sur un autre appareil. *Terminé quand* deux comptes s'appellent, l'un des deux redémarrant en cours de route.
 6. **Regarder.** H.264 dans un volet, image complète après une perte, rien de reçu quand c'est caché. *Terminé quand* les images d'un fichier enregistré correspondent à 0 et 2 % de pertes, et qu'une vidéo abîmée n'arrête que son propre volet.

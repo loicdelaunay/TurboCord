@@ -540,6 +540,7 @@ impl Render for Shell {
             .children(aside_over.filter(|_| self.page.is_none()))
             .children(self.page.is_none().then(|| self.downloads.clone()))
             .child(self.overlays.clone());
+        let content = crate::voice::listen(content, window, cx);
         turbocord_ui::root(self.shortcuts(content, cx), cx)
     }
 }

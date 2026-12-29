@@ -19,13 +19,14 @@ mod notifications;
 mod shortcuts;
 
 pub use notifications::level_name;
-pub use shortcuts::list as shortcuts;
+pub use shortcuts::{key as key_name, list as shortcuts};
 mod look;
 pub mod privacy;
 pub mod profile;
 mod server_invites;
 mod translator;
 mod updates;
+mod voice;
 mod whose;
 
 use crate::{
@@ -52,6 +53,7 @@ pub enum Page {
     Chat,
     Gifs,
     Notifications,
+    Voice,
     Shortcuts,
     Background,
     Features,
@@ -75,6 +77,7 @@ const SECTIONS: &[(Text, &[Page])] = &[
             Page::Chat,
             Page::Gifs,
             Page::Notifications,
+            Page::Voice,
             Page::Background,
             Page::Features,
             Page::Extensions,
@@ -101,6 +104,7 @@ impl Page {
             Self::Chat => "chat",
             Self::Gifs => "gifs",
             Self::Notifications => "notifications",
+            Self::Voice => "voice",
             Self::Shortcuts => "shortcuts",
             Self::Background => "background",
             Self::Features => "features",
@@ -124,6 +128,7 @@ impl Page {
             Self::Chat => (t::CHAT, Glyph::Direct),
             Self::Gifs => (preferences::GIFS, Glyph::Gif),
             Self::Notifications => (preferences::NOTIFICATIONS, Glyph::Bell),
+            Self::Voice => (crate::i18n::sound::TITLE, Glyph::Voice),
             Self::Shortcuts => (preferences::SHORTCUTS, Glyph::Keyboard),
             Self::Background => (crate::i18n::background::PAGE, Glyph::Tab),
             Self::Features => (crate::i18n::features::TITLE, Glyph::Star),
@@ -152,6 +157,7 @@ impl Page {
             Self::Chat => cx.new(chat::Chat::new).into(),
             Self::Gifs => cx.new(gifs::Gifs::new).into(),
             Self::Notifications => cx.new(|cx| notifications::Notifications::new(window, cx)).into(),
+            Self::Voice => cx.new(voice::Voice::new).into(),
             Self::Shortcuts => cx.new(|_| shortcuts::Shortcuts).into(),
             Self::Background => cx.new(background::Background::new).into(),
             Self::Features => cx.new(features::Features::new).into(),

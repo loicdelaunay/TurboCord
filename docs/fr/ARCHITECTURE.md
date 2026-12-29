@@ -431,8 +431,16 @@ mesures de chaque densité ; `ui` en fait des composants Material 3.
   morceau, et s'arrête avec la fenêtre. Les lecteurs sont aussi des inconnus : leurs textes sont
   coupés, leurs nombres vérifiés, et leurs pochettes sont des fichiers ou des adresses HTTPS
   publiques, jamais les serveurs de l'utilisateur.
+- `voice` est ce qu'il faut à un appel autour de la fenêtre. La touche pour parler s'entend à la
+  racine de la fenêtre, avant les raccourcis, et se relâche quand la fenêtre perd le clavier ou se
+  ferme. Au moindre doute (`voice::talk`), le micro se ferme. Avec le réglage activé, et seulement
+  pendant un appel au micro ouvert ou sur la page des paramètres, `voice::everywhere` demande au
+  système l'état de cette seule touche : il n'y a pas de crochet (« hook »), et rien de ce qui est
+  tapé n'est vu, gardé ou journalisé. Sous Wayland, c'est le bureau qui s'en charge (portail
+  GlobalShortcuts). `voice::awake` repousse la mise en veille automatique, pas l'extinction de
+  l'écran, tant qu'il y a un appel.
 - `updates` dort entre deux vérifications, espacées d'un jour environ. Sans clé dans
-  `crates/update/keys/app.pub`, rien n'est demandé.
+  `crates/update/keys/app.pub`, rien n'est demandé. Rien ne redémarre l'application pendant un appel.
 - `dev` ne mesure et n'écoute que pour ce qui est à l'écran.
 
 ### server

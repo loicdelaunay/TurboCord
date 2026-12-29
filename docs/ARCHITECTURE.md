@@ -395,8 +395,15 @@ metrics of each density; `ui` turns it into Material 3 components.
   listens to signals, works out by itself where a track is, and lets go with the window. Players
   are strangers too: their texts are cut, their numbers checked, and their covers are files or
   public HTTPS addresses, never the servers of the user.
+- `voice` is what a call needs around the window. The key to talk is heard at the root of the window,
+  before the shortcuts, and let go when the window loses the keyboard or closes. In any doubt
+  (`voice::talk`) the microphone closes. With the setting on, and only during a call with the
+  microphone open or on the settings page, `voice::everywhere` asks the system for the state of that one
+  key: there is no hook, and nothing typed is seen, kept or logged. On Wayland the desktop does it
+  (GlobalShortcuts portal). `voice::awake` puts off the sleep that comes by itself, not that of the
+  screen, for as long as there is a call.
 - `updates` sleeps between two checks, about a day apart. Without a key in
-  `crates/update/keys/app.pub` nothing is asked.
+  `crates/update/keys/app.pub` nothing is asked. Nothing restarts the application during a call.
 - `dev` only measures and listens for what is on screen.
 
 ### server

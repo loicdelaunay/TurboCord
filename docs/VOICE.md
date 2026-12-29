@@ -125,6 +125,25 @@ Our server answers operation 4 with both events, in that order. The same state s
 10. Packet and MLS readers contain no `unsafe`, never panic (`panic = "abort"` would stop everything) and are fuzzed.
 11. On Discord: real name, only on a click, only the quality the account is entitled to.
 
+## The key to talk, and a computer that stays awake
+
+In the window, any key serves, or the middle and side buttons of the mouse. It is let go with the
+window's focus. While another program is in front, it is followed only if the user turned that on, during a
+call with the microphone open (and on the settings page, to try it). The system is then asked every 15 ms
+for the state of that key: no hook, no log.
+
+| System | How | Tried |
+|---|---|---|
+| Windows | `GetAsyncKeyState`, one key. It says nothing over a program run as an administrator | Compiled only |
+| macOS | `CGEventSourceKeyState`, one key, once the user agreed under Input Monitoring. The system asks when the option is turned on, never before | Compiled only |
+| X11 | `QueryKeymap`, which gives all the keys at once: the bits of ours are read, the rest is dropped. For the mouse, the state of its buttons | In a virtual screen |
+| Wayland | GlobalShortcuts portal (KDE Plasma, GNOME 48, Hyprland): the desktop asks which key, and tells when it is held. Elsewhere, the page says that the key only works in the window | Against a portal written for the tests |
+
+During a call the computer does not go to sleep by itself; its screen may, and the user still can. Linux:
+the session manager of GNOME, else `org.freedesktop.PowerManagement.Inhibit`, else the Inhibit portal,
+else systemd. Windows: `SetThreadExecutionState`. macOS: an activity of `NSProcessInfo`. An update that is
+ready waits for the end of the call to offer a restart.
+
 ## Budget
 
 Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` through PulseAudio 16 and PipeWire 1.0 playing into nothing, its crates at `opt-level = 2`. Server: as released, on loopback, 29 December 2026 (`measure_fifty_people` in its tests).
@@ -165,7 +184,7 @@ Tests run on loopback, with the real server, two or more `Core`, a synthetic mic
 
 1. **Relay** (built). `rtp`, `server::voice`, states, permissions, moving and disconnecting, limits, Docker and the guide. The tunnel, AFK channels and events in a voice channel are not there. *Done when* unmodified discord.js, current `libdave` and `davey` hear each other through joins, resume, revocation, a commit that everybody refuses, a member who never answers and false op 31; the readers survive fuzzing.
 2. **Connection.** `client::voice`. *Done when* two clients exchange every frame, survive a cut and a null endpoint; a missing key is reported as an error. **Done** for sound, against a small server of its own tests (`crates/client/tests/voice`), then against `turbocord-server` and next to discord.js.
-3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss. **Built** except the window, the computer kept awake and the system permissions: `crates/core/tests/calls` has up to four applications hear one another, through moves, moderators, cuts, a restarted server and 5 % of loss each way.
+3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss. **Built** except the channels in the window and the system permissions: `crates/core/tests/calls` has up to four applications hear one another, through moves, moderators, cuts, a restarted server and 5 % of loss each way.
 4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.**
 5. **Calls.** Ringing, answering, refusing, groups, blocked people, answered on another device. *Done when* two accounts call each other, one restarting midway.
 6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane.

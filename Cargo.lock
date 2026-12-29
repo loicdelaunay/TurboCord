@@ -10428,7 +10428,10 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "libc",
+ "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
  "parking_lot",
  "qrcodegen",
  "reqwest 0.13.5",
@@ -10455,6 +10458,7 @@ dependencies = [
  "windows-registry 0.101.0",
  "windows-sys 0.61.2",
  "winresource",
+ "x11rb",
  "zbus 6.9.0",
 ]
 

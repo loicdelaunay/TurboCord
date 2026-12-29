@@ -40,6 +40,7 @@ pub mod preferences;
 pub mod settings;
 pub mod shell;
 pub mod social;
+pub mod sound;
 pub mod system;
 pub mod themes;
 pub mod translate;
@@ -157,6 +158,7 @@ mod tests {
         ("media", media::TEXTS),
         ("preferences", preferences::TEXTS),
         ("social", social::TEXTS),
+        ("sound", sound::TEXTS),
         ("common", common::TEXTS),
         ("dev", dev::TEXTS),
         ("dialogs", dialogs::TEXTS),
