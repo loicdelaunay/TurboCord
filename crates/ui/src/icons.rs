@@ -139,6 +139,9 @@ glyphs! {
     Code = "code" 0 "code",
     Play = "play_arrow" 1 "play_arrow-fill",
     Pause = "pause" 1 "pause-fill",
+    Previous = "skip_previous" 1 "skip_previous-fill",
+    Next = "skip_next" 1 "skip_next-fill",
+    Switch = "swap_horiz" 0 "swap_horiz",
     // Status and settings.
     Info = "info" 0 "info",
     Error = "error" 0 "error",

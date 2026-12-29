@@ -107,7 +107,9 @@ to the display; the core goes on. Anything that must work then belongs in `backg
 `shell::window::show` brings the window back. `turbocord --hidden` starts this way.
 
 On Linux the icon and the notifications go through D-Bus. `dbus-run-session` gives a bus to
-try them on; `dunst` shows notifications without any desktop.
+try them on; `dunst` shows notifications without any desktop. So do the media controls: on the
+same bus, `cargo run -p turbocord --example fake_player -- Name Title Artist 240` stands for a
+player, and says which orders it receives. Their tests start a `dbus-daemon` of their own.
 
 ## Where things are in the application
 

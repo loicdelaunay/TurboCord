@@ -152,7 +152,6 @@ fn is_near(url: &Url) -> bool {
 fn is_global(name: &str) -> bool {
     let name = name.trim_end_matches('.');
     name.contains('.') && !name.ends_with(".localhost")
-||||||| cfe35a1
 }
 
 /// Whether anyone could reach this address, as far as it says: over HTTPS, without a
@@ -288,7 +287,6 @@ mod tests {
         assert!(given.accepts(&Url::parse("https://example.com/a.png").unwrap()));
         // The proxy of the system is often there.
         assert!(given.resolve("localhost".parse().unwrap()).await.is_ok());
-||||||| cfe35a1
     }
 
     #[tokio::test]

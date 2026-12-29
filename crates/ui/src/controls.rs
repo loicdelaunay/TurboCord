@@ -1,6 +1,7 @@
 //! Material form controls, sized for the density.
 
-use crate::theme::{ColorRole, Type, TypeExt, UiExt, color};
+use crate::base::focus_ring;
+use crate::theme::{ColorRole, Type, TypeExt, UiExt, color, tint};
 use gpui_kit::base::input::{InputState, TextareaState};
 use gpui_kit::base::slider::SliderState;
 use gpui_kit::{prelude::*, *};
@@ -8,6 +9,7 @@ use gpui_kit_material::prelude::{
     ButtonSize, ButtonTone, ButtonVariant, ConnectedButtonGroup, FilterChip, MaterialButton, MaterialSlider,
     MaterialSwitch, SliderSize, TextField, TextFieldDensity,
 };
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Emphasis {
@@ -63,6 +65,155 @@ pub fn slider(
     format: impl Fn(f32) -> SharedString + 'static,
 ) -> MaterialSlider {
     MaterialSlider::new(state, label).size(SliderSize::XSmall).value_indicator(true).format(format)
+}
+
+type OnValue = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+
+/// What a [`ThinSlider`] remembers: where it was drawn.
+#[derive(Default)]
+struct Place(Rc<Cell<Bounds<Pixels>>>);
+
+/// The slider being dragged: nothing to show under the pointer.
+struct Dragged(EntityId);
+
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// A slider of a few pixels, for cards: Material's own is 44 high. Values go from 0 to 1.
+/// Without `on_change`, it only shows how far something is.
+#[derive(IntoElement)]
+pub struct ThinSlider {
+    id: ElementId,
+    label: SharedString,
+    value: f32,
+    text: SharedString,
+    step: f32,
+    drags: bool,
+    on_change: Option<OnValue>,
+}
+
+impl ThinSlider {
+    /// `text` says the value to those who do not see it.
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        value: f32,
+        text: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            value: value.clamp(0.0, 1.0),
+            text: text.into(),
+            step: 0.05,
+            drags: true,
+            on_change: None,
+        }
+    }
+
+    /// How far an arrow key goes.
+    pub fn step(mut self, step: f32) -> Self {
+        self.step = step;
+        self
+    }
+
+    /// Only changes where it is pressed.
+    pub fn without_drag(mut self) -> Self {
+        self.drags = false;
+        self
+    }
+
+    pub fn on_change(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for ThinSlider {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let height = (cx.ui().metrics().touch_target * 0.5).round();
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Place::default());
+        let place = state.read(cx).0.clone();
+        let value = self.value;
+        let part = |role| div().h(px(4.0)).rounded_full().bg(color(role));
+        let bar = div()
+            .id(self.id)
+            .aria_label(self.label)
+            .aria_value(self.text)
+            .aria_numeric_value(f64::from(value))
+            .aria_min_numeric_value(0.0)
+            .aria_max_numeric_value(1.0)
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .h(px(height))
+            .rounded(px(4.0))
+            .child(part(ColorRole::PRIMARY).w(relative(value)))
+            .child(div().flex_1().h(px(4.0)).rounded_full().bg(tint(ColorRole::ON_SURFACE, 0.2)));
+        let Some(on_change) = self.on_change else { return bar.role(Role::ProgressIndicator) };
+        let handle = div()
+            .absolute()
+            .left(relative(value))
+            .ml(px(-2.0))
+            .w(px(4.0))
+            .h(px(height.min(14.0)))
+            .rounded(px(2.0))
+            .bg(color(ColorRole::PRIMARY));
+        let at = {
+            let place = place.clone();
+            move |x: Pixels| {
+                let bounds = place.get();
+                (bounds.size.width > px(0.0)).then(|| ((x - bounds.origin.x) / bounds.size.width).clamp(0.0, 1.0))
+            }
+        };
+        let by = {
+            let on_change = on_change.clone();
+            Rc::new(move |step: f32, window: &mut Window, cx: &mut App| {
+                on_change((value + step).clamp(0.0, 1.0), window, cx);
+            })
+        };
+        let (step, more, less) = (self.step, by.clone(), by.clone());
+        let (pressed_at, pressed) = (at.clone(), on_change.clone());
+        let me = state.entity_id();
+        bar.role(Role::Slider)
+            .tab_index(0)
+            .cursor_pointer()
+            .focus_visible(|s| s.shadow(focus_ring()))
+            .child(handle)
+            .child(canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ()).absolute().size_full())
+            .on_mouse_down(MouseButton::Left, move |e, window, cx| {
+                if let Some(value) = pressed_at(e.position.x) {
+                    pressed(value, window, cx);
+                }
+            })
+            .on_key_down(move |e, window, cx| {
+                let step = match e.keystroke.key.as_str() {
+                    "right" | "up" => step,
+                    "left" | "down" => -step,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                by(step, window, cx);
+            })
+            .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| more(step, window, cx))
+            .on_a11y_action(AccessibleAction::Decrement, move |_, window, cx| less(-step, window, cx))
+            .when(self.drags, |d| {
+                d.on_drag(Dragged(me), move |_, _, _, cx| cx.new(|_| Dragged(me))).on_drag_move(
+                    move |e: &DragMoveEvent<Dragged>, window, cx| {
+                        if e.drag(cx).0 == me
+                            && let Some(value) = at(e.event.position.x)
+                        {
+                            on_change(value, window, cx);
+                        }
+                    },
+                )
+            })
+    }
 }
 
 /// Exclusive choice between a few options, given as value and label.
@@ -172,5 +323,51 @@ impl RenderOnce for SearchBox {
                         }),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::ThinSlider;
+    use core::prelude::v1::test;
+    use gpui_kit::{prelude::*, *};
+    use std::{cell::RefCell, rc::Rc};
+
+    /// A slider over the whole window, which is 200 wide, and what it was moved to.
+    struct Page {
+        drags: bool,
+        moved: Rc<RefCell<Vec<f32>>>,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let moved = self.moved.clone();
+            let slider = ThinSlider::new("slider", "Volume", 0.5, "50%").step(0.25);
+            let slider = if self.drags { slider } else { slider.without_drag() };
+            div().flex().w_full().child(slider.on_change(move |to, _, _| moved.borrow_mut().push(to)))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_thin_slider_goes_where_it_is_pressed(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(Default::default(), Default::default(), crate::Strings::keys(), cx));
+        for drags in [true, false] {
+            let moved = Rc::<RefCell<Vec<f32>>>::default();
+            let kept = moved.clone();
+            let (_, cx) = cx.add_window_view(|_, _| Page { drags, moved: kept });
+            cx.simulate_resize(size(px(200.0), px(100.0)));
+            cx.run_until_parked();
+            let at = |x: f32| point(px(x), px(5.0));
+            cx.simulate_mouse_down(at(20.0), MouseButton::Left, Modifiers::default());
+            for x in [40.0, 150.0, 300.0] {
+                cx.simulate_mouse_move(at(x), MouseButton::Left, Modifiers::default());
+            }
+            cx.simulate_mouse_up(at(300.0), MouseButton::Left, Modifiers::default());
+            let seen = moved.take();
+            assert_eq!((seen.first(), seen.last()), (Some(&0.1), Some(if drags { &1.0 } else { &0.1 })), "{seen:?}");
+            cx.simulate_keystrokes("right left up a");
+            assert_eq!(moved.take(), [0.75, 0.25, 0.75], "one step from where it is");
+        }
     }
 }

@@ -362,9 +362,14 @@ impl Media {
 async fn fetch(source: &Source, http: Arc<dyn HttpClient>) -> Result<Vec<u8>> {
     let url = match source {
         Source::File(path) => {
+            use std::io::Read;
             let size = std::fs::metadata(path)?;
             ensure!(size.is_file() && size.len() <= MAX_DOWNLOAD, "not an image file of a reasonable size");
-            return Ok(std::fs::read(path)?);
+            // Some files of the system hold more than the size they tell.
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)?.take(MAX_DOWNLOAD + 1).read_to_end(&mut bytes)?;
+            ensure!(bytes.len() as u64 <= MAX_DOWNLOAD, "image over {MAX_DOWNLOAD} bytes");
+            return Ok(bytes);
         }
         Source::Url(url) => url,
         Source::Emoji(emoji) => bail!("no picture of {emoji}"),

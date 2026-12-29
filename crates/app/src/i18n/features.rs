@@ -26,5 +26,18 @@ texts! {
     REVERSE = "Reverse image search" | "Recherche inversée";
     REVERSE_DETAIL = "Google Lens, Bing, Yandex or TinEye, in your browser. The service chosen then sees the picture. Not for servers of your local network." | "Google Lens, Bing, Yandex ou TinEye, dans votre navigateur. Le service choisi voit alors l’image. Pas pour les serveurs de votre réseau local.";
     PLAYER = "Media controls" | "Contrôle du lecteur";
-    PLAYER_DETAIL = "Shows what plays on this computer above your name, with play, pause and next." | "Affiche ce que joue cet ordinateur au-dessus de votre nom, avec lecture, pause et suivant.";
+    PLAYER_DETAIL = "Shows what plays on this computer above your name, whatever the player, with play, pause and next. Covers can come from the web." | "Affiche ce que joue cet ordinateur au-dessus de votre nom, quel que soit le lecteur, avec lecture, pause et suivant. Les pochettes peuvent venir du web.";
+    PLAYER_UNAVAILABLE = "Not available on this system, which has no public way to know what plays." | "Indisponible sur ce système, qui ne permet pas officiellement de savoir ce qui joue.";
+    PLAYING = "What is playing" | "Lecture en cours";
+    PREVIOUS = "Previous" | "Précédent";
+    PLAY = "Play" | "Lire";
+    PAUSE = "Pause" | "Pause";
+    NEXT = "Next" | "Suivant";
+    POSITION = "Position" | "Position";
+    VOLUME = "Volume" | "Volume";
+    FOLD = "Reduce the media controls" | "Réduire le contrôle du lecteur";
+    UNFOLD = "Show all media controls" | "Déplier le contrôle du lecteur";
+    position(at, length) = "{at} of {length}" | "{at} sur {length}";
+    percent(value) = "{value}%" | "{value} %";
+    choose(player) = "Choose the player (now {player})" | "Choisir le lecteur (actuel : {player})";
 }

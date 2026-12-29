@@ -40,7 +40,8 @@ crates. When code and this document disagree, fix one of them in the same change
 5. **Secrets** live in the system keyring; when there is none, the user is told
    and the token lasts for the session. They never reach logs, the inspector or plugins.
 6. **No telemetry.** Requests only go to: instances the user added, enabled GIF
-   providers, media in messages, and GitHub for updates (can be disabled):
+   providers, media in messages, covers of what plays when the media controls are on, and
+   GitHub for updates (can be disabled):
    `github.com` for releases, `raw.githubusercontent.com` for the plugin catalogue and
    for themes imported from a link.
 7. **Official Discord gets less.** What it keeps for bots, or asks people to do on
@@ -224,6 +225,11 @@ metrics of each density; `ui` turns it into Material 3 components.
 - `background` keeps the core running when the window is closed, with the display given
   back. The icon and the notifications of Linux are its own (D-Bus); `tray-icon` and GPUI
   do it elsewhere.
+- `player` shows what plays on this computer, when its setting is on: over MPRIS on Linux, from
+  the media sessions of Windows, not at all on macOS, which has no public way to know. It only
+  listens to signals, works out by itself where a track is, and lets go with the window. Players
+  are strangers too: their texts are cut, their numbers checked, and their covers are files or
+  public HTTPS addresses, never the servers of the user.
 - `updates` sleeps between two checks, about a day apart. Without a key in
   `crates/update/keys/app.pub` nothing is asked.
 - `dev` only measures and listens for what is on screen.
