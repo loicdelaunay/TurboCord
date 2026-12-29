@@ -1,0 +1,141 @@
+# Voice, calls and video
+
+[Français](fr/VOICE.md)
+
+Status: plan of 29 December 2026, corrected after review, nothing built yet. **(U)** marks what is known only from unofficial documentation and other clients.
+
+## Decisions
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Protocol | Discord's native one on both sides: voice gateway v8, RTP over UDP, no WebRTC | One implementation, tested on our own server |
+| Encryption | DAVE v1 (end to end) required; the only exception is a stage channel on Discord, shown as "not encrypted" | Discord requires it since March 2026 |
+| DAVE libraries | Client: `davey`, **not 0.2.1**: the next release, or commit 7ef629c copied into the repository. Server: about 110 lines on `aws-lc-rs` | 0.2.1 fails our `cargo deny` with 5 advisories; that commit passes |
+| Relay | Our own, inside `turbocord-server`, one UDP port, one blocking thread | One program, no work when nobody talks |
+| Sound | `cpal`, `opus`, `neteq`, `sonora` (echo), `nnnoiseless` (noise) | Measured; only libopus is C |
+| Video | H.264 only at first; codec of the system, else Cisco's OpenH264 downloaded with consent, in a separate process | A stranger's video must not crash or take over the application |
+| Drawing | A new `RenderImage` per picture, a GPUI patch only later | Works today on the three systems |
+| Calls at once | One for the whole application, plus the streams watched | One microphone |
+
+## Crates
+
+```
+model ── rtp ──┬── client (voice) ──┐
+               └── server (voice)   ├── core (call) ── app
+                    audio, video ───┘
+```
+
+- **`model`**: gateway operations and events below, JSON of the voice gateway, and `suppress`, `request_to_speak_timestamp`, `member` in `VoiceState`.
+- **`rtp`** (new, both sides, no network, no clock): discovery, RTP, RTCP, extensions, sealing, replay window.
+- **`client::voice`** owns *one connection*: WebSocket, UDP, DAVE, retransmission, reports, resume. It carries encoded frames and knows no sound card or codec. A channel, a call, a stream sent and a stream watched are the same type:
+
+```rust
+pub struct Target { server: Snowflake, channel: Snowflake, group: u64, user: Snowflake, session: String, token: Token, endpoint: String }
+pub fn connect(rt: &Handle, endpoints: &Endpoints, target: Target, options: Options) -> (VoiceHandle, mpsc::Receiver<VoiceEvent>);
+// VoiceHandle: send(Frame), speaking(..), publish(Option<VideoFormat>), want(user, quality, pixels), close()
+pub enum VoiceEvent { Status(..), People(..), Speaking(..), Frame { user, kind, .. }, KeyframeWanted, Bitrate(u32), Code(String), Closed(Reason) }
+```
+
+- **`audio`** (new): devices behind a trait (real, or synthetic for tests), cleaning, Opus, one jitter buffer per person, volume 0 to 400 %, limiter. One thread, gone when the call ends.
+- **`video`** (new, step 6): capture, H.264, conversion. `moq-video` stays behind our own types.
+- **`core::call`**: joining, moving, ringing, muting, reconnecting. The state shows who is there, who speaks, since when, whether it is encrypted. A call goes on with the window closed, and no update restarts the application during one.
+- **`app`** draws and asks. Plugins receive no sound, picture or key.
+- **`server::voice`**: states in the hub, voice WebSocket, DAVE service, relay. It never decodes or mixes.
+
+## Between client and server
+
+**Main gateway**, client to server: 4 `{guild_id?, channel_id?, self_mute, self_deaf, self_video}`; 13 `{channel_id}` (U); streams 18 create, 19 stop, 20 watch, 22 pause (U).
+Server to client: `VOICE_STATE_UPDATE`; `VOICE_SERVER_UPDATE {token, guild_id | channel_id, endpoint}` (`endpoint: null`: leave and wait for the next one); `CALL_CREATE`, `CALL_UPDATE`, `CALL_DELETE`, `STREAM_CREATE`, `STREAM_SERVER_UPDATE`, `STREAM_UPDATE`, `STREAM_DELETE` (U).
+A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces calls already going on (U).
+**REST** (U): `GET /channels/{id}/call`, `POST …/call/ring`, `…/stop-ringing`. Official: `PATCH /guilds/{id}/members/{id} {mute, deaf, channel_id}`.
+
+**Voice WebSocket**: `wss://{endpoint}?v=8`. Ours is `host/voice`, on the HTTPS port.
+
+| Way | JSON operations |
+|---|---|
+| Client → server | 0 identify `{server_id, user_id, session_id, token, max_dave_protocol_version: 1}`, plus `channel_id`, `video`, `streams` (U), which our server never requires; 1 select `{protocol: "udp", data: {address, port, mode}}`, plus `codecs` (U); 3 heartbeat `{t, seq_ack}`; 5 speaking `{speaking, delay, ssrc}`; 7 resume `{server_id, session_id, token, seq_ack}`; 12 video (U); 15 wanted `{any, "<ssrc>": 0–100}`; 23 and 31 `{transition_id}` |
+| Server → client | 8 `{v, heartbeat_interval}`; 2 `{ssrc, ip, port, modes, streams}`; 4 `{mode, secret_key, dave_protocol_version, …}`; 5; 6 `{t}`; 9; 11 `{user_ids}`; 12, 14, 15 (U); 13 `{user_id}`; 21 `{transition_id, protocol_version}`; 22 `{transition_id}`; 24 `{protocol_version, epoch}` |
+
+**DAVE messages** are binary. Server: `u16 sequence, u8 op, body`; client: `u8 op, body`.
+25 external sender; 26 bare KeyPackage; 27 `u8` 0 add or 1 revoke, then a vector; 28 commit, then welcome if any; 29 `u16 transition`, commit; 30 `u16 transition`, welcome.
+
+- After op 1 the server sends 4, 11, 25, in that order.
+- The first commit naming exactly the open proposals wins. 22 leaves when all have answered 23 or 31, or after 2 s.
+- **One transition at a time**: arrivals and departures wait for the current 22, then leave together. A transition already announced is never dropped.
+- A revocation goes only to those who received the proposal.
+- **A refused commit**: op 31 before 23. From fewer than half of the others: only the reporter is removed and added again. From half or more, or with no valid commit in 5 s: a new group for all (24, epoch 1), and that author's later commits are ignored, without expelling them. Op 31 after 23 only means "cannot decrypt" and accuses nobody.
+- One person left: 24 with epoch 1, then 21 with transition 0.
+- The MLS group is the channel; for a stream, `rtc_server_id - 1` (U).
+- Resume below 4000 and on 4015; ask the main gateway again on 4006 and 4009; wait for a move on 4014; stop on 4004, 4016, 4017, 4021, 4022.
+
+**UDP**, 443 by default (`voice.port`, `voice.address`):
+`RTP header + CSRC + 4-byte extension preamble (clear) | extensions + DAVE frame (sealed) | tag 16 | counter u32`
+
+- Modes `aead_aes256_gcm_rtpsize` (preferred) and `aead_xchacha20_poly1305_rtpsize`; nonce = counter, then zeros.
+- Both directions share `secret_key`: our server counts from 2³¹ and clients below, so a nonce never serves twice. The session is renewed before either half ends.
+- Discovery of 74 bytes, ping of 8 (U). Opus 48 kHz stereo, type 120, 20 ms; five frames `F8 FF FE` before silence.
+- Video (U): own SSRC and retransmission SSRC, NACK, PLI, receiver reports, transport feedback every 100 ms.
+
+**Ours only**, used when op 2 announces it, never sent to Discord: a random proof returned by discovery and repeated in op 1; a WebSocket on the same host that carries the same sealed packets where UDP is blocked.
+
+## Security
+
+1. A voice token goes only to the instance's own host, or to `*.discord.media` for Discord, always over `wss` there. It opens one session within 60 s, for one user and channel, then only resumes that session. Exception to write in rule 1 of [ARCHITECTURE.md](ARCHITECTURE.md).
+2. Nothing is captured without a click. Muting closes the microphone. What is shared stays visible.
+3. No sound leaves before the DAVE key is ready. Version 0 is refused, whatever the server says. The list of people comes from the MLS group.
+4. **What encryption does not promise**: whoever runs a server can still add a visible participant or answer in someone's place. Only comparing the 30-digit code by another channel shows it. The code changes at each arrival or departure.
+5. The relay enforces Connect, Speak, Video, mute, bitrate and SSRC on each packet. It rebuilds header extensions, forwards no RTCP, and limits joins, op 31, retransmissions and keyframe requests.
+6. It only sends to an address with the same IP as the WebSocket, or that repeated the proof. This also holds when an address changes. Strangers get silence, repeated counters are dropped.
+7. The client sends sound only to an address that answered its discovery, and bounds every number a server gives (heartbeat, list sizes, picture size).
+8. No token, `secret_key` or MLS content in logs or the inspector.
+9. UDP does not follow the system proxy. With a proxy set, use the WebSocket on our server; on Discord, warn before connecting.
+10. Packet and MLS readers contain no `unsafe`, never panic (`panic = "abort"` would stop everything) and are fuzzed.
+11. On Discord: real name, only on a click, only the quality the account is entitled to.
+
+## Budget
+
+Measured on a shared 2.6 GHz Xeon without sound card, whole programs at `opt-level = 3`; server on loopback.
+
+| | Limit | Measured |
+|---|---|---|
+| Microphone to speaker, network excluded | 80 ms; 110 ms with cleaning | 52 to 79; 102 |
+| Client, talking | 4 % of a core; 9 % with cleaning | 3.3 %; 8.1 % with 3 people |
+| Client, 25 people talking | 18 % | 14.5 % |
+| After the call | 0 % | under 0.01 % |
+| Client memory | +20 MB sound, +50 MB video | 7–16; 32–40 |
+| Client program | +5 MB for sound | not measured |
+| Server, 50 people, 3 talking | 15 % of a VPS core, 20 MB | 4.2–4.8 %; memory not measured |
+
+Bandwidth (calculated): 14 Mb/s for 50 people in voice; 43 Mb/s for one 4 Mb/s stream with 10 viewers, 107 with 25.
+Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/s, 80 Mb/s in total; video is refused before voice suffers.
+`opt-level = 3` on chosen crates speeds up libopus but **not** the Rust ones while `lto` is `fat` or `thin`. Before step 3, compare the whole application at level 2 and with `lto = "off"`: size, memory, speed.
+
+## Steps
+
+Tests run on loopback, with the real server, two or more `Core`, a synthetic microphone (one tone per person) and a UDP forwarder that loses, delays and reorders from a fixed seed. CI checks counts and generous ceilings; CPU limits are measured on one known machine.
+
+1. **Relay.** `rtp`, `server::voice`, states, permissions. *Done when* unmodified discord.js, current `libdave` and `davey` hear each other through joins, resume, revocation, a commit that everybody refuses, a member who never answers and false op 31; the readers survive fuzzing.
+2. **Connection.** `client::voice`. *Done when* two clients exchange every frame, survive a cut and a null endpoint; a missing key is reported as an error.
+3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss.
+4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.**
+5. **Calls.** Ringing, answering, refusing, groups, blocked people, answered on another device. *Done when* two accounts call each other, one restarting midway.
+6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane.
+7. **Sending the screen**, then its sound. *Done when* a virtual screen arrives and the rate follows the simulated link.
+8. **Camera.** Two qualities, a grid. *Done when* each viewer receives only the quality asked for.
+9. **Later.** Stage channels, AV1, YUV texture in GPUI.
+
+## To be tried by the owner
+
+- **Discord, with a real account of your choice**, after the usual warning: joining, being heard by an official client, a private call, watching, then sharing. No automated test contacts Discord. Until then these are announced as untested.
+- Real microphones, Bluetooth headsets, echo in a room.
+- Windows, macOS, Wayland: permissions, devices, capture, a real graphics card.
+- A real VPS: load, IPv6, Docker, UDP from other networks.
+
+## Still open
+
+1. macOS: `cpal` does not start below 14.2 and we announce 11. We try to keep 11 with a small
+   corrected copy that looks up two functions at run time; if the CI shows it does not work,
+   the minimum goes up to 14.2.
+2. macOS without an Apple certificate probably loses the microphone permission at each update.
+3. Downloading OpenH264 from Cisco adds a host to rule 6 of the architecture, and H.264 has
+   patents: to settle before step 6 ships.
