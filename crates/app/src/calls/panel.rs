@@ -1,0 +1,256 @@
+//! "Voice connected", above our name: where we talk, for how long, and the way out. It is there
+//! whatever the window shows, as long as the call lasts.
+
+use super::{code, device_trouble};
+use crate::{
+    bridge::follow,
+    format,
+    i18n::{Lang, Text, Translate, calls as t},
+    shared::AppExt,
+    shell,
+};
+use gpui_kit::{prelude::*, *};
+use std::time::Duration;
+use turbocord_core::{Change, Key, Location, State, clock, state::CallStatus};
+use turbocord_ui::{
+    UiExt,
+    base::{IconBtn, Tone, tip},
+    icons::{Glyph, icon},
+    theme::{ColorRole, Type, TypeExt, color, tint},
+};
+
+/// Everything that is drawn: who talks is not in it.
+#[derive(Clone, PartialEq)]
+struct Shown {
+    channel: Key,
+    status: CallStatus,
+    /// The channel and its guild.
+    place: SharedString,
+    /// The server, when there are several.
+    origin: Option<SharedString>,
+    encrypted: Option<bool>,
+    since: Option<u64>,
+    trouble: Option<SharedString>,
+}
+
+fn shown(state: &State, lang: Lang) -> Option<Shown> {
+    let call = state.call.as_ref()?;
+    let guild = state.guild(call.guild).map(|g| g.info.name.clone()).unwrap_or_default();
+    let several = state.instances.len() > 1;
+    let origin = state.instance(call.channel.instance).filter(|_| several).map(|i| i.config.name.clone().into());
+    Some(Shown {
+        channel: call.channel,
+        status: call.status,
+        place: format!("{} / {guild}", state.channel_name(call.channel)).into(),
+        origin,
+        encrypted: call.encrypted,
+        since: call.since.filter(|_| state.settings.features.call_timer),
+        trouble: device_trouble(state, lang),
+    })
+}
+
+/// How a status is said, and its colour.
+pub fn status(status: CallStatus) -> (Text, ColorRole) {
+    match status {
+        CallStatus::Joining => (t::JOINING, ColorRole::WARNING),
+        CallStatus::Connected => (t::CONNECTED, ColorRole::SUCCESS),
+        CallStatus::Reconnecting => (t::RECONNECTING, ColorRole::ERROR),
+    }
+}
+
+pub struct CallPanel {
+    shown: Option<Shown>,
+    timer: Entity<Timer>,
+    _follow: Subscription,
+}
+
+impl CallPanel {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let follow = follow(cx, |this: &mut Self, batch, cx| {
+            let mine = |c: &Change| {
+                matches!(c, Change::Call | Change::Settings | Change::Guild(_) | Change::Guilds | Change::Channels(_))
+            };
+            if batch.any(mine) || batch.instances() {
+                this.refresh(cx);
+            }
+        });
+        let mut this = Self { shown: None, timer: cx.new(|cx| Timer::new(window, cx)), _follow: follow };
+        this.refresh(cx);
+        this
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let shown = cx.core().read(|s| shown(s, cx.lang()));
+        if shown != self.shown {
+            let since = shown.as_ref().and_then(|s| s.since);
+            self.timer.update(cx, |timer, cx| timer.set(since, cx));
+            // Kept as it is drawn.
+            cx.notify();
+        }
+    }
+}
+
+impl Render for CallPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Again: the language may be another one.
+        self.shown = cx.core().read(|s| shown(s, cx.lang()));
+        let Some(shown) = self.shown.clone() else { return div() };
+        let m = *cx.ui().metrics();
+        let channel = shown.channel;
+        let (label, role) = status(shown.status);
+        let side = m.touch_target.min(32.0);
+        let lock = shown.encrypted.map(|encrypted| code::button(encrypted, side, m.icon_small, cx));
+        let head = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(m.gap * 0.5))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(m.gap * 0.75))
+                    .text_color(color(role))
+                    .child(icon(Glyph::Signal, px(m.icon_small)))
+                    .child(div().min_w_0().truncate().type_scale(Type::Label).child(cx.t(label))),
+            )
+            .children(lock)
+            .child(
+                IconBtn::new("leave", Glyph::CallEnd, cx.t(t::LEAVE))
+                    .size(side)
+                    .icon_size(m.icon_small)
+                    .tone(Tone::Danger)
+                    .on_click(|_, _, cx| cx.core().leave_call()),
+            );
+        let line = |text: SharedString| {
+            div().truncate().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(text)
+        };
+        let open = cx.t(t::OPEN_CHANNEL);
+        let place = div()
+            .id("place")
+            .role(Role::Button)
+            .aria_label(open)
+            .aria_description(shown.place.clone())
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(m.gap))
+            .px(px(2.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(tint(ColorRole::ON_SURFACE, 0.08)))
+            .focus_visible(|s| s.shadow(turbocord_ui::base::focus_ring()))
+            .tooltip(tip(shown.place.clone()))
+            .child(line(shown.place).flex_1().min_w_0())
+            .children(shown.since.map(|_| self.timer.clone()))
+            .on_click(move |e, _, cx| shell::navigate::follow_click(Location::Channel(channel), e, cx));
+        let trouble = shown.trouble.map(|trouble| {
+            div().px(px(2.0)).type_scale(Type::Small).text_color(color(ColorRole::ERROR)).child(trouble)
+        });
+        let card = div()
+            .id("call")
+            .debug_selector(|| "call-panel".into())
+            .role(Role::Group)
+            .aria_label(cx.t(t::CALL))
+            .flex()
+            .flex_col()
+            .w_full()
+            .p(px(m.gap * 0.75))
+            .rounded(cx.ui().radius(12.0))
+            .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+            .child(head)
+            .child(place)
+            .children(shown.origin.map(|origin| line(origin).px(px(2.0))))
+            .children(trouble);
+        div().flex_none().w_full().px(px(m.gap)).pt(px(m.gap)).bg(color(ColorRole::SURFACE_CONTAINER_LOW)).child(card)
+    }
+}
+
+/// How long the call has lasted. Only this is drawn again each second, and only while it is seen.
+pub struct Timer {
+    /// Unix milliseconds.
+    since: Option<u64>,
+    /// The window is on screen.
+    visible: bool,
+    /// The next second.
+    beat: Option<Task<()>>,
+    _visibility: Subscription,
+}
+
+impl Timer {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let visibility = cx.observe_window_visibility(window, |this, visibility, _, cx| {
+            this.visible = visibility.is_visible();
+            this.beat = None;
+            cx.notify();
+        });
+        Self { since: None, visible: window.is_visible(), beat: None, _visibility: visibility }
+    }
+
+    fn set(&mut self, since: Option<u64>, cx: &mut Context<Self>) {
+        if self.since != since {
+            (self.since, self.beat) = (since, None);
+            cx.notify();
+        }
+    }
+
+    /// Only called as it is drawn: one that nobody sees wakes up once at most.
+    fn beat(&mut self, lasted: Duration, cx: &mut Context<Self>) {
+        if self.beat.is_some() || !self.visible {
+            return;
+        }
+        let wait = Duration::from_secs(lasted.as_secs() + 1) - lasted;
+        self.beat = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                this.beat = None;
+                cx.notify();
+            });
+        }));
+    }
+}
+
+impl Render for Timer {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(since) = self.since else { return div() };
+        // The clock of the computer may have been set back meanwhile.
+        let lasted = Duration::from_millis(clock::now_ms().saturating_sub(since));
+        self.beat(lasted, cx);
+        div()
+            .flex_none()
+            .type_scale(Type::Small)
+            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+            .child(format::elapsed(lasted))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the one of GPUI, which its own attribute would find.
+    use super::*;
+    use crate::testing;
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn the_timer_only_beats_while_it_is_seen(cx: &mut TestAppContext) {
+        let cx = testing::window(cx);
+        let timer = cx.update(|window, cx| cx.new(|cx| Timer::new(window, cx)));
+        let beats = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| timer.update(cx, |timer, cx| _ = timer.render(window, cx)));
+            timer.read_with(cx, |timer, _| timer.beat.is_some())
+        };
+        timer.update(cx, |timer, _| timer.visible = true);
+        assert!(!beats(cx), "no call, or the setting is off");
+        timer.update(cx, |timer, cx| timer.set(Some(clock::now_ms()), cx));
+        assert!(beats(cx));
+        timer.update(cx, |timer, _| (timer.visible, timer.beat) = (false, None));
+        assert!(!beats(cx), "hidden");
+        timer.update(cx, |timer, _| timer.visible = true);
+        assert!(beats(cx));
+        timer.update(cx, |timer, cx| timer.set(None, cx));
+        assert!(!beats(cx), "over");
+    }
+}

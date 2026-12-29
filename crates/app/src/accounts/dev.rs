@@ -1,14 +1,27 @@
-//! Logging in without typing, for screenshots and tests of the interface.
-//! Compiled in debug builds only, and never for official Discord.
+//! Logging in without typing and talking without a microphone, for screenshots and
+//! tests of the interface. Compiled in debug builds only.
 
 use crate::{
     shared::{AppExt, with_window},
     shell::with_shell,
 };
 use gpui_kit::{App, AsyncApp};
-use turbocord_core::Location;
+use std::sync::Arc;
+use turbocord_core::{CoreConfig, Location, audio::synthetic::Synthetic};
 
-/// `TURBOCORD_DEV_LOGIN="http://127.0.0.1:3080 name password; …"`, where the
+/// `TURBOCORD_DEV_MICROPHONE=140`: an invented voice of that pitch, in hertz, instead of the devices
+/// of this computer. `0` is a computer without a microphone. Nothing comes out of its speakers.
+pub fn microphone(config: &mut CoreConfig) {
+    let Some(pitch) = std::env::var("TURBOCORD_DEV_MICROPHONE").ok().and_then(|p| p.parse::<f32>().ok()) else {
+        return;
+    };
+    config.backends = Arc::new(move || {
+        let (devices, _) = if pitch > 0.0 { Synthetic::voice(pitch) } else { Synthetic::new(None) };
+        Box::new(devices)
+    });
+}
+
+/// Never for official Discord. `TURBOCORD_DEV_LOGIN="http://127.0.0.1:3080 name password; …"`, where the
 /// password can be `token:` followed by a token.
 pub fn log_in(cx: &App) {
     let accounts = std::env::var("TURBOCORD_DEV_LOGIN").unwrap_or_default();

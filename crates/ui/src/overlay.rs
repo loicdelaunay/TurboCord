@@ -1,7 +1,7 @@
 //! What appears over the rest: menus, dialogs, sheets, banners, snackbars.
 
 use crate::base::{IconBtn, OnAction, OnClick, floating, focus_ring};
-use crate::controls::{Emphasis, button};
+use crate::controls::{Emphasis, OnValue, ThinSlider, button};
 use crate::icons::{Glyph, icon};
 use crate::strings::Label;
 use crate::theme::{ColorRole, Type, TypeExt, UiExt, color, tint};
@@ -49,7 +49,20 @@ pub struct MenuEntry {
     separated: bool,
     stays: bool,
     submenu: Vec<MenuEntry>,
+    slides: Option<Slides>,
     on_click: Option<OnAction>,
+}
+
+/// A value to change from the menu.
+#[derive(Clone)]
+struct Slides {
+    /// From 0 to 1.
+    value: f32,
+    usual: f32,
+    step: f32,
+    /// What the button that puts back the usual value says.
+    reset: SharedString,
+    on_change: OnValue,
 }
 
 impl MenuEntry {
@@ -68,8 +81,33 @@ impl MenuEntry {
             separated: false,
             stays: false,
             submenu: entries,
+            slides: None,
             on_click: None,
         }
+    }
+
+    /// A slider from 0 to 1, whose value in words is the detail. The left and right arrows move it
+    /// by `step`. Enter, a double click or a button named `reset` puts back the `usual` value.
+    pub fn slider(
+        label: impl Into<SharedString>,
+        (value, usual, step): (f32, f32, f32),
+        detail: impl Into<SharedString>,
+        reset: impl Into<SharedString>,
+        on_change: impl Fn(f32, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let on_change = Rc::new(on_change);
+        let back = on_change.clone();
+        Self {
+            slides: Some(Slides { value, usual, step, reset: reset.into(), on_change }),
+            detail: Some(detail.into()),
+            stays: true,
+            on_click: Some(Rc::new(move |window, cx| back(usual, window, cx))),
+            ..Self::submenu(label, Vec::new())
+        }
+    }
+
+    pub fn label(&self) -> &SharedString {
+        &self.label
     }
 
     pub fn icon(mut self, glyph: Glyph) -> Self {
@@ -190,6 +228,7 @@ impl RenderOnce for Menu {
         let enabled: Vec<bool> = self.entries.iter().map(|e| !e.disabled).collect();
         let actions: Vec<_> =
             self.entries.iter().map(|e| (e.on_click.clone(), !e.submenu.is_empty(), e.stays)).collect();
+        let slides: Vec<_> = self.entries.iter().map(|e| e.slides.clone().filter(|_| !e.disabled)).collect();
         let row_height = m.list_row.min(44.0) * 0.9;
         let radius = cx.ui().radius(12.0);
         let mut submenu = None;
@@ -207,6 +246,8 @@ impl RenderOnce for Menu {
                 submenu = Some((offset, entry.submenu));
             }
             offset += row_height;
+            let (label, said) = (entry.label.clone(), entry.detail.clone().unwrap_or_default());
+            let mut slider = None;
             let ink = if entry.danger { ColorRole::ERROR } else { ColorRole::ON_SURFACE };
             let soft = if entry.danger { ColorRole::ERROR } else { ColorRole::ON_SURFACE_VARIANT };
             let leading = match entry.checked {
@@ -246,13 +287,42 @@ impl RenderOnce for Menu {
                         .child(detail)
                 }))
                 .when(has_submenu, |d| d.child(icon(Glyph::ChevronRight, px(m.icon_small))));
+            if let Some(slides) = &entry.slides {
+                let height = (m.touch_target * 0.5).round() + 4.0;
+                offset += height;
+                let (change, usual) = (slides.on_change.clone(), slides.usual);
+                let reset: OnAction = {
+                    let change = change.clone();
+                    Rc::new(move |window, cx| {
+                        window.refresh();
+                        change(usual, window, cx);
+                    })
+                };
+                let button = (slides.value != usual).then(|| {
+                    let reset = reset.clone();
+                    IconBtn::new(("reset", i), Glyph::Undo, slides.reset.clone())
+                        .size(height)
+                        .icon_size(m.icon_small.min(height - 4.0))
+                        .on_click(move |_, window, cx| reset(window, cx))
+                });
+                let bar = ThinSlider::new(("slider", i), label, slides.value, said)
+                    .step(slides.step)
+                    .on_change(move |to, window, cx| {
+                        // Drawn again with what it changed.
+                        window.refresh();
+                        change(to, window, cx);
+                    })
+                    .usual(usual, move |window, cx| reset(window, cx));
+                let bar = div().flex().flex_none().items_center().gap(px(m.gap)).h(px(height)).child(bar);
+                slider = Some(bar.children(button).mx(px(4.0 + m.gap.max(6.0))));
+            }
             rows.push(if entry.disabled {
                 row.opacity(state::DISABLED_CONTENT).into_any_element()
             } else {
                 let (on_click, dismiss, on_hover_state) = (entry.on_click, dismiss.clone(), state.clone());
-                let stays = entry.stays;
+                let (stays, slides) = (entry.stays, entry.slides.is_some());
                 let on_click_state = state.clone();
-                row.cursor_pointer()
+                row.when(!slides, |d| d.cursor_pointer())
                     .when(active == Some(i) || open == Some(i), |d| d.bg(tint(ink, state::PRESS)))
                     .on_hover(move |hovered, _, cx| {
                         on_hover_state.update(cx, |menu, cx| {
@@ -266,6 +336,8 @@ impl RenderOnce for Menu {
                         });
                     })
                     .on_click(move |_, window, cx| match &on_click {
+                        // Only its slider is for the pointer.
+                        _ if slides => {}
                         Some(f) => {
                             if stays {
                                 // Drawn again with what it changed.
@@ -282,6 +354,7 @@ impl RenderOnce for Menu {
                     })
                     .into_any_element()
             });
+            rows.extend(slider.map(IntoElement::into_any_element));
         }
         let on_key = {
             let (state, on_back) = (state.clone(), self.on_back);
@@ -299,6 +372,13 @@ impl RenderOnce for Menu {
                     "up" => set(next_entry(&enabled, active, -1), None, cx),
                     "home" => set(next_entry(&enabled, None, 1), None, cx),
                     "end" => set(next_entry(&enabled, None, -1), None, cx),
+                    key @ ("left" | "right") if active.is_some_and(|i| slides[i].is_some()) => {
+                        if let Some(slides) = active.and_then(|i| slides[i].as_ref()) {
+                            let step = if key == "left" { -slides.step } else { slides.step };
+                            window.refresh();
+                            (slides.on_change)((slides.value + step).clamp(0.0, 1.0), window, cx);
+                        }
+                    }
                     "right" if active.is_some_and(|i| actions[i].1) => set(active, active, cx),
                     "left" if on_back.is_some() => {
                         if let Some(previous) = state.read(cx).previous.clone() {

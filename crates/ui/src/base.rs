@@ -172,6 +172,8 @@ pub enum Tone {
     /// The main action, on the primary colour.
     Filled,
     Danger,
+    /// Full and red: hanging up.
+    Stop,
 }
 
 /// Square button holding one icon, as small as the density allows.
@@ -259,6 +261,11 @@ impl RenderOnce for IconBtn {
         // Selection changes the shape, as Material's expressive toggle buttons do.
         let radius = if self.selected { cx.ui().radius(size * 0.3) } else { cx.ui().round(size) };
         let (container, content) = match (self.selected, self.tone) {
+            (_, Tone::Stop) => {
+                let (container, content) = crate::theme::danger();
+                (Some(container), content)
+            }
+            (true, Tone::Danger) => (Some(ColorRole::SURFACE_CONTAINER_HIGHEST), ColorRole::ERROR),
             (true, _) => (Some(ColorRole::SECONDARY_CONTAINER), ColorRole::ON_SECONDARY_CONTAINER),
             (_, Tone::Standard) => (None, ColorRole::ON_SURFACE_VARIANT),
             (_, Tone::Tonal) => (Some(ColorRole::SECONDARY_CONTAINER), ColorRole::ON_SECONDARY_CONTAINER),

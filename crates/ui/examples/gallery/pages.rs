@@ -56,6 +56,7 @@ fn menu_entries(cx: &App) -> Vec<MenuEntry> {
         .icon(Glyph::Bell)
         .separated(),
         MenuEntry::new("Show embeds", |_, _| {}).checked(true),
+        MenuEntry::slider("User volume", (0.4, 0.25, 0.025), "160%", "Back to 100%", |_, _, _| {}).icon(Glyph::Voice),
         entry(cx.tr(Label::Copy), Glyph::Copy).detail("Ctrl+C").separated(),
         entry("Delete message".into(), Glyph::Delete).danger(),
     ]

@@ -1,10 +1,11 @@
 use super::copy_id;
 use crate::{
+    calls,
     dialogs::{
         group,
         moderate::{self, Action, Moderated},
     },
-    i18n::{Translate, dialogs as d, menus as t, moderation as mt, social},
+    i18n::{Translate, calls as c, dialogs as d, features, menus as t, moderation as mt, social},
     manage,
     overlay::{self, Confirm},
     popups,
@@ -13,7 +14,7 @@ use crate::{
     signals,
 };
 use gpui_kit::{App, Pixels, Point, SharedString, Window};
-use turbocord_core::{Key, Location, Snowflake, State, clock};
+use turbocord_core::{Key, Location, PersonSound, Snowflake, State, audio::MAX_VOLUME, client::MemberEdit, clock};
 use turbocord_model::{ChannelKind, Member, Permissions, RelationshipKind, User};
 use turbocord_ui::{icons::Glyph, overlay::MenuEntry};
 
@@ -27,6 +28,12 @@ struct Group {
 pub fn open(place: Key, user: Snowflake, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     super::apps::prepare(place, cx);
     overlay::menu(at, window, cx, move |_, cx| entries(place, user, None, at, cx));
+}
+
+/// What the menu of someone says.
+#[cfg(test)]
+pub fn labels(place: Key, user: Snowflake, cx: &App) -> Vec<String> {
+    entries(place, user, None, Point::default(), cx).iter().map(|e| e.label().to_string()).collect()
 }
 
 /// For someone the core may not have met, from a list that says who they are.
@@ -133,6 +140,8 @@ fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, c
             entries.insert(first, entry.separated());
         }
     }
+    let (hearing, silencing) = voice(place, user, me, cx);
+    super::add_group(&mut entries, hearing);
     entries.extend(super::apps::entry(place, super::apps::USER, user, cx));
     if !me && !bot {
         let ask = move |_: &mut Window, cx: &mut App| act(cx, |core| async move { core.add_friend(person).await });
@@ -161,10 +170,80 @@ fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, c
                 .danger()
         });
     }
+    super::add_group(&mut entries, silencing);
     super::add_group(&mut entries, moderation(place, user, me, cx));
     entries.extend(copy_id(t::COPY_USER_ID, user, cx));
     entries.extend(crate::dev::raw::entry(crate::dev::raw::Object::User { channel: place, id: user }, cx));
     entries
+}
+
+/// About someone in a voice channel: how we hear them, then what we may do to them there.
+fn voice(place: Key, user: Snowflake, me: bool, cx: &App) -> (Vec<MenuEntry>, Vec<MenuEntry>) {
+    let person = place.with(user);
+    let known = cx.core().read(|s| {
+        let guild = s.guild(place).map(|_| place).or_else(|| s.guild_of(place))?;
+        let (there, permissions) = calls::place_of(s, guild, user)?;
+        // Those where we could go ourselves: servers want it.
+        let open = |key: Key| s.permissions(key).contains(Permissions::VIEW_CHANNEL | Permissions::CONNECT);
+        let voice = |key: &Key| {
+            s.channel(*key).is_some_and(|c| c.kind == ChannelKind::Voice) && Some(key.id) != there.channel_id
+        };
+        let rows = s.channel_rows(guild, true).into_iter().map(|row| row.key);
+        let others = rows.filter(voice).filter(|key| open(*key));
+        let others: Vec<_> = others.map(|key| (key.id, s.channel_name(key))).collect();
+        Some((guild, there, permissions, others, s.settings.voice.heard(person)))
+    });
+    let Some((guild, there, permissions, others, heard)) = known else { return Default::default() };
+    let mut hearing = Vec::new();
+    if !me {
+        let percent = features::percent(cx.lang(), (heard.volume * 100.0).round());
+        let set = move |to: f32, _: &mut Window, cx: &mut App| {
+            // Around what they are, the pointer cannot be that precise.
+            let volume = if (to * MAX_VOLUME - 1.0).abs() < 0.04 { 1.0 } else { to * MAX_VOLUME };
+            let volume = (volume * 100.0).round() / 100.0;
+            let now = cx.core().read(|s| s.settings.voice.heard(person));
+            if now.volume != volume {
+                cx.core().hear_person(PersonSound { volume, ..now });
+            }
+        };
+        let at = (heard.volume / MAX_VOLUME, 1.0 / MAX_VOLUME, 0.025);
+        hearing.push(MenuEntry::slider(cx.t(c::VOLUME), at, percent, cx.t(c::RESET_VOLUME), set).icon(Glyph::Voice));
+        let mute = MenuEntry::new(cx.t(c::MUTE_HERE), move |_, cx| {
+            let now = cx.core().read(|s| s.settings.voice.heard(person));
+            cx.core().hear_person(PersonSound { muted: !now.muted, ..now });
+        });
+        hearing.push(mute.icon(Glyph::VolumeOff).checked(heard.muted).stays());
+    }
+    let mut silencing = Vec::new();
+    let toggle = |label, glyph, on: bool, edit: MemberEdit| {
+        MenuEntry::new(cx.t(label), move |_, cx| calls::silence(guild, user, edit.clone(), cx))
+            .icon(glyph)
+            .checked(on)
+            .stays()
+    };
+    if permissions.contains(Permissions::MUTE_MEMBERS) {
+        let edit = MemberEdit { mute: Some(!there.mute), ..Default::default() };
+        silencing.push(toggle(c::SERVER_MUTE, Glyph::MicOff, there.mute, edit));
+    }
+    if permissions.contains(Permissions::DEAFEN_MEMBERS) {
+        let edit = MemberEdit { deaf: Some(!there.deaf), ..Default::default() };
+        silencing.push(toggle(c::SERVER_DEAFEN, Glyph::HeadphonesOff, there.deaf, edit));
+    }
+    if permissions.contains(Permissions::MOVE_MEMBERS) {
+        if !others.is_empty() {
+            let entry = |(id, name): (Snowflake, String)| {
+                MenuEntry::new(name, move |_, cx| calls::move_to(guild, user, Some(id), cx)).icon(Glyph::Voice)
+            };
+            let entries = others.into_iter().map(entry).collect();
+            silencing.push(MenuEntry::submenu(cx.t(c::MOVE_TO), entries).icon(Glyph::ArrowForward));
+        }
+        silencing.push(
+            MenuEntry::new(cx.t(c::DISCONNECT), move |_, cx| calls::move_to(guild, user, None, cx))
+                .icon(Glyph::CallEnd)
+                .danger(),
+        );
+    }
+    (hearing, silencing)
 }
 
 /// What we may change of a member: name, roles, and whether they stay.

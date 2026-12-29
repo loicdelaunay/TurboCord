@@ -13,6 +13,13 @@ pub fn now() -> ZonedDateTime {
     ZonedDateTime::now()
 }
 
+/// `3:07`, `1:02:09`.
+pub fn elapsed(time: std::time::Duration) -> String {
+    let seconds = time.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours == 0 { format!("{minutes}:{seconds:02}") } else { format!("{hours}:{minutes:02}:{seconds:02}") }
+}
+
 const MONTHS: [(&str, &str); 12] = [
     ("January", "janvier"),
     ("February", "février"),

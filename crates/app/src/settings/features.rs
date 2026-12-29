@@ -3,7 +3,7 @@
 use super::{chat::toggle, translator::TranslatorSettings};
 use crate::{
     bridge::follow,
-    i18n::{Translate, features as t},
+    i18n::{Translate, calls, features as t},
     player,
     shared::AppExt,
 };
@@ -60,6 +60,14 @@ impl Render for Features {
             feature!(reverse_search, REVERSE, REVERSE_DETAIL),
             player,
         ];
+        let timer = toggle(
+            "call_timer",
+            calls::TIMER,
+            Some(calls::TIMER_DETAIL),
+            on.call_timer,
+            |s, on| s.features.call_timer = on,
+            cx,
+        );
         div()
             .flex()
             .flex_col()
@@ -69,5 +77,6 @@ impl Render for Features {
             .child(setting_group(Some(cx.t(t::READING)), reading, cx))
             .children(on.translator.then(|| self.translator.clone()))
             .child(setting_group(Some(cx.t(t::MEDIA)), media, cx))
+            .child(setting_group(Some(cx.t(calls::CALLS)), [timer], cx))
     }
 }

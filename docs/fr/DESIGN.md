@@ -39,9 +39,20 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   messages privés : champ de recherche, Amis, demandes de message, puis les conversations avec
   avatar, point de statut et fermeture (x) au survol.
 - **Panneau de l'utilisateur**, en bas de la barre latérale : avatar avec statut, nom, texte de
-  statut, roue dentée des réglages. Les boutons du micro et du casque n'apparaîtront qu'une fois
-  la voix disponible. Pendant qu'un média est en lecture sur cet ordinateur, son contrôle (ajout
-  de TurboCord, désactivé par défaut) est une carte juste au-dessus, qui se réduit à une ligne.
+  statut, micro, casque, roue dentée des réglages. Les deux premiers agissent aussi hors d'un
+  appel, pour le prochain. Pendant qu'un média est en lecture sur cet ordinateur, son contrôle
+  (ajout de TurboCord, désactivé par défaut) est une carte au-dessus, qui se réduit à une ligne.
+- **Voix** : un clic sur un salon vocal le rejoint et ouvre sa page ; Ctrl et clic ouvre
+  seulement la page. Les personnes sont listées sous leur salon, avec un anneau vert autour de
+  qui parle, une marque grise pour ce qu'elles ont coupé et une rouge pour ce qu'un modérateur a
+  coupé. `3/10` indique combien sont là quand il y a une limite. La carte « Voix connectée » est
+  juste au-dessus du panneau de l'utilisateur, sous le contrôle du lecteur : état, salon, guilde
+  et serveur, temps passé là (un interrupteur des fonctionnalités), cadenas et raccrocher. La page
+  a une tuile par personne, ou des lignes là où les tuiles ne tiennent pas, et en bas de quoi
+  couper son micro, ne plus entendre et partir. Le cadenas ouvre les 30 chiffres à comparer. Le
+  volume de 0 à 400 %, rendre muet pour soi et ce que font les modérateurs sont dans le menu de la
+  personne, que l'on peut aussi glisser vers un autre salon vocal. Aucun bouton pour ce qui
+  n'existe pas encore.
 - **En-tête du salon** : icône du genre, nom, sujet ; à droite, dans l'ordre de Discord :
   fils, notifications, messages épinglés, liste des membres, champ de recherche, boîte de
   réception.
@@ -68,7 +79,7 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
 - **Réglages** : toute la fenêtre, catégories à gauche, contenu au milieu, fermeture (Échap) à
   droite.
 - **Raccourcis** : ceux de Discord (Ctrl+K, Alt+Haut/Bas, Ctrl+Alt+Haut/Bas, Échap, Ctrl+I,
-  Ctrl+U, Ctrl+E, Ctrl+G, Maj+Entrée...). Les onglets utilisent Ctrl+T, Ctrl+W, Ctrl+Tab.
+  Ctrl+U, Ctrl+E, Ctrl+G, Maj+Entrée, Ctrl+Maj+M, Ctrl+Maj+D...). Les onglets utilisent Ctrl+T, Ctrl+W, Ctrl+Tab.
   Les volets utilisent Ctrl+\, Ctrl+Maj+\, Ctrl+Maj+W, et Alt+Maj avec les flèches gauche et
   droite, Page précédente et Page suivante.
 

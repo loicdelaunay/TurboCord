@@ -31,7 +31,8 @@ Your Discord guilds and your own server, in the same window.**
 - Full formatting: highlighted code, spoilers, quotes, lists, mentions
 - Slash commands, bot buttons and menus, quick switcher with <kbd>Ctrl</kbd> <kbd>K</kbd>
 - GIFs from several sources: Discord, KLIPY and GIPHY (with your own free key), your favourites and a folder on your computer
-- 🔭 Voice channels, then video and screen sharing, on Discord and on your own server ([what is planned](docs/ROADMAP.md))
+- Voice channels, encrypted from end to end, with a volume for each person up to 400 %. Never tried on Discord itself yet
+- 🔭 Private calls, then video and screen sharing, on Discord and on your own server ([what is planned](docs/ROADMAP.md))
 
 ### 🎁 Built in, each with its own switch
 <img src="docs/images/translator.webp" alt="Messages in German, French and Spanish with their English translation below, and the media controls above the name">
@@ -98,7 +99,7 @@ Discord's own two clients, and the five community clients written in Rust that p
 | Feature | **TurboCord** | [Discord](https://discord.com) | [Discord Phoenix](https://support.discord.com/hc/en-us/articles/45653406599575) | [Dorion](https://github.com/SpikeHD/Dorion) | [Serein](https://github.com/ViceVerse-cz/Serein) | [Concord](https://github.com/chojs23/concord) | [RustCord](https://github.com/VRonGitHub/RustCord) | [Yapfast](https://github.com/yapfast/yapfast) |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | Text chat, files | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Voice and calls | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Voice and calls | ⚠️ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Video, screen sharing | ❌ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | Threads, forums | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | Search | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

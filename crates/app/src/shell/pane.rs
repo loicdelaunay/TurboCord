@@ -7,6 +7,7 @@ use super::{
     tabs::TabBar,
 };
 use crate::{
+    calls::VoicePage,
     chat::{Composer, Desk, Messages},
     pages::{Forum, Friends},
     plugins,
@@ -27,7 +28,7 @@ enum Center {
     /// The list of messages and the message field.
     Chat,
     Forum(Entity<Forum>),
-    Voice(Key),
+    Voice(Entity<VoicePage>),
     /// A guild without channels, or a place that is gone.
     Nothing,
 }
@@ -117,12 +118,27 @@ impl Pane {
         this
     }
 
+    /// It fills the place given to it, as it was last painted unless it changed.
+    pub fn whole(this: &Entity<Self>, cx: &App) -> AnyElement {
+        // GPUI draws all of a cached view again as soon as one of its parts has changed. People
+        // talk all the time: the page of a call keeps its tiles instead.
+        if matches!(this.read(cx).center, Center::Voice(_)) {
+            return this.clone().into_any_element();
+        }
+        this.clone().cached(StyleRefinement::default().size_full()).into_any_element()
+    }
+
     pub fn messages(&self) -> &Entity<Messages> {
         &self.messages
     }
 
     pub fn composer(&self) -> &Entity<Composer> {
         &self.composer
+    }
+
+    #[cfg(test)]
+    pub fn voice(&self) -> Option<&Entity<VoicePage>> {
+        if let Center::Voice(page) = &self.center { Some(page) } else { None }
     }
 
     pub fn is_chat(&self) -> bool {
@@ -176,7 +192,7 @@ impl Pane {
         let same = match (&self.center, wanted) {
             (Center::Friends(_), Kind::Friends) | (Center::Chat, Kind::Chat) | (Center::Nothing, Kind::Nothing) => true,
             (Center::Forum(page), Kind::Forum(key)) => page.read(cx).channel() == key,
-            (Center::Voice(shown), Kind::Voice(key)) => *shown == key,
+            (Center::Voice(page), Kind::Voice(key)) => page.read(cx).channel() == key,
             _ => false,
         };
         if !same {
@@ -184,7 +200,7 @@ impl Pane {
                 Kind::Friends => Center::Friends(cx.new(|cx| Friends::new(window, cx))),
                 Kind::Chat => Center::Chat,
                 Kind::Forum(key) => Center::Forum(cx.new(|cx| Forum::new(key, window, cx))),
-                Kind::Voice(key) => Center::Voice(key),
+                Kind::Voice(key) => Center::Voice(cx.new(|cx| VoicePage::new(key, cx))),
                 Kind::Nothing => Center::Nothing,
             };
         }
@@ -275,7 +291,7 @@ impl Pane {
         match &self.center {
             Center::Friends(page) => page.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
             Center::Forum(page) => page.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
-            Center::Voice(channel) => crate::pages::voice(*channel, cx).into_any_element(),
+            Center::Voice(page) => page.clone().into_any_element(),
             Center::Nothing => crate::pages::nothing(cx).into_any_element(),
             Center::Chat => {
                 // Views are only cached with a known size: the field tells its own.

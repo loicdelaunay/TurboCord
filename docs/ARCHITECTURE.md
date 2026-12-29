@@ -373,6 +373,10 @@ metrics of each density; `ui` turns it into Material 3 components.
   tells: what is typed next is for the pane just reached. What one leaves (a reply, files, a scroll position) waits in
   `chat::Desk` for the next pane that shows the conversation. What is about a message goes
   through `with_composer_of(channel)`, never through the active pane.
+- `calls` shows the call and changes nothing of it: it goes on without a window. Someone in a call
+  is a `PersonView`, and so is each channel of the sidebar a view: `Change::Call` comes several
+  times a second while people talk, and only the person concerned is drawn again. The others
+  compare what they would show with what they do, and stay still.
 - `plugins::Bridge` is the `Hooks` of the core: it turns events into those of
   `plugin-host`, only when a running plugin wants them. What plugins ask for comes back
   as one batch, from their thread to the interface.

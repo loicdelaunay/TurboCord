@@ -2,7 +2,8 @@
 
 use crate::{
     bridge::follow,
-    i18n::{Translate, shell as t},
+    calls,
+    i18n::{Translate, calls as calls_text, shell as t},
     images, menus,
     people::presence,
     settings,
@@ -14,13 +15,64 @@ use turbocord_model::Status;
 use turbocord_ui::{
     UiExt,
     avatar::Avatar,
-    base::IconBtn,
+    base::{IconBtn, Tone},
     icons::Glyph,
     theme::{ColorRole, Type, TypeExt, color, tint},
 };
 
 pub struct UserPanel {
+    sound: Sound,
     _follow: Subscription,
+}
+
+/// What we turned off, for this call or the next one, and what a moderator did in this one.
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Sound {
+    muted: bool,
+    deafened: bool,
+    silenced: bool,
+    unhearing: bool,
+}
+
+impl Sound {
+    fn now(state: &State) -> Self {
+        let place = state.call.as_ref().and_then(|call| {
+            let me = state.instance(call.channel.instance)?.me.id;
+            calls::place_of(state, call.guild, me)
+        });
+        let place = place.map(|(place, _)| place).unwrap_or_default();
+        Self {
+            muted: state.saved.muted || state.saved.deafened,
+            deafened: state.saved.deafened,
+            silenced: place.mute || place.suppress,
+            unhearing: place.deaf,
+        }
+    }
+
+    fn buttons(self, cx: &App) -> [IconBtn; 2] {
+        let m = cx.ui().metrics();
+        let button = |id, (on, off): (Glyph, Glyph), pressed: bool, forced: bool, label| {
+            let glyph = if pressed || forced { off } else { on };
+            let tone = if pressed || forced { Tone::Danger } else { Tone::Standard };
+            IconBtn::new(id, glyph, cx.t(label)).size(m.touch_target.min(36.0)).tone(tone).toggle(pressed)
+        };
+        let microphone = match self {
+            Self { silenced: true, .. } => calls_text::MUTED_FOR_ALL,
+            Self { muted: true, .. } => calls_text::UNMUTE,
+            _ => calls_text::MUTE,
+        };
+        let sound = match self {
+            Self { unhearing: true, .. } => calls_text::DEAFENED_FOR_ALL,
+            Self { deafened: true, .. } => calls_text::UNDEAFEN,
+            _ => calls_text::DEAFEN,
+        };
+        [
+            button("microphone", (Glyph::Mic, Glyph::MicOff), self.muted, self.silenced, microphone)
+                .on_click(|_, _, cx| calls::toggle_microphone(cx)),
+            button("sound", (Glyph::Headphones, Glyph::HeadphonesOff), self.deafened, self.unhearing, sound)
+                .on_click(|_, _, cx| calls::toggle_sound(cx)),
+        ]
+    }
 }
 
 /// The account used where we are; the first one outside of any server.
@@ -40,12 +92,15 @@ pub fn height(cx: &App) -> f32 {
 
 impl UserPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let follow = follow(cx, |_, batch, cx| {
-            if batch.instances() || batch.has(turbocord_core::Change::Tabs) {
+        let follow = follow(cx, |this: &mut Self, batch, cx| {
+            // Who talks changes a call all the time, and nothing here.
+            let sound = cx.core().read(Sound::now);
+            if batch.instances() || batch.has(turbocord_core::Change::Tabs) || sound != this.sound {
+                this.sound = sound;
                 cx.notify();
             }
         });
-        Self { _follow: follow }
+        Self { sound: cx.core().read(Sound::now), _follow: follow }
     }
 }
 
@@ -124,8 +179,10 @@ impl Render for UserPanel {
             panel
                 .children(identity)
                 .when(cx.core().read(|s| s.instances.is_empty()), |d| d.child(div().flex_1()))
+                .children(self.sound.buttons(cx))
                 .child(
                     IconBtn::new("settings", Glyph::Settings, cx.t(t::SETTINGS))
+                        .size(m.touch_target.min(36.0))
                         .on_click(|_, window, cx| settings::open(settings::Page::default(), window, cx)),
                 ),
         )

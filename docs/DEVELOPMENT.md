@@ -45,6 +45,7 @@ target/debug/examples/demo serve 3190 "Chez Kenji" /tmp/demo-b
 
 target/debug/examples/demo say 3180 omar general "Hello"      # someone else writes
 target/debug/examples/demo type 3180 omar general             # or is typing
+target/debug/examples/demo talk 3180 lounge amelie omar kenji # people talking in turn, until Ctrl+C
 target/debug/examples/demo bots 3200                          # applications, see below
 ```
 
@@ -53,6 +54,11 @@ buttons, menus, forms, layouts, slash commands and stickers, each answering with
 it received. It holds everything in memory and only knows the routes this needs:
 editing a message there fails, for instance. It also stands for KLIPY and GIPHY when
 `TURBOCORD_DEV_GIFS=http://127.0.0.1:3200` is set, with any text as the key.
+
+`demo talk` puts people in a voice channel (`lounge`, `table`, which takes three people, or `closed`),
+each with an invented voice: the rings, the page and the encryption can be seen without any sound
+device. To talk oneself without a microphone, start the application with
+`TURBOCORD_DEV_MICROPHONE=140`, the pitch of the voice in hertz; `0` is a computer without one.
 
 Build both at once, as above: the example turns on features of GPUI meant for tests,
 and building the application alone afterwards compiles everything a second time.
@@ -76,8 +82,8 @@ scripts/try-app.sh stop
 | `SCREEN` | number of the X display, `97` by default: use another one for a second person |
 
 It relies on `TURBOCORD_DEV_LOGIN`, which only exists in debug builds and refuses
-official Discord; `TURBOCORD_DEV_GIFS` only exists there too, and so does
-`TURBOCORD_DEV_PICTURE`, the picture chosen when the system has no file chooser. `TURBOCORD_DATA_DIR`
+official Discord; `TURBOCORD_DEV_GIFS` only exists there too, and so do `TURBOCORD_DEV_MICROPHONE`
+and `TURBOCORD_DEV_PICTURE`, the picture chosen when the system has no file chooser. `TURBOCORD_DATA_DIR`
 moves the data folder, and `TURBOCORD_LOG` (`info`, `turbocord_core=debug`) says more
 in the terminal; the network libraries stay quiet whatever it says, since they would
 write tokens.
@@ -124,6 +130,7 @@ player, and says which orders it receives. Their tests start a `dbus-daemon` of 
 | A question with a few fields | `dialogs::form::Form`, in a file of `dialogs` |
 | A pop-up next to a button | a view in a file of `popups`, given to `overlay::popup` |
 | A view over the whole window | `overlay::dialog` when it draws a Material dialog, else `overlay::cover` |
+| Something about a call | `calls`; what shows someone who talks is a view of its own, never its parent |
 | A view that follows the state | `bridge::follow`, and test the batch before `cx.notify()` |
 | An action on the server | `shared::act`, which tells the user when it fails |
 | A text | `i18n`, in the file of its area, in both languages side by side |

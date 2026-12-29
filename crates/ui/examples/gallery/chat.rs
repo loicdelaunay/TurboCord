@@ -6,7 +6,9 @@ use gpui_kit::{prelude::*, *};
 use std::rc::Rc;
 use turbocord_ui::avatar::{Avatar, Presence};
 use turbocord_ui::base::IconBtn;
-use turbocord_ui::channels::{CategoryHeader, ChannelIcon, ChannelRow, MemberRow, Typist, section_title};
+use turbocord_ui::channels::{
+    CategoryHeader, ChannelIcon, ChannelRow, MemberRow, Speaker, Typist, VoiceMark, section_title,
+};
 use turbocord_ui::composer::{Completion, CompletionIcon, CompletionItem, Composer, ComposerMode, Upload};
 use turbocord_ui::content::{
     Embed, EmbedCredit, EmbedData, EmbedField, FileCard, ImageActions, ImageGrid, MediaItem, Poll, PollAnswer,
@@ -100,8 +102,20 @@ impl Gallery {
                 row(7, "off-topic", ChannelIcon::Text, self, cx).muted(true),
                 row(8, "screenshots", ChannelIcon::Media, self, cx),
             ];
-        let voice =
-            [row(9, "Lounge", ChannelIcon::Voice, self, cx), row(10, "Town hall", ChannelIcon::Stage, self, cx)];
+        let mark = |glyph, label: &str, role| VoiceMark { glyph, label: shared(label), role };
+        let speaker = |id: u64, name: &str| Speaker::new(("speaker", id), shared(name)).indent(m.icon);
+        let voice = [
+            row(9, "Lounge", ChannelIcon::Voice, self, cx).detail(Some("3/10".into())).into_any_element(),
+            speaker(1, "Loïc").speaking(Some("Speaking".into())).into_any_element(),
+            speaker(2, "Marie-Hélène de la Tour-du-Pin")
+                .marks(vec![
+                    mark(Glyph::MicOff, "Muted by a moderator", ColorRole::ERROR),
+                    mark(Glyph::HeadphonesOff, "Hears nobody", ColorRole::ON_SURFACE_VARIANT),
+                ])
+                .into_any_element(),
+            speaker(3, "Omar").away(true).into_any_element(),
+            row(10, "Town hall", ChannelIcon::Stage, self, cx).into_any_element(),
+        ];
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.collapsed = !this.collapsed;
             cx.notify();

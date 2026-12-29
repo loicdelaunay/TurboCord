@@ -286,9 +286,7 @@ fn slide(
 
 /// `3:07`, `1:02:09`.
 fn mark(time: Duration) -> String {
-    let seconds = time.min(MAX_LENGTH).as_secs();
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours == 0 { format!("{minutes}:{seconds:02}") } else { format!("{hours}:{minutes:02}:{seconds:02}") }
+    crate::format::elapsed(time.min(MAX_LENGTH))
 }
 
 fn picture(cover: Option<Source>, side: f32, cx: &App) -> AnyElement {

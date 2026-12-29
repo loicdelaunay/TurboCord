@@ -3,7 +3,7 @@
 use super::tags::{self, Emoji};
 use crate::{
     bridge::follow,
-    i18n::{Lang, Text, Translate, manage as t},
+    i18n::{Lang, Text, Translate, calls as v, manage as t},
     manage::{
         choose::{Choice, Look},
         draft::{self, Draft, Drafted},
@@ -34,6 +34,10 @@ use turbocord_ui::{
 const SLOW_MODES: [u32; 14] = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21_600];
 /// In minutes.
 const ARCHIVES: [u32; 4] = [60, 1440, 4320, 10_080];
+/// How many people a voice channel can hold. 0 is as many as the server takes.
+const LIMITS: [u32; 14] = [0, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 50, 99];
+/// Of the sound, in bits per second. Discord takes more in guilds that pay for it.
+const BITRATES: [u32; 7] = [8000, 16_000, 32_000, 48_000, 64_000, 80_000, 96_000];
 /// What servers take when nothing was chosen.
 const USUAL_ARCHIVE: u32 = 4320;
 const MAX_TAGS: usize = 20;
@@ -118,6 +122,8 @@ impl Overview {
             default_reaction_emoji: (new.default_reaction_emoji != old.default_reaction_emoji)
                 .then(|| new.default_reaction_emoji.as_deref().cloned()),
             flags: (new.flags != old.flags).then_some(new.flags),
+            user_limit: new.user_limit.filter(|n| Some(*n) != old.user_limit),
+            bitrate: new.bitrate.filter(|n| Some(*n) != old.bitrate),
             ..Default::default()
         };
         let changed = edit.name.is_some()
@@ -129,7 +135,9 @@ impl Overview {
             || edit.available_tags.is_some()
             || edit.default_sort_order.is_some()
             || edit.default_reaction_emoji.is_some()
-            || edit.flags.is_some();
+            || edit.flags.is_some()
+            || edit.user_limit.is_some()
+            || edit.bitrate.is_some();
         changed.then_some(edit)
     }
 
@@ -179,6 +187,51 @@ impl Overview {
                 ARCHIVES.into_iter().map(entry).collect()
             });
         }))
+    }
+
+    /// Something of a voice channel, among `values`, and the one it already has.
+    fn number(
+        &self,
+        id: &'static str,
+        current: u32,
+        values: &'static [u32],
+        say: fn(Lang, u32) -> String,
+        set: fn(&mut Channel, u32),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let value = Choice::new(0, say(cx.lang(), current), Look::Plain);
+        select(id, &value, cx).w(px(180.0)).on_click(cx.listener(move |_, e: &ClickEvent, window, cx| {
+            let this = cx.weak_entity();
+            overlay::menu(e.position(), window, cx, move |_, cx| {
+                let entry = |value: u32| {
+                    let this = this.clone();
+                    MenuEntry::new(say(cx.lang(), value), move |_, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            set(&mut this.new, value);
+                            cx.notify();
+                        });
+                    })
+                    .checked(value == current)
+                };
+                let known = values.iter().copied().chain((!values.contains(&current)).then_some(current));
+                let mut all: Vec<_> = known.collect();
+                all.sort_unstable();
+                all.into_iter().map(entry).collect()
+            });
+        }))
+    }
+
+    /// The limit and the sound of a voice channel.
+    fn voice(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let limit = |lang, n: u32| if n == 0 { v::NO_LIMIT.get(lang).to_owned() } else { n.to_string() };
+        let bits = |lang, n: u32| v::kilobits(lang, n / 1000);
+        let (people, rate) = (self.new.user_limit.unwrap_or(0), self.new.bitrate.unwrap_or(64_000));
+        let people = self.number("limit", people, &LIMITS, limit, |c, n| c.user_limit = Some(n), cx);
+        let rate = self.number("bitrate", rate, &BITRATES, bits, |c, n| c.bitrate = Some(n), cx);
+        vec![
+            SettingRow::new(cx.t(v::USER_LIMIT)).detail(cx.t(v::USER_LIMIT_D)).control(people).into_any_element(),
+            SettingRow::new(cx.t(v::BITRATE)).detail(cx.t(v::BITRATE_D)).control(rate).into_any_element(),
+        ]
     }
 
     fn tags(&self, cx: &mut Context<Self>) -> Div {
@@ -387,9 +440,11 @@ impl Render for Overview {
             );
         }
         let forum = forum.then(|| setting_group(None, self.forum(cx), cx));
+        let voice = kind.is_voice().then(|| setting_group(None, self.voice(cx), cx));
         page.child(text_field("name", &self.name, cx.t(t::CHANNEL_NAME), cx).max_length(100))
             .children(topic)
             .children(forum)
+            .children(voice)
             .child(setting_group(None, rows, cx))
             .children(bar)
     }

@@ -122,6 +122,8 @@ settings! {
         reverse_search: bool = true,
         /// What plays on this computer, above our name.
         player: bool = false,
+        /// How long the call has lasted, next to its channel.
+        call_timer: bool = true,
         /// Translations made on this computer.
         translator: bool = false,
         /// What messages are translated into, `None` for the language of the application.

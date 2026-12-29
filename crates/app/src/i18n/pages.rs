@@ -21,8 +21,6 @@ texts! {
     LOAD_MORE = "Show more" | "Afficher la suite";
     ARCHIVED = "archived" | "archivée";
 
-    VOICE_TITLE = "Voice comes later" | "La voix arrivera plus tard";
-    voice_detail(name) = "TurboCord cannot join {name} yet: use the official client to talk. You can still see who is in there." | "TurboCord ne peut pas encore rejoindre {name} : utilisez le client officiel pour parler. Vous voyez tout de même qui s’y trouve.";
     NOTHING = "Nothing to show here" | "Rien à afficher ici";
     NOTHING_DETAIL = "This place no longer exists, or you cannot see it any more." | "Ce lieu n’existe plus, ou vous n’y avez plus accès.";
 }

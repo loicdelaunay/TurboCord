@@ -232,6 +232,29 @@ fn supplement_gives_presences_to_people_we_know() {
 }
 
 #[test]
+fn who_joins_a_call_is_known_by_name() {
+    let mut world = World::new();
+    world.state.view.visible = true;
+    world.open(DM, Vec::new());
+    let state = |user: u64, mute: bool| {
+        json!({
+            "guild_id": GUILD.to_string(), "channel_id": LOUNGE.to_string(), "user_id": user.to_string(),
+            "session_id": "x", "mute": mute,
+            "member": { "user": { "id": user.to_string(), "username": "new" }, "nick": "Newcomer", "roles": [] },
+        })
+    };
+    // Never seen before: nothing else would name them.
+    world.receive("VOICE_STATE_UPDATE", state(900, false));
+    let user = world.state.user(key(900)).cloned().unwrap();
+    assert_eq!(world.state.display_name(key(GUILD), &user), "Newcomer");
+    assert!(world.state.guild(key(GUILD)).unwrap().voice[&Snowflake(900)].member.is_none(), "kept once");
+    assert!(world.fx.changes.is_empty(), "their guild is not on screen");
+    // Silenced by a moderator, we have to know it wherever we look.
+    world.receive("VOICE_STATE_UPDATE", state(ME, true));
+    assert!(world.fx.changes.contains(&Change::Call));
+}
+
+#[test]
 fn the_channel_tree_follows_permissions_and_order() {
     let mut world = World::new();
     let names = |world: &World| {

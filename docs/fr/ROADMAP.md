@@ -21,12 +21,12 @@ Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.
 - [x] La voix par HTTPS là où un réseau bloque l'UDP
 
 **Application**
-- [ ] Rejoindre un salon vocal sur Discord et sur votre serveur, chacun par sa propre
-      connexion
+- [x] Rejoindre un salon vocal sur Discord et sur votre serveur, chacun par sa propre
+      connexion. Personne ne l'a encore essayé sur Discord
 - [ ] Choix du micro et de la sortie, touche pour parler, réduction de bruit
-- [ ] Chiffrement de bout en bout de tous les appels
-- [ ] Durée de l'appel affichée sous le salon vocal
-- [ ] Volume de chaque personne réglable de 0 à 400 %
+- [x] Chiffrement de bout en bout de tous les appels
+- [x] Durée de l'appel, au-dessus de votre nom
+- [x] Volume de chaque personne réglable de 0 à 400 %
 
 ## 2. La vidéo et le partage d'écran
 

@@ -1,0 +1,347 @@
+//! Calls in the window, on a real server, with people whose voices are invented.
+
+use super::*;
+use crate::{calls, errors, i18n::Translate, menus, settings};
+use std::{cell::RefCell, collections::BTreeMap};
+use turbocord_core::{
+    Snowflake,
+    audio::synthetic::Ear,
+    client::{ChannelEdit, MemberEdit},
+    state::CallStatus,
+};
+use turbocord_model::{ChannelKind, Overwrite, OverwriteKind, Permissions};
+
+/// Someone else, with an application of their own.
+struct Guest {
+    core: Core,
+    id: InstanceId,
+    ear: Ear,
+    user: Snowflake,
+}
+
+impl App<'_> {
+    fn guild(&self) -> Key {
+        self.core.read(|s| s.guild_of(self.channels[0]).unwrap())
+    }
+
+    fn make(&mut self, name: &str, edit: ChannelEdit) -> Key {
+        let guild = self.guild();
+        let edit = ChannelEdit { name: Some(name.into()), kind: Some(ChannelKind::Voice), ..edit };
+        let made = guild.with(self._runtime.block_on(self.core.create_channel(guild, edit)).unwrap().id);
+        self.until(|s| s.channel(made).is_some());
+        self.settle();
+        made
+    }
+
+    /// A member of the guild, silent until told otherwise.
+    fn guest(&mut self, name: &str) -> Guest {
+        let guild = self.guild().id;
+        let user = self._servers[0].add_user(name, PASSWORD, false).unwrap();
+        let code = self._servers[0].invite(1, 60, Some(guild)).unwrap();
+        let address = self.core.read(|s| s.instances[0].config.endpoints.api.to_string());
+        let (devices, ear) = Synthetic::voice(180.0);
+        ear.hush(true);
+        let devices = parking_lot::Mutex::new(Some(devices));
+        let mut config = CoreConfig::new(self.dir.path().join(name), "en-US");
+        config.runtime = Some(self._runtime.handle().clone());
+        config.secrets = Arc::new(MemoryStore::default());
+        config.backends = Arc::new(move || Box::new(devices.lock().take().unwrap_or_else(|| Synthetic::new(None).0)));
+        let (core, id) = self._runtime.block_on(async {
+            let (core, _) = Core::start(config, Arc::new(NoHooks)).await.unwrap();
+            core.update_settings(|s| s.voice.sound = Synthetic::settings());
+            let session = core.log_in(core.discover(&address).await.unwrap()).unwrap();
+            let LoginStep::Done(id) = session.password(name, PASSWORD).await.unwrap() else { panic!() };
+            core.accept_invite(id, code).await.unwrap();
+            (core, id)
+        });
+        until(|| core.read(|s| s.guild(Key::new(id, guild)).is_some()));
+        Guest { core, id, ear, user }
+    }
+
+    fn connected(&mut self, channel: Key) {
+        self.until(|s| s.call.as_ref().is_some_and(|c| c.channel == channel && c.status == CallStatus::Connected));
+        self.settle();
+    }
+
+    fn bounds(&mut self, what: &str) -> Option<gpui_kit::Bounds<Pixels>> {
+        self.settle();
+        // The names of what can be drawn are not known beforehand.
+        self.cx.debug_bounds(String::leak(what.to_owned()))
+    }
+
+    #[track_caller]
+    fn place(&mut self, what: &str) -> Point<Pixels> {
+        self.bounds(what).unwrap_or_else(|| panic!("{what} is not drawn")).center()
+    }
+
+    #[track_caller]
+    fn click(&mut self, what: &str, modifiers: Modifiers) {
+        let at = self.place(what);
+        self.cx.simulate_click(at, modifiers);
+        self.settle();
+    }
+
+    fn said(&mut self) -> String {
+        self.settle();
+        self.cx.update(|_, cx| overlay::said(cx)).unwrap_or_default().to_string()
+    }
+
+    fn call(&self) -> Option<Key> {
+        self.core.read(|s| s.call.as_ref().map(|c| c.channel))
+    }
+}
+
+impl Guest {
+    fn join(&self, channel: Key) {
+        let channel = Key::new(self.id, channel.id);
+        until(|| self.core.read(|s| s.channel(channel).is_some()));
+        self.core.join_call(channel).unwrap();
+        until(|| self.core.read(|s| s.call.as_ref().is_some_and(|c| c.status == CallStatus::Connected)));
+    }
+
+    fn place(&self) -> Option<Snowflake> {
+        self.core.read(|s| s.instance(self.id)?.guilds.values().find_map(|g| g.voice.get(&self.user)?.channel_id))
+    }
+}
+
+fn row(channel: Key) -> String {
+    format!("channel-{}", channel.id)
+}
+
+#[gpui_kit::test]
+fn a_click_joins_and_another_one_moves(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let (lounge, garden) = (app.make("Lounge", Default::default()), app.make("Garden", Default::default()));
+    assert!(app.bounds("call-panel").is_none(), "no call");
+    // Looking is not joining.
+    let command = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
+    app.click(&row(lounge), command);
+    assert_eq!((app.call(), app.core.read(|s| s.tabs().list().len())), (None, 2));
+
+    app.click(&row(lounge), Modifiers::none());
+    app.connected(lounge);
+    assert_eq!(app.core.read(|s| s.tabs().active().location.channel()), Some(lounge));
+    let me = app.core.read(|s| s.instance(lounge.instance).unwrap().me.id);
+    for drawn in ["call-panel".to_owned(), "voice-page".to_owned(), format!("person-{me}")] {
+        assert!(app.bounds(&drawn).is_some(), "{drawn} is not drawn");
+    }
+    // Again, where we are: only its page.
+    let since = app.core.read(|s| s.call.as_ref().unwrap().since);
+    app.click(&row(lounge), Modifiers::none());
+    assert_eq!(app.core.read(|s| s.call.as_ref().unwrap().since), since);
+    // Elsewhere, without a question.
+    app.click(&row(garden), Modifiers::none());
+    app.connected(garden);
+    assert!(!app.cx.update(|_, cx| overlay::is_open(cx)));
+    // The panel stays with the call wherever one goes.
+    app.core.go(Location::Channel(app.channels[1]));
+    assert!(app.bounds("call-panel").is_some());
+
+    app.press("ctrl-shift-m");
+    assert_eq!(app.core.read(|s| (s.saved.muted, s.saved.deafened)), (true, false));
+    app.press("ctrl-shift-d");
+    assert_eq!(app.core.read(|s| (s.saved.muted, s.saved.deafened)), (true, true));
+    // Speaking again means hearing again.
+    app.press("ctrl-shift-m");
+    assert_eq!(app.core.read(|s| (s.saved.muted, s.saved.deafened)), (false, false));
+    app.press("ctrl-shift-d ctrl-shift-d");
+    assert_eq!(app.core.read(|s| (s.saved.muted, s.saved.deafened)), (false, false));
+    // Over the settings too: a microphone does not wait.
+    app.cx.update(|window, cx| settings::open(settings::Page::default(), window, cx));
+    app.settle();
+    app.press("ctrl-shift-m");
+    assert!(app.core.read(|s| s.saved.muted));
+
+    app.core.leave_call();
+    app.until(|s| s.call.is_none());
+    app.press("escape");
+    assert!(app.bounds("call-panel").is_none());
+}
+
+#[gpui_kit::test]
+fn what_prevents_a_call_is_explained(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let guest = app.guest("bob");
+    let small = app.make("Small", ChannelEdit { user_limit: Some(1), ..Default::default() });
+    let shut = Overwrite {
+        id: app.guild().id,
+        kind: OverwriteKind::Role,
+        allow: Permissions::empty(),
+        deny: Permissions::CONNECT,
+    };
+    let shut = ChannelEdit { permission_overwrites: Some(vec![shut]), ..Default::default() };
+    let shut = app.make("Shut", shut);
+    let theirs = |channel: Key| Key::new(guest.id, channel.id);
+    until(|| guest.core.read(|s| s.channel(theirs(shut)).is_some()));
+    let why = |channel| guest.core.join_call(theirs(channel)).unwrap_err();
+    app.cx.update(|_, cx| {
+        assert_eq!(errors::describe(&why(shut), cx.lang()), "You are not allowed to join this channel.");
+    });
+    // Owners go everywhere: `alice` sees a count, and comes in.
+    guest.join(small);
+    app.until(|s| calls::count(s, small).as_deref() == Some("1/1"));
+
+    // The server comes back later: said, and nothing breaks.
+    app._runtime.block_on(app.core.remove_instance(small.instance)).unwrap();
+    app.cx.update(|_, cx| calls::join(small, cx));
+    assert_eq!(app.said(), "This server is no longer in the list.");
+    assert_eq!(app.call(), None);
+}
+
+#[gpui_kit::test]
+fn who_talks_is_drawn_alone(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let lounge = app.make("Lounge", Default::default());
+    app.core.mute_self(true);
+    let guest = app.guest("bob");
+    guest.join(lounge);
+    app.click(&row(lounge), Modifiers::none());
+    app.connected(lounge);
+    let bob = guest.user;
+    app.until(|s| s.call.as_ref().is_some_and(|c| c.people.contains_key(&bob)));
+    app.settle();
+
+    let seen = Rc::<RefCell<BTreeMap<&'static str, usize>>>::default();
+    let shell = app.shell.clone();
+    let watched = app.cx.update(|_, cx| {
+        let mut all = Vec::new();
+        macro_rules! watch {
+            ($($name:literal: $view:expr),+ $(,)?) => { $({
+                let seen = seen.clone();
+                all.push(cx.observe(&$view, move |_, _| *seen.borrow_mut().entry($name).or_default() += 1));
+            })+ };
+        }
+        let this = shell.read(cx);
+        let pane = this.active(cx).read(cx);
+        let (messages, composer, page) =
+            (pane.messages().clone(), pane.composer().clone(), pane.voice().unwrap().clone());
+        let (rail, sidebar, call, player) =
+            (this.rail.clone(), this.sidebar.clone(), this.call.clone(), this.player.clone());
+        let (user, banners, members, pane) =
+            (this.user.clone(), this.banners.clone(), this.members.clone(), this.active(cx).clone());
+        watch! {
+            "shell": shell, "rail": rail, "sidebar": sidebar, "call": call, "player": player, "user": user,
+            "banners": banners, "members": members, "pane": pane, "messages": messages, "composer": composer,
+            "page": page,
+        }
+        let channels: Vec<_> = sidebar.read(cx).channel_views().map(|(_, view)| view.clone()).collect();
+        for view in channels {
+            watch!("channel": view);
+        }
+        let people: Vec<_> = sidebar.read(cx).person_views().map(|(user, view)| (user, view.clone())).collect();
+        for (user, view) in people {
+            if user == bob {
+                watch!("bob in the sidebar": view);
+            } else {
+                watch!("somebody else": view);
+            }
+        }
+        all
+    });
+    // Not only asked to be: what is around them is left as it was painted.
+    let count = |app: &mut App| {
+        app.cx.run_until_parked();
+        app.cx.update(|_, cx| {
+            let shell = app.shell.read(cx);
+            let (sidebar, pane) = (shell.sidebar.read(cx), shell.active(cx).read(cx));
+            let channels: usize = sidebar.channel_views().map(|(_, view)| view.read(cx).drawn).sum();
+            let tiles = pane.voice().unwrap().read(cx).person_views();
+            let mut people = BTreeMap::<bool, usize>::new();
+            for (user, view) in sidebar.person_views().chain(tiles) {
+                *people.entry(user == bob).or_default() += view.read(cx).drawn;
+            }
+            (channels, people)
+        })
+    };
+    let (channels, people) = count(&mut app);
+    let speaks = |s: &State| s.call.as_ref().is_some_and(|c| c.people.get(&bob).is_some_and(|p| p.speaking));
+    guest.ear.hush(false);
+    app.until(speaks);
+    count(&mut app);
+    guest.ear.hush(true);
+    app.until(|s| !speaks(s));
+    let (channels_after, people_after) = count(&mut app);
+    assert!(people_after[&true] >= people[&true] + 4, "{people_after:?} after {people:?}");
+    assert_eq!((channels_after, people_after[&false]), (channels, people[&false]));
+    let drawn = seen.take();
+    assert!(drawn.get("bob in the sidebar").is_some_and(|n| *n >= 2), "{drawn:?}");
+    assert_eq!(drawn.len(), 1, "nothing else is drawn again: {drawn:?}");
+    drop(watched);
+}
+
+#[gpui_kit::test]
+fn people_are_heard_silenced_and_moved(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let (lounge, garden) = (app.make("Lounge", Default::default()), app.make("Garden", Default::default()));
+    let guest = app.guest("bob");
+    guest.join(lounge);
+    let (guild, bob) = (app.guild(), guest.user);
+    app.until(|s| s.guild(guild).is_some_and(|g| g.voice.contains_key(&bob)));
+
+    // Dropped on the other channel.
+    let (from, to) = (app.place(&format!("person-{bob}")), app.place(&row(garden)));
+    app.drag(from, to);
+    app.drop(to);
+    app.until(|s| s.guild(guild).unwrap().voice[&bob].channel_id == Some(garden.id));
+    until(|| guest.place() == Some(garden.id));
+
+    // The menu of the person. Down once, on the volume, then the arrows.
+    let person = guild.with(bob);
+    let at = app.place(&format!("person-{bob}"));
+    app.cx.update(|window, cx| menus::user::open(guild, bob, at, window, cx));
+    app.settle();
+    let volume = |app: &App| app.core.read(|s| s.settings.voice.heard(person).volume);
+    let entries = app.cx.update(|_, cx| menus::user::labels(guild, bob, cx));
+    let place = entries.iter().position(|e| e == "User volume").unwrap();
+    app.press(&vec!["down"; place + 1].join(" "));
+    app.press("right");
+    app.settle();
+    assert_eq!(volume(&app), 1.1);
+    app.press("left");
+    app.settle();
+    app.press("left");
+    app.settle();
+    assert_eq!(volume(&app), 0.9);
+    app.press("enter");
+    app.settle();
+    assert_eq!(volume(&app), 1.0);
+    app.press("down enter");
+    app.settle();
+    assert!(app.core.read(|s| s.settings.voice.heard(person).muted));
+    app.press("enter");
+    app.settle();
+    assert!(!app.core.read(|s| s.settings.voice.heard(person).muted));
+    app.press("escape");
+    for expected in ["Mute for everybody", "Keep from hearing", "Move to", "Disconnect"] {
+        assert!(entries.iter().any(|e| e == expected), "{entries:?}");
+    }
+
+    // Both ends say it.
+    let edit = MemberEdit { mute: Some(true), ..Default::default() };
+    app.cx.update(|_, cx| calls::silence(guild, bob, edit, cx));
+    app.until(|s| s.guild(guild).unwrap().voice[&bob].mute);
+    app.cx.update(|_, cx| calls::move_to(guild, bob, None, cx));
+    app.until(|s| !s.guild(guild).unwrap().voice.contains_key(&bob));
+    until(|| guest.core.read(|s| s.call.is_none()));
+}
+
+#[gpui_kit::test]
+fn a_call_that_ends_says_why(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let lounge = app.make("Lounge", Default::default());
+    app.click(&row(lounge), Modifiers::none());
+    app.connected(lounge);
+    app._runtime.block_on(app.core.delete_channel(lounge)).unwrap();
+    app.until(|s| s.call.is_none());
+    until(|| {
+        app.cx.run_until_parked();
+        !app.said().is_empty()
+    });
+    assert_eq!(app.said(), "This channel no longer exists, or you cannot see it any more.");
+    assert!(app.bounds("call-panel").is_none());
+}

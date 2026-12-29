@@ -1,7 +1,8 @@
 //! What happens once, as opposed to a state to look at.
 
 use crate::{
-    background, dialogs, i18n::Translate, interactions, overlay::toast, shared::with_window, shell::with_composers,
+    background, calls, dialogs, i18n::Translate, interactions, overlay::toast, shared::with_window,
+    shell::with_composers,
 };
 use gpui_kit::App;
 use turbocord_core::Notice;
@@ -11,8 +12,7 @@ pub fn received(notice: Notice, cx: &mut App) {
         Notice::Notify(notification) => background::notify::message(notification, cx),
         // The banner of the instance says it, for as long as it lasts.
         Notice::LoginExpired(_) => {}
-        // Nothing joins a call from the window yet.
-        Notice::CallEnded { .. } => {}
+        Notice::CallEnded { channel, why } => calls::ended(channel, &why, cx),
         Notice::ActionRequired(_, message) => toast(message, cx),
         Notice::SaveFailed => toast(cx.t(crate::i18n::errors::SAVE_FAILED), cx),
         Notice::Autocomplete { nonce, choices, .. } => {

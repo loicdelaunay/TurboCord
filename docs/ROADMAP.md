@@ -21,12 +21,12 @@ How it will be done, in which order and with what limits: [the plan](VOICE.md).
 - [x] Voice through HTTPS where a network blocks UDP
 
 **Application**
-- [ ] Joining a voice channel on Discord and on your own server, each over its own
-      connection
+- [x] Joining a voice channel on Discord and on your own server, each over its own
+      connection. Nobody has tried it on Discord yet
 - [ ] Choice of the microphone and of the output, push to talk, noise reduction
-- [ ] End-to-end encryption of every call
-- [ ] Duration of the call under the voice channel
-- [ ] Volume of each person, from 0 to 400 %
+- [x] End-to-end encryption of every call
+- [x] Duration of the call, above our name
+- [x] Volume of each person, from 0 to 400 %
 
 ## 2. Video and screen sharing
 

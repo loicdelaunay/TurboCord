@@ -765,9 +765,17 @@ impl State {
             Event::InteractionFailure(failed) => {
                 return fx.notices.push(Notice::InteractionFailed { instance: id, nonce: failed.nonce });
             }
-            Event::VoiceStateUpdate(voice) => {
+            Event::VoiceStateUpdate(mut voice) => {
                 let Some(guild_id) = voice.guild_id else { return };
                 let Some(guild) = instance.guilds.get_mut(&guild_id) else { return };
+                // Nothing else names someone who never wrote.
+                if let Some(member) = voice.member.take().filter(|_| voice.channel_id.is_some()) {
+                    guild.learn_member(*member, &mut instance.users);
+                }
+                // What a moderator does to us shows wherever we look.
+                if visible && voice.user_id == instance.me.id {
+                    fx.change(Change::Call);
+                }
                 match voice.channel_id {
                     Some(_) => _ = guild.voice.insert(voice.user_id, voice),
                     None => _ = guild.voice.remove(&voice.user_id),
