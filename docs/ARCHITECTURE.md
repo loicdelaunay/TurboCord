@@ -221,7 +221,9 @@ and deletes the models listed in `packs.tsv`; `Language::of` tells the language 
 - **Memory**: 100 MB for one direction, 230 MB through English, none after a minute.
 - **Markup**: a sentence goes whole, with `[1]` for what must not change. When something is
   lost, the parts that have a style are translated apart, then each group of words: what is
-  kept always comes out intact.
+  kept always comes out intact. Spoilers and links are always apart, so that no word leaves
+  or enters them, and a sentence that would gain a mention or a link stays as it was written.
+- **Licences**: credited in `crates/translate/NOTICE.md`.
 
 ### update
 
