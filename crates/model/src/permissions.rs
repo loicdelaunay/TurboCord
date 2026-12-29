@@ -75,6 +75,8 @@ impl Permissions {
         .union(Self::USE_EXTERNAL_EMOJIS)
         .union(Self::CONNECT)
         .union(Self::SPEAK)
+        .union(Self::STREAM)
+        .union(Self::USE_VAD)
         .union(Self::CHANGE_NICKNAME)
         .union(Self::USE_APPLICATION_COMMANDS)
         .union(Self::CREATE_PUBLIC_THREADS)

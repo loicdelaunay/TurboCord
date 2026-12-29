@@ -6,3 +6,5 @@
 /dist
 *.key
 /crates/translate/engine/target
+# Made by the tests of a copied crate.
+/vendor/*/Cargo.lock

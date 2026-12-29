@@ -52,6 +52,8 @@ macro_rules! wire_flags {
     };
 }
 
+pub(crate) use wire_flags;
+
 // ---- Users ----------------------------------------------------------------
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -809,15 +811,32 @@ pub struct Ban {
 #[serde(default)]
 pub struct VoiceState {
     pub guild_id: Option<Snowflake>,
+    /// `None` when they left.
     pub channel_id: Option<Snowflake>,
     pub user_id: Snowflake,
+    /// Tells our devices apart: ours is the one of the gateway.
     pub session_id: String,
+    /// By a moderator, as opposed to `self_deaf` and `self_mute`.
+    #[serde(deserialize_with = "null_default")]
     pub deaf: bool,
+    #[serde(deserialize_with = "null_default")]
     pub mute: bool,
+    #[serde(deserialize_with = "null_default")]
     pub self_deaf: bool,
+    #[serde(deserialize_with = "null_default")]
     pub self_mute: bool,
+    #[serde(deserialize_with = "null_default")]
     pub self_video: bool,
+    #[serde(deserialize_with = "null_default")]
     pub self_stream: bool,
+    /// May not speak: no permission, or in the audience of a stage.
+    #[serde(deserialize_with = "null_default")]
+    pub suppress: bool,
+    /// ISO 8601 date, for those who raised their hand on a stage.
+    pub request_to_speak_timestamp: Option<String>,
+    /// In events of a guild only. Boxed because few states have it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<Box<Member>>,
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]

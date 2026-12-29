@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["extensions", "crates/translate/engine"]
+exclude = ["extensions", "crates/translate/engine", "vendor"]
 # The GUI is heavy to build: `cargo build` alone builds what a user runs.
 default-members = ["crates/app", "crates/server"]
 
@@ -14,6 +14,7 @@ repository = "https://github.com/loicdelaunay/TurboCord"
 
 [workspace.dependencies]
 turbocord-model = { path = "crates/model" }
+turbocord-rtp = { path = "crates/rtp" }
 turbocord-client = { path = "crates/client" }
 turbocord-core = { path = "crates/core" }
 turbocord-server = { path = "crates/server" }
@@ -45,6 +46,10 @@ gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre
 gpui-kit-material = { version = "=0.7.0", default-features = false, features = ["full"] }
 gpui-material-symbols = { version = "0.6", default-features = false, features = ["gpui-kit"] }
 
+# Until a release newer than 0.2.1: see vendor/davey/README.md.
+[patch.crates-io]
+davey = { path = "vendor/davey" }
+
 [workspace.lints.rust]
 unsafe_code = "warn"
 
@@ -54,6 +59,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
+
+# Its debug assertions panic on truncated MLS messages, where a release returns an error.
+[profile.dev.package.tls_codec]
+debug-assertions = false
 
 # Size matters more than the last few percent of speed: less code is less RAM.
 [profile.release]

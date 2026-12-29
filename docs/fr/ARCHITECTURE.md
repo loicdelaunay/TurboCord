@@ -25,18 +25,21 @@ corrigez l'un des deux dans la même modification.
 | Traductions | Sur cet ordinateur, désactivées par défaut : les modèles de Mozilla pour Firefox, téléchargés une langue à la fois, exécutés par un module WebAssembly. Voir le crate `translate`. |
 | Langues | Français et anglais, d'après la langue du système. |
 | Mode développeur | Performances en surimpression, inspecteur réseau, données brutes, console des extensions. |
-| Hors périmètre pour l'instant | Android. La voix, puis la vidéo et le partage d'écran, dans le client et dans `turbocord-server`, viennent ensuite : voir [ROADMAP.md](ROADMAP.md). Jamais : l'achat de Nitro, les Quêtes ; pour ceux-ci comme pour les Activités, un lien mène à discord.com. |
+| Hors périmètre pour l'instant | Android. La voix, puis la vidéo et le partage d'écran, dans le client et dans `turbocord-server`, viennent ensuite : voir [ROADMAP.md](ROADMAP.md) et le plan, [VOICE.md](VOICE.md). Jamais : l'achat de Nitro, les Quêtes ; pour ceux-ci comme pour les Activités, un lien mène à discord.com. |
 | Licence | GPL-3.0-only ; le SDK des extensions, ses fichiers WIT et les extensions d'exemple sont sous licence MIT. |
 
 ## Règles
 
 1. **Routage.** Tout objet d'un serveur est désigné par `Key { instance, id }`. Un
    `Snowflake` seul ne décide jamais de la destination d'une requête. Un token n'est
-   envoyé qu'aux hôtes de sa propre instance (REST, gateway), et jamais à un CDN.
+   envoyé qu'aux hôtes de sa propre instance (REST, gateway), et jamais à un CDN. Le token
+   d'un appel, qui n'ouvre que cet appel, va lui aussi à l'hôte de l'instance, ou à
+   `*.discord.media` pour Discord officiel : jamais ailleurs, quelle que soit l'adresse que
+   donne un serveur.
 2. **Au repos, rien ne tourne.** Aucun minuteur ne se déclenche tant que rien n'est
    affiché ni en attente. Les changements d'état arrivent à l'interface par lots. La
    fenêtre peut se fermer en laissant l'application en arrière-plan, où seuls subsistent
-   les heartbeats de la gateway.
+   les heartbeats de la gateway, et l'appel s'il y en a un : ses threads partent avec lui.
 3. **Mémoire bornée.** L'historique des messages de chaque salon, les salons ouverts, les
    images, les journaux de l'inspecteur et les messages supprimés ont tous un plafond.
 4. **L'interface ne bloque jamais.** Le réseau et le disque passent par un seul petit
@@ -46,10 +49,10 @@ corrigez l'un des deux dans la même modification.
    journaux, l'inspecteur ni les extensions.
 6. **Aucune télémétrie.** Les requêtes ne vont que vers : les instances ajoutées par
    l'utilisateur, les fournisseurs de GIF activés, les médias des messages, les
-   pochettes de ce qui est en lecture quand le contrôle des médias est activé, et GitHub pour
-   les mises à jour (désactivable) : `github.com` pour les versions publiées,
-   `raw.githubusercontent.com` pour le catalogue d'extensions et pour les thèmes importés
-   depuis un lien ; `storage.googleapis.com`, où Mozilla publie ses modèles, quand
+   pochettes de ce qui est en lecture quand le contrôle des médias est activé, le serveur
+   vocal d'un appel que l'on a rejoint, et GitHub pour les mises à jour (désactivable) :
+   `github.com` pour les versions publiées, `raw.githubusercontent.com` pour le catalogue
+   d'extensions et pour les thèmes importés depuis un lien ; `storage.googleapis.com`, où Mozilla publie ses modèles, quand
    l'utilisateur télécharge un pack de langue.
 7. **Discord officiel a droit à moins.** Ce qu'il réserve aux bots, ou demande de faire sur
    son propre site (suppression en masse, second facteur, suppression du compte), reçoit
@@ -64,13 +67,15 @@ corrigez l'un des deux dans la même modification.
 model ──┬── client ── core ──┬── app
         ├── plugin-host ─────┤
         └── server           │
+rtp ─────── client, server   │
+audio ───── core             │
 translate ───────────────────┤
 theme ───── ui ──────────────┤
 update ──────────────────────┘      plugin-sdk ── extensions/*
 ```
 
-`model`, `client`, `core`, `theme`, `plugin-host`, `translate`, `update` et `server` ne
-dépendent pas de GPUI et se testent sans affichage. `core` est aussi testé face au vrai `server`
+`model`, `rtp`, `client`, `audio`, `core`, `theme`, `plugin-host`, `translate`, `update` et
+`server` ne dépendent pas de GPUI et se testent sans affichage. `core` est aussi testé face au vrai `server`
 (`crates/core/tests/interop.rs`). `plugin-host` ne prend que `Key` dans `model`.
 
 ### model : le protocole
@@ -82,6 +87,34 @@ variante pour chaque évènement auquel l'un des deux côtés réagit. `Ready.gu
 taille) ; `None` marque une guilde illisible, car d'autres listes suivent le même ordre. La
 lecture d'un `Component` n'échoue jamais : ce qui n'est pas compris devient `Unknown`, avec
 son contenu brut.
+
+`voice` contient ce qui se dit sur le WebSocket d'un appel : `ClientMessage` et `ServerMessage`
+(JSON), `DaveCommand` et `DaveEvent` (binaires, dont le contenu est laissé à la bibliothèque de
+chiffrement). Les tokens des messages sont des `Secret`, les clés des `SecretKey` : afficher un
+évènement ne les montre jamais.
+
+### rtp : les paquets d'un appel
+
+Tout ce que les deux côtés lisent et écrivent en UDP, sans réseau ni horloge : `Kind::of`
+reconnaît un datagramme, puis viennent `discovery`, `ping`, `Packet` avec ses `Extensions`,
+`rtcp` et `Ssrcs`.
+
+```rust
+pub enum Mode { Aes256Gcm, XChaCha20Poly1305 }      // Mode::choose(&ready.modes)
+pub enum Side { Client, Server }                    // chacun compte dans sa moitié
+pub struct SessionKey(..);                          // SessionKey::new(mode, &secret), Clone
+impl Sealer { pub fn new(key: SessionKey, side: Side) -> Self; pub fn append(&mut self, out: &mut Vec<u8>, write: impl FnOnce(&mut Vec<u8>)) -> Result<(), SealError>; pub fn left(&self) -> u32 }
+impl Opener { pub fn new(key: SessionKey, from: Option<Side>) -> Self; pub fn open<'a>(&mut self, datagram: &'a mut [u8]) -> Result<Opened<'a>, OpenError> }
+pub struct Opened<'a> { pub packet: &'a [u8], pub counter: u32, pub newest: bool }
+```
+
+- Un seul `Sealer` par session et par côté, gardé lors d'une reprise : un second utiliserait de
+  nouveau les mêmes compteurs. Quand il en reste moins de `RENEW_BELOW`, ouvrez une autre session.
+- `Opener::new(key, None)` ne sert que pour les serveurs de Discord : leur façon de compter est
+  inconnue.
+- Un relais ne suit un changement d'adresse que pour un paquet `newest`.
+- Rien de ce qu'envoient des inconnus ne provoque de panique, et les listes sont bornées :
+  `tests/hostile.rs` essaie 250 000 paquets abîmés à chaque exécution, toujours les mêmes.
 
 ### client : une instance
 
@@ -110,6 +143,51 @@ pub trait Inspector: Send + Sync { fn record(&self, entry: Record); fn enabled(&
 - Les fichiers sont envoyés avant leur message, et supprimés s'il est refusé ou abandonné.
 - Un token renouvelé (`edit_account`, `enable_totp`...) sert aussitôt dans `Rest` ;
   l'appelant l'enregistre et le transmet à `GatewayHandle::set_token`.
+
+`voice` est une connexion à un serveur vocal : WebSocket, UDP, chiffrement, reprise. Un salon, un
+appel privé, un partage envoyé et un partage regardé sont du même type. Il ne connaît ni carte son
+ni codec, et rien de la gateway principale.
+
+```rust
+pub fn connect(rt: &Handle, endpoints: &Endpoints, target: Target, options: Options) -> (VoiceHandle, mpsc::Receiver<VoiceEvent>);
+pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn video(&self, frame: VideoFrame<'_>) {} }
+```
+
+- Les évènements passent par le canal, et aucun n'est perdu. Les trames vont directement à
+  `Options::receiver`, et les nôtres partent par un `Sender` : depuis n'importe quel thread, sans
+  attendre, abandonnées quand personne ne pourrait les lire.
+- `Target::guild`, `call` et `stream` nomment le groupe de chiffrement ; tout autre est refusé. Un
+  appel sans chiffrement de bout en bout l'est aussi, sauf sur une scène de Discord officiel.
+- `Reason` dit que faire à la fin : `SessionLost` redemande à la gateway principale, une fois ;
+  `Disconnected` attend un déplacement pendant quelques secondes ; les autres s'arrêtent là.
+- Un `VOICE_SERVER_UPDATE` dont l'endpoint est nul ne le regarde pas : `core` abandonne le
+  handle, et se connecte de nouveau quand arrive le suivant.
+
+### audio : le son d'un appel
+
+Comme `client::voice`, seulement des types et des signatures pour l'instant : voir
+[VOICE.md](VOICE.md).
+
+```rust
+impl Engine {
+    pub fn start(backend: Box<dyn Backend>, settings: Settings, controls: Controls, host: Box<dyn Host>) -> Result<Engine>;  // rend la main aussitôt
+    pub fn configure(&self, settings: Settings); pub fn control(&self, controls: Controls);   // tout, à chaque fois
+    pub fn playback(&self) -> Playback;                                                       // Clone, pour le côté réseau
+    pub fn set_volume(&self, source: Source, volume: f32); pub fn levels(&self) -> Levels; pub fn play(&self, cue: Cue);
+}
+pub trait Host: Send { fn encoded(&mut self, frame: Encoded<'_>); fn event(&mut self, event: Event); }
+pub trait Backend: Send { .. }                      // system() pour les appareils de l'ordinateur, Synthetic pour les tests
+```
+
+- Un seul thread, qui disparaît avec les appareils quand `Engine` est abandonné. Les `Settings`
+  sont enregistrés, les `Controls` ne valent que pour un appel : micro coupé (il se ferme), son
+  coupé, touche tenue, test, débit.
+- Le moteur décide quand la parole commence et finit, et donne les cinq trames de silence qui
+  précèdent une pause. `core` se contente de passer chaque `Encoded` à `Sender::sound`, après un
+  seul `Sender::speaking` pour tout l'appel.
+- `core` transforme une `SoundFrame` en `Received`, avec comme `Source` la personne et le fait que
+  ce soit ou non le son d'un écran : un volume pour chacune.
+- Dans les tests, `Synthetic` joue une note par personne, et une `Ear` dit ce qui en est sorti.
 
 ### core : l'application sans sa fenêtre
 

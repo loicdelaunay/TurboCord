@@ -13,6 +13,7 @@ mod inspect;
 mod rest;
 mod tls;
 mod token;
+pub mod voice;
 mod ws;
 
 pub use cdn::Cdn;

@@ -5,6 +5,8 @@
 What is decided and not started yet, in the order planned. What exists already is described
 in the [README](../README.md).
 
+How it will be done, in which order and with what limits: [the plan](VOICE.md).
+
 ## 1. Voice
 
 **Server (`turbocord-server`)**
@@ -21,7 +23,7 @@ in the [README](../README.md).
 - [ ] Joining a voice channel on Discord and on your own server, each over its own
       connection
 - [ ] Choice of the microphone and of the output, push to talk, noise reduction
-- [ ] End-to-end encryption, where the server asks for it
+- [ ] End-to-end encryption of every call
 - [ ] Duration of the call under the voice channel
 - [ ] Volume of each person, from 0 to 400 %
 
@@ -36,8 +38,3 @@ in the [README](../README.md).
 - [ ] Camera, sharing a window or the screen, with its sound
 - [ ] Decoding on the graphics card when it can
 - [ ] A video in a pane of the split view
-
-## To check before starting
-
-- What the voice protocol of Discord asks for today, its end-to-end encryption above all.
-- The memory and the network the relay uses with 10, 25 and 50 people.

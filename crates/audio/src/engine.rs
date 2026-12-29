@@ -1,0 +1,216 @@
+use crate::{Backend, DeviceId, Error, Result};
+use serde::{Deserialize, Serialize};
+
+/// What the user chose for every call, saved by the application.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// `None` follows the default device of the system.
+    pub input: Option<DeviceId>,
+    pub output: Option<DeviceId>,
+    /// From 0 to [`crate::MAX_VOLUME`].
+    pub input_volume: f32,
+    pub output_volume: f32,
+    /// Useless with a headset, and it damages the voice when two people talk at once.
+    pub echo_cancellation: bool,
+    pub noise: Noise,
+    pub automatic_gain: bool,
+    pub activation: Activation,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            input: None,
+            output: None,
+            input_volume: 1.0,
+            output_volume: 1.0,
+            echo_cancellation: true,
+            noise: Noise::Standard,
+            automatic_gain: false,
+            activation: Activation::Voice { threshold: None },
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Noise {
+    Off,
+    #[default]
+    Standard,
+}
+
+/// When the microphone is sent.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Activation {
+    /// Above a level in decibels, 0 being the loudest sound. `None` recognises voices by itself.
+    Voice { threshold: Option<f32> },
+    /// While [`Controls::talking`], and for a moment after, in milliseconds.
+    PushToTalk { release: u16 },
+}
+
+/// What changes during a call.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Controls {
+    /// Closes the microphone, for the system to show it. A call starts muted until it is connected.
+    pub muted: bool,
+    /// Plays nobody any more. Sounds of the application go on.
+    pub deafened: bool,
+    /// The key to talk is held.
+    pub talking: bool,
+    /// The microphone test: one hears oneself, and nothing is given to the [`Host`].
+    pub monitor: bool,
+    /// Of the channel, in bits per second.
+    pub bitrate: u32,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self { muted: true, deafened: false, talking: false, monitor: false, bitrate: 64_000 }
+    }
+}
+
+/// Someone heard, with a volume and a buffer of their own.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct Source {
+    /// Their identifier on the server of the call.
+    pub person: u64,
+    /// The sound of their screen, as opposed to their voice.
+    pub screen: bool,
+}
+
+/// A frame of our microphone, to be sent as it is. The five frames of silence that Discord asks for
+/// before a pause are among those given.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Encoded<'a> {
+    /// Opus, 20 ms.
+    pub data: &'a [u8],
+    /// In samples. It goes on during silences: the next words come later, not faster.
+    pub timestamp: u32,
+}
+
+/// A frame of someone else, already decrypted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Received<'a> {
+    pub source: Source,
+    /// Another number means that they came back: what is kept of the former one is worthless.
+    pub ssrc: u32,
+    pub sequence: u16,
+    pub timestamp: u32,
+    pub data: &'a [u8],
+}
+
+/// What the engine works for. Called from its thread, where every millisecond is heard: it must
+/// return at once.
+pub trait Host: Send {
+    fn encoded(&mut self, frame: Encoded<'_>);
+    fn event(&mut self, event: Event);
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Event {
+    Input(DeviceState),
+    Output(DeviceState),
+    /// Starts or stops being heard. `None` is ourselves.
+    Speaking {
+        source: Option<Source>,
+        on: bool,
+    },
+}
+
+/// The engine opens a device again by itself after a failure, and says when it works.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum DeviceState {
+    /// Nothing needs it.
+    Closed,
+    /// With its name.
+    Open(String),
+    Failed(Error),
+}
+
+/// How loud everything is now, in decibels, 0 being the loudest sound.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Levels {
+    /// Once cleaned. `None` while it is closed.
+    pub microphone: Option<f32>,
+    /// Whether it is being sent.
+    pub sending: bool,
+    pub sources: Vec<(Source, f32)>,
+}
+
+/// Short sounds of the application.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cue {
+    Joined,
+    Left,
+    Muted,
+    Unmuted,
+    Disconnected,
+}
+
+/// The sound of one call, or of the microphone test: one thread, which goes away with the
+/// devices when this is dropped. No method waits for it.
+pub struct Engine {
+    _private: (),
+}
+
+impl Engine {
+    /// Returns at once: devices open afterwards, as [`Event`]s tell. A computer without a
+    /// microphone can still listen, and the other way round.
+    pub fn start(
+        backend: Box<dyn Backend>,
+        settings: Settings,
+        controls: Controls,
+        host: Box<dyn Host>,
+    ) -> Result<Self> {
+        todo!()
+    }
+
+    /// Applies what changed, and only that: the other device is not interrupted.
+    pub fn configure(&self, settings: Settings) {
+        todo!()
+    }
+
+    pub fn control(&self, controls: Controls) {
+        todo!()
+    }
+
+    /// For the network side.
+    pub fn playback(&self) -> Playback {
+        todo!()
+    }
+
+    /// From 0 to [`crate::MAX_VOLUME`], 1 at first. Remembered for someone who is not there yet.
+    pub fn set_volume(&self, source: Source, volume: f32) {
+        todo!()
+    }
+
+    /// To be asked while it is displayed, at the pace of the display.
+    pub fn levels(&self) -> Levels {
+        todo!()
+    }
+
+    pub fn play(&self, cue: Cue) {
+        todo!()
+    }
+}
+
+/// Gives the engine what others say, from any thread. It does nothing once the engine is gone.
+#[derive(Clone)]
+pub struct Playback {
+    _private: (),
+}
+
+impl Playback {
+    /// Returns at once. Frames may come late, twice or never. When too many wait, they are dropped.
+    pub fn push(&self, frame: Received<'_>) {
+        todo!()
+    }
+
+    /// They left.
+    pub fn forget(&self, source: Source) {
+        todo!()
+    }
+}

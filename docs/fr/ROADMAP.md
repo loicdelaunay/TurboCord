@@ -5,6 +5,8 @@
 Ce qui est décidé et pas encore commencé, dans l'ordre prévu. Ce qui existe déjà est
 décrit dans le [README](README.md).
 
+Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.md).
+
 ## 1. La voix
 
 **Serveur (`turbocord-server`)**
@@ -21,7 +23,7 @@ décrit dans le [README](README.md).
 - [ ] Rejoindre un salon vocal sur Discord et sur votre serveur, chacun par sa propre
       connexion
 - [ ] Choix du micro et de la sortie, touche pour parler, réduction de bruit
-- [ ] Chiffrement de bout en bout, là où le serveur le demande
+- [ ] Chiffrement de bout en bout de tous les appels
 - [ ] Durée de l'appel affichée sous le salon vocal
 - [ ] Volume de chaque personne réglable de 0 à 400 %
 
@@ -36,9 +38,3 @@ décrit dans le [README](README.md).
 - [ ] Caméra, partage d'une fenêtre ou de l'écran, avec le son
 - [ ] Décodage par la carte graphique quand elle le permet
 - [ ] Une vidéo dans un volet de la vue partagée
-
-## À vérifier avant de commencer
-
-- Ce que le protocole vocal de Discord exige aujourd'hui, notamment son chiffrement de
-  bout en bout.
-- La mémoire et le réseau utilisés par le relais à 10, 25 et 50 personnes.

@@ -320,6 +320,15 @@ impl State {
             | Event::CommandsChanged(_)
             | Event::RateLimited(_)
             | Event::WebhooksUpdate(_)
+            // Calls are still to come: see docs/VOICE.md.
+            | Event::VoiceServerUpdate(_)
+            | Event::CallCreate(_)
+            | Event::CallUpdate(_)
+            | Event::CallDelete(_)
+            | Event::StreamCreate(_)
+            | Event::StreamServerUpdate(_)
+            | Event::StreamUpdate(_)
+            | Event::StreamDelete(_)
             | Event::AuditLogEntryCreate(_) => return,
 
             // ---- Guilds ----

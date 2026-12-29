@@ -189,7 +189,7 @@ Every option is in the [theme guide](docs/THEMES.md).
 
 ## 🛠️ Contribute
 
-The [architecture](docs/ARCHITECTURE.md) and the [development guide](docs/DEVELOPMENT.md) explain how the project is built and how to run it with a demonstration server.
+The [architecture](docs/ARCHITECTURE.md) and the [development guide](docs/DEVELOPMENT.md) explain how the project is built and how to run it with a demonstration server. The next large piece of work has [its plan](docs/VOICE.md): voice, calls and video.
 
 The documentation is in English in `docs`, with one folder for each other language, such as [`docs/fr`](docs/fr/README.md).
 

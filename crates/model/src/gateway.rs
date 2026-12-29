@@ -1,9 +1,11 @@
-//! Gateway frames and the events carried by them.
+//! Gateway frames and the events carried by them. **(U)** marks what is only known from
+//! unofficial documentation.
 
 use crate::*;
 use entity::{nonce, null_default};
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::{Value, value::RawValue};
+use std::{fmt, str::FromStr};
 
 /// Operation codes of the main gateway used by either side.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -13,6 +15,7 @@ pub enum Opcode {
     Heartbeat = 1,
     Identify = 2,
     PresenceUpdate = 3,
+    /// Joins, moves and leaves: [`UpdateVoiceState`].
     VoiceStateUpdate = 4,
     Resume = 6,
     Reconnect = 7,
@@ -20,8 +23,20 @@ pub enum Opcode {
     InvalidSession = 9,
     Hello = 10,
     HeartbeatAck = 11,
+    /// Asks whether a call goes on in a private channel: [`RequestCallConnect`] (U).
+    CallConnect = 13,
     /// Superseded by [`Opcode::GuildSubscriptionsBulk`], still spoken by older servers.
     GuildSubscriptions = 14,
+    /// [`CreateStream`] (U).
+    StreamCreate = 18,
+    /// Stops ours, or stops watching: [`OnStream`] (U).
+    StreamDelete = 19,
+    /// [`OnStream`] (U).
+    StreamWatch = 20,
+    /// The server of a stream does not answer: [`OnStream`] (U).
+    StreamPing = 21,
+    /// [`SetStreamPaused`] (U).
+    StreamSetPaused = 22,
     GuildSubscriptionsBulk = 37,
 }
 
@@ -39,7 +54,13 @@ impl Opcode {
             9 => Self::InvalidSession,
             10 => Self::Hello,
             11 => Self::HeartbeatAck,
+            13 => Self::CallConnect,
             14 => Self::GuildSubscriptions,
+            18 => Self::StreamCreate,
+            19 => Self::StreamDelete,
+            20 => Self::StreamWatch,
+            21 => Self::StreamPing,
+            22 => Self::StreamSetPaused,
             37 => Self::GuildSubscriptionsBulk,
             _ => return None,
         })
@@ -270,6 +291,92 @@ pub struct MemberListUpdate {
     pub ops: Vec<MemberListOp>,
 }
 
+/// Whose stream it is, and where: `guild:G:C:U`, or `call:C:U` in a private channel (U).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
+pub struct StreamKey {
+    pub guild: Option<Snowflake>,
+    pub channel: Snowflake,
+    pub user: Snowflake,
+}
+
+impl fmt::Display for StreamKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { guild, channel, user } = self;
+        match guild {
+            Some(guild) => write!(f, "guild:{guild}:{channel}:{user}"),
+            None => write!(f, "call:{channel}:{user}"),
+        }
+    }
+}
+
+/// Neither of the forms of a [`StreamKey`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct NotAStream;
+
+impl fmt::Display for NotAStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not the key of a stream")
+    }
+}
+
+impl std::error::Error for NotAStream {}
+
+impl FromStr for StreamKey {
+    type Err = NotAStream;
+
+    fn from_str(s: &str) -> Result<Self, NotAStream> {
+        let id = |s: &str| s.parse::<Snowflake>().map_err(|_| NotAStream);
+        let mut parts = s.split(':');
+        let mut next = || parts.next().ok_or(NotAStream);
+        let guild = match next()? {
+            "guild" => Some(id(next()?)?),
+            "call" => None,
+            _ => return Err(NotAStream),
+        };
+        let key = Self { guild, channel: id(next()?)?, user: id(next()?)? };
+        if parts.next().is_some() { Err(NotAStream) } else { Ok(key) }
+    }
+}
+
+impl Serialize for StreamKey {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for StreamKey {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d)?.parse().map_err(de::Error::custom)
+    }
+}
+
+/// Where a stream is made.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamKind {
+    Guild,
+    Call,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why a stream is over, or cannot be watched (U).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamEnd {
+    UserRequested,
+    StreamEnded,
+    StreamFull,
+    Unauthorized,
+    SafetyGuildRateLimited,
+    ParseFailed,
+    InvalidChannel,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 macro_rules! payload {
     ($($(#[$m:meta])* $name:ident { $($(#[$fm:meta])* $f:ident: $t:ty),* $(,)? })+) => { $(
         $(#[$m])*
@@ -365,6 +472,63 @@ payload! {
     RateLimited { retry_after: f64, meta: LimitedRequest }
     EventUser { guild_id: Snowflake, guild_scheduled_event_id: Snowflake, user_id: Snowflake }
     WebhooksUpdate { guild_id: Snowflake, channel_id: Snowflake }
+    /** Sent to join, move, leave or change our own state. The answer is a voice state, and
+    [`VoiceServerUpdate`] when a connection has to be made. A full channel gets no answer. */
+    UpdateVoiceState {
+        /** `None` for a private channel. */
+        guild_id: Option<Snowflake>,
+        /** `None` to leave. */
+        channel_id: Option<Snowflake>,
+        #[serde(deserialize_with = "null_default")] self_mute: bool,
+        #[serde(deserialize_with = "null_default")] self_deaf: bool,
+        #[serde(deserialize_with = "null_default")] self_video: bool,
+    }
+    /** Where to connect for voice, and with what. */
+    VoiceServerUpdate {
+        #[serde(deserialize_with = "null_default")] token: Secret,
+        guild_id: Option<Snowflake>,
+        /** Instead of `guild_id` for a private channel. */
+        #[serde(skip_serializing_if = "Option::is_none")] channel_id: Option<Snowflake>,
+        /** Without a scheme. `None` when the server went away: leave it, and wait for the next one. */
+        endpoint: Option<String>,
+    }
+    RequestCallConnect { channel_id: Snowflake }
+    /** A call in a private channel: it starts, or was there before us, or changes (U). */
+    Call {
+        channel_id: Snowflake,
+        message_id: Option<Snowflake>,
+        region: Option<String>,
+        /** Who is being called and has not answered. */
+        #[serde(deserialize_with = "null_default")] ringing: Vec<Snowflake>,
+        /** Who is there. Absent when the call changes: see the voice states. */
+        #[serde(skip_serializing_if = "Option::is_none")] voice_states: Option<Vec<VoiceState>>,
+    }
+    CallDelete { channel_id: Snowflake, /** An outage: the call will come back. */ #[serde(deserialize_with = "null_default")] unavailable: bool }
+    CreateStream { #[serde(rename = "type")] kind: StreamKind, guild_id: Option<Snowflake>, channel_id: Snowflake, preferred_region: Option<String> }
+    OnStream { stream_key: StreamKey }
+    SetStreamPaused { stream_key: StreamKey, #[serde(deserialize_with = "null_default")] paused: bool }
+    /** A stream starts, for us to send or to watch, or changes (U). */
+    Stream {
+        stream_key: StreamKey,
+        /** The `server_id` of its voice connection. Its encryption group is this number minus one.
+        Absent when the stream changes. */
+        #[serde(skip_serializing_if = "Option::is_none")] rtc_server_id: Option<Snowflake>,
+        #[serde(skip_serializing_if = "Option::is_none")] rtc_channel_id: Option<Snowflake>,
+        region: Option<String>,
+        #[serde(deserialize_with = "null_default")] viewer_ids: Vec<Snowflake>,
+        #[serde(deserialize_with = "null_default")] paused: bool,
+    }
+    /** The same as [`VoiceServerUpdate`], for a stream (U). */
+    StreamServerUpdate {
+        #[serde(deserialize_with = "null_default")] token: Secret,
+        stream_key: StreamKey,
+        endpoint: Option<String>,
+    }
+    StreamDelete {
+        stream_key: StreamKey,
+        #[serde(deserialize_with = "null_default")] reason: StreamEnd,
+        #[serde(deserialize_with = "null_default")] unavailable: bool,
+    }
     AuditLogEntry { guild_id: Snowflake, #[serde(flatten)] entry: AuditEntry }
 }
 
@@ -469,6 +633,14 @@ events! {
     UserNoteUpdate(UserNote) = "USER_NOTE_UPDATE",
     SessionsReplace(Vec<Session>) = "SESSIONS_REPLACE",
     VoiceStateUpdate(VoiceState) = "VOICE_STATE_UPDATE",
+    VoiceServerUpdate(VoiceServerUpdate) = "VOICE_SERVER_UPDATE",
+    CallCreate(Call) = "CALL_CREATE",
+    CallUpdate(Call) = "CALL_UPDATE",
+    CallDelete(CallDelete) = "CALL_DELETE",
+    StreamCreate(Stream) = "STREAM_CREATE",
+    StreamServerUpdate(StreamServerUpdate) = "STREAM_SERVER_UPDATE",
+    StreamUpdate(Stream) = "STREAM_UPDATE",
+    StreamDelete(StreamDelete) = "STREAM_DELETE",
     /// Received by the server, the application has not answered yet.
     InteractionCreate(Interaction) = "INTERACTION_CREATE",
     InteractionSuccess(Interaction) = "INTERACTION_SUCCESS",
@@ -588,6 +760,104 @@ mod tests {
         assert_eq!(m.member.id(), Some(Snowflake(5)));
         assert_eq!(m.presence.as_ref().unwrap().status, Status::Idle);
         assert_eq!(u.ops[1], MemberListOp::Delete { index: 4 });
+    }
+
+    /// The examples of the official documentation.
+    #[test]
+    fn voice_is_joined_in_two_answers() {
+        let asked =
+            r#"{"guild_id":"41771983423143937","channel_id":"127121515262115840","self_mute":false,"self_deaf":false}"#;
+        let asked: UpdateVoiceState = serde_json::from_str(asked).unwrap();
+        assert_eq!(asked.channel_id, Some(Snowflake(127121515262115840)));
+        assert!(!asked.self_video);
+        // Leaving is said with `null`, not by saying nothing.
+        let leaving = serde_json::to_value(UpdateVoiceState::default()).unwrap();
+        assert!(leaving["channel_id"].is_null() && leaving.as_object().unwrap().contains_key("guild_id"));
+
+        let e = parse(
+            r#"{"t":"VOICE_SERVER_UPDATE","s":2,"op":0,"d":{"token":"my_token","guild_id":"41771983423143937","endpoint":"sweetwater-12345.discord.media:2048"}}"#,
+        );
+        let Event::VoiceServerUpdate(u) = &e else { panic!() };
+        assert_eq!(u.token.expose(), "my_token");
+        assert_eq!(u.endpoint.as_deref(), Some("sweetwater-12345.discord.media:2048"));
+        assert!(!format!("{e:?}").contains("my_token"));
+        let gone = r#"{"t":"VOICE_SERVER_UPDATE","op":0,"d":{"token":"t","channel_id":"5","endpoint":null}}"#;
+        let Event::VoiceServerUpdate(u) = parse(gone) else { panic!() };
+        assert_eq!((u.guild_id, u.channel_id, u.endpoint), (None, Some(Snowflake(5)), None));
+
+        let Event::VoiceStateUpdate(s) = parse(
+            r#"{"t":"VOICE_STATE_UPDATE","op":0,"d":{"channel_id":"157733188964188161","user_id":"80351110224678912",
+                "session_id":"90326bd25d71d39b9ef95b299e3872ff","deaf":false,"mute":false,"self_deaf":false,
+                "self_mute":true,"suppress":false,"request_to_speak_timestamp":"2021-03-31T18:45:31.297561+00:00"}}"#,
+        ) else {
+            panic!()
+        };
+        assert!(s.self_mute && !s.suppress && s.member.is_none());
+        assert_eq!(s.request_to_speak_timestamp.as_deref(), Some("2021-03-31T18:45:31.297561+00:00"));
+        let odd = r#"{"t":"VOICE_STATE_UPDATE","op":0,"d":{"user_id":"8","suppress":null,"self_stream":null,"member":{"nick":"n","roles":null}}}"#;
+        let Event::VoiceStateUpdate(s) = parse(odd) else { panic!() };
+        assert_eq!(s.member.unwrap().nick.as_deref(), Some("n"));
+    }
+
+    /// The examples of the unofficial documentation.
+    #[test]
+    fn calls_and_streams() {
+        let Event::CallCreate(call) = parse(
+            r#"{"t":"CALL_CREATE","op":0,"d":{"channel_id":"5","message_id":"6","region":"us-east","ringing":["7"],"voice_states":[{"user_id":"8","channel_id":"5"}]}}"#,
+        ) else {
+            panic!()
+        };
+        assert_eq!((call.ringing, call.voice_states.unwrap().len()), (vec![Snowflake(7)], 1));
+        let Event::CallUpdate(call) = parse(r#"{"t":"CALL_UPDATE","op":0,"d":{"channel_id":"5","ringing":null}}"#)
+        else {
+            panic!()
+        };
+        assert_eq!((call.ringing.len(), call.voice_states), (0, None));
+        let ended = parse(r#"{"t":"CALL_DELETE","op":0,"d":{"channel_id":"5"}}"#);
+        assert_eq!(ended, Event::CallDelete(CallDelete { channel_id: Snowflake(5), unavailable: false }));
+
+        let key =
+            StreamKey { guild: None, channel: Snowflake(1110739331624210483), user: Snowflake(852892297661906993) };
+        let Event::StreamCreate(stream) = parse(
+            r#"{"t":"STREAM_CREATE","op":0,"d":{"stream_key":"call:1110739331624210483:852892297661906993",
+                "rtc_server_id":"1278201813102755892","rtc_channel_id":"1278201813102755893","region":"us-east",
+                "viewer_ids":["193696591125807105"],"paused":false}}"#,
+        ) else {
+            panic!()
+        };
+        assert_eq!((stream.stream_key, stream.rtc_server_id), (key, Some(Snowflake(1278201813102755892))));
+        let update = parse(
+            r#"{"t":"STREAM_SERVER_UPDATE","op":0,"d":{"token":"91f8016f34a5cd17","stream_key":"call:1110739331624210483:852892297661906993","guild_id":null,"endpoint":"smart.loyal.discord.media:1337"}}"#,
+        );
+        assert!(matches!(&update, Event::StreamServerUpdate(u) if u.stream_key == key));
+        assert!(!format!("{update:?}").contains("91f8"));
+        for (reason, expected) in [("stream_ended", StreamEnd::StreamEnded), ("something_new", StreamEnd::Unknown)] {
+            let raw = format!(r#"{{"t":"STREAM_DELETE","op":0,"d":{{"stream_key":"{key}","reason":"{reason}"}}}}"#);
+            let Event::StreamDelete(end) = parse(&raw) else { panic!() };
+            assert_eq!(end.reason, expected);
+        }
+        let create = CreateStream { kind: StreamKind::Call, channel_id: Snowflake(5), ..Default::default() };
+        assert_eq!(
+            serde_json::to_string(&create).unwrap(),
+            r#"{"type":"call","guild_id":null,"channel_id":"5","preferred_region":null}"#
+        );
+    }
+
+    #[test]
+    fn stream_keys_have_two_forms() {
+        let key = "guild:839502008108580904:850360749460553769:852892297661906993";
+        let read: StreamKey = key.parse().unwrap();
+        assert_eq!((read.guild, read.to_string().as_str()), (Some(Snowflake(839502008108580904)), key));
+        for bad in ["", "guild:1:2", "call:1:2:3", "call:1:x", "test:852892297661906993", "1:2:3"] {
+            assert_eq!(bad.parse::<StreamKey>(), Err(NotAStream), "{bad}");
+        }
+    }
+
+    #[test]
+    fn voice_operations_are_known() {
+        for op in [4, 13, 18, 19, 20, 21, 22] {
+            assert_eq!(Opcode::from_code(op).map(|o| o as u8), Some(op));
+        }
     }
 
     #[test]

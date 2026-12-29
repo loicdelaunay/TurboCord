@@ -24,17 +24,19 @@ crates. When code and this document disagree, fix one of them in the same change
 | Translations | On this computer, off by default: Mozilla's models for Firefox, downloaded one language at a time, run by a WebAssembly module. See the `translate` crate. |
 | Languages | French and English, detected from the system. |
 | Developer mode | Performance overlay, network inspector, raw data, plugin console. |
-| Out of scope for now | Android. Voice, then video and screen sharing, in the client and in `turbocord-server`, come next: see [ROADMAP.md](ROADMAP.md). Never: buying Nitro, Quests; these and Activities link to discord.com. |
+| Out of scope for now | Android. Voice, then video and screen sharing, in the client and in `turbocord-server`, come next: see [ROADMAP.md](ROADMAP.md) and the plan, [VOICE.md](VOICE.md). Never: buying Nitro, Quests; these and Activities link to discord.com. |
 | Licence | GPL-3.0-only; the plugin SDK, its WIT files and the example plugins are MIT. |
 
 ## Rules
 
 1. **Routing.** Every object of a server is designated by `Key { instance, id }`.
    A bare `Snowflake` never decides where a request goes. A token is only ever
-   sent to the hosts of its own instance (REST, gateway) and never to a CDN.
+   sent to the hosts of its own instance (REST, gateway) and never to a CDN. The token of a
+   call, which only opens that call, goes to the host of the instance too, or to
+   `*.discord.media` for official Discord: never elsewhere, whatever address a server gives.
 2. **Idle means idle.** No timer ticks while nothing is displayed or pending. State
    changes reach the UI in batches. The window can close to the background, where
-   only gateway heartbeats remain.
+   only gateway heartbeats remain, and a call if there is one: its threads leave with it.
 3. **Bounded memory.** Message history per channel, open channels, images,
    inspector logs and deleted messages all have caps.
 4. **The UI never blocks.** Network and disk work run on one small tokio runtime.
@@ -42,7 +44,7 @@ crates. When code and this document disagree, fix one of them in the same change
    and the token lasts for the session. They never reach logs, the inspector or plugins.
 6. **No telemetry.** Requests only go to: instances the user added, enabled GIF
    providers, media in messages, covers of what plays when the media controls are on, and
-   GitHub for updates (can be disabled):
+   the voice server of a call one joined, and GitHub for updates (can be disabled):
    `github.com` for releases, `raw.githubusercontent.com` for the plugin catalogue and
    for themes imported from a link; `storage.googleapis.com`, where Mozilla publishes its
    models, when the user downloads a language pack.
@@ -58,13 +60,15 @@ crates. When code and this document disagree, fix one of them in the same change
 model ──┬── client ── core ──┬── app
         ├── plugin-host ─────┤
         └── server           │
+rtp ─────── client, server   │
+audio ───── core             │
 translate ───────────────────┤
 theme ───── ui ──────────────┤
 update ──────────────────────┘      plugin-sdk ── extensions/*
 ```
 
-`model`, `client`, `core`, `theme`, `plugin-host`, `translate`, `update` and `server` do not
-depend on GPUI and are tested headless. `core` is also tested against the real
+`model`, `rtp`, `client`, `audio`, `core`, `theme`, `plugin-host`, `translate`, `update` and
+`server` do not depend on GPUI and are tested headless. `core` is also tested against the real
 `server` (`crates/core/tests/interop.rs`). `plugin-host` only takes `Key` from `model`.
 
 ### model: the protocol
@@ -75,6 +79,31 @@ every event either side acts upon. `Ready.guilds` is `Vec<Option<Guild>>`, read 
 guild at a time (as a whole it would cost ten times its size), `None` marking one
 that could not be read since other lists follow the same order. `Component` never
 fails to read: what is not understood becomes `Unknown` with its raw content.
+
+`voice` holds what is said over the WebSocket of a call: `ClientMessage` and `ServerMessage`
+(JSON), `DaveCommand` and `DaveEvent` (binary, whose content is left to the encryption library).
+Tokens inside messages are `Secret`, keys `SecretKey`: printing an event never shows them.
+
+### rtp: the packets of a call
+
+Everything both sides read and write over UDP, without network or clock: `Kind::of` tells a
+datagram apart, then `discovery`, `ping`, `Packet` with its `Extensions`, `rtcp`, `Ssrcs`.
+
+```rust
+pub enum Mode { Aes256Gcm, XChaCha20Poly1305 }      // Mode::choose(&ready.modes)
+pub enum Side { Client, Server }                    // each one counts in its own half
+pub struct SessionKey(..);                          // SessionKey::new(mode, &secret), Clone
+impl Sealer { pub fn new(key: SessionKey, side: Side) -> Self; pub fn append(&mut self, out: &mut Vec<u8>, write: impl FnOnce(&mut Vec<u8>)) -> Result<(), SealError>; pub fn left(&self) -> u32 }
+impl Opener { pub fn new(key: SessionKey, from: Option<Side>) -> Self; pub fn open<'a>(&mut self, datagram: &'a mut [u8]) -> Result<Opened<'a>, OpenError> }
+pub struct Opened<'a> { pub packet: &'a [u8], pub counter: u32, pub newest: bool }
+```
+
+- One `Sealer` per session and per side, kept through a resume: a second one would use the same
+  counters again. Under `RENEW_BELOW` counters left, make another session.
+- `Opener::new(key, None)` is for the servers of Discord only: how they count is unknown.
+- A relay follows a change of address only for a packet that is `newest`.
+- What strangers send never panics, and lists are bounded: `tests/hostile.rs` tries 250,000
+  damaged packets at each run, always the same ones.
 
 ### client: one instance
 
@@ -102,6 +131,49 @@ pub trait Inspector: Send + Sync { fn record(&self, entry: Record); fn enabled(&
 - Files are sent ahead of their message, and deleted if it is refused or given up.
 - A renewed token (`edit_account`, `enable_totp`...) is in use at once in `Rest`; the
   caller stores it and hands it to `GatewayHandle::set_token`.
+
+`voice` is one connection to a voice server: WebSocket, UDP, encryption, resume. A channel, a
+private call, a stream sent and a stream watched are the same type. It knows neither a sound card
+nor a codec, and nothing of the main gateway.
+
+```rust
+pub fn connect(rt: &Handle, endpoints: &Endpoints, target: Target, options: Options) -> (VoiceHandle, mpsc::Receiver<VoiceEvent>);
+pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn video(&self, frame: VideoFrame<'_>) {} }
+```
+
+- Events go through the channel, and none is lost. Frames go straight to `Options::receiver`,
+  and ours leave through a `Sender`: from any thread, without waiting, dropped when nobody could
+  read them.
+- `Target::guild`, `call` and `stream` name the encryption group; another one is refused. So is a
+  call without end-to-end encryption, except in a stage channel of official Discord.
+- `Reason` tells what to do once it is over: `SessionLost` asks the main gateway again, once;
+  `Disconnected` waits for a move for a few seconds; the others stop.
+- `VOICE_SERVER_UPDATE` with a null endpoint is not its business: `core` drops the handle, and
+  connects again when the next one comes.
+
+### audio: the sound of a call
+
+Like `client::voice`, only types and signatures for now: see [VOICE.md](VOICE.md).
+
+```rust
+impl Engine {
+    pub fn start(backend: Box<dyn Backend>, settings: Settings, controls: Controls, host: Box<dyn Host>) -> Result<Engine>;  // returns at once
+    pub fn configure(&self, settings: Settings); pub fn control(&self, controls: Controls);   // the whole of it, each time
+    pub fn playback(&self) -> Playback;                                                       // Clone, for the network side
+    pub fn set_volume(&self, source: Source, volume: f32); pub fn levels(&self) -> Levels; pub fn play(&self, cue: Cue);
+}
+pub trait Host: Send { fn encoded(&mut self, frame: Encoded<'_>); fn event(&mut self, event: Event); }
+pub trait Backend: Send { .. }                      // system() for the devices of the computer, Synthetic for tests
+```
+
+- One thread, which goes away with the devices when `Engine` is dropped. `Settings` are saved,
+  `Controls` belong to a call: muted (the microphone closes), deafened, key held, test, bitrate.
+- The engine decides when speech starts and ends, and gives the five frames of silence that come
+  before a pause. `core` only passes each `Encoded` to `Sender::sound`, after one
+  `Sender::speaking` for the whole call.
+- `core` turns a `SoundFrame` into a `Received`, with the user and whether it is the sound of a
+  screen as `Source`: one volume each.
+- `Synthetic` plays one tone per person in tests, and an `Ear` tells what came out.
 
 ### core: the application without its window
 

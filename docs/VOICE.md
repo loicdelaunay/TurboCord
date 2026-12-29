@@ -2,7 +2,7 @@
 
 [Français](fr/VOICE.md)
 
-Status: plan of 29 December 2026, corrected after review, nothing built yet. **(U)** marks what is known only from unofficial documentation and other clients.
+Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`) and the signatures below; nobody can talk yet. **(U)** marks what is known only from unofficial documentation and other clients.
 
 ## Decisions
 
@@ -10,7 +10,7 @@ Status: plan of 29 December 2026, corrected after review, nothing built yet. **(
 |---|---|---|
 | Protocol | Discord's native one on both sides: voice gateway v8, RTP over UDP, no WebRTC | One implementation, tested on our own server |
 | Encryption | DAVE v1 (end to end) required; the only exception is a stage channel on Discord, shown as "not encrypted" | Discord requires it since March 2026 |
-| DAVE libraries | Client: `davey`, **not 0.2.1**: the next release, or commit 7ef629c copied into the repository. Server: about 110 lines on `aws-lc-rs` | 0.2.1 fails our `cargo deny` with 5 advisories; that commit passes |
+| DAVE libraries | Client: `davey` at commit 7ef629c, copied in [vendor/davey](../vendor/davey/README.md) until a release follows 0.2.1. Server: about 110 lines on `aws-lc-rs` | 0.2.1 fails our `cargo deny` with 5 advisories; that commit passes |
 | Relay | Our own, inside `turbocord-server`, one UDP port, one blocking thread | One program, no work when nobody talks |
 | Sound | `cpal`, `opus`, `neteq`, `sonora` (echo), `nnnoiseless` (noise) | Measured; only libopus is C |
 | Video | H.264 only at first; codec of the system, else Cisco's OpenH264 downloaded with consent, in a separate process | A stranger's video must not crash or take over the application |
@@ -20,31 +20,37 @@ Status: plan of 29 December 2026, corrected after review, nothing built yet. **(
 ## Crates
 
 ```
-model ── rtp ──┬── client (voice) ──┐
-               └── server (voice)   ├── core (call) ── app
-                    audio, video ───┘
+model, rtp ──┬── client (voice) ──┐
+             └── server (voice)   ├── core (call) ── app
+                  audio, video ───┘
 ```
 
-- **`model`**: gateway operations and events below, JSON of the voice gateway, and `suppress`, `request_to_speak_timestamp`, `member` in `VoiceState`.
-- **`rtp`** (new, both sides, no network, no clock): discovery, RTP, RTCP, extensions, sealing, replay window.
+- **`model`**: gateway operations and events below, messages of the voice gateway (`voice`: JSON, and binary for DAVE), and `suppress`, `request_to_speak_timestamp`, `member` in `VoiceState`.
+- **`rtp`** (both sides, no network, no clock, does not know `model`): discovery, ping, RTP, RTCP, extensions, sealing, replay window, SSRCs.
 - **`client::voice`** owns *one connection*: WebSocket, UDP, DAVE, retransmission, reports, resume. It carries encoded frames and knows no sound card or codec. A channel, a call, a stream sent and a stream watched are the same type:
 
 ```rust
-pub struct Target { server: Snowflake, channel: Snowflake, group: u64, user: Snowflake, session: String, token: Token, endpoint: String }
+pub struct Target { server: Snowflake, channel: Snowflake, group: u64, stage: bool, access: Access }  // Target::guild, ::call, ::stream
+pub struct Access { user: Snowflake, session: Secret, token: Secret, endpoint: String }                // of one session
 pub fn connect(rt: &Handle, endpoints: &Endpoints, target: Target, options: Options) -> (VoiceHandle, mpsc::Receiver<VoiceEvent>);
-// VoiceHandle: send(Frame), speaking(..), publish(Option<VideoFormat>), want(user, quality, pixels), close()
-pub enum VoiceEvent { Status(..), People(..), Speaking(..), Frame { user, kind, .. }, KeyframeWanted, Bitrate(u32), Code(String), Closed(Reason) }
+// Options: receiver: Arc<dyn Receive>, video: None | Watch | Camera | Screen, udp: bool, inspector
+// VoiceHandle: sender(), publish(Option<VideoFormat>), want(user, Want { sound, video, pixels }), ask_keyframe(user), poke(), measures(). Dropping it hangs up.
+// Sender (Clone, any thread, never waits): speaking(flags), sound(timestamp, opus), video(layer, picture)
+pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame); fn video(&self, frame: VideoFrame) {} }
+pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags }, Code(Option<String>), KeyframeWanted, Bitrate(u32), Closed(Reason) }
 ```
 
-- **`audio`** (new): devices behind a trait (real, or synthetic for tests), cleaning, Opus, one jitter buffer per person, volume 0 to 400 %, limiter. One thread, gone when the call ends.
+  Frames do not travel with the events, unlike the first version of this plan: they come by the hundreds each second and are better dropped than late, while no event may be lost. `Receive` is called straight from the network.
+
+- **`audio`** (new): devices behind a trait (real, or synthetic for tests), cleaning, Opus, one jitter buffer per person, volume 0 to 400 %, limiter. One thread, gone when the call ends. `Engine` is given `Settings` (saved) and `Controls` (of this call), tells a `Host` what it encoded and what happens, and receives the others through a `Playback`. It decides when speech starts and ends, and adds the frames of silence.
 - **`video`** (new, step 6): capture, H.264, conversion. `moq-video` stays behind our own types.
 - **`core::call`**: joining, moving, ringing, muting, reconnecting. The state shows who is there, who speaks, since when, whether it is encrypted. A call goes on with the window closed, and no update restarts the application during one.
 - **`app`** draws and asks. Plugins receive no sound, picture or key.
-- **`server::voice`**: states in the hub, voice WebSocket, DAVE service, relay. It never decodes or mixes.
+- **`server::voice`**: states in the hub, voice WebSocket, DAVE service, relay. It never decodes or mixes. New guilds now give everyone Video and voice activity (`DEFAULT_EVERYONE`); step 1 has to add them to the guilds that exist.
 
 ## Between client and server
 
-**Main gateway**, client to server: 4 `{guild_id?, channel_id?, self_mute, self_deaf, self_video}`; 13 `{channel_id}` (U); streams 18 create, 19 stop, 20 watch, 22 pause (U).
+**Main gateway**, client to server: 4 `{guild_id?, channel_id?, self_mute, self_deaf, self_video}`; 13 `{channel_id}` (U); streams 18 create, 19 stop, 20 watch, 21 the server does not answer, 22 pause (U).
 Server to client: `VOICE_STATE_UPDATE`; `VOICE_SERVER_UPDATE {token, guild_id | channel_id, endpoint}` (`endpoint: null`: leave and wait for the next one); `CALL_CREATE`, `CALL_UPDATE`, `CALL_DELETE`, `STREAM_CREATE`, `STREAM_SERVER_UPDATE`, `STREAM_UPDATE`, `STREAM_DELETE` (U).
 A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces calls already going on (U).
 **REST** (U): `GET /channels/{id}/call`, `POST …/call/ring`, `…/stop-ringing`. Official: `PATCH /guilds/{id}/members/{id} {mute, deaf, channel_id}`.
@@ -71,16 +77,19 @@ A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces c
 **UDP**, 443 by default (`voice.port`, `voice.address`):
 `RTP header + CSRC + 4-byte extension preamble (clear) | extensions + DAVE frame (sealed) | tag 16 | counter u32`
 
-- Modes `aead_aes256_gcm_rtpsize` (preferred) and `aead_xchacha20_poly1305_rtpsize`; nonce = counter, then zeros.
-- Both directions share `secret_key`: our server counts from 2³¹ and clients below, so a nonce never serves twice. The session is renewed before either half ends.
-- Discovery of 74 bytes, ping of 8 (U). Opus 48 kHz stereo, type 120, 20 ms; five frames `F8 FF FE` before silence.
+- Modes `aead_aes256_gcm_rtpsize` (preferred) and `aead_xchacha20_poly1305_rtpsize`; nonce = counter, then zeros. Of RTCP, 8 bytes stay in clear.
+- Both directions share `secret_key`: our server counts from 2³¹ and clients below, so a nonce never serves twice. The session is renewed before either half ends. Between us, a counter of the wrong half or already seen is refused. How Discord counts is unknown: there, the client accepts any counter and leaves repeats to the RTP sequence numbers.
+- Discovery of 74 bytes, ping of 8 (U); eight bytes that mean nothing to us come back unchanged. Opus 48 kHz stereo, type 120, 20 ms; five frames `F8 FF FE` before silence.
 - Video (U): own SSRC and retransmission SSRC, NACK, PLI, receiver reports, transport feedback every 100 ms.
 
-**Ours only**, used when op 2 announces it, never sent to Discord: a random proof returned by discovery and repeated in op 1; a WebSocket on the same host that carries the same sealed packets where UDP is blocked.
+**Ours only**, used when op 2 announces it in `turbocord: {proof, tunnel_token}`, never sent to Discord:
+
+- a random proof of 16 bytes, at the end of the address field of the discovery answer, repeated in op 1 as `data.proof` (hexadecimal);
+- where UDP is blocked, a WebSocket at `{endpoint}/tunnel` that carries the same datagrams, discovery included, one per binary message. Its first message is the text of `tunnel_token`. The route is chosen before op 1, which is only sent once.
 
 ## Security
 
-1. A voice token goes only to the instance's own host, or to `*.discord.media` for Discord, always over `wss` there. It opens one session within 60 s, for one user and channel, then only resumes that session. Exception to write in rule 1 of [ARCHITECTURE.md](ARCHITECTURE.md).
+1. A voice token goes only to the instance's own host, or to `*.discord.media` for Discord, always over `wss` there. It opens one session within 60 s, for one user and channel, then only resumes that session. It is the exception of rule 1 of [ARCHITECTURE.md](ARCHITECTURE.md).
 2. Nothing is captured without a click. Muting closes the microphone. What is shared stays visible.
 3. No sound leaves before the DAVE key is ready. Version 0 is refused, whatever the server says. The list of people comes from the MLS group.
 4. **What encryption does not promise**: whoever runs a server can still add a visible participant or answer in someone's place. Only comparing the 30-digit code by another channel shows it. The code changes at each arrival or departure.

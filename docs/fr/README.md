@@ -189,7 +189,7 @@ Toutes les options sont dans le [guide des thèmes](THEMES.md).
 
 ## 🛠️ Contribuer
 
-L'[architecture](ARCHITECTURE.md) et le [guide de développement](DEVELOPMENT.md) expliquent comment le projet est construit et comment le lancer avec un serveur de démonstration.
+L'[architecture](ARCHITECTURE.md) et le [guide de développement](DEVELOPMENT.md) expliquent comment le projet est construit et comment le lancer avec un serveur de démonstration. Le prochain grand chantier a [son plan](VOICE.md) : la voix, les appels et la vidéo.
 
 La documentation est en anglais dans `docs`, avec un dossier pour chaque autre langue, comme celui-ci.
 

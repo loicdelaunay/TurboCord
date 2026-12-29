@@ -9,10 +9,13 @@ pub mod entity;
 pub mod gateway;
 pub mod id;
 pub mod permissions;
+mod secret;
 pub mod text;
+pub mod voice;
 
 pub use component::Component;
 pub use entity::*;
 pub use gateway::{Event, Opcode};
 pub use id::{InstanceId, Key, Snowflake};
 pub use permissions::Permissions;
+pub use secret::Secret;
