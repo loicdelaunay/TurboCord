@@ -4,6 +4,7 @@ texts! {
     OK = "OK" | "OK";
     BACK = "Back" | "Retour";
     RETRY = "Try again" | "Réessayer";
+    UNDO = "Undo" | "Annuler";
     SAVE = "Save" | "Enregistrer";
     NO_CHOOSER = "This desktop has no window to choose files." | "Ce bureau n’a pas de fenêtre pour choisir des fichiers.";
     COPIED = "Copied" | "Copié";

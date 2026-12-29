@@ -8,12 +8,13 @@ use super::{
 use crate::{
     bridge::follow,
     dialogs,
-    i18n::{Translate, shell as t},
-    images, menus,
+    i18n::{Translate, common, shell as t},
+    images, menus, overlay,
     plugins::shown,
-    shared::AppExt,
+    shared::{AppExt, act},
 };
 use gpui_kit::{prelude::*, *};
+use std::time::Duration;
 use turbocord_core::{
     Change, InstanceId, Key, Location, RailEntry, State,
     state::{Badge, RailItem as Item},
@@ -42,6 +43,7 @@ pub struct Rail {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum RowId {
     Direct,
+    ReadAll,
     Separator(Option<InstanceId>),
     Place(InstanceId, Place),
     Add,
@@ -52,6 +54,8 @@ enum RowId {
 enum Line {
     /// Private messages: whether they are on screen, and what they hold.
     Direct(bool, Badge),
+    /// Marks everything read, while something is not.
+    ReadAll,
     Separator(Option<(InstanceId, SharedString)>),
     Face(InstanceId, Option<SharedString>, Face),
     Add,
@@ -62,6 +66,7 @@ impl Line {
     fn id(&self) -> RowId {
         match self {
             Self::Direct(..) => RowId::Direct,
+            Self::ReadAll => RowId::ReadAll,
             Self::Separator(origin) => RowId::Separator(origin.as_ref().map(|(instance, _)| *instance)),
             Self::Face(instance, _, Face::Guild(face)) => RowId::Place(*instance, Place::Guild(face.key.id)),
             Self::Face(instance, _, Face::Folder { id, .. }) => RowId::Place(*instance, Place::Folder(*id)),
@@ -75,6 +80,7 @@ impl Line {
 const DIRECT: u64 = u64::MAX;
 const ADD: u64 = u64::MAX - 1;
 const DISCOVER: u64 = u64::MAX - 2;
+const READ_ALL: u64 = u64::MAX - 3;
 
 #[derive(Clone)]
 struct GuildFace {
@@ -154,6 +160,8 @@ impl Rail {
                 matches!(
                     c,
                     Change::Instances
+                        | Change::Settings
+                        | Change::Connection(_)
                         | Change::Guilds
                         | Change::Guild(_)
                         | Change::Unread(_)
@@ -235,6 +243,18 @@ impl Rail {
     }
 }
 
+/// Shows it at once. Servers learn it when nobody can undo it any more, which is a
+/// little longer than the message stays: the pointer over it keeps it there.
+fn read_everything(cx: &mut App) {
+    const HOLD: Duration = Duration::from_secs(15);
+    act(cx, |core| async move { core.read_everything(HOLD).await });
+    overlay::toast_with(cx.t(t::ALL_READ), cx.t(common::UNDO), cx, |_, cx| {
+        if !cx.core().undo_read_everything() {
+            overlay::toast(cx.t(t::ALREADY_TOLD), cx);
+        }
+    });
+}
+
 /// What the rail shows, from top to bottom.
 fn lines(state: &State, size: f32) -> Vec<Line> {
     let mut badge = Badge::default();
@@ -242,7 +262,11 @@ fn lines(state: &State, size: f32) -> Vec<Line> {
         badge.mentions += conversation.badge.mentions;
         badge.unread |= conversation.badge.unread && !conversation.muted;
     }
-    let mut lines = vec![Line::Direct(state.shows_private_channels(), badge), Line::Separator(None)];
+    let mut lines = vec![Line::Direct(state.shows_private_channels(), badge)];
+    if state.settings.features.read_all_button && state.has_unread() {
+        lines.push(Line::ReadAll);
+    }
+    lines.push(Line::Separator(None));
     for (i, section) in sections(state, size).into_iter().enumerate() {
         let Section { instance, origin, faces } = section;
         // The first section already follows the separator of the conversations.
@@ -270,6 +294,9 @@ impl Rail {
                 .mentions(badge.mentions)
                 .on_click(|e, _, cx| follow_click(Location::Friends, e, cx))
                 .on_middle_click(|_, _, cx| open_in_new_tab(Location::Friends, false, cx))
+                .into_any_element(),
+            Line::ReadAll => RailItem::action(READ_ALL, cx.t(t::READ_ALL), Glyph::MarkRead)
+                .on_click(|_, _, cx| read_everything(cx))
                 .into_any_element(),
             Line::Separator(origin) => rail_separator(origin.map(|(_, name)| name), cx).into_any_element(),
             Line::Face(_, origin, Face::Guild(face)) => self.guild(face, origin, cx).into_any_element(),

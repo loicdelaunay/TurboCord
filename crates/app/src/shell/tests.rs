@@ -147,6 +147,16 @@ impl<'a> App<'a> {
         })
     }
 
+    /// Pastes in the active pane.
+    fn write(&mut self, text: &str) {
+        let (shell, pane) = (self.shell.clone(), self.pane());
+        self.cx.update(|window, cx| {
+            let composer = shell.read(cx).pane(pane).unwrap().read(cx).composer().clone();
+            composer.update(cx, |composer, cx| composer.insert(text, window, cx));
+        });
+        self.settle();
+    }
+
     fn texts(&self, channel: Key) -> Vec<String> {
         self.core.read(|s| {
             let sent = s.messages(channel).into_iter().flat_map(|w| w.iter().map(|i| i.message.content.clone()));
@@ -207,6 +217,50 @@ fn what_is_typed_goes_to_the_pane_just_reached(cx: &mut TestAppContext) {
     let last = app.pane();
     assert_eq!((app.field(right).0.as_str(), app.field(last).0.as_str()), ("ab", "c"));
     assert!(app.core.read(|s| s.draft(first).is_none()));
+}
+
+#[gpui_kit::test]
+fn a_long_text_leaves_in_order_and_comes_back_when_stopped(cx: &mut TestAppContext) {
+    let (mut app, [left, right]) = App::side_by_side(cx);
+    let [first, second] = app.channels;
+    let words = |count: usize| (0..count).map(|n| format!("word{n:04} ")).collect::<String>();
+    // 4,500 characters, then too many for ten messages.
+    app.write(&words(500));
+    app.press("enter");
+    app.until(|s| s.messages(second).is_some_and(|w| w.iter().filter(|i| !i.is_pending()).count() >= 3));
+    app.settle();
+    let sent = app.texts(second);
+    assert_eq!(sent.join(" "), words(500).trim());
+    assert!(sent.len() == 3 && sent.iter().all(|t| t.chars().count() <= 2000), "{}", sent.len());
+    assert_eq!((app.field(right).0.as_str(), app.texts(first).len()), ("", 0));
+
+    let desk = {
+        let shell = app.shell.clone();
+        app.cx.update(|_, cx| shell.read(cx).pane(left).unwrap().read(cx).composer().read(cx).desk().clone())
+    };
+    app.press("alt-shift-left");
+    app.write(&words(2000));
+    app.press("enter");
+    app.until(|_| desk.leaving(first).is_some_and(|l| l.place > 1));
+    // Nothing gets between them, and what is written meanwhile stays after the rest.
+    app.press("m o r e enter");
+    desk.stop_leaving(first);
+    app.until(|_| desk.leaving(first).is_none());
+    app.settle();
+    let sent = app.texts(first).join(" ");
+    // The key pressed for nothing is a new line in these tests only.
+    assert_eq!(format!("{sent} {}", app.field(left).0.trim()), format!("{}\nmore", words(2000).trim()));
+
+    // Turned off, or too long: Enter does nothing.
+    app.press("alt-shift-right");
+    app.core.update_settings(|s| s.features.split_long = false);
+    app.write(&words(500));
+    app.press("enter");
+    assert_eq!(app.field(right).0.trim(), words(500).trim());
+    app.core.update_settings(|s| s.features.split_long = true);
+    app.write(&words(2000));
+    app.press("enter");
+    assert_eq!((app.field(right).0.split_whitespace().count(), app.texts(second).len()), (2500, 3));
 }
 
 #[gpui_kit::test]

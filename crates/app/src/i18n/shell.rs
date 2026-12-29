@@ -2,6 +2,9 @@ use super::{Lang, Text, plural, texts};
 
 texts! {
     DIRECT_MESSAGES = "Direct messages" | "Messages privés";
+    READ_ALL = "Mark everything as read" | "Tout marquer comme lu";
+    ALL_READ = "Everything is marked as read." | "Tout est marqué comme lu.";
+    ALREADY_TOLD = "Too late: your servers already know." | "Trop tard : vos serveurs le savent déjà.";
     ADD_SERVER = "Add a server" | "Ajouter un serveur";
     DISCOVER = "Discover servers" | "Découvrir des serveurs";
     unavailable(name) = "{name} (temporarily unavailable)" | "{name} (momentanément indisponible)";

@@ -1,45 +1,59 @@
 //! The emoji picker, to react or to write.
 
 use crate::{
+    i18n::{Lang, Translate, media as t},
     images, interface, overlay,
     shared::{AppExt, act},
 };
 use gpui_kit::{prelude::*, *};
-use turbocord_core::{Key, Snowflake, State};
-use turbocord_model::{Emoji, Permissions};
+use turbocord_core::{Key, Snowflake, State, state::Locked};
+use turbocord_model::Emoji;
 use turbocord_ui::picker::{
     CustomEmoji, EmojiChoice, EmojiPicker, EmojiPickerEvent, EmojiSection, PickerFrame, emoji_picker_size,
 };
 
+/// Why an emoji or a sticker cannot be used here.
+pub fn reason(locked: Locked, lang: Lang) -> SharedString {
+    let text = match locked {
+        Locked::Unavailable => t::LOCKED_UNAVAILABLE,
+        Locked::Role => t::LOCKED_ROLE,
+        Locked::Nitro => t::LOCKED_NITRO,
+        Locked::Permission => t::LOCKED_PERMISSION,
+    };
+    text.get(lang).into()
+}
+
 /// Emoji of the guild on screen first, then of the others of the same account.
 /// The names belong to a server: they mean nothing on another one.
-fn sections(state: &State, channel: Key) -> Vec<EmojiSection> {
-    let Some(instance) = state.instance(channel.instance) else { return Vec::new() };
+fn sections(state: &State, channel: Key, lang: Lang) -> Vec<EmojiSection> {
+    let Some((instance, rules)) = state.instance(channel.instance).zip(state.expression_rules(channel)) else {
+        return Vec::new();
+    };
     let here = state.guild_of(channel).map(|g| g.id);
-    let premium = instance.me.premium_type.is_some_and(|t| t > 0) || !instance.config.endpoints.quirks.official;
-    let external = state.permissions(channel).contains(Permissions::USE_EXTERNAL_EMOJIS);
+    let hide = state.settings.features.hide_locked_emojis;
     let mut guilds: Vec<_> = instance.guilds.values().filter(|g| !g.info.emojis.is_empty()).collect();
     guilds.sort_by_key(|g| (Some(g.info.id) != here, g.info.name.to_lowercase()));
-    let section = |g: &turbocord_core::state::GuildState| {
-        let away = Some(g.info.id) != here;
-        EmojiSection {
-            title: g.info.name.clone().into(),
-            icon: images::guild_icon(instance, &g.info, 24.0),
-            emoji: g
-                .info
-                .emojis
-                .iter()
-                .filter_map(|e| {
-                    let id = e.id?;
-                    Some(CustomEmoji {
-                        id: id.0,
-                        name: e.name.clone().unwrap_or_default().into(),
-                        image: images::emoji(state, channel.instance, id, e.animated, 32.0),
-                        locked: e.available == Some(false) || (!premium && (e.animated || away)) || (away && !external),
-                    })
+    let section = |g: &turbocord_core::state::GuildState| EmojiSection {
+        title: g.info.name.clone().into(),
+        icon: images::guild_icon(instance, &g.info, 24.0),
+        emoji: g
+            .info
+            .emojis
+            .iter()
+            .filter_map(|e| {
+                let id = e.id?;
+                let locked = rules.emoji(g, e);
+                if hide && locked.is_some() {
+                    return None;
+                }
+                Some(CustomEmoji {
+                    id: id.0,
+                    name: e.name.clone().unwrap_or_default().into(),
+                    image: images::emoji(state, channel.instance, id, e.animated, 32.0),
+                    locked: locked.map(|l| reason(l, lang)),
                 })
-                .collect(),
-        }
+            })
+            .collect(),
     };
     guilds.into_iter().map(section).collect()
 }
@@ -66,8 +80,9 @@ fn recent(state: &State, sections: &[EmojiSection]) -> Vec<EmojiChoice> {
 /// The picker itself, to put in a pop-up. With `custom`, it also has the emoji of
 /// the guilds.
 pub fn picker(channel: Key, custom: bool, window: &mut Window, cx: &mut App) -> Entity<EmojiPicker> {
+    let lang = cx.lang();
     let (sections, recent) = cx.core().read(|s| {
-        let sections = if custom { sections(s, channel) } else { Vec::new() };
+        let sections = if custom { sections(s, channel, lang) } else { Vec::new() };
         let recent = recent(s, &sections);
         (sections, recent)
     });

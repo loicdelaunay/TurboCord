@@ -32,7 +32,7 @@ pub fn emoji_picker(window: &mut Window, cx: &mut Context<Gallery>) -> Entity<Em
             id,
             name: format!("cat_{id}").into(),
             image: picture("emoji", id as u32, 96, 96),
-            locked: id % 5 == 0,
+            locked: (id % 5 == 0).then(|| "Needs a role".into()),
         })
         .collect();
     let section = EmojiSection { title: "Rust France".into(), icon: Some(picture("photo", 3, 64, 64)), emoji };
@@ -283,6 +283,7 @@ impl Gallery {
                 image: picture(if i % 7 == 0 { "gif" } else { "emoji" }, i, 160, 160),
                 label: "sticker".into(),
                 favourite: i % 5 == 0,
+                locked: (i % 7 == 3).then(|| "Needs a subscription".into()),
             })
             .collect();
         let photos = |count: u32| {

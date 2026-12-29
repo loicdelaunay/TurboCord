@@ -11,6 +11,7 @@
 
 use crate::shared::AppExt;
 use gpui_kit::{base::input::InputState, prelude::*, *};
+use gpui_kit_material::components::SnackbarDuration;
 use std::rc::Rc;
 use turbocord_ui::overlay::{Menu, MenuEntry, confirm_dialog, popup_at, snackbar};
 
@@ -44,11 +45,19 @@ struct Layer {
     focus: Option<FocusHandle>,
 }
 
+#[derive(Clone)]
+struct Toast {
+    id: usize,
+    text: SharedString,
+    /// Something to do about it, such as undoing.
+    action: Option<(SharedString, Run)>,
+}
+
 #[derive(Default)]
 pub struct Overlays {
     /// The last one is on top.
     layers: Vec<Layer>,
-    toast: Option<(usize, SharedString)>,
+    toast: Option<Toast>,
     next: usize,
 }
 
@@ -186,11 +195,24 @@ pub fn is_open(cx: &App) -> bool {
 
 /// A short message at the bottom, which leaves by itself.
 pub fn toast(text: impl Into<SharedString>, cx: &mut App) {
-    let text = text.into();
+    show_toast(text.into(), None, cx);
+}
+
+/// The same with a button. It stays longer: ten seconds, more under the pointer.
+pub fn toast_with(
+    text: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    cx: &mut App,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    show_toast(text.into(), Some((label.into(), Rc::new(run))), cx);
+}
+
+fn show_toast(text: SharedString, action: Option<(SharedString, Run)>, cx: &mut App) {
     let Some(overlays) = overlays(cx) else { return };
     overlays.update(cx, |this, cx| {
         this.next += 1;
-        this.toast = Some((this.next, text));
+        this.toast = Some(Toast { id: this.next, text, action });
         cx.notify();
     });
 }
@@ -279,17 +301,28 @@ impl Render for Overlays {
                 }
             })
             .collect();
-        let toast = self.toast.clone().map(|(id, text)| {
+        let toast = self.toast.clone().map(|Toast { id, text, action }| {
             let this = cx.weak_entity();
-            deferred(snackbar(("toast", id), text, move |_, cx| {
+            let gone = move |cx: &mut App| {
                 let _ = this.update(cx, |this, cx| {
-                    if this.toast.as_ref().is_some_and(|t| t.0 == id) {
+                    if this.toast.as_ref().is_some_and(|t| t.id == id) {
                         this.toast = None;
                         cx.notify();
                     }
                 });
-            }))
-            .with_priority(usize::MAX / 4)
+            };
+            let bar = snackbar(("toast", id), text, {
+                let gone = gone.clone();
+                move |_, cx| gone(cx)
+            });
+            let bar = match action {
+                Some((label, run)) => bar.duration(SnackbarDuration::Long).action(label, move |_, window, cx| {
+                    gone(cx);
+                    run(window, cx);
+                }),
+                None => bar,
+            };
+            deferred(bar).with_priority(usize::MAX / 4)
         });
         // Nothing below reacts any more: no tooltip comes over a menu.
         let shield = (!self.layers.is_empty()).then(|| div().absolute().inset_0().occlude());

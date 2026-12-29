@@ -16,6 +16,11 @@ texts! {
     USE_COMMAND = "Use a command" | "Utiliser une commande";
     too_long(count) = "{count} characters too many for one message." | "{count} caractères de trop pour un seul message.";
     AS_FILE = "Send as a file" | "Envoyer en fichier";
+    as_messages(count) = "Send as {count} messages" | "Envoyer en {count} messages";
+    leaving(place, count) = "Sending message {place} of {count}…" | "Envoi du message {place} sur {count}…";
+    STOP = "Stop" | "Arrêter";
+    came_back(sent, count) = "{sent} of {count} messages sent. The rest is back in the message field." | "{sent} messages envoyés sur {count}. La suite est revenue dans la zone de saisie.";
+    HIDE_TYPING = "Hide that you are typing" | "Cacher que vous écrivez";
 
     FILE_TITLE = "Edit the file" | "Modifier le fichier";
     FILE_NAME = "File name" | "Nom du fichier";

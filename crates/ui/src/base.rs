@@ -184,6 +184,7 @@ pub struct IconBtn {
     icon_size: Option<f32>,
     tone: Tone,
     selected: bool,
+    toggles: bool,
     disabled: bool,
     badge: u32,
     on_click: Option<OnClick>,
@@ -200,6 +201,7 @@ impl IconBtn {
             icon_size: None,
             tone: Tone::Standard,
             selected: false,
+            toggles: false,
             disabled: false,
             badge: 0,
             on_click: None,
@@ -224,6 +226,12 @@ impl IconBtn {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// A button that stays pressed: also said to those who cannot see it.
+    pub fn toggle(mut self, pressed: bool) -> Self {
+        (self.selected, self.toggles) = (pressed, true);
         self
     }
 
@@ -261,6 +269,7 @@ impl RenderOnce for IconBtn {
             .id(self.id.clone())
             .role(Role::Button)
             .aria_label(self.label.clone())
+            .when(self.toggles, |b| b.aria_toggled(self.selected.into()))
             .relative()
             .flex()
             .flex_none()

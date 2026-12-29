@@ -29,6 +29,8 @@ shapes, state layers, type scale and motion come from Material 3.
   hover and selection, white pill on the left edge (small: unread, medium: hover,
   tall: selected), red mention badge bottom right. Self-hosted instances follow
   in the same rail after a separator, with a small origin badge.
+  Under the direct messages, a button marks everything as read (TurboCord addition), only
+  there while something is unread.
 - **Sidebar**: guild name header opening the guild menu; collapsible uppercase-style
   categories with a (+) on hover; channel rows with kind icon on the left, invite
   and settings icons on hover. In DMs: search field, Friends, message requests,
@@ -44,6 +46,9 @@ shapes, state layers, type scale and motion come from Material 3.
   typing indicator under the composer.
 - **Composer**: one rounded field, (+) on the left, gift omitted, then GIF,
   sticker, emoji on the right.
+  TurboCord adds a keyboard, pressed when nobody sees that we are typing; in a narrow pane it
+  goes into the (+). Over the limit, a line above the field offers to send several messages,
+  which Enter then does, or a file.
 - **Member list**, right: grouped by hoisted role with counts, offline dimmed.
 - **Profile card** on clicking a name or an avatar; **right-click menus** with the
   same entries and order as Discord.

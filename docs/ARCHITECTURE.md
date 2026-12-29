@@ -153,6 +153,11 @@ damaged layout, shows them all in one pane.
 A channel open in two panes has one window of messages, which follows the last pane used or
 scrolled when it has to be loaded further, and one draft, the text of one pane.
 
+Marking everything as read shows at once, and servers are only told once it can no longer be
+undone: `read_everything` and `undo_read_everything`. What a server could not be told is
+unread again. A long text leaves through `send_in_turn`, cut by `split`: each message waits for
+the one before, and what did not leave comes back in the field.
+
 What the account knows wins over this computer. A mute ends when its date passes,
 wherever it was set, and so does a custom status. A status chosen elsewhere applies here. The order of the
 guilds goes to the account, except on official Discord, where it stays local: its

@@ -53,6 +53,8 @@ pub enum Label {
     ColorCode,
     // Composer.
     Attach,
+    /// A button that stays pressed while nobody is told that we type.
+    HideTyping,
     Gif,
     Sticker,
     Emoji,

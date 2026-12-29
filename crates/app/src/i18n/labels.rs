@@ -49,6 +49,7 @@ pub fn text(lang: Lang, label: Label) -> String {
         Label::PollEnded => t("Poll ended", "Sondage terminé"),
         Label::PollSelectSeveral => t("Select one or more answers", "Sélectionnez une ou plusieurs réponses"),
         Label::Attach => t("Attach", "Joindre"),
+        Label::HideTyping => t("Hide that you are typing", "Cacher que vous écrivez"),
         Label::Gif => t("GIF", "GIF"),
         Label::Sticker => t("Stickers", "Autocollants"),
         Label::Emoji => t("Emoji", "Émojis"),

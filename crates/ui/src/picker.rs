@@ -1,6 +1,7 @@
 //! Pickers of emoji, GIFs and stickers. Only the visible rows exist.
 
 use crate::base::{IconBtn, OnIndex, emoji_glyph, floating};
+use crate::composer::LOCKED;
 use crate::controls::SearchBox;
 use crate::emoji::{self, Group};
 use crate::icons::{Glyph, icon};
@@ -24,8 +25,8 @@ pub struct CustomEmoji {
     pub id: u64,
     pub name: SharedString,
     pub image: Source,
-    /// Cannot be used here: shown faded.
-    pub locked: bool,
+    /// Why it cannot be used here: shown faded.
+    pub locked: Option<SharedString>,
 }
 
 /// The emoji of a guild.
@@ -201,7 +202,7 @@ impl EmojiPicker {
         let choice = match self.cells.get(index) {
             Some(Cell::Unicode(emoji)) => EmojiChoice::Unicode(emoji.with_tone(self.tone).into()),
             Some(Cell::Custom(section, i)) => match self.custom(*section, *i) {
-                Some(emoji) if !emoji.locked => EmojiChoice::Custom(emoji.clone()),
+                Some(emoji) if emoji.locked.is_none() => EmojiChoice::Custom(emoji.clone()),
                 _ => return,
             },
             None => return,
@@ -277,13 +278,13 @@ impl EmojiPicker {
             let (face, locked, name) = match self.cells[i] {
                 Cell::Unicode(emoji) => (
                     emoji_glyph(emoji.with_tone(self.tone), image, cx).into_any_element(),
-                    false,
+                    None,
                     SharedString::from(emoji.name(cx.ui().strings().lang())),
                 ),
                 Cell::Custom(section, j) => match self.custom(section, j) {
                     Some(custom) => (
                         Picture::square("image", custom.image.clone(), image).fit(Fit::Contain).into_any_element(),
-                        custom.locked,
+                        custom.locked.clone(),
                         custom.name.clone(),
                     ),
                     None => return div().into_any_element(),
@@ -300,8 +301,10 @@ impl EmojiPicker {
                 .justify_center()
                 .size(px(side))
                 .rounded(cx.ui().radius(8.0))
-                .cursor_pointer()
-                .when(locked, |d| d.opacity(0.35))
+                .when(locked.is_none(), |d| d.cursor_pointer())
+                .when_some(locked, |d, why| {
+                    d.opacity(LOCKED).aria_description(why.clone()).tooltip(crate::base::tip(why))
+                })
                 .when(i == self.selected, |d| d.bg(tint(ColorRole::ON_SURFACE, state::PRESS)))
                 .active(|s| s.bg(tint(ColorRole::PRIMARY, state::DRAG)))
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -380,7 +383,9 @@ impl EmojiPicker {
         let (name, code) = match self.cells.get(self.selected) {
             Some(Cell::Unicode(e)) => (e.name(lang).into(), format!(":{}:", e.shortcode())),
             Some(Cell::Custom(s, i)) => {
-                self.custom(*s, *i).map(|c| (c.name.clone(), format!(":{}:", c.name))).unwrap_or_default()
+                let said =
+                    |c: &CustomEmoji| c.locked.as_ref().map_or_else(|| format!(":{}:", c.name), |w| w.to_string());
+                self.custom(*s, *i).map(|c| (c.name.clone(), said(c))).unwrap_or_default()
             }
             None => (SharedString::default(), String::new()),
         };
@@ -489,6 +494,8 @@ pub struct TileItem {
     pub image: Source,
     pub label: SharedString,
     pub favourite: bool,
+    /// Why it cannot be used here: shown faded.
+    pub locked: Option<SharedString>,
 }
 
 /// Grid of images of the same size: GIFs (cropped) or stickers (whole).
@@ -582,15 +589,11 @@ impl RenderOnce for TileGrid {
                             .group(group)
                             .role(Role::Button)
                             .aria_label(item.label.clone())
-                            .tab_index(0)
                             .relative()
                             .flex_none()
                             .w(self.tile.width)
                             .h(self.tile.height)
                             .rounded(radius)
-                            .cursor_pointer()
-                            .hover(|s| s.shadow(crate::base::focus_ring()))
-                            .focus_visible(|s| s.shadow(crate::base::focus_ring()))
                             .p(px(2.0))
                             .child(
                                 Picture::new(
@@ -602,7 +605,17 @@ impl RenderOnce for TileGrid {
                                 .radius(radius),
                             )
                             .children(star)
-                            .on_click(move |_, window, cx| on_pick(i, window, cx))
+                            .map(|d| match item.locked.clone() {
+                                Some(why) => {
+                                    d.opacity(LOCKED).aria_description(why.clone()).tooltip(crate::base::tip(why))
+                                }
+                                None => d
+                                    .tab_index(0)
+                                    .cursor_pointer()
+                                    .hover(|s| s.shadow(crate::base::focus_ring()))
+                                    .focus_visible(|s| s.shadow(crate::base::focus_ring()))
+                                    .on_click(move |_, window, cx| on_pick(i, window, cx)),
+                            })
                     });
                     div().flex().gap(px(GAP)).pb(px(GAP)).children(tiles)
                 })
@@ -717,11 +730,11 @@ mod tests {
             crate::init(Default::default(), Default::default(), Strings::keys(), cx);
             Media::init(gpui_kit::http_client::FakeHttpClient::with_404_response(), 1 << 20, Default::default(), cx);
         });
-        let emoji = |id, name: &'static str, locked| CustomEmoji {
+        let emoji = |id, name: &'static str, locked: bool| CustomEmoji {
             id,
             name: name.into(),
             image: "https://pictures.test/emoji".into(),
-            locked,
+            locked: locked.then(|| "needs a role".into()),
         };
         let section = EmojiSection {
             title: "Guild".into(),

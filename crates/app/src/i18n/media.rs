@@ -19,6 +19,10 @@ texts! {
     NO_SOURCE = "Every source is switched off" | "Toutes les sources sont désactivées";
     OPEN_SETTINGS = "Open the settings" | "Ouvrir les paramètres";
     NO_GIF = "No GIF found" | "Aucun GIF trouvé";
+    LOCKED_UNAVAILABLE = "No longer available" | "N’est plus disponible";
+    LOCKED_ROLE = "Kept for a role that you do not have" | "Réservé à un rôle que vous n’avez pas";
+    LOCKED_NITRO = "Needs Nitro" | "Demande Nitro";
+    LOCKED_PERMISSION = "This channel does not allow those of other servers" | "Ce salon n’accepte pas ceux d’autres serveurs";
     NO_STICKER = "No sticker here" | "Aucun autocollant ici";
     NO_STICKER_DETAIL = "The servers you are in have none that you can use." | "Vos serveurs n’en ont aucun que vous puissiez utiliser.";
     BAD_KEY = "This key was refused" | "Cette clé a été refusée";

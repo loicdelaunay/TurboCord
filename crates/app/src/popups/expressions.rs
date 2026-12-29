@@ -2,7 +2,7 @@
 
 use super::emoji;
 use crate::{
-    i18n::{Translate, media as t},
+    i18n::{Lang, Translate, media as t},
     images, interface, overlay, settings,
     shared::AppExt,
 };
@@ -16,7 +16,6 @@ use turbocord_core::{
     Key, Snowflake, State,
     gif::{GifError, GifItem, GifSource},
 };
-use turbocord_model::Permissions;
 use turbocord_ui::{
     UiExt,
     avatar::Avatar,
@@ -326,6 +325,7 @@ impl Gifs {
                 },
                 label: g.title.clone().into(),
                 favourite: kept(g),
+                locked: None,
             };
             self.items.iter().map(tile).collect()
         });
@@ -465,19 +465,21 @@ struct Stickers {
 }
 
 /// By guild, the one on screen first.
-fn packs(state: &State, channel: Key) -> Vec<Pack> {
-    let Some(instance) = state.instance(channel.instance) else { return Vec::new() };
+fn packs(state: &State, channel: Key, lang: Lang) -> Vec<Pack> {
+    let Some((instance, rules)) = state.instance(channel.instance).zip(state.expression_rules(channel)) else {
+        return Vec::new();
+    };
     let here = state.guild_of(channel).map(|g| g.id);
-    let premium = instance.me.premium_type.is_some_and(|t| t > 1) || !instance.config.endpoints.quirks.official;
-    let external = premium && state.permissions(channel).contains(Permissions::USE_EXTERNAL_STICKERS);
-    let usable = |id| Some(id) == here || external;
-    let mut guilds: Vec<_> = instance.guilds.values().filter(|g| usable(g.info.id)).collect();
+    let hide = state.settings.features.hide_locked_emojis;
+    let mut guilds: Vec<_> = instance.guilds.values().collect();
     guilds.sort_by_key(|g| (Some(g.info.id) != here, g.info.name.to_lowercase()));
     let pack = |g: &turbocord_core::state::GuildState| {
         // Lottie animations cannot be drawn: nobody could tell them apart.
         let drawn = g.info.stickers.iter().filter_map(|s| {
             let image = images::sticker(instance, s)?;
-            Some((s.id, TileItem { image, label: s.name.clone().into(), favourite: false }))
+            let locked = rules.sticker(g, s).map(|l| emoji::reason(l, lang));
+            let tile = TileItem { image, label: s.name.clone().into(), favourite: false, locked };
+            (tile.locked.is_none() || !hide).then_some((s.id, tile))
         });
         Pack {
             name: g.info.name.clone().into(),
@@ -497,7 +499,8 @@ impl Stickers {
                 cx.notify();
             }
         });
-        let packs = cx.core().read(|s| packs(s, channel));
+        let lang = cx.lang();
+        let packs = cx.core().read(|s| packs(s, channel, lang));
         Self { chosen, query, packs, selected: 0, scroll: UniformListScrollHandle::new(), _typed: typed }
     }
 }

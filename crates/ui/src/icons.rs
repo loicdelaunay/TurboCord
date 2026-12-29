@@ -150,6 +150,7 @@ glyphs! {
     Extension = "extension" 0 "extension",
     Shield = "shield" 0 "shield",
     Keyboard = "keyboard" 0 "keyboard",
+    KeyboardOff = "keyboard_off" 0 "keyboard_off",
     Language = "language" 0 "language",
     Speed = "speed" 0 "speed",
     Network = "lan" 0 "lan",
