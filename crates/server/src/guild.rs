@@ -23,6 +23,9 @@ pub struct GuildState {
 pub struct MemberState {
     pub roles: Box<[Snowflake]>,
     timeout_until: u64,
+    /// Decided by a moderator, in any voice channel.
+    pub mute: bool,
+    pub deaf: bool,
     /// In lower case, to sort the member list.
     pub sort_name: Box<str>,
 }
@@ -48,16 +51,19 @@ impl GuildState {
             roles.entry(user).or_default().push(role);
         }
         let members = conn.all(
-            "SELECT m.user_id, coalesce(m.nick, u.global_name, u.username), coalesce(m.timeout_until, 0)
+            "SELECT m.user_id, coalesce(m.nick, u.global_name, u.username), coalesce(m.timeout_until, 0), m.mute, m.deaf
              FROM members m JOIN users u ON u.id = m.user_id WHERE m.guild_id = ?",
             [id.db()],
-            |r| Ok((r.id(0)?, r.get::<_, String>(1)?.to_lowercase(), r.uint(2)?)),
+            |r| {
+                let name = r.get::<_, String>(1)?.to_lowercase();
+                Ok((r.id(0)?, name, r.uint(2)?, r.get(3)?, r.get(4)?))
+            },
         )?;
         let members = members
             .into_iter()
-            .map(|(user, name, timeout_until)| {
+            .map(|(user, name, timeout_until, mute, deaf)| {
                 let roles = roles.remove(&user).unwrap_or_default().into();
-                (user, MemberState { roles, timeout_until, sort_name: name.into() })
+                (user, MemberState { roles, timeout_until, mute, deaf, sort_name: name.into() })
             })
             .collect();
         Ok(Some(Self {

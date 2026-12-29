@@ -8,6 +8,7 @@ use crate::{
     id::{hex, now_ms, random},
     rest,
     store::{self, RowExt, Sql, ToDb},
+    voice,
 };
 use serde::Serialize;
 use std::{
@@ -94,7 +95,8 @@ pub fn open(tx: &mut Tx, token: &str, presence: Option<(Status, Vec<Activity>)>)
             guilds: guilds.iter().map(|g| tx.app.hub.presences(others(g))).collect(),
             friends: tx.app.hub.presences(friends.iter().copied()),
         },
-        merged_members: vec![Vec::new(); guilds.len()],
+        // Those in a voice channel are shown before the member list is asked for.
+        merged_members: ready.guilds.iter().map(|g| people_in_voice(tx, g.as_ref())).collect::<Result<_>>()?,
         lazy_private_channels: Vec::new(),
     };
 
@@ -106,12 +108,20 @@ pub fn open(tx: &mut Tx, token: &str, presence: Option<(Status, Vec<Activity>)>)
     Ok(Opened { session, ready, supplemental })
 }
 
-/// A guild with the channels and threads `user` may see.
+/// The members in the voice channels of a guild, among those that are shown.
+pub fn people_in_voice(cx: &crate::app::Ctx, guild: Option<&Guild>) -> Result<Vec<Member>> {
+    let states = guild.map_or(&[][..], |g| &g.voice_states);
+    states.iter().filter_map(|s| voice::states::member_of(cx, s).transpose()).map(|m| Ok(*m?)).collect()
+}
+
+/// A guild with the channels, voice states and threads `user` may see.
 pub fn visible_guild(cx: &crate::app::Ctx, state: &crate::guild::GuildState, user: Snowflake) -> Result<Option<Guild>> {
     let Some(mut guild) = store::guild(cx, state.id)? else { return Ok(None) };
     guild.channels = store::guild_channels(cx, state.id)?;
     guild.channels.retain(|c| state.can_see(user, c.id));
     guild.threads = cx.active_threads(state, user, None)?;
+    let there = |s: &VoiceState| s.guild_id == Some(state.id) && s.channel_id.is_some_and(|c| state.can_see(user, c));
+    guild.voice_states = cx.app.hub.voices(there).into_iter().map(|v| v.state).collect();
     guild.guild_scheduled_events = rest::current_events(cx, state.id)?;
     guild.joined_at = store::member(cx, state.id, user)?.and_then(|m| m.joined_at);
     Ok(Some(guild))

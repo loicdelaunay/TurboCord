@@ -59,8 +59,15 @@ impl TestServer {
     }
 
     pub async fn login(&self, name: &str) -> Client {
+        self.login_from(name, "").await
+    }
+
+    /// From an address that a trusted proxy would tell.
+    pub async fn login_from(&self, name: &str, address: &str) -> Client {
         let mut client = self.anonymous();
-        let body = client.post("/auth/login", json!({"login": name, "password": PASSWORD})).await.ok();
+        let request = client.http.post(format!("{}/api/v9/auth/login", self.url)).header("x-forwarded-for", address);
+        let request = request.json(&json!({"login": name, "password": PASSWORD}));
+        let body = client.reply(request).await.ok();
         client.token = Some(body["token"].as_str().unwrap().to_owned());
         client.id = body["user_id"].as_str().unwrap().to_owned();
         client

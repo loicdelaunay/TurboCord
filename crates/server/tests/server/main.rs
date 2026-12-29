@@ -2,6 +2,7 @@
 
 mod accounts;
 mod administration;
+mod caller;
 mod chat;
 mod events;
 mod files;
@@ -12,4 +13,5 @@ mod moderation;
 mod privacy;
 mod security;
 mod social;
+mod voice;
 mod webhooks;

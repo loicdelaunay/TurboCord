@@ -14,6 +14,6 @@ COPY --from=build --chown=nonroot:nonroot /out /
 ENV TURBOCORD_DATA_DIR=/data
 WORKDIR /data
 VOLUME /data
-EXPOSE 80 443
+EXPOSE 80 443 443/udp
 ENTRYPOINT ["turbocord-server"]
 CMD ["run"]

@@ -386,7 +386,14 @@ axum et SQLite (WAL, un écrivain, trois lecteurs) dans un seul binaire ; le sch
 - Les permissions viennent d'un instantané en mémoire de chaque guilde, remplacé après chaque
   changement. Un salon caché répond comme un salon qui n'existe pas.
 - Aucun minuteur : la fin des mises en sourdine, des archives et des évènements se calcule à
-  la lecture.
+  la lecture. Les appels font exception : quelques attentes uniques (une réponse, une reprise),
+  aucune qui se répète, et rien du tout sans appel.
+- `voice` n'existe qu'en mémoire : un redémarrage met fin aux appels. Les places dans les salons
+  (`voice::states`) changent pendant que l'écrivain est retenu, comme le reste, et sont jugées de
+  nouveau chaque fois que leur guilde change. Un thread attend les paquets (`voice::relay`) et
+  jamais une base de données : l'autre côté écrit les permissions dans sa table. `voice::dave`
+  décide du chiffrement sans réseau ni horloge. Les verrous se prennent dans l'ordre : l'écrivain,
+  le hub, les appels, puis le relais, jamais à rebours.
 - Toute action sur une guilde passe par `Tx::audit` ou `Tx::audit_change`, conservée 90 jours.
 - Une action sensible appelle `Ctx::require_mfa`. Les tickets et les preuves sont signés, pas
   stockés.

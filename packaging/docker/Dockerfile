@@ -17,6 +17,6 @@ COPY --from=folders --chown=65532:65532 /data /data
 # The configuration and the data are looked for here.
 WORKDIR /data
 VOLUME /data
-EXPOSE 80 443
+EXPOSE 80 443 443/udp
 ENTRYPOINT ["/usr/local/bin/turbocord-server"]
 CMD ["run"]

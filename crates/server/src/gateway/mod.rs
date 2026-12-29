@@ -1,7 +1,7 @@
 //! The WebSocket side: one task per connection.
 
 mod ready;
-pub use ready::visible_guild;
+pub use ready::{people_in_voice, visible_guild};
 pub mod session;
 
 use crate::{
@@ -11,6 +11,7 @@ use crate::{
     limit, member_list,
     net::ClientIp,
     store::{self, Sql, ToDb},
+    voice,
 };
 use axum::{
     extract::{
@@ -339,6 +340,10 @@ async fn serve(app: &Arc<App>, link: &mut Link, session: &Arc<Session>, epoch: u
                     app.presence_changed(session.user);
                 }
             }
+            4 => {
+                let wanted = parse(frame.d)?;
+                reply(voice::states::update(app, session, wanted).await)?;
+            }
             8 => {
                 let request = parse(frame.d)?;
                 reply(request_members(app, session, request).await)?;
@@ -351,7 +356,7 @@ async fn serve(app: &Arc<App>, link: &mut Link, session: &Arc<Session>, epoch: u
                 let SubscribeBulk { subscriptions } = parse(frame.d)?;
                 reply(subscribe(app, session, subscriptions).await)?;
             }
-            // Voice, streams, activities...: not offered here.
+            // Calls, streams, activities...: not offered here.
             _ => {}
         }
     }
@@ -386,18 +391,23 @@ fn end(app: &Arc<App>, session: &Arc<Session>, epoch: u64, resumable: bool) {
         return;
     }
     if !resumable {
-        if app.hub.close(session) {
-            app.presence_changed(session.user);
-        }
+        close(app, session);
         return;
     }
     let (app, session) = (app.clone(), session.clone());
     tokio::spawn(async move {
         tokio::time::sleep(RESUME_WINDOW).await;
-        if session.abandoned(epoch) && app.hub.close(&session) {
-            app.presence_changed(session.user);
+        if session.abandoned(epoch) {
+            close(&app, &session);
         }
     });
+}
+
+fn close(app: &Arc<App>, session: &Session) {
+    if app.hub.close(session) {
+        app.presence_changed(session.user);
+    }
+    voice::states::session_ended(app, session);
 }
 
 // ---- Members --------------------------------------------------------------

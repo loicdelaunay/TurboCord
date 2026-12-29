@@ -50,6 +50,8 @@ pub const CHANNEL: &[&str] = &[
     "default_forum_layout",
     "default_reaction_emoji",
     "flags",
+    "bitrate",
+    "user_limit",
 ];
 pub const THREAD: &[&str] =
     &["name", "type", "archived", "locked", "auto_archive_duration", "rate_limit_per_user", "applied_tags"];

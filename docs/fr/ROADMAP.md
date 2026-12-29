@@ -2,22 +2,22 @@
 
 [English](../ROADMAP.md)
 
-Ce qui est décidé et pas encore commencé, dans l'ordre prévu. Ce qui existe déjà est
-décrit dans le [README](README.md).
+Ce qui est décidé et pas encore terminé, dans l'ordre prévu. Ce qui est coché est fait. Ce qui
+existe déjà est décrit dans le [README](README.md).
 
 Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.md).
 
 ## 1. La voix
 
 **Serveur (`turbocord-server`)**
-- [ ] Salons vocaux : entrer, sortir, voir qui est là, déplacer et déconnecter quelqu'un
-- [ ] Connexion vocale compatible avec le protocole de Discord : la même application doit
+- [x] Salons vocaux : entrer, sortir, voir qui est là, déplacer et déconnecter quelqu'un
+- [x] Connexion vocale compatible avec le protocole de Discord : la même application doit
       marcher des deux côtés
-- [ ] Relais du son sans le décoder ni le mélanger, pour qu'un petit VPS suffise
+- [x] Relais du son sans le décoder ni le mélanger, pour qu'un petit VPS suffise
 - [ ] Appels en message privé et en groupe
-- [ ] Permissions : se connecter, parler, couper le micro ou le son des autres, priorité
-- [ ] Limites réglables : débit, nombre de personnes par salon et pour tout le serveur
-- [ ] Port UDP à ouvrir : Docker, systemd, pare-feu, et le guide d'hébergement
+- [x] Permissions : se connecter, parler, couper le micro ou le son des autres, priorité
+- [x] Limites réglables : débit, nombre de personnes par salon et pour tout le serveur
+- [x] Port UDP à ouvrir : Docker, systemd, pare-feu, et le guide d'hébergement
 
 **Application**
 - [ ] Rejoindre un salon vocal sur Discord et sur votre serveur, chacun par sa propre

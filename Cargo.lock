@@ -10173,6 +10173,7 @@ dependencies = [
  "axum-server",
  "base64 0.22.1",
  "clap",
+ "davey",
  "flate2",
  "futures",
  "getrandom 0.4.4",
@@ -10183,10 +10184,12 @@ dependencies = [
  "parking_lot",
  "reqwest 0.13.5",
  "rusqlite",
+ "rustix",
  "rustls-acme",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "tempfile",
  "time",
  "tokio",
@@ -10197,6 +10200,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "turbocord-model",
+ "turbocord-rtp",
  "zstd",
 ]
 

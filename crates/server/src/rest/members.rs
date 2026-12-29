@@ -12,6 +12,7 @@ use crate::{
     limit,
     messages::Draft,
     store::{self, RowExt, Sql, ToDb},
+    voice::states::{Change, Moderation},
 };
 use axum::{
     Json, Router,
@@ -414,6 +415,38 @@ struct EditMember {
     roles: Option<Vec<Snowflake>>,
     #[serde(deserialize_with = "double_option")]
     communication_disabled_until: Option<Option<String>>,
+    // Only for someone who is in a voice channel.
+    mute: Option<bool>,
+    deaf: Option<bool>,
+    #[serde(deserialize_with = "double_option")]
+    channel_id: Option<Option<Snowflake>>,
+}
+
+/// Mutes, deafens, moves or disconnects someone who is in a voice channel.
+fn moderate(tx: &mut Tx, me: &Login, guild: &GuildState, user: Snowflake, asked: &Moderation) -> Result<()> {
+    let there = asked.check(tx, guild, me.user, user)?;
+    let mut changes = Vec::new();
+    for (key, old, new) in [("mute", there.mute, asked.mute), ("deaf", there.deaf, asked.deaf)] {
+        let Some(new) = new.filter(|new| *new != old) else { continue };
+        let sql = format!("UPDATE members SET {key} = ? WHERE guild_id = ? AND user_id = ?");
+        tx.run(&sql, (new, guild.id.db(), user.db()))?;
+        changes.push(json!({"key": key, "old_value": old, "new_value": new}));
+    }
+    if !changes.is_empty() {
+        tx.audit(me, guild.id, action::MEMBER_UPDATE, user, changes, Value::Null)?;
+    }
+    match asked.channel {
+        Some(Some(channel)) if there.channel_id != Some(channel) => {
+            tx.voice(Change::Move { user, channel });
+            let options = json!({"channel_id": channel, "count": "1"});
+            tx.audit(me, guild.id, action::MEMBER_MOVE, user, Vec::new(), options)
+        }
+        Some(None) => {
+            tx.voice(Change::Leave { user });
+            tx.audit(me, guild.id, action::MEMBER_DISCONNECT, user, Vec::new(), json!({"count": "1"}))
+        }
+        _ => Ok(()),
+    }
 }
 
 async fn edit(
@@ -455,6 +488,10 @@ async fn edit(
             for role in &roles {
                 tx.run("INSERT OR IGNORE INTO member_roles VALUES (?, ?, ?)", [id.db(), user.db(), role.db()])?;
             }
+        }
+        let asked = Moderation { mute: e.mute, deaf: e.deaf, channel: e.channel_id };
+        if !asked.is_empty() {
+            moderate(tx, &me, &guild, user, &asked)?;
         }
         let new = tx.member_changed(id, user)?;
         tx.audit_member(&me, id, old.as_ref(), &new)?;

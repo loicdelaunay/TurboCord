@@ -2,7 +2,7 @@
 
 [English](../VOICE.md)
 
-État : plan du 29 décembre 2026, corrigé après relecture. Déjà faits : les paquets (`crates/rtp`), les messages (`turbocord_model::voice`) et les signatures ci-dessous ; personne ne peut encore se parler. **(U)** marque ce qui n'est connu que par une documentation non officielle et par d'autres clients.
+État : plan du 29 décembre 2026, corrigé après relecture. Déjà faits : les paquets (`crates/rtp`), les messages (`turbocord_model::voice`), les signatures ci-dessous, et le serveur pour les salons vocaux (étape 1) ; l'application ne sait pas encore y entrer. **(U)** marque ce qui n'est connu que par une documentation non officielle et par d'autres clients.
 
 ## Décisions
 
@@ -10,7 +10,7 @@
 |---|---|---|
 | Protocole | Celui de Discord, natif, des deux côtés : gateway vocale v8, RTP sur UDP, sans WebRTC | Une seule implémentation, testée sur notre propre serveur |
 | Chiffrement | DAVE v1 (de bout en bout) obligatoire ; seule exception, un salon de scène sur Discord, affiché comme « non chiffré » | Discord l'exige depuis mars 2026 |
-| Bibliothèques DAVE | Client : `davey` au commit 7ef629c, copié dans [vendor/davey](../../vendor/davey/README.md) jusqu'à ce qu'une version suive la 0.2.1. Serveur : environ 110 lignes sur `aws-lc-rs` | La 0.2.1 échoue à notre `cargo deny` avec 5 avis de sécurité ; ce commit passe |
+| Bibliothèques DAVE | Client : `davey` au commit 7ef629c, copié dans [vendor/davey](../../vendor/davey/README.md) jusqu'à ce qu'une version suive la 0.2.1. Serveur : notre propre service de distribution sur `aws-lc-rs`, qui ne détient aucune clé du groupe | La 0.2.1 échoue à notre `cargo deny` avec 5 avis de sécurité ; ce commit passe |
 | Relais | Le nôtre, dans `turbocord-server`, un port UDP, un thread bloquant | Un seul programme, aucun travail quand personne ne parle |
 | Son | `cpal`, `opus`, `neteq`, `sonora` (écho), `nnnoiseless` (bruit) | Mesuré ; seule libopus est en C |
 | Vidéo | H.264 seulement au début ; codec du système, sinon OpenH264 de Cisco téléchargé avec votre accord, dans un processus à part | La vidéo d'un inconnu ne doit ni planter l'application ni en prendre le contrôle |
@@ -46,13 +46,14 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 - **`video`** (nouveau, étape 6) : capture, H.264, conversion. `moq-video` reste derrière nos propres types.
 - **`core::call`** : rejoindre, se déplacer, sonner, couper le micro, se reconnecter. L'état montre qui est là, qui parle, depuis quand, et si l'appel est chiffré. Un appel continue fenêtre fermée, et aucune mise à jour ne redémarre l'application pendant ce temps.
 - **`app`** dessine et demande. Les extensions ne reçoivent ni son, ni image, ni clé.
-- **`server::voice`** : états dans le hub, WebSocket vocal, service DAVE, relais. Il ne décode ni ne mélange jamais. Les nouvelles guildes donnent désormais à tout le monde la vidéo et la détection de la voix (`DEFAULT_EVERYONE`) ; l'étape 1 doit les ajouter aux guildes qui existent.
+- **`server::voice`** : `states` (qui est où, dans le hub), `socket` (WebSocket vocal), `dave` et `mls` (service de chiffrement), `relay`. Il ne décode ni ne mélange jamais. Tout le monde a la vidéo et la détection de la voix dans les nouvelles guildes (`DEFAULT_EVERYONE`), et dans celles qui existaient (`005.sql`).
 
 ## Entre le client et le serveur
 
 **Gateway principale**, du client au serveur : 4 `{guild_id?, channel_id?, self_mute, self_deaf, self_video}` ; 13 `{channel_id}` (U) ; partages : 18 créer, 19 arrêter, 20 regarder, 21 le serveur ne répond pas, 22 mettre en pause (U).
 Du serveur au client : `VOICE_STATE_UPDATE` ; `VOICE_SERVER_UPDATE {token, guild_id | channel_id, endpoint}` (`endpoint: null` : partir et attendre le suivant) ; `CALL_CREATE`, `CALL_UPDATE`, `CALL_DELETE`, `STREAM_CREATE`, `STREAM_SERVER_UPDATE`, `STREAM_UPDATE`, `STREAM_DELETE` (U).
 Un partage se nomme `guild:G:C:U` ou `call:C:U` (U). Le bit de capacité 12 annonce les appels déjà en cours (U).
+Notre serveur répond à l'opération 4 par les deux évènements, dans cet ordre. Le même état envoyé deux fois, ou une fois la connexion vocale perdue, demande une autre connexion. Ce qui est refusé (pas de permission, salon plein) ne reçoit pas de réponse. Une seule place par compte : un autre appareil la prend.
 **REST** (U) : `GET /channels/{id}/call`, `POST …/call/ring`, `…/stop-ringing`. Officiel : `PATCH /guilds/{id}/members/{id} {mute, deaf, channel_id}`.
 
 **WebSocket vocal** : `wss://{endpoint}?v=8`. Le nôtre est `host/voice`, sur le port HTTPS.
@@ -65,13 +66,15 @@ Un partage se nomme `guild:G:C:U` ou `call:C:U` (U). Le bit de capacité 12 anno
 **Les messages DAVE** sont binaires. Serveur : `u16 séquence, u8 op, contenu` ; client : `u8 op, contenu`.
 25 expéditeur externe ; 26 KeyPackage nu ; 27 `u8` 0 ajouter ou 1 révoquer, puis un vecteur ; 28 commit, puis welcome s'il y en a un ; 29 `u16 transition`, commit ; 30 `u16 transition`, welcome.
 
-- Après l'op 1, le serveur envoie 4, 11 et 25, dans cet ordre.
+- Après l'op 1, le serveur envoie 4, 11 et 25, dans cet ordre, puis les dernières op 5 et 12 des autres. Il n'envoie ni son ni image à qui n'a pas encore de clé.
 - Le premier commit qui nomme exactement les propositions ouvertes gagne. L'op 22 part quand tous ont répondu 23 ou 31, ou au bout de 2 s.
 - **Une seule transition à la fois** : les arrivées et les départs attendent l'op 22 en cours, puis partent ensemble. Une transition déjà annoncée n'est jamais abandonnée.
 - Une révocation ne va qu'à ceux qui ont reçu la proposition.
-- **Un commit refusé** : op 31 avant l'op 23. S'il vient de moins de la moitié des autres : seule la personne qui le signale est retirée puis ajoutée de nouveau. De la moitié ou plus, ou sans commit valable en 5 s : un nouveau groupe pour tous (24, epoch 1), et les commits suivants de cet auteur sont ignorés, sans l'expulser. Une op 31 après l'op 23 veut seulement dire « je ne peux pas déchiffrer » et n'accuse personne.
+- **Un commit refusé** : op 31 avant l'op 23. S'il vient de moins de la moitié des autres : seule la personne qui le signale est retirée puis ajoutée de nouveau. De la moitié ou plus, ou sans commit valable en 5 s : un nouveau groupe pour tous (24, epoch 1), et les commits suivants de cet auteur sont ignorés, sans l'expulser. Une op 31 après l'op 23 veut seulement dire « je ne peux pas déchiffrer » et n'accuse personne. Quand quelques personnes seulement refusent, un autre auteur est préféré une fois. Chacun a droit à 6 refus par minute ; les suivants ne comptent que comme une réponse.
+- **Les KeyPackages sont comptés** : un est dû en arrivant, après une op 24 et après une op 31. Un ancien peut être encore en route quand on en demande un autre : seul le dernier sert, ou ce qu'il y a au bout de 2 s.
 - S'il ne reste qu'une personne : 24 avec epoch 1, puis 21 avec la transition 0.
 - Le groupe MLS est le salon ; pour un partage, `rtc_server_id - 1` (U).
+- Un token attend 60 s, une connexion interrompue 30 s, pendant lesquelles le son continue. Une personne affichée dans un salon sans y être connectée le quitte au bout de 60 s.
 - Reprenez en dessous de 4000 et sur 4015 ; redemandez à la gateway principale sur 4006 et 4009 ; attendez un déplacement sur 4014 ; arrêtez sur 4004, 4016, 4017, 4021 et 4022.
 
 **UDP**, 443 par défaut (`voice.port`, `voice.address`) :
@@ -84,7 +87,7 @@ Un partage se nomme `guild:G:C:U` ou `call:C:U` (U). Le bit de capacité 12 anno
 
 **À nous seulement**, utilisé quand l'op 2 l'annonce dans `turbocord: {proof, tunnel_token}`, jamais envoyé à Discord :
 
-- une preuve aléatoire de 16 octets, à la fin du champ d'adresse de la réponse de découverte, répétée dans l'op 1 sous le nom `data.proof` (en hexadécimal) ;
+- une preuve de 16 octets, différente pour chaque adresse, à la fin du champ d'adresse de la réponse de découverte (les clients doivent s'arrêter au premier zéro, comme documenté), répétée dans l'op 1 sous le nom `data.proof` (en hexadécimal) ;
 - là où l'UDP est bloqué, un WebSocket sur `{endpoint}/tunnel` qui transporte les mêmes datagrammes, découverte comprise, un par message binaire. Son premier message est le texte de `tunnel_token`. Le chemin est choisi avant l'op 1, qui n'est envoyée qu'une fois.
 
 ## Sécurité
@@ -103,7 +106,7 @@ Un partage se nomme `guild:G:C:U` ou `call:C:U` (U). Le bit de capacité 12 anno
 
 ## Budget
 
-Mesuré sur un Xeon partagé à 2,6 GHz sans carte son, programmes entiers en `opt-level = 3` ; serveur en boucle locale.
+Mesuré sur un Xeon partagé à 2,6 GHz sans carte son, programmes entiers en `opt-level = 3` ; serveur tel que publié, en boucle locale, 29 décembre 2026 (`measure_fifty_people` dans ses tests).
 
 | | Limite | Mesuré |
 |---|---|---|
@@ -113,7 +116,7 @@ Mesuré sur un Xeon partagé à 2,6 GHz sans carte son, programmes entiers en `o
 | Après l'appel | 0 % | moins de 0,01 % |
 | Mémoire du client | +20 Mo pour le son, +50 Mo pour la vidéo | 7–16 ; 32–40 |
 | Programme du client | +5 Mo pour le son | non mesuré |
-| Serveur, 50 personnes, 3 qui parlent | 15 % d'un cœur de VPS, 20 Mo | 4,2–4,8 % ; mémoire non mesurée |
+| Serveur, 50 personnes, 3 qui parlent | 15 % d'un cœur de VPS, 20 Mo | 2,6 %, +9 Mo, tout le son arrivé |
 
 Bande passante (calculée) : 14 Mb/s pour 50 personnes en vocal ; 43 Mb/s pour un partage à 4 Mb/s avec 10 spectateurs, 107 avec 25.
 Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 à 4 Mb/s, 80 Mb/s au total ; la vidéo est refusée avant que la voix n'en souffre.
@@ -123,7 +126,7 @@ Par défaut : 25 personnes par salon, 100 par serveur, son à 64 kb/s, 1080p30 �
 
 Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, un micro synthétique (une note par personne) et un relais UDP qui perd, retarde et mélange les paquets à partir d'une graine fixe. La CI vérifie des comptes et des plafonds généreux ; les limites de processeur se mesurent sur une machine connue.
 
-1. **Relais.** `rtp`, `server::voice`, états, permissions. *Terminé quand* discord.js non modifié, la `libdave` actuelle et `davey` s'entendent à travers les arrivées, les reprises, les révocations, un commit que tous refusent, un membre qui ne répond jamais et de fausses op 31 ; et quand les lecteurs résistent aux données aléatoires.
+1. **Relais** (fait). `rtp`, `server::voice`, états, permissions, déplacer et déconnecter, limites, Docker et le guide. Le tunnel, les salons d'inactivité (AFK) et les évènements dans un salon vocal n'y sont pas. *Terminé quand* discord.js non modifié, la `libdave` actuelle et `davey` s'entendent à travers les arrivées, les reprises, les révocations, un commit que tous refusent, un membre qui ne répond jamais et de fausses op 31 ; et quand les lecteurs résistent aux données aléatoires.
 2. **Connexion.** `client::voice`. *Terminé quand* deux clients échangent toutes leurs trames et survivent à une coupure et à un endpoint nul ; et quand une clé manquante est signalée comme une erreur.
 3. **Son et salons.** Appareils, test du micro, seuil de la voix, touche pour parler dans la fenêtre, se couper ou couper une personne, volumes, sons d'arrivée et de départ, ordinateur gardé éveillé, nombre de places, mentions des licences, texte de macOS pour le micro. *Terminé quand* chaque note ressort chez les autres, avec moins de 1 % de son inventé sur un réseau propre et moins de 5 % avec 5 % de pertes.
 4. **Vie réelle.** Déplacer et déconnecter quelqu'un, limites, repli sur le WebSocket, touche globale pour parler là où le système le permet, Docker (`443:443/udp`), pare-feu, guide (l'UDP 443 est peut-être déjà pris par un proxy en HTTP/3). *Terminé quand* un appel marche avec l'UDP bloqué. **Première version publiée : les salons vocaux.**

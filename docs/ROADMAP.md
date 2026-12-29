@@ -2,22 +2,22 @@
 
 [Français](fr/ROADMAP.md)
 
-What is decided and not started yet, in the order planned. What exists already is described
-in the [README](../README.md).
+What is decided and not finished yet, in the order planned. What is ticked is done. What exists
+already is described in the [README](../README.md).
 
 How it will be done, in which order and with what limits: [the plan](VOICE.md).
 
 ## 1. Voice
 
 **Server (`turbocord-server`)**
-- [ ] Voice channels: joining, leaving, seeing who is there, moving and disconnecting people
-- [ ] A voice connection compatible with the protocol of Discord: the same application must
+- [x] Voice channels: joining, leaving, seeing who is there, moving and disconnecting people
+- [x] A voice connection compatible with the protocol of Discord: the same application must
       work on both sides
-- [ ] Sound relayed without decoding nor mixing it, so that a small VPS is enough
+- [x] Sound relayed without decoding nor mixing it, so that a small VPS is enough
 - [ ] Calls in private messages and groups
-- [ ] Permissions: connecting, speaking, muting and deafening others, priority
-- [ ] Limits to set: bitrate, number of people in a channel and on the whole server
-- [ ] A UDP port to open: Docker, systemd, firewall, and the hosting guide
+- [x] Permissions: connecting, speaking, muting and deafening others, priority
+- [x] Limits to set: bitrate, number of people in a channel and on the whole server
+- [x] A UDP port to open: Docker, systemd, firewall, and the hosting guide
 
 **Application**
 - [ ] Joining a voice channel on Discord and on your own server, each over its own

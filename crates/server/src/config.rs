@@ -30,6 +30,7 @@ pub struct Config {
     pub acme: Acme,
     pub registration: Registration,
     pub limits: Limits,
+    pub voice: Voice,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
@@ -66,6 +67,27 @@ pub struct Limits {
     pub guilds_per_user: u32,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Voice {
+    pub enabled: bool,
+    /// UDP. 443 unless set, or that of HTTP on a server for this machine only.
+    pub port: Option<u16>,
+    /// Where the packets of clients go, by name or by number. The address of the server unless set.
+    pub address: Option<String>,
+    /// In a voice channel at the same time, on the whole server.
+    pub people: u32,
+    pub people_per_channel: u32,
+    /// Everything that calls may send. Video stops before sound does.
+    pub total_mbps: u32,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self { enabled: true, port: None, address: None, people: 100, people_per_channel: 25, total_mbps: 80 }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -81,6 +103,7 @@ impl Default for Config {
             acme: Acme::default(),
             registration: Registration::default(),
             limits: Limits::default(),
+            voice: Voice::default(),
         }
     }
 }
@@ -163,6 +186,12 @@ impl Config {
         {
             bail!("public_url must start with https:// or http://");
         }
+        if self.voice.address.as_ref().is_some_and(|a| a.is_empty() || a.contains(['/', ' ', '['])) {
+            bail!("voice.address must be a bare address or DNS name, without a port");
+        }
+        if !(1..=99).contains(&self.voice.people_per_channel) {
+            bail!("voice.people_per_channel must be between 1 and 99");
+        }
         Ok(())
     }
 
@@ -191,6 +220,26 @@ impl Config {
             (None, None) => format!("http://{local}"),
         };
         Urls { ws: http.replacen("http", "ws", 1), http }
+    }
+
+    /// Where calls listen. A reverse proxy only passes HTTPS on: behind one they still come
+    /// straight to this machine, from everywhere.
+    pub fn voice_bind_address(&self, http: SocketAddr) -> SocketAddr {
+        let public = self.domain.is_some() || self.public_url.is_some();
+        let ip = if public && http.ip().is_loopback() { Ipv6Addr::UNSPECIFIED.into() } else { http.ip() };
+        (ip, self.voice.port.unwrap_or(if public { 443 } else { http.port() })).into()
+    }
+
+    /// The name or address that leads the packets of calls here.
+    pub fn voice_host(&self, urls: &Urls) -> String {
+        if let Some(address) = &self.voice.address {
+            return address.clone();
+        }
+        let authority = urls.http.split("://").nth(1).unwrap_or_default().split('/').next().unwrap_or_default();
+        match authority.strip_prefix('[').and_then(|a| a.split_once(']')) {
+            Some((v6, _)) => v6.to_owned(),
+            None => authority.split(':').next().unwrap_or_default().to_owned(),
+        }
     }
 
     pub fn database(&self) -> PathBuf {
@@ -254,6 +303,27 @@ mod tests {
         let c = parse("", &env).unwrap();
         assert!(!c.automatic_https() && c.bind_address().ip().is_unspecified());
         assert_eq!(c.trusted_proxies.len(), 1);
+    }
+
+    #[test]
+    fn calls_are_reached_without_the_proxy() {
+        let at = |text: &str, http: &str| {
+            let c = parse(text, &[]).unwrap();
+            let http = http.parse().unwrap();
+            (c.voice_bind_address(http).to_string(), c.voice_host(&c.urls(http)))
+        };
+        let expected = |bind: &str, host: &str| (bind.to_owned(), host.to_owned());
+        assert_eq!(at("", "127.0.0.1:3080"), expected("127.0.0.1:3080", "127.0.0.1"));
+        let domain = "domain = 'chat.example.org'";
+        assert_eq!(at(domain, "[::]:443"), expected("[::]:443", "chat.example.org"));
+        let proxied = format!("{domain}\ntls = 'off'\n[voice]\nport = 50000\naddress = '203.0.113.7'");
+        assert_eq!(at(&proxied, "127.0.0.1:3080"), expected("[::]:50000", "203.0.113.7"));
+        let home = "public_url = 'http://192.168.1.2:3080'\nbind = '0.0.0.0:3080'\nallow_plain_http = true";
+        assert_eq!(at(home, "0.0.0.0:3080"), expected("0.0.0.0:443", "192.168.1.2"));
+        assert_eq!(at("public_url = 'http://[fd00::1]:80/'", "127.0.0.1:80").1, "fd00::1");
+        assert!(parse("[voice]\naddress = '203.0.113.7:443/'", &[]).is_err());
+        assert!(parse("[voice]\npeople_per_channel = 0", &[]).is_err());
+        assert!(!parse("", &[("TURBOCORD_VOICE__ENABLED", "false")]).unwrap().voice.enabled);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use crate::{
     media::Cache,
     mfa::Signer,
     store::{self, RowExt, Sql, ToDb},
+    voice::{self, Voice},
 };
 use anyhow::Context;
 use rusqlite::{Connection, TransactionBehavior};
@@ -73,10 +74,11 @@ pub struct App {
     pub imaging: Arc<Semaphore>,
     /// Guilds whose member list is about to be recomputed.
     pub stale_lists: parking_lot::Mutex<BTreeSet<Snowflake>>,
+    pub voice: Voice,
 }
 
 impl App {
-    pub fn open(config: Config, urls: Urls, worker: u8) -> anyhow::Result<Self> {
+    pub fn open(config: Config, urls: Urls, worker: u8, voice: Voice) -> anyhow::Result<Self> {
         std::fs::create_dir_all(config.files())
             .with_context(|| format!("cannot create {}", config.files().display()))?;
         restrict(&config.data_dir)?;
@@ -99,6 +101,7 @@ impl App {
             hashing: Semaphore::new(2),
             imaging: Arc::new(Semaphore::new(1)),
             stale_lists: Default::default(),
+            voice,
             config,
         })
     }
@@ -142,13 +145,16 @@ impl App {
         let cx = Ctx { app: self, conn: &conn };
         for (id, state) in reloaded {
             for revealed in self.hub.replace_guild(id, state)? {
-                let Some(guild) = self.hub.guild(id) else { continue };
+                voice::states::reveal(&cx, revealed.user, &revealed.hidden, false)?;
+                let Some(guild) = self.hub.guild(id).filter(|_| !revealed.channels.is_empty()) else { continue };
+                voice::states::reveal(&cx, revealed.user, &revealed.channels, true)?;
                 let threads = cx.active_threads(&guild, revealed.user, Some(&revealed.channels))?;
                 let members = Some(threads.iter().filter_map(|t| t.member.as_deref().cloned()).collect());
                 let sync =
                     gateway::ThreadListSync { guild_id: id, channel_ids: Some(revealed.channels), threads, members };
                 self.hub.publish(&Audience::user(revealed.user), &Packet::new("THREAD_LIST_SYNC", &sync)?);
             }
+            voice::states::review(&cx, id)?;
             self.refresh_lists(id);
         }
         for user in effects.friends {
@@ -156,6 +162,9 @@ impl App {
         }
         for (audience, packet) in effects.events {
             self.hub.publish(&audience, &packet);
+        }
+        for change in effects.voices {
+            voice::states::apply(&cx, change)?;
         }
         drop(conn);
         for file in effects.files {
@@ -374,6 +383,7 @@ struct Effects {
     friends: BTreeSet<Snowflake>,
     events: Vec<(Audience, Arc<Packet>)>,
     files: Vec<PathBuf>,
+    voices: Vec<voice::states::Change>,
 }
 
 /// A write in progress. Its effects only happen if it succeeds.
@@ -399,6 +409,10 @@ impl Tx<'_> {
     /// that appear or vanish for someone are announced to them on their own.
     pub fn touch(&mut self, guild: Snowflake) {
         self.effects.guilds.insert(guild);
+    }
+
+    pub fn voice(&mut self, change: voice::states::Change) {
+        self.effects.voices.push(change);
     }
 
     pub fn touch_friends(&mut self, user: Snowflake) {

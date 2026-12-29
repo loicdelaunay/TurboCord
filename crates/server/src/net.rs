@@ -1,6 +1,6 @@
 //! Listening sockets, HTTPS certificates and client addresses.
 
-use crate::{app::App, config::Config, error::Error, limit::address_key, rest};
+use crate::{app::App, config::Config, error::Error, limit::address_key, rest, voice::Relay};
 use anyhow::{Context, Result};
 use axum::{
     Router,
@@ -92,6 +92,23 @@ pub fn listen(config: &Config) -> Result<TcpListener> {
     Ok(listener)
 }
 
+/// The port of the calls, `None` when voice is off. `http` is where the rest is served. A port
+/// taken by something else must not keep people from writing to each other.
+pub fn listen_for_voice(config: &Config, http: SocketAddr) -> Option<Arc<Relay>> {
+    if !config.voice.enabled {
+        return None;
+    }
+    let address = config.voice_bind_address(http);
+    let bound = Relay::bind(address, u64::from(config.voice.total_mbps) * 1_000_000);
+    let relay = bound.inspect_err(|e| {
+        tracing::error!(
+            "voice channels are off: {e:#}. A proxy with HTTP/3 may hold this port: choose another one with \
+             `port` in [voice], or `enabled = false`"
+        );
+    });
+    relay.ok()
+}
+
 /// The socket that sends plain HTTP visitors to HTTPS.
 pub fn listen_for_redirects(config: &Config) -> Result<Option<TcpListener>> {
     if !config.automatic_https() {
@@ -125,6 +142,7 @@ pub async fn serve(
             shutdown.await;
             tracing::info!("stopping");
             app.hub.end_all(close::UNKNOWN_ERROR);
+            app.voice.stop();
             handle.graceful_shutdown(Some(STOP_WITHIN));
         }
     });

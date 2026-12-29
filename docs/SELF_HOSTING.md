@@ -10,7 +10,8 @@ rent (1 vCPU, 512 MB of memory). Nobody gets in without an invitation.
 messages, roles and permissions, files, reactions, emojis, stickers, polls,
 search, presence, scheduled events, webhooks, directory, audit log, two-factor
 authentication.
-**What it does not do**: bots, link previews. Voice and video are [planned](ROADMAP.md), not available yet.
+**What it does not do**: bots, link previews. Voice channels are ready here, but the application
+cannot join them yet; video comes later: see the [plan](VOICE.md).
 
 ## 1. What you need
 
@@ -36,12 +37,14 @@ the VPS. Until it does, the HTTPS certificate will be refused.
 ## 3. The firewall
 
 Ports 443 (required) and 80 (redirection to HTTPS) must be open, on the VPS and
-in the hosting provider's panel if it has a firewall of its own.
+in the hosting provider's panel if it has a firewall of its own. Voice also needs
+port 443 in **UDP**, which is a separate line in every firewall.
 
 ```sh
 sudo ufw allow OpenSSH     # or you lose access to the VPS
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
+sudo ufw allow 443/udp     # voice
 sudo ufw enable
 ```
 
@@ -91,7 +94,8 @@ In TurboCord: *Add a server* → `chat.example.org` → log in.
 Nothing answers? Read the log: `docker compose logs server`, or
 `journalctl -u turbocord-server`. A line `certificate: … DeployedNewCert` means
 that HTTPS works. An error there almost always comes from the DNS (step 2) or
-from port 443 (step 3).
+from port 443 (step 3). A line `voice channels are off` says that something else
+already uses port 443 in UDP: see [Voice](#voice).
 
 ## 6. Invite people
 
@@ -151,7 +155,8 @@ sudo systemctl restart turbocord-server
 - A guild can be shown in the directory (*Discover servers*): anyone with an account can
   then join it without an invitation.
 - Whoever administers the VPS can read every message: they are not encrypted in
-  the database. Choose your guests, and tell them who hosts.
+  the database. Calls are encrypted from end to end: the server only passes on sounds
+  that it cannot play. Choose your guests, and tell them who hosts.
 - A file that was sent stays reachable by whoever has its link, even after
   leaving the channel, until the message is deleted.
 - The address of a webhook lets anyone write in its channel without an account:
@@ -231,6 +236,38 @@ every address of the container, and publish the port to the local machine only:
 To try it at home without a domain, replace `TURBOCORD_DOMAIN` with
 `TURBOCORD_PUBLIC_URL: http://192.168.1.2:3080`, the address of the machine on your
 network, and publish `"3080:3080"`. Everything then travels unencrypted.
+
+### Voice
+
+Sound does not go through HTTPS but straight to the server, over UDP. Everybody shares one
+port, whatever the number of channels.
+
+```toml
+[voice]
+enabled = true
+port = 443
+# address = "203.0.113.7"
+people = 100
+people_per_channel = 25
+total_mbps = 80
+```
+
+- **Behind a reverse proxy** too, clients come to this UDP port directly: open it on the machine,
+  and publish it if the server is in a container (`"443:443/udp"`). A proxy that offers HTTP/3
+  (Caddy does) already uses 443 in UDP: choose another number for `port`, the same one
+  everywhere. `trusted_proxies` has to be right: people whose packets do not come from the same
+  address as their HTTPS connection hear nothing.
+- **When the domain does not lead to the server itself**, because it goes through a service such as
+  Cloudflare, give the address of the server in `address`.
+- **Bandwidth** is what runs out first. Three people talking at once take about 3 Mb/s in a channel
+  of 10, 7 in a channel of 25, 14 with 50 (calculated). Processor and memory hardly count: see
+  the [measures](VOICE.md#budget).
+- `people_per_channel` limits every channel, 99 at most. Each arrival or departure changes the keys
+  of everyone in the channel, which weighs more and more as it grows.
+- Someone who arrives in a full channel gets no answer, as on Discord.
+- `enabled = false` closes the port, and voice channels can no longer be created.
+
+A restart ends the calls: clients come back by themselves.
 
 ### Data directory
 

@@ -1,5 +1,5 @@
-//! Scheduled events of a guild. They all happen somewhere else: this server has
-//! no voice channels.
+//! Scheduled events of a guild. They all happen somewhere else: those of a voice
+//! channel are not offered yet.
 
 use super::{In, MAX_PICTURE_BODY, P, Q, audit, name, text};
 use crate::{
@@ -155,7 +155,7 @@ fn date(field: &'static str, value: Option<&str>) -> Result<Option<u64>> {
 /// Writes what is given, and checks that the whole makes sense.
 fn apply(tx: &Tx, event: Snowflake, f: &Fields) -> Result<()> {
     if f.entity_type.is_some_and(|t| t != EXTERNAL) {
-        let message = "This server has no voice channels: the event must be somewhere else.";
+        let message = "Events in a voice channel are not offered yet: it must be somewhere else.";
         return Err(Error::field("entity_type", "BASE_TYPE_CHOICES", message));
     }
     let row = event.db();

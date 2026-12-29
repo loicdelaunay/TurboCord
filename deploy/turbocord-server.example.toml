@@ -60,3 +60,17 @@ user_storage_mb = 2000
 total_storage_mb = 20000
 # Guilds each account can own.
 guilds_per_user = 20
+
+[voice]
+# Voice channels. `false` closes the port below.
+enabled = true
+# UDP port of the calls, to be opened in the firewall. 443 unless something else has it, such as
+# a proxy with HTTP/3. Clients always come to it directly, even behind a reverse proxy.
+# port = 443
+# Where clients send their packets, when `domain` does not lead to this machine itself.
+# address = "203.0.113.7"
+# People in a voice channel at the same time: on the whole server, and in each channel (99 at most).
+people = 100
+people_per_channel = 25
+# Everything that calls may send, in megabits per second. Video stops before sound suffers.
+total_mbps = 80
