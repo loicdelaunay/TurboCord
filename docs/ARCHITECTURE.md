@@ -211,6 +211,12 @@ metrics of each density; `ui` turns it into Material 3 components.
   as one batch, from their thread to the interface.
 - Requests of plugins use a client of their own: HTTPS only, no redirect, no proxy, no
   address that is not public once the name is resolved, 1 MB, 20 s.
+- `popups::viewer` shows pictures, `popups::album` which ones: those of the conversation in memory,
+  then what a search of the server gives, a page at a time and only as one moves. The copy
+  that fits is decoded, with its two neighbours; the original only once zoomed in, never more
+  than the budget of pictures. What is left behind is freed at once (`Media::forget`).
+- `popups::reverse` never sends a picture: it opens the page of a service in the browser, with an
+  address that must be public (`net::is_reachable`). A private conversation asks first.
 - `net::Fetcher` gets the pictures and files of messages: over HTTPS, from public
   addresses, except for the servers the user added.
 - `background` keeps the core running when the window is closed, with the display given

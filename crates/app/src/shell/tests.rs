@@ -2,14 +2,23 @@
 //! computer.
 
 use super::{Shell, window};
-use crate::{bridge, cache, files, http, interactions, keys, look, shared::AppExt, shared::Shared};
+use crate::{
+    bridge, cache,
+    chat::{Medium, Origin, contents},
+    files, http, interactions, interface, keys, look, overlay,
+    popups::album::{Album, Edge, Shot, Side as End, Step, page, query},
+    popups::reverse::{self, Service},
+    shared::AppExt,
+    shared::Shared,
+};
 use gpui_kit::{
     AppContext, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 use tokio::runtime::Runtime;
 use turbocord_core::{
-    Core, CoreConfig, InstanceId, Key, Location, LoginStep, MemoryStore, NoHooks, PaneId, Side, State,
+    Core, CoreConfig, InstanceId, Key, Location, LoginStep, MemoryStore, NoHooks, Outgoing, PaneId, Side, State,
+    client::{Upload, UploadSource},
 };
 use turbocord_server::{Server, admin::Admin, config::Config};
 
@@ -384,4 +393,109 @@ fn a_hidden_pane_takes_no_draft(cx: &mut TestAppContext) {
     app.cx.simulate_resize(size(px(1280.0), px(800.0)));
     app.settle();
     assert_eq!((app.core.read(|s| s.view.alone), app.field(left).0.as_str()), (false, ""));
+}
+
+/// A picture of one colour, as a file.
+fn picture(name: &str) -> Upload {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(300, 200).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let source = UploadSource::Memory(png.into_inner().into());
+    Upload { filename: name.into(), description: None, source }
+}
+
+#[gpui_kit::test]
+fn the_gallery_goes_through_the_conversation(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let [channel, elsewhere] = app.channels;
+    app.core.go(Location::Channel(channel));
+    app.until(|s| s.messages(channel).is_some_and(|w| w.ready));
+    let send = |files: &[&str]| {
+        let files = files.iter().map(|f| picture(f)).collect();
+        app._runtime.block_on(app.core.send(channel, Outgoing { files, ..Outgoing::text("look") })).unwrap()
+    };
+    let first = send(&["one.png"]);
+    send(&[]);
+    let last = send(&["two.png", "SPOILER_three.png"]);
+    let names = |shots: &[Shot]| shots.iter().map(|s| (s.medium.name.to_string(), s.hidden)).collect::<Vec<_>>();
+    let opened = |message| {
+        app.core.read(|s| {
+            let (instance, item) = (s.instance(channel.instance).unwrap(), s.message(channel, message).unwrap());
+            contents(instance, &item.message, &s.settings.chat).0.pictures()
+        })
+    };
+    let by = app.core.read(|s| Rc::new(s.instance(channel.instance).unwrap().me.clone()));
+    let origin = Origin { channel, message: last, by: by.clone() };
+    let mut album = app.core.read(|s| Album::around(s, &origin, opened(last), 0));
+    let all: Vec<_> = (0..album.len()).filter_map(|i| album.get(i).cloned()).collect();
+    assert_eq!(names(&all), [("one.png".into(), false), ("two.png".into(), false), ("three.png".into(), true)]);
+    assert_eq!((album.index(), album.place()), (1, (2, 3, false)));
+    assert_eq!(album.current().unwrap().sent.as_ref().unwrap().author, "alice");
+    // What is sent meanwhile is one step further.
+    send(&["four.png"]);
+    album.step(End::Newer);
+    assert_eq!(album.step(End::Newer), Step::Nothing);
+    app.core.read(|s| album.catch_up(s, channel));
+    assert_eq!(album.step(End::Newer), Step::Done);
+    assert_eq!(album.current().unwrap().medium.name, "four.png");
+
+    // From a message that is not in memory, the server is asked on both sides.
+    let away = Origin { channel: elsewhere, message: last, by };
+    let album = app.core.read(|s| Album::around(s, &away, opened(last), 0));
+    assert!(album.has(End::Older) && album.has(End::Newer));
+    let ask = |side, from| {
+        let (place, query) = app.core.read(|s| (s.guild_of(channel).unwrap(), query(s, channel, side, from)));
+        let found = app._runtime.block_on(app.core.search(place, query)).unwrap();
+        app.core.read(|s| page(s, channel, side, from, found))
+    };
+    let (older, edge) = ask(End::Older, last);
+    assert_eq!((names(&older), edge), (vec![("one.png".into(), false)], Edge::End));
+    let (newer, _) = ask(End::Newer, first);
+    assert_eq!(newer.iter().map(|s| s.medium.name.as_ref()).collect::<Vec<_>>(), ["two.png", "three.png", "four.png"]);
+}
+
+#[gpui_kit::test]
+fn a_private_picture_is_searched_after_asking_once(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let [channel, _] = app.channels;
+    // A group where nobody is yet.
+    let private = app._runtime.block_on(app.core.private_channel(channel.instance, Vec::new())).unwrap();
+    // An address needs no name to be looked up.
+    let picture = url::Url::parse("https://1.1.1.1/a.png").unwrap();
+    let search = |app: &mut App, service, place| {
+        app.cx.update(|window, cx| reverse::search(service, picture.clone(), Some(place), window, cx));
+        app.settle();
+        app.cx.update(|_, cx| overlay::is_open(cx))
+    };
+    let opened = |app: &mut App, host: &str| {
+        until(|| {
+            app.cx.run_until_parked();
+            app.cx.opened_url().is_some_and(|url| url.contains(host))
+        });
+    };
+    assert!(!search(&mut app, Service::Yandex, channel));
+    opened(&mut app, "yandex.com");
+    assert!(search(&mut app, Service::TinEye, private), "it asks");
+    app.cx.update(overlay::close);
+    app.settle();
+    assert!(app.cx.opened_url().unwrap().contains("yandex.com"), "nothing left without an answer");
+    assert!(search(&mut app, Service::TinEye, private), "giving up is not agreeing");
+    app.cx.update(|_, cx| interface::update(cx, |i| i.private_search_told = true));
+    app.cx.update(overlay::close);
+    assert!(!search(&mut app, Service::TinEye, private));
+    opened(&mut app, "tineye.com");
+    assert_eq!(app.cx.update(|_, cx| Service::all(cx)[0]), Service::TinEye, "the last one comes first");
+}
+
+#[gpui_kit::test]
+fn only_a_public_picture_can_be_searched(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let address = |app: &mut App, url: &str| {
+        let medium = Medium::alone(url.into(), "a", "a");
+        app.cx.update(|_, cx| reverse::address(&medium, cx).is_some())
+    };
+    assert!(address(&mut app, "https://cdn.discordapp.com/attachments/1/2/a.png?ex=3"));
+    let own = app.core.read(|s| s.instance(app.channels[0].instance).unwrap().config.endpoints.cdn.to_string());
+    assert!(!address(&mut app, &format!("{own}attachments/1/2/a.png")), "{own}");
+    app.core.update_settings(|s| s.features.reverse_search = false);
+    assert!(!address(&mut app, "https://cdn.discordapp.com/attachments/1/2/a.png?ex=3"));
 }

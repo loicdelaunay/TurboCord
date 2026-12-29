@@ -1,7 +1,7 @@
 //! What applications add to their messages: buttons, menus and layouts.
 
 use super::{
-    content::{Medium, linked_media, open_medium},
+    content::{Medium, Origin, actions, linked_media},
     names::follow,
 };
 use crate::{
@@ -56,6 +56,7 @@ enum Block {
 pub struct Around<'a> {
     pub channel: Key,
     pub message: Snowflake,
+    pub origin: &'a Origin,
     pub names: &'a Rc<dyn TextResolver>,
     pub width: f32,
 }
@@ -71,6 +72,29 @@ impl Layout {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub fn pictures(&self) -> Vec<Medium> {
+        fn add(blocks: &[Block], hidden: bool, all: &mut Vec<Medium>) {
+            let from = all.len();
+            for block in blocks {
+                match block {
+                    Block::Thumbnail(medium) => all.push(medium.clone()),
+                    Block::Gallery(media) => all.extend(media.iter().cloned()),
+                    Block::Row(blocks) => add(blocks, false, all),
+                    Block::Section(blocks, side) => {
+                        add(blocks, false, all);
+                        add(side.as_deref().map(std::slice::from_ref).unwrap_or_default(), false, all);
+                    }
+                    Block::Container { blocks, spoiler, .. } => add(blocks, *spoiler, all),
+                    _ => {}
+                }
+            }
+            all[from..].iter_mut().for_each(|m| m.item.spoiler |= hidden);
+        }
+        let mut all = Vec::new();
+        add(&self.0, false, &mut all);
+        all
     }
 
     pub fn elements(&self, around: &Around, cx: &App) -> Vec<AnyElement> {
@@ -186,19 +210,17 @@ fn one(block: &Block, around: &Around, path: String, width: f32, cx: &App) -> An
                 .into_any_element()
         }
         Block::Thumbnail(medium) => {
-            let shown = medium.clone();
             // Of the size Discord gives them, whatever their proportions.
             let item = MediaItem { dimensions: Some((85, 85)), ..medium.item.clone() };
             ImageGrid::new(id("thumbnail"), vec![item])
                 .max_width(85.0)
-                .on_open(move |_, window, cx| open_medium(&Rc::new(vec![shown.clone()]), 0, window, cx))
+                .actions(actions(&Rc::new(vec![medium.clone()]), around.origin, cx))
                 .into_any_element()
         }
         Block::Gallery(media) => {
             let items = media.iter().map(|m| m.item.clone()).collect();
-            let media = media.clone();
             let grid = ImageGrid::new(id("gallery"), items).max_width(width.min(560.0));
-            grid.on_open(move |i, window, cx| open_medium(&media, i, window, cx)).into_any_element()
+            grid.actions(actions(media, around.origin, cx)).into_any_element()
         }
         Block::File(file, spoiler) => {
             let (opened, saved) = (file.url.clone(), (file.url.clone(), file.filename.clone()));

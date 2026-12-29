@@ -54,6 +54,8 @@ actions!(
         FocusMessages,
         // In the list of messages.
         LeaveMessages,
+        // In the viewer.
+        SavePicture,
         // Windows over the others.
         QuickSwitch,
         ShowShortcuts,
@@ -66,6 +68,8 @@ pub const COMPOSER: &str = "Composer";
 /// The list of messages, when it has the keyboard: its keys are letters, see
 /// `chat::Messages`.
 pub const MESSAGES: &str = "Messages";
+/// A picture over the window.
+pub const VIEWER: &str = "Viewer";
 
 /// Command on macOS and Control elsewhere.
 macro_rules! command {
@@ -153,6 +157,7 @@ fn bindings() -> Vec<KeyBinding> {
     all.push(KeyBinding::new("pagedown", ScrollDown, Some(&composer)));
     // Without this one, Escape would be the one of the whole window.
     all.push(KeyBinding::new("escape", LeaveMessages, Some(MESSAGES)));
+    all.push(KeyBinding::new(command!("s"), SavePicture, Some(VIEWER)));
     all
 }
 

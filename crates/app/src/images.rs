@@ -14,19 +14,32 @@ fn pixels(side: f32) -> u32 {
 
 /// `None` leaves the initials: only official Discord draws default avatars.
 pub fn avatar(instance: &Instance, user: &User, side: f32) -> Option<Source> {
+    own_avatar(instance, user, pixels(side), false).map(Source::from)
+}
+
+fn own_avatar(instance: &Instance, user: &User, size: u32, animate: bool) -> Option<String> {
     let known = user.avatar.is_some() || instance.config.endpoints.quirks.official;
-    known.then(|| instance.config.endpoints.cdn().avatar(user, pixels(side), false).into())
+    known.then(|| instance.config.endpoints.cdn().avatar(user, size, animate))
 }
 
 /// The avatar someone has in a guild.
 pub fn member_avatar(instance: &Instance, guild: Option<Snowflake>, user: &User, side: f32) -> Option<Source> {
+    avatar_in(instance, guild, user, pixels(side), false).map(Source::from)
+}
+
+/// The same as large as servers have it, and moving, to look at it alone.
+pub fn whole_avatar(instance: &Instance, guild: Option<Snowflake>, user: &User) -> Option<String> {
+    avatar_in(instance, guild, user, 1024, true)
+}
+
+fn avatar_in(instance: &Instance, guild: Option<Snowflake>, user: &User, size: u32, animate: bool) -> Option<String> {
     let member = guild.and_then(|g| instance.guilds.get(&g)?.members.get(&user.id));
     let own = member.filter(|m| m.avatar.is_some()).and_then(|m| {
         // The core files members under their identifier, without repeating it.
         let known = Member { user_id: Some(user.id), avatar: m.avatar.clone(), ..Default::default() };
-        instance.config.endpoints.cdn().member_avatar(guild?, &known, pixels(side), false)
+        instance.config.endpoints.cdn().member_avatar(guild?, &known, size, animate)
     });
-    own.map(Source::from).or_else(|| avatar(instance, user, side))
+    own.or_else(|| own_avatar(instance, user, size, animate))
 }
 
 pub fn guild_icon(instance: &Instance, guild: &Guild, side: f32) -> Option<Source> {

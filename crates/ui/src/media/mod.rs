@@ -117,6 +117,17 @@ struct Entry {
     players: RefCell<Vec<WeakEntity<Player>>>,
     /// Order of last use.
     used: Cell<u64>,
+    /// Of the picture itself, whatever the size it was decoded at.
+    dimensions: Cell<Option<(u32, u32)>>,
+}
+
+impl Entry {
+    fn bytes(&self) -> usize {
+        match &*self.state.borrow() {
+            State::Ready(_, bytes) => *bytes,
+            _ => 0,
+        }
+    }
 }
 
 /// Keeps an entry alive while something shows it.
@@ -204,6 +215,26 @@ impl Media {
         Self::trim(0, cx);
     }
 
+    /// Forgets at once what nothing shows and `unwanted` picks, by the size in device
+    /// pixels it was decoded at. For large pictures, rather than waiting for the budget.
+    pub fn forget(cx: &mut App, unwanted: impl Fn(&Source, (u32, u32)) -> bool) {
+        let media = cx.global_mut::<Self>();
+        let keys = media.entries.iter().filter(|(k, e)| e.users.get() == 0 && unwanted(&k.source, k.size));
+        let keys: Vec<_> = keys.map(|(k, _)| k.clone()).collect();
+        Self::evict(keys, cx);
+    }
+
+    /// The size of the picture itself, once it was loaded at any size.
+    pub fn dimensions(source: &Source, cx: &App) -> Option<(u32, u32)> {
+        let mut entries = cx.global::<Self>().entries.iter();
+        entries.find_map(|(k, e)| e.dimensions.get().filter(|_| k.source == *source))
+    }
+
+    /// The budget of decoded images.
+    pub fn max_bytes(cx: &App) -> usize {
+        cx.global::<Self>().max_bytes
+    }
+
     pub fn stats(cx: &App) -> MediaStats {
         let media = cx.global::<Self>();
         let count = |f: fn(&State) -> bool| media.entries.values().filter(|e| f(&e.state.borrow())).count();
@@ -227,6 +258,7 @@ impl Media {
                     users: Cell::new(0),
                     players: RefCell::default(),
                     used: Cell::new(0),
+                    dimensions: Cell::new(None),
                 })
             })
             .clone();
@@ -252,22 +284,22 @@ impl Media {
         let work = cx.background_executor().spawn(async move {
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             if let Source::Emoji(emoji) = &key.source {
-                return glyph::load(emoji, key.size);
+                return Ok((glyph::load(emoji, key.size)?, None));
             }
             let bytes = {
                 let _permit = downloads.acquire().await;
                 fetch(&key.source, http).await?
             };
             let _permit = decodes.acquire().await;
-            decode::decode(&bytes, key.size, key.fit, key.animated)
+            anyhow::Ok((decode::decode(&bytes, key.size, key.fit, key.animated)?, decode::dimensions(&bytes)))
         });
         cx.spawn(async move |cx: &mut AsyncApp| {
-            let state = match work.await {
-                Ok(frames) => {
+            let (state, dimensions) = match work.await {
+                Ok((frames, dimensions)) => {
                     let bytes = frames.iter().map(|f| f.buffer().len()).sum();
-                    State::Ready(Arc::new(RenderImage::new(frames)), bytes)
+                    (State::Ready(Arc::new(RenderImage::new(frames)), bytes), dimensions)
                 }
-                Err(_) => State::Failed(Instant::now()),
+                Err(_) => (State::Failed(Instant::now()), None),
             };
             cx.update(|cx| {
                 let Some(entry) = entry.upgrade() else { return };
@@ -275,6 +307,7 @@ impl Media {
                     cx.global_mut::<Self>().bytes += bytes;
                 }
                 entry.state.replace(state);
+                entry.dimensions.set(dimensions);
                 for player in entry.players.take() {
                     player.update(cx, |_, cx| cx.notify()).ok();
                 }
@@ -297,12 +330,22 @@ impl Media {
             .map(|(key, e)| (e.used.get(), key.clone()))
             .collect();
         unused.sort_unstable_by_key(|(used, _)| *used);
-        let mut evicted = Vec::new();
-        for (_, key) in unused {
+        let (mut bytes, mut count) = (media.bytes, media.entries.len());
+        let over = unused.into_iter().map(|(_, key)| key).take_while(|key| {
             // Going a little under both limits avoids sorting again at the next image.
-            if media.bytes <= max_bytes / 8 * 7 && media.entries.len() <= MAX_ENTRIES / 8 * 7 {
-                break;
-            }
+            let over = bytes > max_bytes / 8 * 7 || count > MAX_ENTRIES / 8 * 7;
+            bytes -= media.entries.get(key).map_or(0, |e| e.bytes());
+            count -= 1;
+            over
+        });
+        let over: Vec<_> = over.collect();
+        Self::evict(over, cx);
+    }
+
+    fn evict(keys: Vec<Key>, cx: &mut App) {
+        let media = cx.global_mut::<Self>();
+        let mut evicted = Vec::new();
+        for key in keys {
             if let Some(entry) = media.entries.remove(&key)
                 && let State::Ready(image, bytes) = &*entry.state.borrow()
             {

@@ -5,7 +5,7 @@ use crate::{Gallery, Page};
 use gpui_kit::{prelude::*, *};
 use std::rc::Rc;
 use turbocord_ui::base::{IconBtn, Tone, emoji_glyph};
-use turbocord_ui::content::{ImageGrid, MediaItem};
+use turbocord_ui::content::{ImageActions, ImageGrid, MediaItem};
 use turbocord_ui::controls::{Emphasis, button, chip, segmented, slider, switch, text_field};
 use turbocord_ui::devtools::{NetEntry, NetStatus, NetworkTable, PerfOverlay};
 use turbocord_ui::emoji::Lang;
@@ -302,7 +302,7 @@ impl Gallery {
                     .w(px(560.0))
                     .h_full()
                     .gap(px(12.0))
-                    .child(ImageGrid::new("four", photos(5)).on_open(|_, _, _| {}))
+                    .child(ImageGrid::new("four", photos(5)).actions(ImageActions::default().on_open(|_, _, _| {})))
                     .child(self.composer(true, cx)),
             )
             .child(

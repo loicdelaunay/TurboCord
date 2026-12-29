@@ -47,6 +47,7 @@ impl Render for Features {
             [feature!(read_all_button, READ_ALL, READ_ALL_DETAIL), feature!(translator, TRANSLATOR, TRANSLATOR_DETAIL)];
         let media = [
             feature!(gallery, GALLERY, GALLERY_DETAIL),
+            feature!(save_button, SAVE, SAVE_DETAIL),
             feature!(reverse_search, REVERSE, REVERSE_DETAIL),
             feature!(player, PLAYER, PLAYER_DETAIL),
         ];

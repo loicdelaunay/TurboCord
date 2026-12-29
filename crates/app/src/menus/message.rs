@@ -69,8 +69,25 @@ pub fn quick(channel: Key, id: Snowflake, what: Quick, at: Point<Pixels>, window
 }
 
 pub fn open(channel: Key, message: Snowflake, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    open_with(channel, message, at, window, cx, |_| Vec::new());
+}
+
+/// The same below entries about a part of the message, which are alone when it is only
+/// shown in a list.
+pub fn open_with(
+    channel: Key,
+    message: Snowflake,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    first: impl Fn(&App) -> Vec<MenuEntry> + 'static,
+) {
     super::apps::prepare(channel, cx);
-    let entries = move |_: &mut Window, cx: &mut App| entries(channel, message, at, cx);
+    let entries = move |_: &mut Window, cx: &mut App| {
+        let mut all = first(cx);
+        super::add_group(&mut all, entries(channel, message, at, cx));
+        all
+    };
     let can_react = cx.core().read(|s| {
         let live = s.message(channel, message).is_some_and(|i| i.deleted_at.is_none());
         live && s.permissions(channel).contains(Permissions::ADD_REACTIONS)

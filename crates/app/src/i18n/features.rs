@@ -19,10 +19,12 @@ texts! {
     TRANSLATOR_DETAIL = "Translates messages on this computer: no text leaves it. Each language is downloaded once." | "Traduit les messages sur cet ordinateur : aucun texte n’en sort. Chaque langue se télécharge une fois.";
 
     MEDIA = "Pictures and sound" | "Images et son";
-    GALLERY = "Gallery and zoom" | "Galerie et zoom";
-    GALLERY_DETAIL = "Goes through the pictures of the conversation, and zooms with the wheel." | "Fait défiler les images de la conversation, et zoome avec la molette.";
+    GALLERY = "Gallery" | "Galerie";
+    GALLERY_DETAIL = "From one picture, goes through all those of the conversation. Off, only those of its message." | "Depuis une image, parcourt toutes celles de la conversation. Sinon, seulement celles de son message.";
+    SAVE = "Download button" | "Bouton de téléchargement";
+    SAVE_DETAIL = "On a picture, under the pointer. The menu of the picture always has it." | "Sur une image, sous le pointeur. Le menu de l’image l’a toujours.";
     REVERSE = "Reverse image search" | "Recherche inversée";
-    REVERSE_DETAIL = "Opens the search in your browser. The service chosen then sees the picture." | "Ouvre la recherche dans votre navigateur. Le service choisi voit alors l’image.";
+    REVERSE_DETAIL = "Google Lens, Bing, Yandex or TinEye, in your browser. The service chosen then sees the picture. Not for servers of your local network." | "Google Lens, Bing, Yandex ou TinEye, dans votre navigateur. Le service choisi voit alors l’image. Pas pour les serveurs de votre réseau local.";
     PLAYER = "Media controls" | "Contrôle du lecteur";
     PLAYER_DETAIL = "Shows what plays on this computer above your name, with play, pause and next." | "Affiche ce que joue cet ordinateur au-dessus de votre nom, avec lecture, pause et suivant.";
 }

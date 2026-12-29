@@ -10,16 +10,21 @@ use crate::{
     dialogs::invitation::{self, Invitation},
     files, format,
     i18n::{Translate, chat as t, media},
-    images, popups,
+    images, menus, popups,
+    shared::AppExt,
 };
 use base64::prelude::*;
 use gpui_kit::{prelude::*, *};
 use std::rc::Rc;
 use turbocord_core::{ChatSettings, Key, Snowflake, clock, state::Instance};
-use turbocord_model::{Attachment, Embed as Received, EmbedMedia, Message, MessageFlags, Sticker, component::Media};
+use turbocord_model::{
+    Attachment, Embed as Received, EmbedMedia, Message, MessageFlags, MessageKind, Sticker, User, component::Media,
+};
 use turbocord_ui::{
     UiExt,
-    content::{AudioCard, Embed, EmbedCredit, EmbedData, EmbedField, FileCard, ImageGrid, MediaItem, glyph_for},
+    content::{
+        AudioCard, Embed, EmbedCredit, EmbedData, EmbedField, FileCard, ImageActions, ImageGrid, MediaItem, glyph_for,
+    },
     icons::Glyph,
     markdown::{Document, TextResolver, parse, parse_inline, render},
     media::{Fit, Picture, Source},
@@ -33,11 +38,43 @@ pub struct Medium {
     /// The original, for the viewer and to save it.
     pub url: SharedString,
     pub full: Source,
+    /// The picture itself, asked where `full` is: never to the stranger of an embed.
+    pub sharp: Source,
     pub name: SharedString,
+}
+
+impl Medium {
+    /// A picture of a server that is not in a message. `name` becomes the one of the file.
+    pub fn alone(url: String, name: &str, description: &str) -> Self {
+        let mut item = MediaItem::new(url.clone(), None);
+        item.description = Some(description.to_owned().into());
+        let file = file_name(&url);
+        let extension = file.rsplit_once('.').map(|(_, e)| format!(".{e}")).unwrap_or_default();
+        let (full, sharp) = (item.source.clone(), item.source.clone());
+        Self { item, url: url.into(), full, sharp, name: format!("{name}{extension}").into() }
+    }
+
+    /// What there is to save. A video found elsewhere is only known by its page.
+    pub fn file(&self) -> Option<&SharedString> {
+        match &self.sharp {
+            Source::Url(url) if !self.item.video || *url == self.url => Some(url),
+            _ => None,
+        }
+    }
+}
+
+/// The message where a picture was found.
+#[derive(Clone, Debug)]
+pub struct Origin {
+    pub channel: Key,
+    pub message: Snowflake,
+    pub by: Rc<User>,
 }
 
 pub struct Content {
     message: Snowflake,
+    /// The message shown, which may only forward this one, and who wrote it.
+    shown_in: (Snowflake, Rc<User>),
     text: Option<Document>,
     media: Rc<Vec<Medium>>,
     files: Vec<Attachment>,
@@ -81,7 +118,8 @@ impl Content {
             Some(Medium {
                 item,
                 url: file.url.clone().into(),
-                full: images::attachment(instance, file, 2000.0, 2000.0),
+                full: images::attachment(instance, file, 1000.0, 1000.0),
+                sharp: file.url.clone().into(),
                 name: file.filename.trim_start_matches("SPOILER_").to_owned().into(),
             })
         };
@@ -111,6 +149,7 @@ impl Content {
         let has_text = !message.content.trim().is_empty() && !(link_only && message.embeds.len() == 1);
         Self {
             message: message.id,
+            shown_in: (message.id, Rc::new(message.author.clone())),
             layout: Layout::new(instance, message),
             text: has_text.then(|| parse(&message.content)),
             media: Rc::new(media),
@@ -120,6 +159,15 @@ impl Content {
             mine: message.author.id == instance.me.id,
             stickers: message.sticker_items.iter().map(|s| (s.clone(), images::sticker(instance, s))).collect(),
         }
+    }
+
+    /// What the viewer can show of it, in the same order.
+    pub fn pictures(self) -> Vec<Medium> {
+        let mut all = self.layout.pictures();
+        let media = Rc::unwrap_or_clone(self.media);
+        all.splice(..0, media.into_iter().chain(self.embeds.into_iter().filter_map(|(_, picture)| picture)));
+        all.retain(|m| !m.item.video);
+        all
     }
 
     /// The parts of the message, from top to bottom. `suffix` follows the text,
@@ -136,11 +184,11 @@ impl Content {
         if let Some(text) = &self.text {
             parts.push(render("text", text, names, suffix).into_any_element());
         }
+        let origin = Origin { channel, message: self.shown_in.0, by: self.shown_in.1.clone() };
         if !self.media.is_empty() {
-            let media = self.media.clone();
-            let items = media.iter().map(|m| m.item.clone()).collect();
+            let items = self.media.iter().map(|m| m.item.clone()).collect();
             let grid = ImageGrid::new("media", items).max_width(width);
-            parts.push(grid.on_open(move |i, window, cx| open_medium(&media, i, window, cx)).into_any_element());
+            parts.push(grid.actions(actions(&self.media, &origin, cx)).into_any_element());
         }
         for (i, file) in self.files.iter().enumerate() {
             parts.push(file_card(i, file, cx));
@@ -149,9 +197,7 @@ impl Content {
             let embed = Embed::new(("embed", i), data.clone(), names.clone())
                 .on_open(move |url, window, cx| follow(channel, url, false, window, cx));
             let embed = match picture.clone() {
-                Some(picture) => embed.on_image(move |_, window, cx| {
-                    open_medium(&Rc::new(vec![picture.clone()]), 0, window, cx);
-                }),
+                Some(picture) => embed.image_actions(actions(&Rc::new(vec![picture]), &origin, cx)),
                 None => embed,
             };
             parts.push(embed.into_any_element());
@@ -178,11 +224,20 @@ impl Content {
             });
         }
         if !self.layout.is_empty() {
-            let around = components::Around { channel, message: self.message, names, width };
+            let around = components::Around { channel, message: self.message, origin: &origin, names, width };
             parts.extend(self.layout.elements(&around, cx));
         }
         parts
     }
+}
+
+/// What a message shows, then what it forwards.
+pub fn contents(instance: &Instance, message: &Message, wanted: &ChatSettings) -> (Content, Option<Content>) {
+    // A thread starts by a copy of the message it is about.
+    let copied = message.referenced_message.as_deref().filter(|_| message.kind == MessageKind::ThreadStarterMessage);
+    let by = Rc::new(message.author.clone());
+    let read = |m| Content { shown_in: (message.id, by.clone()), ..Content::new(instance, m, wanted) };
+    (read(copied.unwrap_or(message)), message.message_snapshots.first().map(|f| read(&f.message)))
 }
 
 /// A picture placed by an application.
@@ -194,7 +249,13 @@ pub fn linked_media(instance: &Instance, media: &Media, description: Option<&str
     item.description = description.map(|d| d.to_owned().into());
     item.spoiler = spoiler;
     item.video = media.content_type.as_deref().is_some_and(|t| t.starts_with("video/"));
-    Some(Medium { item, name: file_name(&media.url).into(), url: media.url.clone().into(), full: source })
+    Some(Medium {
+        item,
+        name: file_name(&media.url).into(),
+        url: media.url.clone().into(),
+        sharp: source.clone(),
+        full: source,
+    })
 }
 
 fn linked(instance: &Instance, embed: &Received, picture: &EmbedMedia) -> Option<Medium> {
@@ -202,7 +263,7 @@ fn linked(instance: &Instance, embed: &Received, picture: &EmbedMedia) -> Option
     let url = embed.url.clone().or_else(|| picture.url.clone())?;
     let mut item = MediaItem::new(source.clone(), size_of(picture));
     item.video = embed.video.is_some();
-    Some(Medium { item, url: url.clone().into(), full: source, name: file_name(&url).into() })
+    Some(Medium { item, url: url.clone().into(), sharp: source.clone(), full: source, name: file_name(&url).into() })
 }
 
 fn embed(instance: &Instance, e: &Received) -> (Rc<EmbedData>, Option<Medium>) {
@@ -241,7 +302,8 @@ fn embed(instance: &Instance, e: &Received) -> (Rc<EmbedData>, Option<Medium>) {
     let picture = image.as_ref().map(|item| {
         let origin = e.video.as_ref().and(e.url.as_ref()).or(e.image.as_ref().and_then(|i| i.url.as_ref()));
         let url = origin.or(e.url.as_ref()).cloned().unwrap_or_default();
-        Medium { item: item.clone(), name: file_name(&url).into(), url: url.into(), full: item.source.clone() }
+        let (full, sharp) = (item.source.clone(), item.source.clone());
+        Medium { item: item.clone(), name: file_name(&url).into(), url: url.into(), full, sharp }
     });
     let data = EmbedData {
         color: e.color,
@@ -268,8 +330,37 @@ fn file_name(url: &str) -> String {
     path.trim_end_matches('/').rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("image").to_owned()
 }
 
+/// What a click, a button and a menu do with the pictures of a message.
+pub fn actions(media: &Rc<Vec<Medium>>, origin: &Origin, cx: &App) -> ImageActions {
+    let button = cx.core().read(|s| s.settings.features.save_button);
+    let (opened, saved, asked) = (media.clone(), media.clone(), media.clone());
+    let (here, there) = (origin.clone(), origin.clone());
+    let actions = ImageActions::default()
+        .on_open(move |i, window, cx| open_medium(&opened, i, &here, window, cx))
+        .on_menu(move |i, at, window, cx| {
+            if let Some(medium) = asked.get(i) {
+                menus::picture::open(medium.clone(), there.clone(), at, window, cx);
+            }
+        });
+    if !button || media.iter().any(|m| m.file().is_none()) {
+        return actions;
+    }
+    actions.on_save(move |i, _, cx| {
+        if let Some(medium) = saved.get(i) {
+            save(medium, cx);
+        }
+    })
+}
+
+/// Asks where, then downloads the original.
+pub fn save(medium: &Medium, cx: &mut App) {
+    if let Some(url) = medium.file() {
+        files::save_as(url.to_string(), &medium.name, cx);
+    }
+}
+
 /// Videos play in the browser, pictures in the viewer.
-pub fn open_medium(media: &Rc<Vec<Medium>>, index: usize, window: &mut Window, cx: &mut App) {
+fn open_medium(media: &Rc<Vec<Medium>>, index: usize, origin: &Origin, window: &mut Window, cx: &mut App) {
     let Some(medium) = media.get(index) else { return };
     if medium.item.video {
         turbocord_ui::open_link(&medium.url, cx);
@@ -277,7 +368,7 @@ pub fn open_medium(media: &Rc<Vec<Medium>>, index: usize, window: &mut Window, c
     }
     let pictures: Vec<_> = media.iter().filter(|m| !m.item.video).cloned().collect();
     let index = pictures.iter().position(|p| p == medium).unwrap_or(0);
-    popups::viewer::open(pictures, index, window, cx);
+    popups::viewer::open(pictures, index, Some(origin.clone()), window, cx);
 }
 
 fn open_attachment(file: &Attachment, cx: &App) {
@@ -324,7 +415,7 @@ pub fn names(channel: Key) -> Rc<dyn TextResolver> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Attachment, file_name, is_picture, is_video, waveform};
+    use super::{Attachment, MediaItem, Medium, file_name, is_picture, is_video, waveform};
 
     #[test]
     fn names_of_linked_files() {
@@ -338,6 +429,30 @@ mod tests {
         assert_eq!(waveform("AP8Q/w=="), [0, 255, 16, 255]);
         assert_eq!(waveform("AP8="), [0, 255]);
         assert!(waveform("not base64!").is_empty() && waveform("").is_empty());
+    }
+
+    #[test]
+    fn an_avatar_is_saved_under_the_name_of_its_owner() {
+        let avatar = Medium::alone("https://c.org/avatars/1/a_9d5.gif?size=1024".into(), "omar", "Omar");
+        assert_eq!((avatar.name.as_ref(), avatar.item.description.as_deref()), ("omar.gif", Some("Omar")));
+        assert_eq!(avatar.file().map(|u| u.as_ref()), Some("https://c.org/avatars/1/a_9d5.gif?size=1024"));
+    }
+
+    #[test]
+    fn only_files_are_saved() {
+        let medium = |video, url: &'static str, sharp: &'static str| Medium {
+            item: MediaItem { video, ..MediaItem::new("https://c.org/small.webp", None) },
+            url: url.into(),
+            full: "https://c.org/full.webp".into(),
+            sharp: sharp.into(),
+            name: "a".into(),
+        };
+        let sent = medium(true, "https://c.org/a.mp4", "https://c.org/a.mp4");
+        assert_eq!(sent.file().map(|u| u.as_ref()), Some("https://c.org/a.mp4"));
+        assert_eq!(medium(true, "https://videos.org/watch", "https://c.org/still.png").file(), None);
+        // The copy of the server: whoever has the original is not asked.
+        let linked = medium(false, "https://else.org/a.png", "https://c.org/copy.png");
+        assert_eq!(linked.file().map(|u| u.as_ref()), Some("https://c.org/copy.png"));
     }
 
     #[test]

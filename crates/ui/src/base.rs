@@ -20,7 +20,7 @@ pub(crate) type OnMenu = Box<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 pub(crate) type Buttons = Box<dyn FnOnce(&mut App) -> Vec<IconBtn>>;
 
 /// Ring of the element that has keyboard focus, drawn inside so that nothing clips it.
-pub(crate) fn focus_ring() -> Vec<BoxShadow> {
+pub fn focus_ring() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.0), px(0.0), color(ColorRole::PRIMARY).into()).spread_radius(px(2.0)).inset()]
 }
 

@@ -113,8 +113,10 @@ settings! {
         split_long: bool = true,
         /// Leaves out of the picker the emoji that this account cannot use here.
         hide_locked_emojis: bool = true,
-        /// Every picture of the conversation, and zooming, in the viewer.
+        /// Every picture of the conversation in the viewer, not only those of the message.
         gallery: bool = true,
+        /// A button on the pictures of messages to save them.
+        save_button: bool = true,
         /// Looking for a picture on the web, in the browser.
         reverse_search: bool = true,
         /// What plays on this computer, above our name.

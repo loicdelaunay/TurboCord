@@ -124,6 +124,34 @@ impl Fetcher {
     }
 }
 
+/// Whether anyone could reach this address, as far as it says: over HTTPS, without a
+/// password, under a name that is not one of a local network.
+pub fn looks_public(url: &Url) -> bool {
+    const LOCAL: [&str; 11] =
+        ["local", "localhost", "lan", "home", "internal", "intranet", "private", "corp", "arpa", "test", "onion"];
+    let host = match url.host() {
+        Some(Host::Domain(name)) => {
+            let last = name.trim_end_matches('.').rsplit_once('.').map(|(_, last)| last);
+            last.is_some_and(|last| !LOCAL.contains(&last))
+        }
+        Some(Host::Ipv4(ip)) => is_public(ip.into()),
+        Some(Host::Ipv6(ip)) => is_public(ip.into()),
+        None => false,
+    };
+    host && url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
+}
+
+/// The same, once its name is looked up: it may still lead to the network of the user.
+pub async fn is_reachable(url: &Url) -> bool {
+    if !looks_public(url) {
+        return false;
+    }
+    let Some(Host::Domain(name)) = url.host() else { return true };
+    let found = tokio::net::lookup_host((name, 443)).await;
+    let found: Vec<_> = found.into_iter().flatten().collect();
+    !found.is_empty() && found.iter().all(|a| is_public(a.ip()))
+}
+
 fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_v4(ip),
@@ -194,6 +222,26 @@ mod tests {
         ] {
             assert!(!is_public(private.parse().unwrap()), "{private}");
         }
+    }
+
+    #[tokio::test]
+    async fn addresses_anyone_could_reach() {
+        let public = |url: &str| looks_public(&Url::parse(url).unwrap());
+        assert!(public("https://cdn.discordapp.com/a.png?ex=1") && public("https://1.1.1.1:8443/a.png"));
+        for local in [
+            "http://cdn.example.org/a.png",
+            "https://nas/a.png",
+            "https://localhost/a.png",
+            "https://turbocord.local/a.png",
+            "https://chat.home.arpa./a.png",
+            "https://192.168.1.4/a.png",
+            "https://[fd00::1]/a.png",
+            "https://me:secret@example.org/a.png",
+        ] {
+            assert!(!public(local), "{local}");
+        }
+        assert!(!is_reachable(&Url::parse("https://10.0.0.1/a.png").unwrap()).await);
+        assert!(is_reachable(&Url::parse("https://1.1.1.1/a.png").unwrap()).await);
     }
 
     /// Answers each connection with `answer`, and counts them.

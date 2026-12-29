@@ -49,6 +49,9 @@ shapes, state layers, type scale and motion come from Material 3.
   TurboCord adds a keyboard, pressed when nobody sees that we are typing; in a narrow pane it
   goes into the (+). Over the limit, a line above the field offers to send several messages,
   which Enter then does, or a file.
+- **Viewer**, over the window: the picture, its author and date below, then a strip of those of
+  the conversation (TurboCord addition), older ones on the left. Wheel, pinch, double click and
+  the keys `+` `-` `0` (whole) `1` (real size) zoom; buttons at the top right, in a menu when narrow.
 - **Member list**, right: grouped by hoisted role with counts, offline dimmed.
 - **Profile card** on clicking a name or an avatar; **right-click menus** with the
   same entries and order as Discord.

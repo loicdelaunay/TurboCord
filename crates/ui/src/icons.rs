@@ -131,6 +131,7 @@ glyphs! {
     // Files.
     File = "draft" 0 "draft",
     Image = "image" 0 "image",
+    ImageSearch = "image_search" 0 "image_search",
     BrokenImage = "broken_image" 0 "broken_image",
     Video = "movie" 0 "movie",
     Audio = "music_note" 0 "music_note",

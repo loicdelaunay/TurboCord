@@ -1,6 +1,6 @@
 //! What a message can hold besides text.
 
-use crate::base::{IconBtn, OnClick, OnIndex, StatesExt, emoji_glyph, focus_ring, tag};
+use crate::base::{IconBtn, OnClick, OnIndex, StatesExt, Tone, emoji_glyph, focus_ring, tag};
 use crate::icons::{Glyph, icon};
 use crate::markdown::{Document, Inline, RichText, TextResolver, render};
 use crate::media::{Picture, Source};
@@ -41,18 +41,47 @@ impl MediaItem {
     }
 }
 
+type OnIndexMenu = Rc<dyn Fn(usize, Point<Pixels>, &mut Window, &mut App)>;
+
+/// What can be done with images, by their place among those shown.
+#[derive(Clone, Default)]
+pub struct ImageActions {
+    open: Option<OnIndex>,
+    save: Option<OnIndex>,
+    menu: Option<OnIndexMenu>,
+}
+
+impl ImageActions {
+    pub fn on_open(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.open = Some(Rc::new(f));
+        self
+    }
+
+    /// Shows a button under the pointer.
+    pub fn on_save(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.save = Some(Rc::new(f));
+        self
+    }
+
+    /// A right click, which then goes no further.
+    pub fn on_menu(mut self, f: impl Fn(usize, Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.menu = Some(Rc::new(f));
+        self
+    }
+}
+
 /// One to ten images, laid out as Discord does. More are counted on the last one.
 #[derive(IntoElement)]
 pub struct ImageGrid {
     id: ElementId,
     items: Vec<MediaItem>,
     width: f32,
-    on_open: Option<OnIndex>,
+    actions: ImageActions,
 }
 
 impl ImageGrid {
     pub fn new(id: impl Into<ElementId>, items: Vec<MediaItem>) -> Self {
-        Self { id: id.into(), items, width: GRID_WIDTH, on_open: None }
+        Self { id: id.into(), items, width: GRID_WIDTH, actions: ImageActions::default() }
     }
 
     /// Where there is less room than usual.
@@ -61,8 +90,8 @@ impl ImageGrid {
         self
     }
 
-    pub fn on_open(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
-        self.on_open = Some(Rc::new(f));
+    pub fn actions(mut self, actions: ImageActions) -> Self {
+        self.actions = actions;
         self
     }
 }
@@ -95,7 +124,7 @@ impl RenderOnce for ImageGrid {
         if shown == 1 {
             return grid.children(items.next().map(|(i, item)| {
                 let area = fitted(item.dimensions, (MAX_IMAGE.0.min(self.width), MAX_IMAGE.1));
-                Tile { index: i, item, area, more: 0, on_open: self.on_open }
+                Tile { index: i, item, area, more: 0, actions: self.actions }
             }));
         }
         let rows = grid_rows(shown).into_iter().map(|columns| {
@@ -109,7 +138,7 @@ impl RenderOnce for ImageGrid {
                     item,
                     area: size(px(side), px(height)),
                     more: if i + 1 == shown { hidden } else { 0 },
-                    on_open: self.on_open.clone(),
+                    actions: self.actions.clone(),
                 })
                 .collect();
             div().flex().gap(px(GRID_GAP)).children(tiles)
@@ -119,13 +148,16 @@ impl RenderOnce for ImageGrid {
     }
 }
 
+/// What is hovered to see its button.
+const TILE: &str = "tile";
+
 #[derive(IntoElement)]
 struct Tile {
     index: usize,
     item: MediaItem,
     area: Size<Pixels>,
     more: usize,
-    on_open: Option<OnIndex>,
+    actions: ImageActions,
 }
 
 impl RenderOnce for Tile {
@@ -165,12 +197,28 @@ impl RenderOnce for Tile {
                     ),
                 )
                 .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
                     revealed.update(cx, |revealed, cx| {
                         *revealed = true;
                         cx.notify();
                     });
                 });
         }
+        let ImageActions { open, save, menu } = self.actions;
+        // Smaller ones would disappear behind it.
+        let roomy = self.area.width >= px(96.0) && self.area.height >= px(72.0);
+        let save = save.filter(|_| roomy && self.more == 0).map(|f| {
+            div().absolute().top(px(6.0)).right(px(6.0)).invisible().group_hover(TILE, |s| s.visible()).child(
+                IconBtn::new("save", Glyph::Download, cx.tr(Label::Download))
+                    .tone(Tone::Tonal)
+                    .size(32.0)
+                    .icon_size(18.0)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        f(index, window, cx);
+                    }),
+            )
+        });
         let scrim = || centred().rounded(radius).bg(tint(ColorRole::SCRIM, 0.45)).text_color(white());
         tile.child(Picture::new("picture", self.item.source, self.area).radius(radius))
             .when(self.item.video && self.more == 0, |d| {
@@ -191,7 +239,21 @@ impl RenderOnce for Tile {
             .when(self.more > 0, |d| {
                 d.child(scrim().type_scale(Type::Headline).child(cx.tr(Label::MoreImages(self.more as u32))))
             })
-            .when_some(self.on_open, |d, f| d.on_click(move |_, window, cx| f(index, window, cx)))
+            .when(save.is_some(), |d| d.group(TILE))
+            .children(save)
+            .when_some(menu, |d, f| {
+                d.on_mouse_down(MouseButton::Right, move |e, window, cx| {
+                    cx.stop_propagation();
+                    f(index, e.position, window, cx);
+                })
+            })
+            .when_some(open, |d, f| {
+                d.on_click(move |_, window, cx| {
+                    // What holds the message, such as a search result, has a click of its own.
+                    cx.stop_propagation();
+                    f(index, window, cx);
+                })
+            })
     }
 }
 
@@ -432,12 +494,12 @@ pub struct Embed {
     data: Rc<EmbedData>,
     resolver: Rc<dyn TextResolver>,
     on_open: Option<OnOpenUrl>,
-    on_image: Option<OnClick>,
+    image: ImageActions,
 }
 
 impl Embed {
     pub fn new(id: impl Into<ElementId>, data: Rc<EmbedData>, resolver: Rc<dyn TextResolver>) -> Self {
-        Self { id: id.into(), data, resolver, on_open: None, on_image: None }
+        Self { id: id.into(), data, resolver, on_open: None, image: ImageActions::default() }
     }
 
     /// A click on the title or on the author.
@@ -446,8 +508,9 @@ impl Embed {
         self
     }
 
-    pub fn on_image(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_image = Some(Box::new(f));
+    /// Of its large image, the only one.
+    pub fn image_actions(mut self, actions: ImageActions) -> Self {
+        self.image = actions;
         self
     }
 }
@@ -534,10 +597,7 @@ impl RenderOnce for Embed {
         let max_image = (CARD_WIDTH - 2.0 * m.padding, 280.0);
         let image = data.image.clone().map(|item| {
             let area = fitted(item.dimensions, max_image);
-            let on_image = self
-                .on_image
-                .map(|f| Rc::new(move |_, w: &mut Window, cx: &mut App| f(&ClickEvent::default(), w, cx)) as OnIndex);
-            Tile { index: 0, item, area, more: 0, on_open: on_image }
+            Tile { index: 0, item, area, more: 0, actions: self.image }
         });
         let footer = data.footer.as_ref().map(|f| credit("footer", f, 16.0).type_scale(Type::Small).text_color(muted));
         div()
