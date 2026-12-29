@@ -955,6 +955,10 @@ pub mod audit {
     pub const MEMBER_UNBAN: u32 = 23;
     pub const MEMBER_UPDATE: u32 = 24;
     pub const MEMBER_ROLES: u32 = 25;
+    /// To another voice channel.
+    pub const MEMBER_MOVE: u32 = 26;
+    /// From a voice channel.
+    pub const MEMBER_DISCONNECT: u32 = 27;
     pub const ROLE_CREATE: u32 = 30;
     pub const ROLE_UPDATE: u32 = 31;
     pub const ROLE_DELETE: u32 = 32;

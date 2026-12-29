@@ -68,6 +68,7 @@ known! {
     TOO_MANY_EVENTS = 400, 30038, "Maximum number of guild scheduled events reached";
     TOO_LARGE = 413, 40005, "Request entity too large";
     OWNS_GUILDS = 400, 40011, "You must transfer ownership of any owned guilds before deleting your account";
+    NOT_IN_VOICE = 400, 40032, "Target user is not connected to voice.";
     BANNED = 403, 40007, "The user is banned from this guild";
     CANNOT_RUN_ON_DM = 400, 50003, "Cannot execute action on a DM channel";
     CANNOT_EDIT_OTHERS = 403, 50005, "Cannot edit a message authored by another user";

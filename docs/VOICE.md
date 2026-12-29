@@ -2,7 +2,7 @@
 
 [Français](fr/VOICE.md)
 
-Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`) and the signatures below; nobody can talk yet. **(U)** marks what is known only from unofficial documentation and other clients.
+Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`), the signatures below, and the server for voice channels (step 1); the application cannot join them yet. **(U)** marks what is known only from unofficial documentation and other clients.
 
 ## Decisions
 
@@ -10,7 +10,7 @@ Status: plan of 29 December 2026, corrected after review. Built so far: the pack
 |---|---|---|
 | Protocol | Discord's native one on both sides: voice gateway v8, RTP over UDP, no WebRTC | One implementation, tested on our own server |
 | Encryption | DAVE v1 (end to end) required; the only exception is a stage channel on Discord, shown as "not encrypted" | Discord requires it since March 2026 |
-| DAVE libraries | Client: `davey` at commit 7ef629c, copied in [vendor/davey](../vendor/davey/README.md) until a release follows 0.2.1. Server: about 110 lines on `aws-lc-rs` | 0.2.1 fails our `cargo deny` with 5 advisories; that commit passes |
+| DAVE libraries | Client: `davey` at commit 7ef629c, copied in [vendor/davey](../vendor/davey/README.md) until a release follows 0.2.1. Server: our own delivery service on `aws-lc-rs`, which holds no key of the group | 0.2.1 fails our `cargo deny` with 5 advisories; that commit passes |
 | Relay | Our own, inside `turbocord-server`, one UDP port, one blocking thread | One program, no work when nobody talks |
 | Sound | `cpal`, `opus`, `neteq`, `sonora` (echo), `nnnoiseless` (noise) | Measured; only libopus is C |
 | Video | H.264 only at first; codec of the system, else Cisco's OpenH264 downloaded with consent, in a separate process | A stranger's video must not crash or take over the application |
@@ -46,13 +46,14 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 - **`video`** (new, step 6): capture, H.264, conversion. `moq-video` stays behind our own types.
 - **`core::call`**: joining, moving, ringing, muting, reconnecting. The state shows who is there, who speaks, since when, whether it is encrypted. A call goes on with the window closed, and no update restarts the application during one.
 - **`app`** draws and asks. Plugins receive no sound, picture or key.
-- **`server::voice`**: states in the hub, voice WebSocket, DAVE service, relay. It never decodes or mixes. New guilds now give everyone Video and voice activity (`DEFAULT_EVERYONE`); step 1 has to add them to the guilds that exist.
+- **`server::voice`**: `states` (who is where, in the hub), `socket` (voice WebSocket), `dave` and `mls` (encryption service), `relay`. It never decodes or mixes. Everyone has Video and voice activity in new guilds (`DEFAULT_EVERYONE`), and in those that existed (`005.sql`).
 
 ## Between client and server
 
 **Main gateway**, client to server: 4 `{guild_id?, channel_id?, self_mute, self_deaf, self_video}`; 13 `{channel_id}` (U); streams 18 create, 19 stop, 20 watch, 21 the server does not answer, 22 pause (U).
 Server to client: `VOICE_STATE_UPDATE`; `VOICE_SERVER_UPDATE {token, guild_id | channel_id, endpoint}` (`endpoint: null`: leave and wait for the next one); `CALL_CREATE`, `CALL_UPDATE`, `CALL_DELETE`, `STREAM_CREATE`, `STREAM_SERVER_UPDATE`, `STREAM_UPDATE`, `STREAM_DELETE` (U).
 A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces calls already going on (U).
+Our server answers operation 4 with both events, in that order. The same state sent twice, or once the voice connection is lost, asks for another connection. What is refused (no permission, full channel) gets no answer. One place per account: another device takes it.
 **REST** (U): `GET /channels/{id}/call`, `POST …/call/ring`, `…/stop-ringing`. Official: `PATCH /guilds/{id}/members/{id} {mute, deaf, channel_id}`.
 
 **Voice WebSocket**: `wss://{endpoint}?v=8`. Ours is `host/voice`, on the HTTPS port.
@@ -65,13 +66,15 @@ A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces c
 **DAVE messages** are binary. Server: `u16 sequence, u8 op, body`; client: `u8 op, body`.
 25 external sender; 26 bare KeyPackage; 27 `u8` 0 add or 1 revoke, then a vector; 28 commit, then welcome if any; 29 `u16 transition`, commit; 30 `u16 transition`, welcome.
 
-- After op 1 the server sends 4, 11, 25, in that order.
+- After op 1 the server sends 4, 11, 25, in that order, then the last 5 and 12 of the others. It sends no media to someone who has no key yet.
 - The first commit naming exactly the open proposals wins. 22 leaves when all have answered 23 or 31, or after 2 s.
 - **One transition at a time**: arrivals and departures wait for the current 22, then leave together. A transition already announced is never dropped.
 - A revocation goes only to those who received the proposal.
-- **A refused commit**: op 31 before 23. From fewer than half of the others: only the reporter is removed and added again. From half or more, or with no valid commit in 5 s: a new group for all (24, epoch 1), and that author's later commits are ignored, without expelling them. Op 31 after 23 only means "cannot decrypt" and accuses nobody.
+- **A refused commit**: op 31 before 23. From fewer than half of the others: only the reporter is removed and added again. From half or more, or with no valid commit in 5 s: a new group for all (24, epoch 1), and that author's later commits are ignored, without expelling them. Op 31 after 23 only means "cannot decrypt" and accuses nobody. When only a few refuse, another author is preferred once. Each person has 6 refusals a minute; the next ones only count as an answer.
+- **Key packages are counted**: one is due when arriving, after 24 and after 31. An older one may still be on its way when another is asked for: only the last one is used, or what there is after 2 s.
 - One person left: 24 with epoch 1, then 21 with transition 0.
 - The MLS group is the channel; for a stream, `rtc_server_id - 1` (U).
+- A token waits 60 s, an interrupted connection 30 s, during which sound goes on. Someone shown in a channel without a connection for 60 s leaves it.
 - Resume below 4000 and on 4015; ask the main gateway again on 4006 and 4009; wait for a move on 4014; stop on 4004, 4016, 4017, 4021, 4022.
 
 **UDP**, 443 by default (`voice.port`, `voice.address`):
@@ -84,7 +87,7 @@ A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces c
 
 **Ours only**, used when op 2 announces it in `turbocord: {proof, tunnel_token}`, never sent to Discord:
 
-- a random proof of 16 bytes, at the end of the address field of the discovery answer, repeated in op 1 as `data.proof` (hexadecimal);
+- a proof of 16 bytes, different for each address, at the end of the address field of the discovery answer (clients must stop at the first zero, as documented), repeated in op 1 as `data.proof` (hexadecimal);
 - where UDP is blocked, a WebSocket at `{endpoint}/tunnel` that carries the same datagrams, discovery included, one per binary message. Its first message is the text of `tunnel_token`. The route is chosen before op 1, which is only sent once.
 
 ## Security
@@ -103,7 +106,7 @@ A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces c
 
 ## Budget
 
-Measured on a shared 2.6 GHz Xeon without sound card, whole programs at `opt-level = 3`; server on loopback.
+Measured on a shared 2.6 GHz Xeon without sound card, whole programs at `opt-level = 3`; server as released, on loopback, 29 December 2026 (`measure_fifty_people` in its tests).
 
 | | Limit | Measured |
 |---|---|---|
@@ -113,7 +116,7 @@ Measured on a shared 2.6 GHz Xeon without sound card, whole programs at `opt-lev
 | After the call | 0 % | under 0.01 % |
 | Client memory | +20 MB sound, +50 MB video | 7–16; 32–40 |
 | Client program | +5 MB for sound | not measured |
-| Server, 50 people, 3 talking | 15 % of a VPS core, 20 MB | 4.2–4.8 %; memory not measured |
+| Server, 50 people, 3 talking | 15 % of a VPS core, 20 MB | 2.6 %, +9 MB, all the sound delivered |
 
 Bandwidth (calculated): 14 Mb/s for 50 people in voice; 43 Mb/s for one 4 Mb/s stream with 10 viewers, 107 with 25.
 Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/s, 80 Mb/s in total; video is refused before voice suffers.
@@ -123,7 +126,7 @@ Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/
 
 Tests run on loopback, with the real server, two or more `Core`, a synthetic microphone (one tone per person) and a UDP forwarder that loses, delays and reorders from a fixed seed. CI checks counts and generous ceilings; CPU limits are measured on one known machine.
 
-1. **Relay.** `rtp`, `server::voice`, states, permissions. *Done when* unmodified discord.js, current `libdave` and `davey` hear each other through joins, resume, revocation, a commit that everybody refuses, a member who never answers and false op 31; the readers survive fuzzing.
+1. **Relay** (built). `rtp`, `server::voice`, states, permissions, moving and disconnecting, limits, Docker and the guide. The tunnel, AFK channels and events in a voice channel are not there. *Done when* unmodified discord.js, current `libdave` and `davey` hear each other through joins, resume, revocation, a commit that everybody refuses, a member who never answers and false op 31; the readers survive fuzzing.
 2. **Connection.** `client::voice`. *Done when* two clients exchange every frame, survive a cut and a null endpoint; a missing key is reported as an error.
 3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss.
 4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.**

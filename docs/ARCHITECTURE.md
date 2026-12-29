@@ -357,7 +357,13 @@ axum and SQLite (WAL, one writer, three readers) in one binary; schema in
   order they were made, and READY is consistent with what follows.
 - Permissions come from an in-memory snapshot of each guild, replaced after each
   change. A hidden channel answers like one that does not exist.
-- No timer: ends of mutes, archives and events are worked out when read.
+- No timer: ends of mutes, archives and events are worked out when read. Calls are the exception:
+  a few single waits (an answer, a resume), none that repeats, and nothing at all without a call.
+- `voice` is in memory only: a restart ends the calls. Places in channels (`voice::states`) change
+  while the writer is held, like the rest, and are judged again each time their guild changes. A
+  thread waits for the packets (`voice::relay`) and never for a database: the other side writes
+  permissions in its table. `voice::dave` decides on the encryption without network or clock.
+  Locks go from the writer to the hub, the calls, then the relay, never backwards.
 - Every action on a guild goes through `Tx::audit` or `Tx::audit_change`, kept 90 days.
 - A sensitive action calls `Ctx::require_mfa`. Tickets and proofs are signed, not stored.
 - It never requests an address found in a message: no link previews, and embeds of

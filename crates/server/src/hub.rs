@@ -7,11 +7,12 @@ use crate::{
     error::Result,
     gateway::session::{ListView, Packet, Session},
     guild::GuildState,
+    voice::states::Presence as InVoice,
 };
 use parking_lot::Mutex;
 use serde_json::json;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 use turbocord_model::{gateway::close, *};
@@ -72,6 +73,8 @@ struct Inner {
     sessions: HashMap<String, Arc<Session>>,
     /// At least those with a connected member.
     guilds: HashMap<Snowflake, Arc<GuildState>>,
+    /// Who is in a voice channel. One place for each account.
+    voices: BTreeMap<Snowflake, InVoice>,
 }
 
 #[derive(Default)]
@@ -109,10 +112,11 @@ impl Inner {
     }
 }
 
-/// A channel that just became visible to a connected user.
+/// Channels that just became visible to a connected user, or stopped being so.
 pub struct Revealed {
     pub user: Snowflake,
     pub channels: Vec<Snowflake>,
+    pub hidden: Vec<Snowflake>,
 }
 
 impl Hub {
@@ -133,7 +137,7 @@ impl Hub {
         let mut packets: HashMap<(Snowflake, bool), Arc<Packet>> = HashMap::new();
         let ids: HashSet<_> = old.channels.keys().chain(new.channels.keys()).copied().collect();
         for user in inner.online.keys().filter(|u| old.members.contains_key(u) && new.members.contains_key(u)) {
-            let mut shown = Vec::new();
+            let (mut shown, mut hidden) = (Vec::new(), Vec::new());
             for channel in &ids {
                 let (before, after) = (old.can_see(*user, *channel), new.can_see(*user, *channel));
                 if before == after {
@@ -150,12 +154,10 @@ impl Hub {
                     None => packets.entry((*channel, after)).insert_entry(Packet::new(name, c)?).get().clone(),
                 };
                 inner.send(*user, &packet);
-                if after {
-                    shown.push(*channel);
-                }
+                if after { &mut shown } else { &mut hidden }.push(*channel);
             }
-            if !shown.is_empty() {
-                revealed.push(Revealed { user: *user, channels: shown });
+            if !(shown.is_empty() && hidden.is_empty()) {
+                revealed.push(Revealed { user: *user, channels: shown, hidden });
             }
         }
         Ok(revealed)
@@ -280,6 +282,52 @@ impl Hub {
             .filter_map(|u| inner.online.get(&u).map(|o| o.presence(u)))
             .filter(|p| p.status != Status::Offline)
             .collect()
+    }
+
+    // ---- Voice --------------------------------------------------------------
+
+    pub fn voice(&self, user: Snowflake) -> Option<InVoice> {
+        self.0.lock().voices.get(&user).cloned()
+    }
+
+    pub fn voices(&self, matches: impl Fn(&VoiceState) -> bool) -> Vec<InVoice> {
+        self.0.lock().voices.values().filter(|v| matches(&v.state)).cloned().collect()
+    }
+
+    /// How many people are in a voice channel, then in this one, `except` left out.
+    pub fn count_voices(&self, channel: Snowflake, except: Snowflake) -> (u32, u32) {
+        let inner = self.0.lock();
+        let others = || inner.voices.iter().filter(|(user, _)| **user != except);
+        let here = others().filter(|(_, v)| v.state.channel_id == Some(channel));
+        (others().count() as u32, here.count() as u32)
+    }
+
+    /// Puts someone in a voice channel, or takes them out of it. Those who see that channel are
+    /// told, and those who only saw the former one are told that they left.
+    pub fn set_voice(&self, user: Snowflake, new: Option<InVoice>, member: Option<Member>) -> Result<()> {
+        let mut inner = self.0.lock();
+        let old = match new.clone() {
+            Some(v) => inner.voices.insert(user, v),
+            None => inner.voices.remove(&user),
+        };
+        let place = |v: &Option<InVoice>| v.as_ref().and_then(|v| Some((v.state.guild_id?, v.state.channel_id?)));
+        let (from, to) = (place(&old), place(&new));
+        let Some(last) = new.or(old) else { return Ok(()) };
+        let shown = VoiceState { member: member.map(Box::new), ..last.state };
+        let left = Packet::new("VOICE_STATE_UPDATE", &VoiceState { channel_id: None, ..shown.clone() })?;
+        let here = Packet::new("VOICE_STATE_UPDATE", &shown)?;
+        let sees = |place: Option<(Snowflake, Snowflake)>, viewer: Snowflake| {
+            let guild = |id| inner.guilds.get(&id);
+            place.is_some_and(|(id, channel)| guild(id).is_some_and(|g| g.can_see(viewer, channel)))
+        };
+        for viewer in inner.online.keys() {
+            if sees(to, *viewer) || (*viewer == user && to.is_some()) {
+                inner.send(*viewer, &here);
+            } else if sees(from, *viewer) || *viewer == user {
+                inner.send(*viewer, &left);
+            }
+        }
+        Ok(())
     }
 
     // ---- Member lists -----------------------------------------------------

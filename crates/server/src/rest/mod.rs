@@ -32,6 +32,7 @@ use crate::{
     error::{Error, Result},
     gateway, limit, media,
     net::ClientIp,
+    voice,
 };
 use axum::{
     Router,
@@ -85,6 +86,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/", get(root))
         .route("/gateway", get(gateway::connect))
         .route("/gateway/", get(gateway::connect))
+        .route("/voice", get(voice::socket::connect))
+        .route("/voice/", get(voice::socket::connect))
         .merge(instance::discovery())
         .merge(media::router().layer(middleware::from_fn_with_state(app.clone(), limit_media)))
         .nest("/api", api)

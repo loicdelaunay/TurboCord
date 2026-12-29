@@ -1,6 +1,9 @@
 //! Reads rows into the types of the protocol.
 
-use crate::id::{iso, now_ms};
+use crate::{
+    id::{iso, now_ms},
+    voice::states::BITRATE,
+};
 use anyhow::Result;
 use rusqlite::{Connection, Params, Row, types::FromSql};
 use serde::de::DeserializeOwned;
@@ -267,7 +270,8 @@ pub fn channels(conn: &Connection, filter: &str, params: impl Params) -> Result<
                 (SELECT json_group_array(json_object('id', CAST(target_id AS TEXT), 'type', kind,
                         'allow', CAST(allow AS TEXT), 'deny', CAST(deny AS TEXT)))
                  FROM overwrites WHERE channel_id = c.id),
-                c.thread_archive_after, c.thread_slowmode, c.sort_order, c.layout, c.default_reaction, c.flags
+                c.thread_archive_after, c.thread_slowmode, c.sort_order, c.layout, c.default_reaction, c.flags,
+                c.bitrate, c.user_limit
          FROM channels c WHERE {filter}"
     );
     Ok(conn.all(&sql, params, |r| {
@@ -296,6 +300,8 @@ pub fn channels(conn: &Connection, filter: &str, params: impl Params) -> Result<
             default_forum_layout: r.get(24)?,
             default_reaction_emoji: r.json(25)?,
             flags: ChannelFlags::from_bits_retain(r.uint(26)?),
+            bitrate: if kind.is_voice() { r.get::<_, Option<u32>>(27)?.or(Some(BITRATE)) } else { None },
+            user_limit: if kind.is_voice() { Some(r.get(28)?) } else { None },
             ..Default::default()
         };
         if kind.is_thread() {

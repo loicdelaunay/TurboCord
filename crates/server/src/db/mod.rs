@@ -14,8 +14,13 @@ use std::{
 };
 
 /// Applied in order; `user_version` counts those already applied.
-const MIGRATIONS: &[&str] =
-    &[include_str!("001.sql"), include_str!("002.sql"), include_str!("003.sql"), include_str!("004.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("001.sql"),
+    include_str!("002.sql"),
+    include_str!("003.sql"),
+    include_str!("004.sql"),
+    include_str!("005.sql"),
+];
 const READERS: usize = 3;
 
 pub struct Db {
@@ -209,6 +214,26 @@ mod tests {
         for index in ["attachments_blob", "images_size"] {
             assert!(steps.iter().any(|s| s.contains(&format!("COVERING INDEX {index}"))), "{steps:?}");
         }
+    }
+
+    #[test]
+    fn everyone_may_show_and_talk_in_the_guilds_that_existed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let old = connect(&path, OpenFlags::default()).unwrap();
+        MIGRATIONS[..4].iter().for_each(|sql| old.execute_batch(sql).unwrap());
+        old.execute_batch(
+            "PRAGMA user_version = 4; INSERT INTO users (id, username, password) VALUES (1, 'ana', 'x');
+             INSERT INTO guilds (id, name, owner_id) VALUES (2, 'Home', 1);
+             INSERT INTO roles (id, guild_id, name, permissions) VALUES (2, 2, '@everyone', 1024), (3, 2, 'x', 1024);",
+        )
+        .unwrap();
+        drop(old);
+        let db = Db::open(&path).unwrap();
+        let sql = "SELECT sum(permissions * (id = 2)), sum(permissions * (id = 3)) FROM roles";
+        let found: (u32, u32) = db.reader().query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let added = turbocord_model::Permissions::STREAM | turbocord_model::Permissions::USE_VAD;
+        assert_eq!(found, (1024 | added.bits() as u32, 1024));
     }
 
     #[test]

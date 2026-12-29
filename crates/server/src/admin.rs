@@ -20,7 +20,7 @@ pub struct Admin(pub(crate) Arc<App>);
 impl Admin {
     pub fn open(config: Config) -> Result<Self> {
         let urls = config.urls(config.bind_address());
-        Ok(Self(Arc::new(App::open(config, urls, 1)?)))
+        Ok(Self(Arc::new(App::open(config, urls, 1, Default::default())?)))
     }
 
     pub fn has_users(&self) -> Result<bool> {

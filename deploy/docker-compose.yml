@@ -17,6 +17,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      # Voice. If a proxy with HTTP/3 already has it, choose another number, here on both
+      # sides and in TURBOCORD_VOICE__PORT.
+      - "443:443/udp"
     volumes:
       - data:/data
     # Each connection takes one, and 1024 are quickly held.

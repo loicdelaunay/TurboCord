@@ -97,6 +97,8 @@ pub fn create_guild(tx: &mut Tx, owner: Snowflake, name: &str) -> Result<Snowfla
 pub fn guild_create(cx: &Ctx, state: &crate::guild::GuildState, user: Snowflake) -> Result<Guild> {
     let mut guild = crate::gateway::visible_guild(cx, state, user)?.ok_or(Error::UNKNOWN_GUILD)?;
     guild.members = store::member(cx, state.id, user)?.into_iter().collect();
+    let talking = crate::gateway::people_in_voice(cx, Some(&guild))?;
+    guild.members.extend(talking.into_iter().filter(|m| m.id() != Some(user)));
     guild.presences = cx.app.hub.presences(state.members.keys().copied());
     Ok(guild)
 }

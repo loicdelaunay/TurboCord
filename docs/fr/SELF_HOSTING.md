@@ -11,7 +11,8 @@ invitation.
 groupe, rôles et permissions, fichiers, réactions, emojis, autocollants,
 sondages, recherche, présence, évènements programmés, webhooks, annuaire, journal
 d'audit, double authentification.
-**Ce qu'il ne fait pas** : bots, aperçu des liens. La voix et la vidéo sont [prévues](ROADMAP.md), pas encore disponibles.
+**Ce qu'il ne fait pas** : bots, aperçu des liens. Les salons vocaux sont prêts ici, mais
+l'application ne sait pas encore y entrer ; la vidéo viendra ensuite : voir le [plan](VOICE.md).
 
 ## 1. Ce qu'il faut
 
@@ -38,12 +39,14 @@ l'adresse du VPS. Tant que ce n'est pas le cas, le certificat HTTPS sera refusé
 
 Les ports 443 (indispensable) et 80 (redirection vers HTTPS) doivent être
 ouverts, sur le VPS et dans l'interface de l'hébergeur s'il a son propre
-pare-feu.
+pare-feu. La voix demande aussi le port 443 en **UDP**, qui est une ligne à part
+dans tous les pare-feu.
 
 ```sh
 sudo ufw allow OpenSSH     # sinon vous perdez l'accès au VPS
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
+sudo ufw allow 443/udp     # la voix
 sudo ufw enable
 ```
 
@@ -93,7 +96,8 @@ Dans TurboCord : *Ajouter un serveur* → `chat.exemple.fr` → connectez-vous.
 Rien ne répond ? Regardez le journal : `docker compose logs server`, ou
 `journalctl -u turbocord-server`. Une ligne `certificate: … DeployedNewCert`
 signifie que HTTPS fonctionne. Une erreur à cet endroit vient presque toujours
-du DNS (étape 2) ou du port 443 (étape 3).
+du DNS (étape 2) ou du port 443 (étape 3). Une ligne `voice channels are off`
+indique qu'autre chose occupe déjà le port 443 en UDP : voir [La voix](#la-voix).
 
 ## 6. Inviter
 
@@ -154,7 +158,8 @@ sudo systemctl restart turbocord-server
 - Un serveur de discussion peut s'afficher dans l'annuaire (*Découvrir des serveurs*) : toute
   personne ayant un compte peut alors le rejoindre sans invitation.
 - Qui administre le VPS peut lire tous les messages : ils ne sont pas chiffrés
-  dans la base. Choisissez vos invités, et dites-leur qui héberge.
+  dans la base. Les appels sont chiffrés de bout en bout : le serveur ne fait que
+  transmettre des sons qu'il ne peut pas écouter. Choisissez vos invités, et dites-leur qui héberge.
 - Un fichier envoyé reste accessible à qui possède son lien, même après avoir
   quitté le salon, jusqu'à la suppression du message.
 - L'adresse d'un webhook permet d'écrire dans son salon sans compte : c'est un
@@ -235,6 +240,39 @@ du conteneur, et ne publiez le port que pour la machine :
 Pour essayer chez vous sans domaine, remplacez `TURBOCORD_DOMAIN` par
 `TURBOCORD_PUBLIC_URL: http://192.168.1.2:3080`, l'adresse de la machine sur votre réseau, et
 publiez `"3080:3080"`. Tout circule alors sans chiffrement.
+
+### La voix
+
+Le son ne passe pas par HTTPS : il va droit au serveur, en UDP. Tout le monde partage un seul
+port, quel que soit le nombre de salons.
+
+```toml
+[voice]
+enabled = true
+port = 443
+# address = "203.0.113.7"
+people = 100
+people_per_channel = 25
+total_mbps = 80
+```
+
+- **Derrière un reverse proxy** aussi, les clients viennent directement sur ce port UDP :
+  ouvrez-le sur la machine, et publiez-le si le serveur est dans un conteneur
+  (`"443:443/udp"`). Un proxy qui propose HTTP/3 (c'est le cas de Caddy) occupe déjà le 443 en
+  UDP : choisissez un autre numéro pour `port`, le même partout. `trusted_proxies` doit être
+  juste : une personne dont les paquets n'arrivent pas de la même adresse que sa connexion HTTPS
+  n'entend rien.
+- **Quand le domaine ne mène pas au serveur lui-même**, parce qu'il passe par un service comme
+  Cloudflare, donnez l'adresse du serveur dans `address`.
+- **Le débit** est ce qui manque en premier. Trois personnes qui parlent en même temps prennent
+  environ 3 Mb/s dans un salon de 10, 7 dans un salon de 25, 14 à 50 (calculé). Le processeur et
+  la mémoire comptent à peine : voir les [mesures](VOICE.md#budget).
+- `people_per_channel` limite chaque salon, 99 au plus. Chaque arrivée et chaque départ change les
+  clés de tout le salon, ce qui pèse de plus en plus quand il grandit.
+- Une personne qui arrive dans un salon plein ne reçoit pas de réponse, comme sur Discord.
+- `enabled = false` ferme le port, et on ne peut plus créer de salon vocal.
+
+Un redémarrage met fin aux appels : les clients reviennent d'eux-mêmes.
 
 ### Dossier des données
 

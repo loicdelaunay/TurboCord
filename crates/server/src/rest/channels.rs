@@ -12,6 +12,7 @@ use crate::{
     limit,
     messages::Draft,
     store::{self, Sql, ToDb},
+    voice::states::{BITRATES, MAX_USER_LIMIT},
 };
 use axum::{
     Json, Router,
@@ -80,6 +81,9 @@ struct Fields {
     #[serde(deserialize_with = "double_option")]
     default_reaction_emoji: Option<Option<DefaultReaction>>,
     flags: Option<ChannelFlags>,
+    // Voice channels
+    bitrate: Option<u32>,
+    user_limit: Option<u32>,
     // Threads
     applied_tags: Option<Vec<Snowflake>>,
     archived: Option<bool>,
@@ -142,9 +146,13 @@ fn tag_list(tx: &Tx, tags: Vec<ForumTag>) -> Result<String> {
 fn apply(tx: &Tx, guild: &GuildState, id: Snowflake, kind: ChannelKind, f: Fields) -> Result<()> {
     let row = id.db();
     if let Some(v) = f.name {
-        // As on Discord, only categories and threads may have spaces.
+        // As on Discord, only categories, voice channels and threads may have spaces.
         let v = name("name", &v, 100)?;
-        let v = if kind == ChannelKind::Category { v } else { v.to_lowercase().replace(char::is_whitespace, "-") };
+        let v = if matches!(kind, ChannelKind::Category | ChannelKind::Voice) {
+            v
+        } else {
+            v.to_lowercase().replace(char::is_whitespace, "-")
+        };
         tx.run("UPDATE channels SET name = ? WHERE id = ?", (v, row))?;
     }
     if let Some(v) = f.topic {
@@ -175,6 +183,16 @@ fn apply(tx: &Tx, guild: &GuildState, id: Snowflake, kind: ChannelKind, f: Field
     }
     if let Some(v) = f.default_thread_rate_limit_per_user {
         tx.run("UPDATE channels SET thread_slowmode = ? WHERE id = ?", (v.min(MAX_SLOWMODE), row))?;
+    }
+    if let Some(v) = f.bitrate.filter(|_| kind.is_voice()) {
+        if !BITRATES.contains(&v) {
+            let message = format!("Must be between {} and {}.", BITRATES.start(), BITRATES.end());
+            return Err(Error::field("bitrate", "NUMBER_TYPE_BOUNDS", message));
+        }
+        tx.run("UPDATE channels SET bitrate = ? WHERE id = ?", (v, row))?;
+    }
+    if let Some(v) = f.user_limit.filter(|_| kind.is_voice()) {
+        tx.run("UPDATE channels SET user_limit = ? WHERE id = ?", (v.min(MAX_USER_LIMIT), row))?;
     }
     if kind.is_forum() {
         apply_forum(tx, row, f.default_sort_order, f.default_forum_layout, f.default_reaction_emoji, f.flags)?;
@@ -218,11 +236,17 @@ async fn create(
     In(mut f): In<Fields>,
 ) -> Result<(StatusCode, Json<Channel>)> {
     let kind = f.kind.unwrap_or_default();
-    // Voice channels would be created silent: better not to offer them.
-    if !matches!(
-        kind,
-        ChannelKind::Text | ChannelKind::Category | ChannelKind::Announcement | ChannelKind::Forum | ChannelKind::Media
-    ) {
+    let offered = match kind {
+        ChannelKind::Text
+        | ChannelKind::Category
+        | ChannelKind::Announcement
+        | ChannelKind::Forum
+        | ChannelKind::Media => true,
+        // Without voice it would stay silent: better not to offer it.
+        ChannelKind::Voice => app.voice.is_on(),
+        _ => false,
+    };
+    if !offered {
         return Err(Error::field(
             "type",
             "CHANNEL_TYPE_UNSUPPORTED",

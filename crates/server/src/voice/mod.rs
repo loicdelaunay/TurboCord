@@ -1,0 +1,503 @@
+//! Voice: who is in which channel ([`states`]), the WebSocket of each call ([`socket`]), the
+//! changes of its encryption ([`dave`], [`mls`]) and the packets themselves ([`relay`]).
+//!
+//! The server never decodes, mixes nor decrypts what people say. All of it lives in memory: a
+//! restart ends the calls, and clients join again. See `docs/VOICE.md`.
+//!
+//! Locks are taken in this order, never backwards: writer of the database, hub, calls, relay.
+
+mod dave;
+mod mls;
+mod relay;
+pub mod session;
+pub mod socket;
+pub mod states;
+
+pub use relay::{Relay, Rules};
+
+use crate::{
+    app::App,
+    error::Result,
+    id::{random, sha256},
+    limit,
+};
+use dave::{Dave, Timer};
+use mls::KeyPackage;
+use parking_lot::Mutex;
+use session::Session;
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::IpAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use turbocord_model::{Snowflake, voice::*};
+use turbocord_rtp::{MAX_LAYERS, Mode, Role, SessionKey, Ssrcs};
+
+/// How long a token may wait before it is used, and how long someone stays shown in a channel
+/// without being connected to it.
+const TICKET_WITHIN: Duration = Duration::from_secs(60);
+/// How long an address found by name is trusted.
+const ADDRESS_FOR: Duration = Duration::from_secs(300);
+
+/// What a voice token opens: one connection, for one person in one channel. After that it only
+/// serves to resume it.
+struct Ticket {
+    user: Snowflake,
+    /// As said when identifying: the guild.
+    server: Snowflake,
+    channel: Snowflake,
+    /// Of the main gateway.
+    gateway: String,
+    state: State,
+}
+
+enum State {
+    Fresh(Instant),
+    Open(Arc<Session>),
+    Spent,
+}
+
+type TicketId = [u8; 32];
+
+struct Person {
+    session: Arc<Session>,
+    /// The last ones they sent, for those who arrive.
+    speaking: Option<Speaking>,
+    video: Option<Video>,
+}
+
+/// The people connected to a channel.
+struct Room {
+    people: BTreeMap<Snowflake, Person>,
+    dave: Dave,
+}
+
+#[derive(Default)]
+struct Calls {
+    /// By a hash of their token.
+    tickets: HashMap<TicketId, Ticket>,
+    rooms: HashMap<Snowflake, Room>,
+}
+
+/// Empty when voice is off.
+#[derive(Default)]
+pub struct Voice {
+    relay: Option<Arc<Relay>>,
+    calls: Mutex<Calls>,
+    /// Where clients send their packets, as last found.
+    found: Mutex<Option<(Instant, Vec<IpAddr>)>>,
+}
+
+impl Voice {
+    pub fn new(relay: Option<Arc<Relay>>) -> Self {
+        Self { relay, calls: Mutex::default(), found: Mutex::default() }
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.relay.is_some()
+    }
+
+    /// Ends every call. Clients try to resume, and find out that they have to join again.
+    pub fn stop(&self) {
+        let calls = std::mem::take(&mut *self.calls.lock());
+        for ticket in calls.tickets.into_values() {
+            if let State::Open(session) = ticket.state {
+                session.end(close::SERVER_CRASHED);
+            }
+        }
+        if let Some(relay) = &self.relay {
+            relay.stop();
+        }
+    }
+
+    // ---- Tickets ----------------------------------------------------------
+
+    /// Lets someone connect to a channel, and ends what they were connected to. The
+    /// caller checked that they may, and holds the writer of the database.
+    fn admit(
+        &self,
+        app: &Arc<App>,
+        user: Snowflake,
+        server: Snowflake,
+        channel: Snowflake,
+        gateway: &str,
+    ) -> (String, TicketId) {
+        self.dismiss(app, user, close::DISCONNECTED);
+        let token = crate::id::hex(&random::<32>());
+        let id = ticket_id(&token);
+        let state = State::Fresh(Instant::now() + TICKET_WITHIN);
+        let ticket = Ticket { user, server, channel, gateway: gateway.to_owned(), state };
+        self.calls.lock().tickets.insert(id, ticket);
+        (token, id)
+    }
+
+    /// Ends the connection of someone, and forgets their token.
+    fn dismiss(&self, app: &Arc<App>, user: Snowflake, code: u16) {
+        let mut calls = self.calls.lock();
+        let gone: Vec<_> = calls.tickets.extract_if(|_, t| t.user == user).collect();
+        for (_, ticket) in gone {
+            if let State::Open(session) = ticket.state {
+                session.end(code);
+                self.forget(app, &mut calls, &session);
+            }
+        }
+    }
+
+    /// Whether they are connected, or about to be.
+    fn is_expected(&self, user: Snowflake) -> bool {
+        let calls = self.calls.lock();
+        calls.tickets.values().any(|t| t.user == user && !matches!(t.state, State::Spent))
+    }
+
+    /// The person of a ticket that nobody uses any more.
+    fn unused(&self, id: &TicketId) -> Option<Snowflake> {
+        let calls = self.calls.lock();
+        let ticket = calls.tickets.get(id)?;
+        let unused = match ticket.state {
+            State::Fresh(until) => until <= Instant::now(),
+            State::Open(_) => false,
+            State::Spent => true,
+        };
+        unused.then_some(ticket.user)
+    }
+
+    fn set_rules(&self, user: Snowflake, rules: Rules) {
+        let calls = self.calls.lock();
+        for ticket in calls.tickets.values().filter(|t| t.user == user) {
+            if let (State::Open(session), Some(relay)) = (&ticket.state, &self.relay) {
+                relay.set_rules(session.ssrcs, rules);
+            }
+        }
+    }
+
+    // ---- Connections ------------------------------------------------------
+
+    /// Opens the connection a token is for. The error is the code to close with.
+    fn identify(&self, app: &App, hello: &Identify, address: IpAddr) -> Result<Arc<Session>, u16> {
+        let relay = self.relay.as_ref().ok_or(close::SERVER_NOT_FOUND)?;
+        if hello.max_dave_protocol_version < DAVE_VERSION {
+            return Err(close::ENCRYPTION_REQUIRED);
+        }
+        // The hub first: see the order of the locks.
+        let rules = states::rules(app, hello.user_id).ok_or(close::SESSION_INVALID)?;
+        let mut calls = self.calls.lock();
+        let ticket = calls.tickets.get_mut(&ticket_id(hello.token.expose())).ok_or(close::AUTHENTICATION_FAILED)?;
+        if (ticket.user, ticket.server) != (hello.user_id, hello.server_id) {
+            return Err(close::AUTHENTICATION_FAILED);
+        }
+        let fresh = matches!(ticket.state, State::Fresh(until) if until > Instant::now());
+        if !fresh || ticket.gateway != hello.session_id.expose() {
+            return Err(close::SESSION_INVALID);
+        }
+        // Two people get the same number once in 500 million: try again then.
+        let session = (0..4).find_map(|_| {
+            let ssrcs = Ssrcs::new(u32::from_ne_bytes(random()));
+            let session = Arc::new(Session::new(ticket.user, ticket.channel, ssrcs, address));
+            relay.add(&session, rules).then_some(session)
+        });
+        let session = session.ok_or(close::SESSION_INVALID)?;
+        ticket.state = State::Open(session.clone());
+        drop(calls);
+        // What was decided about them meanwhile did not find this connection.
+        if let Some(rules) = states::rules(app, hello.user_id) {
+            relay.set_rules(session.ssrcs, rules);
+        }
+        Ok(session)
+    }
+
+    /// Finds an interrupted connection, and gives it to a new WebSocket.
+    fn resume(&self, back: &Resume, address: IpAddr) -> Result<(Arc<Session>, u64), u16> {
+        let calls = self.calls.lock();
+        let ticket = calls.tickets.get(&ticket_id(back.token.expose())).ok_or(close::SESSION_INVALID)?;
+        let State::Open(session) = &ticket.state else { return Err(close::SESSION_INVALID) };
+        if (ticket.server, &*ticket.gateway) != (back.server_id, back.session_id.expose()) {
+            return Err(close::SESSION_INVALID);
+        }
+        let epoch = session.attach(back.seq_ack.unwrap_or(-1), address).ok_or(close::SESSION_INVALID)?;
+        if let Some(relay) = &self.relay {
+            relay.moved(session);
+        }
+        Ok((session.clone(), epoch))
+    }
+
+    /// Ends a connection that will not come back. Returns its ticket, to see later whether its
+    /// person joined again.
+    fn close(&self, app: &Arc<App>, session: &Arc<Session>) -> Option<TicketId> {
+        let mut calls = self.calls.lock();
+        let held = |t: &Ticket| matches!(&t.state, State::Open(open) if Arc::ptr_eq(open, session));
+        let (id, ticket) = calls.tickets.iter_mut().find(|(_, t)| held(t))?;
+        ticket.state = State::Spent;
+        let id = *id;
+        self.forget(app, &mut calls, session);
+        Some(id)
+    }
+
+    /// Takes someone out of the relay and of their channel.
+    fn forget(&self, app: &Arc<App>, calls: &mut Calls, session: &Session) {
+        if let Some(relay) = &self.relay {
+            relay.remove(session.ssrcs);
+        }
+        let Some(room) = calls.rooms.get_mut(&session.room) else { return };
+        if room.people.remove(&session.user).is_none() {
+            return;
+        }
+        if room.people.is_empty() {
+            calls.rooms.remove(&session.room);
+            return;
+        }
+        let gone = ServerMessage::ClientDisconnect(ClientDisconnect { user_id: session.user });
+        room.tell(None, &gone);
+        room.dave.leave(session.user.0);
+        Self::schedule(app, session.room, room.deliver(app));
+    }
+
+    /// The way packets are sealed was chosen: from now on they are in the call. Returns what
+    /// answers them, before anything else.
+    fn select(&self, app: &Arc<App>, session: &Arc<Session>, chosen: &SelectProtocol) -> Result<ServerMessage, u16> {
+        let relay = self.relay.as_ref().ok_or(close::SERVER_NOT_FOUND)?;
+        if chosen.protocol != "udp" {
+            return Err(close::UNKNOWN_PROTOCOL);
+        }
+        let data = &chosen.data;
+        let mode = Mode::from_name(&data.mode).ok_or(close::UNKNOWN_MODE)?;
+        let mut calls = self.calls.lock();
+        // It may have been closed from elsewhere a moment ago.
+        let known = calls.tickets.values().any(|t| matches!(&t.state, State::Open(s) if Arc::ptr_eq(s, session)));
+        if !known {
+            return Err(close::SESSION_INVALID);
+        }
+        let secret = random();
+        let declared = data.address.parse().ok().map(|ip: IpAddr| (ip, data.port));
+        let proof = data.proof.as_deref().and_then(|p| p.parse().ok());
+        if !relay.open(session.ssrcs, SessionKey::new(mode, &secret), declared, proof) {
+            // Said without an address: who is where is nobody's business.
+            tracing::warn!(
+                "voice: someone's packets do not come from where their WebSocket does, they will hear nothing. Behind \
+                 a reverse proxy, check `trusted_proxies`"
+            );
+        }
+        let room = match calls.rooms.entry(session.room) {
+            std::collections::hash_map::Entry::Occupied(room) => room.into_mut(),
+            std::collections::hash_map::Entry::Vacant(place) => {
+                let dave = Dave::new(session.room.0).ok_or(close::SERVER_CRASHED)?;
+                place.insert(Room { people: BTreeMap::new(), dave })
+            }
+        };
+        let others: Vec<_> = room.people.keys().copied().collect();
+        let newcomer = ServerMessage::ClientsConnect(ClientsConnect { user_ids: vec![session.user] });
+        room.tell(None, &newcomer);
+        if !others.is_empty() {
+            send(session, ServerMessage::ClientsConnect(ClientsConnect { user_ids: others }));
+        }
+        room.dave.join(session.user.0);
+        let states = room.people.values().flat_map(|p| {
+            let speaking = p.speaking.clone().map(ServerMessage::Speaking);
+            speaking.into_iter().chain(p.video.clone().map(ServerMessage::Video))
+        });
+        let states: Vec<_> = states.collect();
+        room.people.insert(session.user, Person { session: session.clone(), speaking: None, video: None });
+        Self::schedule(app, session.room, room.deliver(app));
+        states.into_iter().for_each(|state| send(session, state));
+        Ok(ServerMessage::SessionDescription(SessionDescription {
+            mode: data.mode.clone(),
+            secret_key: Some(SecretKey(secret)),
+            dave_protocol_version: DAVE_VERSION,
+            audio_codec: Some("opus".into()),
+            ..Default::default()
+        }))
+    }
+
+    // ---- In a call --------------------------------------------------------
+
+    /// Does something in the channel of someone who is in it, and waits for what follows.
+    fn in_room(app: &Arc<App>, session: &Session, act: impl FnOnce(&mut Room)) {
+        let mut calls = app.voice.calls.lock();
+        let Some(room) = calls.rooms.get_mut(&session.room) else { return };
+        // A connection that was replaced has nothing to say.
+        if room.people.get(&session.user).is_some_and(|p| std::ptr::eq(&*p.session, session)) {
+            act(room);
+            Self::schedule(app, session.room, room.deliver(app));
+        }
+    }
+
+    fn schedule(app: &Arc<App>, channel: Snowflake, timer: Option<Timer>) {
+        let (Some(timer), Ok(runtime)) = (timer, tokio::runtime::Handle::try_current()) else { return };
+        let app = app.clone();
+        runtime.spawn(async move {
+            tokio::time::sleep(timer.after).await;
+            let mut calls = app.voice.calls.lock();
+            if let Some(room) = calls.rooms.get_mut(&channel) {
+                room.dave.expire(timer);
+                Self::schedule(&app, channel, room.deliver(&app));
+            }
+        });
+    }
+
+    /// What someone says of themselves, once they are in the call.
+    fn hear(app: &Arc<App>, session: &Session, message: ClientMessage) {
+        let Some(relay) = &app.voice.relay else { return };
+        let (ssrcs, user) = (session.ssrcs, session.user);
+        match message {
+            ClientMessage::Speaking(Speaking { mut speaking, .. }) => {
+                if !relay.rules(ssrcs).priority {
+                    speaking.remove(SpeakingFlags::PRIORITY);
+                }
+                let state = Speaking { speaking, ssrc: ssrcs.sound(), user_id: Some(user), delay: None };
+                Self::in_room(app, session, |room| {
+                    room.show(user, |p| &mut p.speaking, state, ServerMessage::Speaking);
+                });
+            }
+            ClientMessage::Video(video) => {
+                let state = own_video(video, user, ssrcs, relay.rules(ssrcs).shows);
+                Self::in_room(app, session, |room| room.show(user, |p| &mut p.video, state, ServerMessage::Video));
+            }
+            ClientMessage::Wants(wants) => relay.set_wants(ssrcs, wants),
+            ClientMessage::TransitionReady(t) => {
+                Self::in_room(app, session, |room| room.dave.ready(user.0, t.transition_id));
+            }
+            ClientMessage::InvalidCommit(t) => {
+                // Each one may cost everybody a new group. Too many of them only count as an answer.
+                let heard = app.limits.check(limit::VOICE_REFUSAL, user).is_ok();
+                Self::in_room(app, session, |room| {
+                    if heard {
+                        room.dave.invalid(user.0, t.transition_id);
+                    } else {
+                        room.dave.ready(user.0, t.transition_id);
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn hear_dave(app: &Arc<App>, session: &Session, command: DaveCommand) -> Result<(), u16> {
+        let user = session.user;
+        match command {
+            DaveCommand::KeyPackage(bytes) => {
+                match KeyPackage::read(user.0, &bytes) {
+                    // One that was not asked for costs as much as a refusal.
+                    Ok(package) => Self::in_room(app, session, |room| {
+                        if room.dave.expects(user.0) || app.limits.check(limit::VOICE_REFUSAL, user).is_ok() {
+                            room.dave.key_package(user.0, package);
+                        }
+                    }),
+                    Err(reason) => tracing::debug!("key package not taken: {reason}"),
+                }
+            }
+            DaveCommand::CommitWelcome(payload) => {
+                Self::in_room(app, session, |room| room.dave.commit(user.0, &payload));
+            }
+            DaveCommand::Unknown(_) => {}
+        }
+        Ok(())
+    }
+
+    /// Where clients send their packets, of the same family as `client` when there is a choice:
+    /// both of their connections then come from the same address.
+    async fn address(&self, app: &App, client: IpAddr) -> Option<IpAddr> {
+        let relay = self.relay.as_ref()?;
+        let choose = |all: &[IpAddr]| {
+            let usable = || all.iter().filter(|ip| ip.is_ipv4() || relay.is_ipv6());
+            usable().find(|ip| ip.is_ipv4() == client.is_ipv4()).or_else(|| usable().next()).copied()
+        };
+        let host = app.config.voice_host(&app.urls);
+        if let Ok(ip) = host.parse() {
+            return Some(ip);
+        }
+        let known = self.found.lock().clone();
+        if let Some((at, all)) = &known
+            && at.elapsed() < ADDRESS_FOR
+        {
+            return choose(all);
+        }
+        let look = tokio::time::timeout(Duration::from_secs(5), tokio::net::lookup_host((host, 0)));
+        let Ok(Ok(found)) = look.await else {
+            // Better the last one known than none.
+            return known.and_then(|(_, all)| choose(&all));
+        };
+        let all: Vec<_> = found.map(|a| a.ip().to_canonical()).collect();
+        let chosen = choose(&all);
+        *self.found.lock() = Some((Instant::now(), all));
+        chosen
+    }
+}
+
+impl Drop for Voice {
+    /// The thread of the packets holds itself: it has to be told.
+    fn drop(&mut self) {
+        if let Some(relay) = &self.relay {
+            relay.stop();
+        }
+    }
+}
+
+impl Room {
+    fn tell(&self, except: Option<Snowflake>, message: &ServerMessage) {
+        for (_, person) in self.people.iter().filter(|(user, _)| Some(**user) != except) {
+            send(&person.session, message.clone());
+        }
+    }
+
+    /// Remembers the state of someone, and tells the others if it is another one.
+    fn show<T: Clone + PartialEq>(
+        &mut self,
+        user: Snowflake,
+        place: impl FnOnce(&mut Person) -> &mut Option<T>,
+        state: T,
+        message: impl FnOnce(T) -> ServerMessage,
+    ) {
+        let Some(place) = self.people.get_mut(&user).map(place) else { return };
+        if place.as_ref() != Some(&state) {
+            *place = Some(state.clone());
+            self.tell(Some(user), &message(state));
+        }
+    }
+
+    /// Sends what the encryption asks for. The timer it returns is to be waited for.
+    fn deliver(&mut self, app: &App) -> Option<Timer> {
+        let (messages, timer) = self.dave.take();
+        for (user, message) in messages {
+            if let Some(person) = self.people.get(&Snowflake(user))
+                && let Err(e) = person.session.push(&message)
+            {
+                tracing::error!("voice: {e:?}");
+            }
+        }
+        for user in self.dave.take_equipped() {
+            if let (Some(person), Some(relay)) = (self.people.get(&Snowflake(user)), &app.voice.relay) {
+                relay.set_equipped(person.session.ssrcs);
+            }
+        }
+        timer
+    }
+}
+
+/// What others are told of a video: only the numbers of its author, and nothing at all without
+/// the permission.
+fn own_video(video: Video, user: Snowflake, ssrcs: Ssrcs, allowed: bool) -> Video {
+    let own = |s: &Stream| s.ssrc.is_some_and(|n| matches!(ssrcs.role(n), Some(Role::Video(_))));
+    let streams = video.streams.into_iter().filter(|s| allowed && own(s)).take(MAX_LAYERS.into());
+    let streams: Vec<_> = streams
+        .map(|s| Stream {
+            kind: Some("video".into()),
+            rid: s.rid.chars().take(16).collect(),
+            rtx_ssrc: s.ssrc.map(|n| n + 1),
+            max_resolution: s.max_resolution.filter(|r| r.kind.len() <= 16),
+            ..s
+        })
+        .collect();
+    let shown = |n: &u32| streams.iter().any(|s| s.ssrc == Some(*n) && s.active != Some(false));
+    let video_ssrc = Some(video.video_ssrc).filter(shown).unwrap_or_default();
+    Video { user_id: Some(user), audio_ssrc: ssrcs.sound(), video_ssrc, rtx_ssrc: None, streams }
+}
+
+fn send(session: &Session, message: ServerMessage) {
+    if let Err(e) = session.say(message) {
+        tracing::error!("voice: {e:?}");
+    }
+}
+
+fn ticket_id(token: &str) -> TicketId {
+    sha256(token.as_bytes())
+}

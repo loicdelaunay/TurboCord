@@ -50,6 +50,13 @@ pub const WEBHOOK: Rule = rule(18, 5, 5);
 /// asks for all those of a page at once, and does not ask again when refused.
 pub const MEDIA: Rule = rule(19, 1000, 20);
 
+/// WebSockets of calls from one address, where several people may live.
+pub const VOICE_CONNECT: Rule = rule(20, 60, 60);
+/// Joining, moving, and asking again how to connect: each one changes the keys of a channel.
+pub const VOICE_JOIN: Rule = rule(21, 20, 60);
+/// Changes of keys said to be impossible to use, and new keys that nobody asked for.
+pub const VOICE_REFUSAL: Rule = rule(22, 6, 60);
+
 /// Past this many tracked keys, forget the expired ones, then any.
 const MAX_KEYS: usize = 50_000;
 
