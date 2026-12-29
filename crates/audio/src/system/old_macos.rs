@@ -27,6 +27,9 @@ extern "C" fn AudioHardwareDestroyProcessTap(_tap: c_uint) -> c_int {
 mod tests {
     #[test]
     fn nothing_too_recent_is_asked_of_the_system() {
+        // The linker drops what nothing uses.
+        let devices: Box<dyn crate::Backend> = Box::new(crate::system::System);
+        std::hint::black_box(devices);
         let program = std::env::current_exe().unwrap();
         let symbols = std::process::Command::new("nm").arg("-u").arg(program).output().unwrap();
         assert!(symbols.status.success());

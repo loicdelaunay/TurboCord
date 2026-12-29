@@ -21,6 +21,8 @@ pub fn start(name: String, mut step: impl FnMut() -> bool + Send + 'static) -> R
     let thread = thread::Builder::new()
         .name("invented-sound".into())
         .spawn(move || {
+            // As those of real devices.
+            crate::priority::raise();
             let mut next = Instant::now();
             while !stopped.load(Relaxed) && step() {
                 next += PERIOD;

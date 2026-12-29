@@ -192,6 +192,22 @@ fn wait(what: &str, limit: Duration, condition: impl Fn() -> bool) {
 
 const BAD: Weather = Weather { loss: 5, jitter: 10.0 };
 
+/// Lets some time pass during which this computer kept up with the sound, to judge what was played
+/// then. One busy with something else makes holes of its own, which say nothing of the engine.
+fn undisturbed(people: &[Person], during: Duration) {
+    let missed = || people.iter().map(|person| person.engine.measures().missed).sum::<u32>();
+    for _ in 0..30 {
+        let before = missed();
+        thread::sleep(during);
+        // Told a little later than it happens.
+        thread::sleep(Duration::from_millis(50));
+        if missed() == before {
+            return;
+        }
+    }
+    panic!("this computer is always late: nothing can be judged");
+}
+
 /// Checks the share of the sound made up while waiting, for each person. A computer busy with
 /// something else is late by itself, and that counts too: the tests of the mixer check the
 /// same without a real clock.
@@ -228,6 +244,8 @@ fn each_tone_comes_out_at_the_others() {
     thread::sleep(Duration::from_secs(2));
     let during = Duration::from_secs(4);
     check_invented(&people, during, 0.01);
+    let during = Duration::from_secs(1);
+    undisturbed(&people, during);
     check_tones(&people, during, 0.01);
 }
 
@@ -272,7 +290,8 @@ fn volumes_silence_and_the_limit() {
     let (one, other) = (&people[0], Source { person: 1, screen: false });
     let short = Duration::from_millis(500);
     let level = |expected: f32| {
-        thread::sleep(Duration::from_millis(1200));
+        thread::sleep(Duration::from_millis(700));
+        undisturbed(&people, short);
         let level = one.ear.level(TONES[1], short);
         assert!((level - expected).abs() < 1.0, "{level} instead of {expected}");
     };
@@ -406,18 +425,20 @@ fn without_a_microphone_one_still_listens() {
 #[test]
 fn the_microphone_test_sends_nothing() {
     let _turn = turn();
-    let person = Person::alone(Some(440.0));
+    let people = [Person::alone(Some(440.0))];
+    let person = &people[0];
     wait("speech", Duration::from_secs(5), || person.frames() > 5);
     person.engine.control(Controls { monitor: true, ..Default::default() });
     thread::sleep(Duration::from_millis(500));
     let count = person.frames();
     let short = Duration::from_millis(500);
-    thread::sleep(Duration::from_secs(1));
+    thread::sleep(Duration::from_millis(500));
+    undisturbed(&people, short);
     assert_eq!(person.frames(), count);
     let level = person.ear.level(440.0, short);
     assert!((level - LEVEL).abs() < 1.0, "{level}");
     assert!(person.ear.invented(&[440.0], short) < 0.01);
-    let microphone = microphone(&person).unwrap();
+    let microphone = microphone(person).unwrap();
     assert!((microphone - LEVEL).abs() < 1.0, "{microphone}");
 }
 
@@ -438,12 +459,15 @@ fn a_key_or_a_threshold_decides_what_leaves() {
     assert_eq!(person.frames(), 0);
     let held = Controls { muted: false, talking: true, ..Default::default() };
     person.engine.control(held);
+    let since = Instant::now();
     thread::sleep(Duration::from_millis(500));
     assert!(microphone(&person).is_some());
     person.engine.control(Controls { talking: false, ..held });
+    // Then 100 ms before closing. One frame for each 20 ms, and those of silence.
+    let expected = (since.elapsed().as_millis() / 20 + 5) as usize;
     thread::sleep(Duration::from_millis(500));
     let count = person.frames();
-    assert!((20..45).contains(&count), "{count} frames for half a second");
+    assert!(count.abs_diff(expected) < 13, "{count} frames instead of {expected}");
     let spoke = |on| Event::Speaking { source: None, on };
     assert!(person.events().ends_with(&[spoke(true), spoke(false)]));
 

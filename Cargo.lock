@@ -10465,6 +10465,7 @@ dependencies = [
  "cpal",
  "earshot",
  "hound",
+ "libc",
  "libloading",
  "neteq",
  "nnnoiseless",
@@ -10476,6 +10477,7 @@ dependencies = [
  "sonora",
  "thiserror 2.0.27",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

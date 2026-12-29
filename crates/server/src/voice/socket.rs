@@ -4,11 +4,16 @@ use super::{
     session::{Next, Session},
     states,
 };
-use crate::{app::App, error::Result, limit, net::ClientIp};
+use crate::{
+    app::App,
+    error::Result,
+    limit,
+    net::{ClientIp, say_why},
+};
 use axum::{
     extract::{
         Query, State, WebSocketUpgrade,
-        ws::{CloseFrame, Message, WebSocket},
+        ws::{Message, WebSocket},
     },
     response::Response,
 };
@@ -50,8 +55,7 @@ pub async fn connect(
         let known = matches!(params.v.as_deref(), None | Some("8" | "9"));
         let ended = if known { run(&app, &mut socket, ip).await } else { Err(close::BAD_REQUEST) };
         if let Err(code) = ended {
-            let reason = Some(CloseFrame { code, reason: reason(code).into() });
-            let _ = timeout(SEND_WITHIN, socket.send(Message::Close(reason))).await;
+            say_why(&mut socket, code, reason(code), SEND_WITHIN).await;
         }
     }))
 }

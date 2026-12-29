@@ -4,7 +4,10 @@ use crate::{app::App, config::Config, error::Error, limit::address_key, rest, vo
 use anyhow::{Context, Result};
 use axum::{
     Router,
-    extract::{ConnectInfo, FromRequestParts, Request},
+    extract::{
+        ConnectInfo, FromRequestParts, Request,
+        ws::{CloseFrame, Message, WebSocket},
+    },
     http::{HeaderMap, StatusCode, header::HOST, request::Parts},
     response::{IntoResponse, Redirect},
 };
@@ -37,6 +40,16 @@ use tokio::{
     net::TcpStream,
 };
 use turbocord_model::gateway::close;
+
+/// Ends a WebSocket and says why. A connection dropped with something left to read is reset by the
+/// system, which may throw the reason away before it is read: what still comes is read for a while.
+pub async fn say_why(socket: &mut WebSocket, code: u16, reason: &'static str, within: Duration) {
+    let message = Message::Close(Some(CloseFrame { code, reason: reason.into() }));
+    if let Ok(Ok(())) = tokio::time::timeout(within, socket.send(message)).await {
+        let rest = async { while let Some(Ok(_)) = socket.recv().await {} };
+        let _ = tokio::time::timeout(Duration::from_secs(2), rest).await;
+    }
+}
 
 const HANDSHAKE_WITHIN: Duration = Duration::from_secs(10);
 const FIRST_REQUEST_WITHIN: Duration = Duration::from_secs(30);

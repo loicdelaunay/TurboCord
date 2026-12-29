@@ -13,6 +13,7 @@ mod mixer;
 mod opener;
 mod pace;
 mod port;
+mod priority;
 mod resample;
 mod run;
 pub mod synthetic;

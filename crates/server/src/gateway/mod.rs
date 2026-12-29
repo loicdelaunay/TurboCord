@@ -9,14 +9,14 @@ use crate::{
     auth,
     error::{Error, Result},
     limit, member_list,
-    net::ClientIp,
+    net::{ClientIp, say_why},
     store::{self, Sql, ToDb},
     voice,
 };
 use axum::{
     extract::{
         Query, State, WebSocketUpgrade,
-        ws::{CloseFrame, Message, WebSocket},
+        ws::{Message, WebSocket},
     },
     response::Response,
 };
@@ -65,8 +65,7 @@ pub async fn connect(
             _ => Err(close::DECODE_ERROR),
         };
         if let Err(code) = code {
-            let reason = Some(CloseFrame { code, reason: reason(code).into() });
-            let _ = timeout(SEND_WITHIN, link.socket.send(Message::Close(reason))).await;
+            say_why(&mut link.socket, code, reason(code), SEND_WITHIN).await;
         }
     }))
 }

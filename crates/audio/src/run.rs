@@ -133,6 +133,7 @@ pub fn start(
     let thread = thread::Builder::new()
         .name("voice".into())
         .spawn(move || {
+            crate::priority::raise();
             let opener = match opener::start(backend, thread::current()) {
                 Ok(opener) => opener,
                 Err(error) => {
