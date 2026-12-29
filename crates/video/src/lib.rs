@@ -2,14 +2,24 @@
 //! network: it hands encoded pictures to a [`Host`], and is given those of the others through a
 //! [`Watching`]. Nothing of the crates it uses shows in its signatures.
 //!
-//! Only the contract and the invented devices of [`synthetic`] are there yet: [`System`] finds
-//! nothing. See `docs/VOICE.md`, steps 6 to 8.
+//! - [`System`]: the devices of this computer. `record` captures and encodes, on a thread for each
+//!   capture; `watch` has each video decoded by a process of its own, which has given up its rights.
+//! - [`synthetic`]: invented ones, for tests.
+//!
+//! See `docs/VOICE.md`.
 
 mod backend;
+#[cfg(any(test, feature = "testing"))]
+pub mod numbered;
 pub mod openh264;
+mod picture;
+mod record;
 pub mod synthetic;
 mod system;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod types;
+mod watch;
 
 pub use backend::{Backend, Host, Recording, Viewer, Watching};
 pub use openh264::OpenH264;
