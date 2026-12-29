@@ -114,6 +114,32 @@ async fn messages_of_a_channel_stay_in_order() {
 }
 
 #[tokio::test]
+async fn many_channels_are_read_at_once_or_one_by_one() {
+    let read: Vec<_> = (1..=250).map(|n| (Snowflake(n), Snowflake(1000 + n))).collect();
+    let mock = Mock::new(|_, _| answer(204, "")).await;
+    mock.rest().ack_many(&read).await.unwrap();
+    let seen = mock.seen();
+    assert!(seen.iter().all(|s| s.line() == "POST /api/v9/read-states/ack-bulk"));
+    let sizes: Vec<_> = seen.iter().map(|s| s.json()["read_states"].as_array().unwrap().len()).collect();
+    assert_eq!(sizes, [100, 100, 50]);
+    let last = json!({ "channel_id": "250", "message_id": "1250", "read_state_type": 0 });
+    assert_eq!(seen[2].json()["read_states"][49], last);
+
+    // A server without it, where a channel vanished meanwhile.
+    let simple = Mock::new(|seen, _| match seen.line() {
+        l if l.contains("ack-bulk") || l.contains("/channels/2/") => {
+            answer(404, json!({ "message": "404", "code": 0 }))
+        }
+        _ => answer(200, json!({ "token": null })),
+    })
+    .await;
+    simple.rest().ack_many(&read[..3]).await.unwrap();
+    let lines: Vec<_> = simple.seen().iter().skip(1).map(|s| s.line().to_owned()).collect();
+    let expected = (1..=3).map(|n| format!("POST /api/v9/channels/{n}/messages/{}/ack", 1000 + n));
+    assert_eq!(lines, expected.collect::<Vec<_>>());
+}
+
+#[tokio::test]
 async fn failures_are_told_apart() {
     let mock = Mock::new(|seen, _| match seen.path.as_str() {
         "/api/v9/users/@me" => answer(400, json!({ "code": 40001, "message": "Unauthorized" })),

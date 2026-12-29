@@ -224,6 +224,7 @@ pub fn stickers(conn: &Connection, guild: Snowflake) -> Result<Vec<Sticker>> {
             description: r.get(2)?,
             tags: r.get(3)?,
             format_type: StickerFormat::from_code(r.get(4)?),
+            available: Some(true),
         })
     })?)
 }

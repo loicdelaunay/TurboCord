@@ -258,6 +258,32 @@ async fn two_devices_of_one_account() {
 }
 
 #[tokio::test]
+async fn everything_read_here_is_read_on_the_other_device() {
+    let world = World::start();
+    let (desk, laptop, bob) =
+        (world.device("alice", "desk").await, world.device("alice", "laptop").await, world.guest("bob").await);
+    let general = bob.enter(world.guild).await;
+    let private = bob.core.open_private_channel(bob.id, vec![desk.me()]).await.unwrap();
+    for channel in [general, private] {
+        bob.core.send(channel, Outgoing::text("read me")).await.unwrap();
+    }
+    let unread = |device: &Device| {
+        let id = device.id;
+        move |s: &State| [general, private].map(|c| s.instance(id).is_some_and(|i| i.is_unread(c.id)))
+    };
+    laptop.until("two unread", |s| unread(&laptop)(s) == [true; 2]).await;
+    desk.until("two unread", |s| unread(&desk)(s) == [true; 2]).await;
+    let core = desk.core.clone();
+    tokio::spawn(async move { core.read_everything(Duration::from_secs(60)).await });
+    desk.until("read at the desk", |s| unread(&desk)(s) == [false; 2]).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    laptop.core.read(|s| assert_eq!(unread(&laptop)(s), [true; 2], "still time to undo"));
+    // Closing tells it at once.
+    desk.core.shutdown().await;
+    laptop.until("read everywhere", |s| unread(&laptop)(s) == [false; 2]).await;
+}
+
+#[tokio::test]
 async fn names_within_a_group() {
     let world = World::start();
     let alice = world.device("alice", "a").await;

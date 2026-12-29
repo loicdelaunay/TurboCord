@@ -19,6 +19,7 @@ mod hooks;
 pub mod markup;
 mod panes;
 mod secrets;
+pub mod split;
 pub mod state;
 mod tabs;
 
@@ -28,7 +29,7 @@ pub use config::{
     InstanceConfig, Language, NotificationSettings, RailEntry, RailFolder, RailSection, Saved, Settings,
     UpdateSettings,
 };
-pub use core::{Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, WeakCore};
+pub use core::{Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep, Unfinished, WeakCore};
 pub use error::{Error, Result};
 pub use hooks::{DeleteDecision, Hooks, NoHooks};
 pub use panes::{Axis, Layout, MAX_PANES, PaneId, Part, Side, Split};

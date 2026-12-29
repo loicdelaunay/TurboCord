@@ -6,7 +6,7 @@ use serde_json::json;
 use std::{sync::Arc, time::Duration};
 use turbocord_core::{
     Change, DeleteDecision, Error, Hooks, InstanceId, Key, Location, Notice, Outgoing, PaneId, RailEntry, RailFolder,
-    Side, Snowflake,
+    Side, Snowflake, Unfinished,
     client::{CustomStatus, Upload},
     clock,
     gif::GifSource,
@@ -300,6 +300,112 @@ async fn reading_is_told_once_and_echoes_are_ignored() {
     app.core.go(Location::Channel(general));
     tokio::time::sleep(Duration::from_millis(30)).await;
     app.core.read(|s| assert!(s.instance(id).unwrap().is_unread(general.id)));
+}
+
+#[tokio::test]
+async fn everything_is_read_at_once_and_back() {
+    let (red, blue) = (Server::start("red").await, Server::start("blue").await);
+    for server in [&red, &blue] {
+        server.write(GENERAL, 100, ANA, "one");
+    }
+    let app = App::plain().await;
+    let (r, b) = (app.join(&red).await, app.join(&blue).await);
+    let mention = |id| {
+        let mut message = message(OTHER, id, ANA, "<@1>");
+        message["mentions"] = json!([{ "id": ME.to_string(), "username": "loic" }]);
+        message
+    };
+    red.dispatch("MESSAGE_CREATE", mention(101));
+    let mentions = |c: &turbocord_core::Core, id| c.read(|s| s.badge(id, Some(Snowflake(GUILD))).mentions);
+    app.until(|c| mentions(c, r) == 1).await;
+    let unread = |c: &turbocord_core::Core| {
+        c.read(|s| {
+            [key(r, GENERAL), key(r, OTHER), key(b, GENERAL)].map(|k| s.instance(k.instance).unwrap().is_unread(k.id))
+        })
+    };
+    let acks = |server: &Server| server.lines().iter().filter(|l| l.contains("ack")).count();
+    assert_eq!(unread(&app.core), [true; 3]);
+
+    let read_all = |hold| {
+        let core = app.core.clone();
+        tokio::spawn(async move { core.read_everything(hold).await })
+    };
+    let long = Duration::from_secs(60);
+    let reading = read_all(long);
+    app.until(|c| c.read(|s| !s.has_unread())).await;
+    assert_eq!(unread(&app.core), [false; 3]);
+    // Someone calls us meanwhile.
+    red.dispatch("MESSAGE_CREATE", mention(102));
+    app.until(|c| mentions(c, r) == 1).await;
+    assert!(app.core.undo_read_everything());
+    reading.await.unwrap().unwrap();
+    assert_eq!((unread(&app.core), mentions(&app.core, r)), ([true; 3], 2));
+    assert!(!app.core.undo_read_everything(), "only once");
+    assert_eq!((acks(&red), acks(&blue)), (0, 0));
+
+    // Without undoing, each server learns it in one request. One of them fails.
+    blue.break_down(Some("POST"));
+    assert!(read_all(Duration::from_millis(50)).await.unwrap().is_err());
+    assert_eq!(unread(&app.core), [false, false, true], "what a server does not know is unread again");
+    assert_eq!((acks(&red), red.count("POST /read-states/ack-bulk")), (1, 1));
+    let told = red.body("POST /read-states/ack-bulk")["read_states"].clone();
+    let text = |v: &serde_json::Value| v.as_str().unwrap().to_owned();
+    let mut told: Vec<_> =
+        told.as_array().unwrap().iter().map(|s| (text(&s["channel_id"]), text(&s["message_id"]))).collect();
+    told.sort();
+    assert_eq!(told, [("11".into(), "100".into()), ("12".into(), "102".into())]);
+
+    // Closing does not forget it.
+    blue.break_down(None);
+    let _reading = read_all(long);
+    app.until(|c| c.read(|s| !s.has_unread())).await;
+    app.core.shutdown().await;
+    assert_eq!(blue.count("POST /channels/11/messages/100/ack"), 2);
+}
+
+#[tokio::test]
+async fn several_messages_leave_in_turn_until_one_fails() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let general = key(app.join(&server).await, GENERAL);
+    app.show(general).await;
+    let texts = |all: &[&str]| all.iter().map(|t| Outgoing { literal: true, ..Outgoing::text(*t) }).collect::<Vec<_>>();
+    let mut places = Vec::new();
+    let sent = app.core.send_in_turn(general, texts(&["one", "/shrug", "three"]), |i| {
+        // The former one arrived.
+        places.push((i, server.count("POST /channels/11/messages")));
+        true
+    });
+    sent.await.unwrap();
+    assert_eq!(places, [(0, 0), (1, 1), (2, 2)]);
+    app.until(|_| app.texts(general) == ["one", "/shrug", "three"]).await;
+
+    let refuse = |i: usize| {
+        if i == 1 {
+            server.refuse_next(403, json!({ "code": 50013, "message": "Missing Permissions" }));
+        }
+        true
+    };
+    let failed = app.core.send_in_turn(general, texts(&["four", "five", "six"]), refuse).await;
+    assert_eq!(failed, Err(Unfinished { next: 2, failure: Some(SendFailure::Forbidden) }));
+    assert_eq!(server.count("POST /channels/11/messages"), 5, "the last one was not tried");
+    let stopped = app.core.send_in_turn(general, texts(&["seven", "eight"]), |i| i == 0).await;
+    assert_eq!(stopped, Err(Unfinished { next: 1, failure: None }));
+}
+
+#[tokio::test]
+async fn hiding_that_we_type_takes_effect_at_once() {
+    let server = Server::start("home").await;
+    let app = App::plain().await;
+    let general = key(app.join(&server).await, GENERAL);
+    app.show(general).await;
+    app.core.update_settings(|s| s.send_typing = false);
+    app.core.typing(general);
+    app.core.send(general, Outgoing::text("hello")).await.unwrap();
+    assert_eq!(server.count("POST /channels/11/typing"), 0);
+    app.core.update_settings(|s| s.send_typing = true);
+    app.core.typing(general);
+    app.until(|_| server.count("POST /channels/11/typing") == 1).await;
 }
 
 #[tokio::test]

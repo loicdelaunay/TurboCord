@@ -2,8 +2,10 @@
 
 mod apply;
 mod badge;
+mod expressions;
 mod members;
 mod names;
+mod reading;
 mod switcher;
 mod tree;
 mod window;
@@ -12,7 +14,9 @@ mod window;
 mod tests;
 
 pub use badge::{Badge, ChannelSettings, Notification, NotificationKind};
+pub use expressions::{ExpressionRules, Locked};
 pub use members::{MemberList, MemberRow};
+pub(crate) use reading::Reading;
 pub use switcher::{Completion, Found, FoundKind};
 pub use tree::{ChannelRow, Conversation, Friend, FriendList, PostOrder, RailItem, RailView, RowKind, SlowMode};
 pub use window::{
