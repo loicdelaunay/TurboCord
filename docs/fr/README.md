@@ -146,7 +146,7 @@ Les deux clients de Discord, et les cinq clients de la communauté écrits en Ru
 
 | Client | Mémoire au repos | Processeur au repos | Démarrage, jusqu'à… | Téléchargement |
 |---|---|---|---|---|
-| **TurboCord** | 200 Mo, dont 61 en propre | 0,4 à 0,6 % d'un cœur | 0,2 s, fenêtre | aucun (programme : 56 Mo) |
+| **TurboCord** | 218 Mo, dont 63 en propre | 0,4 à 0,6 % d'un cœur | 0,2 s, fenêtre | aucun (programme : 56 Mo) |
 | Discord | 400 Mo à 2 Go | 1,1 à 1,9 % | environ 5 s, interface | 165 Mo |
 | Discord Phoenix | 58 à 290 Mo | 0,1 à 0,3 % | moins de 1 s, fenêtre | 231 Mo |
 | Dorion | environ 370 Mo | ? | ? | 5 à 12 Mo, 98 à 137 sous Linux |
