@@ -125,7 +125,8 @@ mod tests {
             // Others run on this machine: our turn may take time.
             let start = std::time::Instant::now();
             while start.elapsed() < Duration::from_secs(20) {
-                if thread_time("busy-thread").unwrap() >= Duration::from_millis(20) {
+                // Linux cuts the list short when a thread ends while it is read, as those of other tests do.
+                if thread_time("busy-thread").is_some_and(|time| time >= Duration::from_millis(20)) {
                     return true;
                 }
             }
