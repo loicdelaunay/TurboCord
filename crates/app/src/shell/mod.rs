@@ -34,6 +34,7 @@ use crate::{
     chat::{Composer, Desk},
     dev, dialogs, keys, look,
     overlay::{self, Overlays},
+    player::PlayerCard,
     popups, settings,
     shared::AppExt,
 };
@@ -69,6 +70,7 @@ struct Aside {
 pub struct Shell {
     rail: Entity<rail::Rail>,
     sidebar: Entity<sidebar::Sidebar>,
+    player: Entity<PlayerCard>,
     user: Entity<user_panel::UserPanel>,
     banners: Entity<banners::Banners>,
     members: Entity<members::Members>,
@@ -141,6 +143,7 @@ impl Shell {
         let mut this = Self {
             rail: cx.new(rail::Rail::new),
             sidebar: cx.new(|cx| sidebar::Sidebar::new(window, cx)),
+            player: cx.new(|cx| PlayerCard::new(window, cx)),
             user: cx.new(user_panel::UserPanel::new),
             banners: cx.new(banners::Banners::new),
             members: cx.new(members::Members::new),
@@ -439,6 +442,7 @@ impl Shell {
             .h_full()
             .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
             .child(self.sidebar.clone().cached(StyleRefinement::default().flex_1().min_h_0().w_full()))
+            .child(self.player.clone())
             .child(
                 self.user.clone().cached(StyleRefinement::default().flex_none().w_full().h(px(user_panel::height(cx)))),
             )

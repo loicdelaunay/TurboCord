@@ -8,6 +8,7 @@
 //! - `shell`: the parts around the messages; `chat`: the messages themselves;
 //! - `plugins`, `updates`, `background`: extensions, new versions, and what goes on
 //!   without a window;
+//! - `player`: what plays on this computer;
 //! - `dev`: what the developer mode adds;
 //! - `menus`, `dialogs`, `popups`, `settings`, `pages`, `accounts`: one file for each.
 
@@ -37,6 +38,7 @@ mod notices;
 mod overlay;
 mod pages;
 mod people;
+mod player;
 mod plugins;
 mod popups;
 mod settings;

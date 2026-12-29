@@ -4,13 +4,15 @@ use super::chat::toggle;
 use crate::{
     bridge::follow,
     i18n::{Translate, features as t},
+    player,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
 use turbocord_core::Change;
 use turbocord_ui::{
     UiExt,
-    page::setting_group,
+    controls::switch,
+    page::{SettingRow, setting_group},
     theme::{ColorRole, Type, TypeExt, color},
 };
 
@@ -45,11 +47,14 @@ impl Render for Features {
         ];
         let reading =
             [feature!(read_all_button, READ_ALL, READ_ALL_DETAIL), feature!(translator, TRANSLATOR, TRANSLATOR_DETAIL)];
-        let media = [
-            feature!(gallery, GALLERY, GALLERY_DETAIL),
-            feature!(reverse_search, REVERSE, REVERSE_DETAIL),
-            feature!(player, PLAYER, PLAYER_DETAIL),
-        ];
+        let player = if player::AVAILABLE {
+            feature!(player, PLAYER, PLAYER_DETAIL)
+        } else {
+            let control = switch("player", cx.t(t::PLAYER), false, |_, _, _| ()).disabled(true);
+            SettingRow::new(cx.t(t::PLAYER)).detail(cx.t(t::PLAYER_UNAVAILABLE)).control(control).into_any_element()
+        };
+        let media =
+            [feature!(gallery, GALLERY, GALLERY_DETAIL), feature!(reverse_search, REVERSE, REVERSE_DETAIL), player];
         div()
             .flex()
             .flex_col()

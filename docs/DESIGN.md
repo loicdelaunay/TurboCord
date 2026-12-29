@@ -34,7 +34,9 @@ shapes, state layers, type scale and motion come from Material 3.
   and settings icons on hover. In DMs: search field, Friends, message requests,
   then conversations with avatar, status dot and close (x) on hover.
 - **User panel**, bottom of the sidebar: avatar with status, name, status text,
-  settings gear. Microphone and headset buttons only appear once voice exists.
+  settings gear. Microphone and headset buttons only appear once voice exists. While something
+  plays on this computer, the media controls (TurboCord addition, off by default) are a card
+  right above it, which folds to one line.
 - **Channel header**: kind icon, name, topic; on the right, in Discord's order:
   threads, notifications, pins, member list, search field, inbox.
 - **Messages**: cozy layout with 40 px avatar, coloured name, time next to it;

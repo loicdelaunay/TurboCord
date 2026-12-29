@@ -18,6 +18,8 @@ pub struct Interface {
     pub background_told: bool,
     /// The Material You theme takes the colour of the system at each start.
     pub follow_accent: bool,
+    /// The controls of what plays are reduced to one line.
+    pub player_folded: bool,
     /// Those of the developer mode.
     pub tools: crate::dev::Open,
 }
