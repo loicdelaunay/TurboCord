@@ -147,8 +147,9 @@ Elles n'ont rien à voir avec la clé ci-dessus, et ne sont pas payées pour le 
 
 ## Dépendances
 
-`packaging/THIRD-PARTY.txt` accompagne l'application : mettez-le à jour avec les versions qu'il
-nomme.
+`packaging/THIRD-PARTY.txt` accompagne l'application, dans chaque paquet et dans
+**Paramètres › À propos** : mettez-le à jour avec les versions qu'il nomme, un test les compare à
+`Cargo.lock`. Il ne cite pas encore toutes les bibliothèques.
 `ci.yml` lance `cargo deny` à chaque modification et tous les jours, parce que le moteur des
 extensions compile du code qui n'est pas de confiance : un échec de l'exécution quotidienne est
 une alerte de sécurité à traiter. Les actions sont fixées à un commit précis ; le commentaire à

@@ -137,7 +137,9 @@ They are separate from the key above, and not paid for at the moment:
 
 ## Dependencies
 
-`packaging/THIRD-PARTY.txt` goes along with the application: change it with the versions it names.
+`packaging/THIRD-PARTY.txt` goes along with the application, in each package and under
+**Settings › About**: change it with the versions it names, a test compares them with `Cargo.lock`.
+It does not list every library yet.
 `ci.yml` runs `cargo deny` on each change and every day, because the plugin engine
 compiles untrusted code: a failure of the daily run is a security notice to act upon.
 Actions are pinned by commit; the comment next to each gives the version.

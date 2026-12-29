@@ -165,7 +165,7 @@ impl Page {
             Self::Updates => cx.new(updates::Updates::new).into(),
             Self::Language => cx.new(language::Language::new).into(),
             Self::Advanced => cx.new(advanced::Advanced::new).into(),
-            Self::About => cx.new(|_| about::About).into(),
+            Self::About => cx.new(|_| about::About::default()).into(),
         }
     }
 }
