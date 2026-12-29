@@ -159,7 +159,7 @@ mod tests {
     /// Someone who left, reads nothing, and goes on talking.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_stuck_tunnel_ends_with_the_call() {
-        let relay = Relay::bind("127.0.0.1:0".parse().unwrap(), 80_000_000).unwrap();
+        let relay = Relay::bind("127.0.0.1:0".parse().unwrap(), 80_000_000, 4_000_000).unwrap();
         let tunnel = Arc::new(Tunnel::new(8));
         let (over, ended) = oneshot::channel();
         let given = Arc::new(Mutex::new(Some((relay.clone(), tunnel.clone(), over))));

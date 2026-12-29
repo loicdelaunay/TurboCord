@@ -14,7 +14,11 @@
 #![forbid(unsafe_code)]
 
 pub mod discovery;
+mod estimate;
 mod extensions;
+pub mod h264;
+mod loss;
+mod pace;
 mod packet;
 pub mod ping;
 mod replay;
@@ -24,7 +28,10 @@ mod sequence;
 mod ssrc;
 pub mod tunnel;
 
+pub use estimate::Estimator;
 pub use extensions::{AudioLevel, Extensions, PlayoutDelay, Rid};
+pub use loss::{Arrivals, Came, Holes, REPORT_EVERY, Recent};
+pub use pace::Pacer;
 pub use packet::{Header, Packet, read_repair, write_repair};
 pub use rtcp::Rtcp;
 pub use seal::{Mode, OVERHEAD, OpenError, Opened, Opener, RENEW_BELOW, SealError, Sealer, SessionKey, Side};

@@ -2,7 +2,7 @@
 
 [Français](fr/VOICE.md)
 
-Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`), the server for voice channels (step 1), the connection (`client::voice`, step 2), the sound (`crates/audio`) and the call that joins them (`core::call`): two accounts talk in a voice channel, also where UDP is blocked (step 4), and the window shows it (`crates/app/src/calls`). So do private and group calls (step 5). Of video there is the contract only (types, limits, invented devices for tests): nothing can be watched nor shown yet. **(U)** marks what is known only from unofficial documentation and other clients.
+Status: plan of 29 December 2026, corrected after review. Built so far: the packets (`crates/rtp`), the messages (`turbocord_model::voice`), the server for voice channels (step 1), the connection (`client::voice`, step 2), the sound (`crates/audio`) and the call that joins them (`core::call`): two accounts talk in a voice channel, also where UDP is blocked (step 4), and the window shows it (`crates/app/src/calls`). Video travels, for shared screens and cameras (`client::voice`, `server::voice`), with invented pictures in the tests; nothing captures, decodes nor shows any yet. **(U)** marks what is known only from unofficial documentation and other clients.
 
 ## Decisions
 
@@ -71,7 +71,7 @@ pub enum VoiceEvent { Status(..), People(Vec<Person>), Speaking { user, flags },
 
 ## Between client and server
 
-**Main gateway**, client to server: 4 `{guild_id?, channel_id?, self_mute, self_deaf, self_video}`; 13 `{channel_id}` (U); streams 18 create, 19 stop, 20 watch, 21 the server does not answer, 22 pause (U).
+**Main gateway**, client to server: 4 `{guild_id?, channel_id?, self_mute, self_deaf, self_video}`; 13 `{channel_id}` (U); streams 18 create, 19 stop, 20 watch, 21 the server does not answer, 22 pause (U): see [Streams](#streams).
 Server to client: `VOICE_STATE_UPDATE`; `VOICE_SERVER_UPDATE {token, guild_id | channel_id, endpoint}` (`endpoint: null`: leave and wait for the next one); `CALL_CREATE`, `CALL_UPDATE`, `CALL_DELETE`, `STREAM_CREATE`, `STREAM_SERVER_UPDATE`, `STREAM_UPDATE`, `STREAM_DELETE` (U).
 A stream is named `guild:G:C:U` or `call:C:U` (U). Capability bit 12 announces calls already going on (U).
 Our server answers operation 4 with both events, in that order. The same state sent twice, or any state before the voice connection is made or once it is lost, asks for another connection. What is refused (no permission, full channel, a conversation where a message would be refused) gets no answer. One place per account: another device takes it. Whoever goes to another guild is first said to leave the former one, with the session of the device that took the place.
@@ -82,7 +82,7 @@ Our server answers operation 4 with both events, in that order. The same state s
 
 | Way | JSON operations |
 |---|---|
-| Client → server | 0 identify `{server_id, user_id, session_id, token, max_dave_protocol_version: 1}`, plus `channel_id`, `video`, `streams` (U), which our server never requires (without `video: true` it sends no video, which anybody could otherwise fill the line of the others with); 1 select `{protocol: "udp", data: {address, port, mode}}`, plus `codecs` (U); 3 heartbeat `{t, seq_ack}`; 5 speaking `{speaking, delay, ssrc}`; 7 resume `{server_id, session_id, token, seq_ack}`; 12 video (U); 15 wanted `{any, "<ssrc>": 0–100}`; 23 and 31 `{transition_id}` |
+| Client → server | 0 identify `{server_id, user_id, session_id, token, max_dave_protocol_version: 1}`, plus `channel_id`, `video`, `streams` (U), which our server never requires (without `video: true` it sends no video, which anybody could otherwise fill the line of the others with, and it only gives numbers to the `streams` offered); 1 select `{protocol: "udp", data: {address, port, mode}}`, plus `codecs` (U), H.264 being the only video our server passes on; 3 heartbeat `{t, seq_ack}`; 5 speaking `{speaking, delay, ssrc}`; 7 resume `{server_id, session_id, token, seq_ack}`; 12 video (U); 15 wanted `{any, "<ssrc>": 0–100}`; 23 and 31 `{transition_id}` |
 | Server → client | 8 `{v, heartbeat_interval}`; 2 `{ssrc, ip, port, modes, streams}`; 4 `{mode, secret_key, dave_protocol_version, …}`; 5; 6 `{t}`; 9; 11 `{user_ids}`; 12, 14, 15 (U); 13 `{user_id}`; 21 `{transition_id, protocol_version}`; 22 `{transition_id}`; 24 `{protocol_version, epoch}` |
 
 **DAVE messages** are binary. Server: `u16 sequence, u8 op, body`; client: `u8 op, body`.
@@ -109,10 +109,11 @@ Our server answers operation 4 with both events, in that order. The same state s
 - Modes `aead_aes256_gcm_rtpsize` (preferred) and `aead_xchacha20_poly1305_rtpsize`; nonce = counter, then zeros. Of RTCP, 8 bytes stay in clear.
 - Both directions share `secret_key`: our server counts from 2³¹ and clients below, so a nonce never serves twice. The session is renewed before either half ends. Between us, a counter of the wrong half or already seen is refused. How Discord counts is unknown: there, the client accepts any counter and leaves repeats to the RTP sequence numbers.
 - Discovery of 74 bytes, ping of 8 (U); eight bytes that mean nothing to us come back unchanged. Opus 48 kHz stereo, type 120, 20 ms; five frames `F8 FF FE` before silence.
-- Video (U): own SSRC and retransmission SSRC, NACK, PLI, receiver reports, transport feedback every 100 ms.
+- Video (U): own SSRC and retransmission SSRC for each quality, NACK, PLI, receiver reports, transport feedback every 100 ms. See [How pictures travel](#how-pictures-travel).
 
 **Ours only**, used when op 2 announces it in `turbocord: {proof, tunnel_token}`, never sent to Discord:
 
+- `any_video` in op 15: the same as `any`, for videos alone. We send 0: otherwise a camera that turns on would be sent to everybody until each one answers;
 - a proof of 16 bytes, different for each address, at the end of the address field of the discovery answer repeated in op 1 as `data.proof` (hexadecimal). Only for a request that asks for it, with a 1 where the proof goes: some clients trim the zeros at the end of the address instead of stopping at the first one;
 - a tunnel, below.
 
@@ -123,6 +124,7 @@ A WebSocket at `{endpoint}/tunnel`, on the HTTPS port, carries the same datagram
 - **When.** Joining: after three questions without an answer, 1.4 s, while UDP goes on being asked; the first way that answers is taken, and nothing after 15 s is `NoRoute`. During a call: our server is asked every 2 s instead of 5, and three answers missing open a tunnel, thus after 5 s at most. The server sends wherever the last sealed packet came from: no message says that the way changed, and the call, its keys and its counters stay the same.
 - **Coming back to UDP: yes.** A tunnel delivers in order, so that one lost packet delays all those behind it, and a laptop goes from an office to a home. From the tunnel, UDP is asked after 30 s, then twice as rarely each time, up to 5 minutes, and at once when the network changes or the computer wakes up. Five answers in a row are needed; the tunnel stays until something comes back by UDP. A UDP that does not hold is asked again later and later, for the sound not to go back and forth.
 - **Late sound is dropped, not queued.** What waits more than 0.2 s leaves the queue, the oldest first (`rtp::tunnel`). That is not enough: the system, and a proxy on the way, would take seconds of sound that cannot be taken back. So each side sends a ping of the WebSocket every 0.1 s of sound; when one takes 0.25 s more than usual to come back, nothing more leaves until all have, then what is still fresh does.
+- **Video** goes through too, at 1.5 Mb/s at most each way, sound excluded: enough for a readable screen. It is not refused, since whoever has only this way would see nothing at all; it is lower because each packet goes through TLS and whatever stands on the way, and because one late packet delays the sound behind it.
 - **Limits.** Sound and video are counted by the relay as over UDP. A tunnel takes 1000 messages a second and closes beyond, 2048 bytes each; it closes after 30 s of silence, and with the call. Opening one counts with the connections of its address.
 - **Discord has none**: there, `NoRoute` says that the network blocks voice.
 - **With a proxy in the system**, which UDP would go round, only the tunnel is used, from the start. On Discord, `Endpoints::is_behind_proxy` tells that the sound will not go through it: said before joining, until the user agrees once.
@@ -138,7 +140,7 @@ Decided, and written down as types: `turbocord_video`, `client::voice`, `core::v
 - **What is not seen is not received.** A view holds a `VideoFeed` with the size at which it draws; without it the wish (op 15) is 0, no packet comes, and the decoder is given up. A sender whose qualities nobody watches (`VoiceEvent::Wanted`) keeps its screen or camera open, encodes nothing, and sends nothing.
 - **Two qualities** for a camera, one for a screen. The small one is half as wide and high, for a fifth of the bitrate. The server passes to each viewer the one asked for, and changes over at a whole picture.
 - **Rate.** `VoiceEvent::Bitrate` says what the network carries; `core` lowers it to the limits below and hands it to `Controls::bitrate`. The encoder obeys at once. When it is not enough, a screen gives fewer pictures (text stays sharp), a camera smaller ones.
-- **A stream** is a connection of its own (`Target::stream`), next to that of the channel, which must stay. Its loss does not end the call. The sound of a screen belongs to `audio`, as a second source next to the microphone, and is sent on the stream with the flag 2 of op 5.
+- **A stream** (see [below](#streams)) is a connection of its own (`Target::stream`), next to that of the channel, which must stay. Its loss does not end the call. The sound of a screen belongs to `audio`, as a second source next to the microphone, and is sent on the stream with the flag 2 of op 5.
 - An op 12, even empty, comes before any video is sent or received (U): Discord closes the connection otherwise.
 
 **Limits** (`Instance::video_limits`), always lowered by the client, and counted by our server too:
@@ -149,6 +151,38 @@ Decided, and written down as types: `turbocord_video`, `client::voice`, `core::v
 | Official Discord | 1280×720, 30 a second, 2.5 Mb/s, whatever the account and the server | The same |
 
 For Discord, the size is the one its help gives to everybody ("[all users can stream up to 720p/30fps](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share)"), and what its developer documentation calls the full quality of a camera. It gives no rate that we found: 2.5 Mb/s is our choice, enough for that size. More is what Discord sells, with a subscription or a boosted server. We do not know for sure who is entitled to what, so nobody is offered more, not even those who paid. The permission is `STREAM` for screens and cameras alike; private calls have none.
+
+### Streams
+
+A shared screen is a call next to that of the channel: its own numbers, its own encryption group, and only its author heard and seen in it. `server::voice::streams` makes them, the same way in a guild and in a private call: `may_share` is the only place that tells them apart, and everybody may share in a private call.
+
+- **Who may.** To share, one has to be in the channel, from that very connection to the main gateway, with the permission `STREAM`. To watch, one has to be in the channel. Both are looked at again each time a place, a role or a channel changes: whoever leaves the channel leaves its streams, and a stream ends when its author leaves, moves or loses the permission.
+- **Answers.** Operations 18 and 20 give `STREAM_CREATE` then `STREAM_SERVER_UPDATE`, or `STREAM_DELETE` with a reason: `invalid_channel`, `unauthorized`, `stream_ended`, `stream_full`. Asked twice, they give another way in to the same stream. `STREAM_UPDATE` tells the author and the viewers who watches and whether it is paused. `self_stream`, in the voice states, tells the others.
+- **Silence.** A stream that nobody connects to within 60 s, or whose connection does not come back in 90 s, ends. Someone muted by a moderator is not heard through the sound of their screen either.
+- `rtc_channel_id` is our encryption group, one less than `rtc_server_id` (U): both ways of finding it agree.
+
+### How pictures travel
+
+**Cut and put together** (`rtp::h264`). RFC 6184, mode 1: small units leave together, large ones in parts of 1120 bytes, so that a datagram stays under 1200. A picture is encrypted first, whole. DAVE leaves in clear the parameter sets and the first bytes of each slice, which is what cutting, putting together and finding a whole picture need. The library of the encryption has no room for a picture of more than about 15 slices, which is then not sent: encoders must make few.
+
+**Losses are repaired on each side of the relay**, not from one end to the other. What is missing is asked for 10 ms after it shows, up to 40 where packets often overtake one another, then every one and a half round trips. The relay asks the author once for everybody, keeps the last 1024 packets of each quality, and sends them again, on the SSRC of repairs, to whoever asks. The client gives up after 0.45 s and asks for a whole picture. The last packet of a picture leaves twice when nothing follows within 0.1 s: on a screen that stands still, nobody would know that it was lost.
+
+**Whole pictures** cost ten times the others. One is asked for at most once a second for each quality, whoever asks, by the relay as by the client. Someone who arrives within half a second of the last one gets it from the memory of the relay.
+
+**Numbers are written again for each viewer.** What was not sent on purpose, another quality or a video not looked at, is not taken for a loss.
+
+**Rate** (`rtp::Estimator`, the same on the client and on the server). Each side tells every 0.1 s when each packet came. The shortest delay of each report is compared with the usual one: a queue delays every packet, a late thread or a disordered network only some. Over 50 ms more, or 10 % of losses, the rate goes down at once; it goes up by a third each second, by 6 % near the rate that was too much. A screen that stands still proves nothing, and changes nothing. Packets leave at 2.5 times that rate at most, so that a whole picture does not fill the queues that the sound goes through.
+
+**The relay adapts to each viewer:**
+
+- a camera has two qualities. The best one goes to whoever asks for more than 50, draws it larger than the small one, and has the line for it. When the small one had to do, the best one is tried again after 10 s, then twice as rarely each time;
+- a screen has one. The author is told (REMB) how much is worth sending: what the slowest viewer can take, but never less than half of what the fastest can. A viewer slower than that sees pictures skipped until the next whole one, which is not asked for on their behalf more than once every 3 s;
+- each viewer has a queue of one second at most. Beyond, all of it is dropped, and they go on from the next whole picture;
+- all videos together may use nine tenths of `total_mbps`, shared between those who watch. Whoever needs less leaves the rest to the others. A new viewer is refused when everybody would be left with less than 0.6 Mb/s.
+
+**Sound first.** It never waits in the queues of the videos, and the last tenth of `total_mbps` is refused to them. A second thread, `voice-video`, spreads the packets and repeats the requests. It sleeps for as long as nobody sends video.
+
+**Assumed for Discord (U), never tried there:** the numbers of the header extensions; an empty playout delay on each packet; H.264 with types 103 and 104; `content_type` 1 for a screen; that its servers write numbers again as ours do. The bitrate of the browser reports (REMB) is followed when it comes.
 
 ### The codec of Cisco
 
@@ -182,7 +216,7 @@ This table is what is aimed at. Nothing of it was tried yet, and what turns out 
 2. Nothing is captured without a click. Muting closes the microphone. What is shared stays visible.
 3. No sound leaves before the DAVE key is ready. Version 0 is refused, whatever the server says. The list of people comes from the MLS group.
 4. **What encryption does not promise**: whoever runs a server can still add a visible participant or answer in someone's place. Only comparing the 30-digit code by another channel shows it. The code changes at each arrival or departure.
-5. The relay enforces Connect, Speak, Video, mute, bitrate and SSRC on each packet. It rebuilds header extensions, forwards no RTCP, and limits joins, op 5, 12 and 31; with video, retransmissions and keyframe requests too. Without a token, or for a channel that one does not see, nothing says who is there.
+5. The relay enforces Connect, Speak, Video, mute, bitrate and SSRC on each packet. It rebuilds header extensions, forwards no RTCP, and limits joins, op 5, 12 and 31. What a viewer can make it send again is half of what their line carries, whatever they ask, and one whole picture a second; 200 reports a second are read. A sender has one and a half times `video_kbps`. The size of a video is only what its author says: the relay cannot see it, and it is the rate that costs. Without a token, or for a channel that one does not see, nothing says who is there.
 6. It only sends to an address with the same IP as the WebSocket, or that repeated the proof. This also holds when an address changes. Strangers get silence, repeated counters are dropped.
 7. The client sends sound only to an address that answered its discovery, and bounds every number a server gives (heartbeat, list sizes, picture size).
 8. No token, `secret_key` or MLS content in logs or the inspector.
@@ -218,7 +252,7 @@ the icon next to the clock can mute and hang up.
 
 ## Budget
 
-Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` through PulseAudio 16 and PipeWire 1.0 playing into nothing, its crates at `opt-level = 2`. Server: as released, on loopback, 29 December 2026 (`measure_fifty_people` in its tests).
+Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` through PulseAudio 16 and PipeWire 1.0 playing into nothing, its crates at `opt-level = 2`. Server: as released, on loopback, 29 December 2026 (`measure_fifty_people` and `measure_ten_viewers` in its tests).
 
 | | Limit | Measured |
 |---|---|---|
@@ -233,11 +267,12 @@ Measured on a shared 2.6 GHz Xeon without sound card. Sound: `crates/audio` thro
 | Client program | +5 MB for sound | 3.6 MB for a program with nothing else |
 | Server, 50 people, 3 talking | 15 % of a VPS core, 20 MB | 2.6 %, +9 MB, all the sound delivered |
 | Server, 10 people, 3 talking | | by UDP 0.7–0.8 %; all of them by a tunnel, without TLS, 2.9–3.9 % |
+| Server, one screen, 10 viewers | | 2.1 % and 19 MB for 35 Mb/s received by all of them, invented pictures of 3.5 Mb/s, every one delivered; 0.1 % when nobody looks |
 
 **The tunnel** (`measure_ten_people_in_tunnels`, on the shared machine): it adds 0.3 ms on loopback. On a line of 40 ms there and back that loses 5 % of the packets each way (`scripts/try-network.py`), the sound waits 90 to 145 ms before it is played instead of 35 to 50 by UDP, and 0.5 to 1.2 % of it is invented instead of 5 %: the connection sends again what is lost. At 160 ms there and back it waits 170 to 365 ms, 3 to 5 % of the packets are dropped and 6 to 7 % of the sound is invented.
 
 Bandwidth (calculated): 14 Mb/s for 50 people in voice; 43 Mb/s for one 4 Mb/s stream with 10 viewers, 107 with 25.
-Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/s, 80 Mb/s in total; video is refused before voice suffers.
+Defaults: 25 people per channel, 100 per server, 64 kb/s sound, 1080p30 at 4 Mb/s, 80 Mb/s in total; 10 screens at once, 3 in a channel; video is lowered, then refused, before voice suffers.
 
 **Levels of optimisation.** With everything at `s` and `lto = "fat"`, the limits above are exceeded: 6.5 %, 11 % and 22 to 24 %. Raising chosen crates is enough, contrary to what was first measured: the crates of the Fourier transform and ours must be among them. In microseconds for 10 ms of sound (100 is 1 % of a core), and the size of the example `talk`, all before the effort of the encoder was lowered from 9 to 7:
 
@@ -262,7 +297,7 @@ Tests run on loopback, with the real server, two or more `Core`, a synthetic mic
 3. **Sound and channels.** Devices, microphone test, voice threshold, push to talk in the window, muting oneself or one person, volumes, sounds for joining and leaving, computer kept awake, user limit, licence notices, macOS microphone text. *Done when* each tone comes out at the others', under 1 % of sound invented on a clean network and under 5 % with 5 % loss. **Built**; the permissions asked by macOS were never seen: `crates/core/tests/calls` has up to four applications hear one another, through moves, moderators, cuts, a restarted server and 5 % of loss each way.
 4. **Real life.** Moving and disconnecting people, limits, WebSocket fallback, global push to talk where the system allows it, Docker (`443:443/udp`), firewall, guide (UDP 443 may already belong to a proxy with HTTP/3). *Done when* a call works with UDP blocked. **First release: voice channels.** **Built**: moving and disconnecting, the tunnel, the key to talk everywhere, hosting (`turbocord-server check`, files and guide). Calls with UDP blocked from the start and midway are in `crates/core/tests/calls`; `scripts/try-network.py` tries them between network namespaces, behind a NAT and on a line that delays, loses and blocks.
 5. **Calls.** Ringing, answering, refusing, groups, blocked people, answered on another device. *Done when* two accounts call each other, one restarting midway. **Built**: `crates/core/tests/calls/private.rs` does that, and more: a group, a call from another instance during the first one, a server that stops while it rings. Tried by hand on Linux, in a virtual screen, with invented voices. Nobody has tried it on Discord, nor heard the ring on real speakers.
-6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane.
+6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane. **The way is built**, for steps 6 to 8 at once: `crates/server/tests/server/video.rs` has our client and server carry a clip, invented cameras and screens, with losses, narrow lines, tunnels and late viewers.
 7. **Sending the screen**, then its sound. *Done when* a virtual screen arrives and the rate follows the simulated link.
 8. **Camera.** Two qualities, a grid. *Done when* each viewer receives only the quality asked for.
 9. **Later.** Stage channels, AV1, YUV texture in GPUI.

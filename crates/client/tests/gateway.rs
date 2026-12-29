@@ -19,7 +19,10 @@ use tokio_tungstenite::{
     },
 };
 use turbocord_client::*;
-use turbocord_model::{Event, Snowflake, Status as Presence, gateway::UpdateVoiceState};
+use turbocord_model::{
+    Event, Snowflake, Status as Presence,
+    gateway::{StreamKey, UpdateVoiceState},
+};
 use zstd::stream::raw::{Encoder, InBuffer, Operation, OutBuffer};
 
 struct Server(TcpListener);
@@ -470,6 +473,21 @@ async fn joining_a_call_goes_both_ways_without_showing_its_token() {
     assert_eq!((update.token.expose(), update.endpoint.as_deref()), ("hush-token", Some("chat.example.org/voice")));
     assert!(!format!("{update:?}").contains("hush"));
     assert_eq!(server_update().await.endpoint, None);
+    // Screens, in the order asked, after the place they belong to.
+    let key: StreamKey = "guild:5:7:1".parse().unwrap();
+    for request in [
+        StreamRequest::Create { guild: Some(Snowflake(5)), channel: Snowflake(7) },
+        StreamRequest::Watch(key),
+        StreamRequest::Pause(key, true),
+        StreamRequest::Stop(key),
+    ] {
+        handle.stream(request);
+    }
+    let create = json!({ "type": "guild", "guild_id": "5", "channel_id": "7", "preferred_region": null });
+    assert_eq!(peer.expect(18).await, create);
+    assert_eq!(peer.expect(20).await, json!({ "stream_key": "guild:5:7:1" }));
+    assert_eq!(peer.expect(22).await, json!({ "stream_key": "guild:5:7:1", "paused": true }));
+    assert_eq!(peer.expect(19).await, json!({ "stream_key": "guild:5:7:1" }));
     handle.set_voice_state(state(None, true));
     assert_eq!(peer.expect(4).await["channel_id"], json!(null));
     assert!(!format!("{:?}", records.0.lock()).contains("hush"));

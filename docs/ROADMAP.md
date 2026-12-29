@@ -35,9 +35,9 @@ How it will be done, in which order and with what limits: [the plan](VOICE.md).
 ## 2. Video and screen sharing
 
 **Server (`turbocord-server`)**
-- [ ] Camera and shared screen relayed, without encoding them again
-- [ ] Sending each person only what they look at, in the quality their connection can take
-- [ ] The "Video" permission, and limits of quality and bitrate to set
+- [x] Camera and shared screen relayed, without encoding them again (tried with invented pictures: the application makes none yet)
+- [x] Sending each person only what they look at, in the quality their connection can take
+- [x] The "Video" permission, and limits of quality and bitrate to set
 
 **Application**
 - [ ] Camera, sharing a window or the screen, with its sound

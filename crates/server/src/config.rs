@@ -7,6 +7,7 @@ use std::{
     net::{IpAddr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
 };
+use turbocord_model::gateway::VideoLimits;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -82,10 +83,31 @@ pub struct Voice {
     pub ring_seconds: u32,
     /// Everything that calls may send. Video stops before sound does.
     pub total_mbps: u32,
+    /// Screens shared at the same time, on the whole server and in one channel. 0 for none.
+    pub streams: u32,
+    pub streams_per_channel: u32,
+    /// The best video that anyone may send, a screen or a camera.
+    pub video_width: u32,
+    pub video_height: u32,
+    pub video_framerate: u32,
+    pub video_kbps: u32,
+}
+
+impl Voice {
+    /// As clients are told.
+    pub fn video_limits(&self) -> VideoLimits {
+        VideoLimits {
+            width: self.video_width,
+            height: self.video_height,
+            framerate: self.video_framerate,
+            bitrate: self.video_kbps.saturating_mul(1000),
+        }
+    }
 }
 
 impl Default for Voice {
     fn default() -> Self {
+        let video = VideoLimits::default();
         Self {
             enabled: true,
             port: None,
@@ -94,6 +116,12 @@ impl Default for Voice {
             people_per_channel: 25,
             ring_seconds: 30,
             total_mbps: 80,
+            streams: 10,
+            streams_per_channel: 3,
+            video_width: video.width,
+            video_height: video.height,
+            video_framerate: video.framerate,
+            video_kbps: video.bitrate / 1000,
         }
     }
 }
@@ -204,6 +232,17 @@ impl Config {
         }
         if !(1..=120).contains(&self.voice.ring_seconds) {
             bail!("voice.ring_seconds must be between 1 and 120");
+        }
+        let video = &self.voice;
+        if !(160..=3840).contains(&video.video_width)
+            || !(90..=2160).contains(&video.video_height)
+            || !(1..=60).contains(&video.video_framerate)
+            || !(100..=20_000).contains(&video.video_kbps)
+        {
+            bail!(
+                "in [voice], video goes from 160 x 90 to 3840 x 2160, from 1 to 60 pictures a second \
+                 (`video_framerate`), and from 100 to 20000 `video_kbps`"
+            );
         }
         Ok(())
     }
@@ -338,6 +377,30 @@ mod tests {
         assert!(parse("[voice]\npeople_per_channel = 0", &[]).is_err());
         assert!(parse("[voice]\nring_seconds = 0", &[]).is_err());
         assert!(!parse("", &[("TURBOCORD_VOICE__ENABLED", "false")]).unwrap().voice.enabled);
+    }
+
+    #[test]
+    fn videos_have_limits_that_make_sense() {
+        assert_eq!(parse("", &[]).unwrap().voice.video_limits(), VideoLimits::default());
+        let small = "[voice]\nvideo_width = 1280\nvideo_height = 720\nvideo_framerate = 15\nvideo_kbps = 1500";
+        let limits = VideoLimits { width: 1280, height: 720, framerate: 15, bitrate: 1_500_000 };
+        assert_eq!(parse(small, &[]).unwrap().voice.video_limits(), limits);
+        assert_eq!(parse("[voice]\nstreams = 0", &[]).unwrap().voice.streams, 0);
+        for bad in
+            ["video_width = 0", "video_height = 5000", "video_framerate = 0", "video_kbps = 0", "video_kbps = 90000"]
+        {
+            assert!(parse(&format!("[voice]\n{bad}"), &[]).is_err(), "{bad}");
+        }
+    }
+
+    /// Every setting of the example is known, and says what is used without it.
+    #[test]
+    fn the_example_is_right() {
+        let example = parse(include_str!("../../../deploy/turbocord-server.example.toml"), &[]).unwrap();
+        assert_eq!(
+            format!("{:?}", example.voice),
+            format!("{:?}", Voice { port: example.voice.port, ..Voice::default() })
+        );
     }
 
     #[test]

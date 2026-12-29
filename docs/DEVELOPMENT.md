@@ -249,6 +249,13 @@ another client.
 a NAT, the other on a line that delays, loses packets, or blocks UDP from the start or midway. It
 needs `iproute2`, `iptables`, `ethtool` and `curl`, and touches nothing outside its namespaces.
 
+`cargo test -p turbocord-server --test server video` has our client and server carry screens and
+cameras, on lines that lose, delay and narrow. No picture is decoded: some are those of
+`crates/server/tests/data/clip.h264`, 60 pictures of a fractal encoded for this. Two of these tests are ignored:
+`measure_ten_viewers` gives the cost of the server, best built for release (`SERVER_PROGRAM`), and
+`another_implementation_shares_and_watches` starts the program named by `OTHER_CLIENT`, another client
+to share with and to watch. It was tried with a script around `dave.py`, thus Discord's own library.
+
 `cargo test --release -p turbocord-audio costs -- --ignored --nocapture` gives the cost of each step.
 Release builds matter here: see the levels of optimisation in [VOICE.md](VOICE.md#budget).
 

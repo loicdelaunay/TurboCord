@@ -13,6 +13,7 @@ const RECEIVER: u8 = 201;
 /// About the transport, then about one payload.
 const TRANSPORT: u8 = 205;
 const PAYLOAD: u8 = 206;
+const LIMIT: &[u8; 4] = b"REMB";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Rtcp {
@@ -38,6 +39,13 @@ pub enum Rtcp {
         media: u32,
     },
     Feedback(Feedback),
+    /// The most that is worth sending of these streams, in bits per second (REMB): beyond, those
+    /// who receive them cannot follow.
+    Limit {
+        sender: u32,
+        bitrate: u64,
+        media: Vec<u32>,
+    },
     /// Not understood, and written as nothing.
     Other {
         kind: u8,
@@ -143,6 +151,13 @@ fn read_one(kind: u8, format: u8, body: &[u8]) -> Option<Rtcp> {
             Rtcp::Nack { sender: word(body, 0)?, media: word(body, 4)?, lost }
         }
         (TRANSPORT, 15) => Rtcp::Feedback(Feedback::read(body)?),
+        (PAYLOAD, 15) if take(body, 8) == Some(*LIMIT) => {
+            let value = word(body, 12)?;
+            // Of six bits: a larger number than any network carries.
+            let bitrate = u64::from(value & 0x3_FFFF).checked_mul(1 << (value >> 18 & 0x3F)).unwrap_or(0x3_FFFF << 46);
+            let media = body.get(16..)?.as_chunks().0.iter().take((value >> 24) as usize);
+            Rtcp::Limit { sender: word(body, 0)?, bitrate, media: media.map(|b| u32::from_be_bytes(*b)).collect() }
+        }
         (PAYLOAD, 1) => Rtcp::Pli { sender: word(body, 0)?, media: word(body, 4)? },
         _ => Rtcp::Other { kind, format },
     })
@@ -208,6 +223,15 @@ impl Rtcp {
                 }
             }
             Self::Pli { sender, media } => head(PAYLOAD, 1, &[*sender, *media]),
+            Self::Limit { sender, bitrate, media } => {
+                head(PAYLOAD, 15, &[*sender, 0]);
+                let exponent = (64 - bitrate.leading_zeros()).saturating_sub(18);
+                let media = &media[..media.len().min(255)];
+                let value = (media.len() as u32) << 24 | exponent << 18 | (bitrate >> exponent) as u32;
+                out.extend(LIMIT);
+                out.extend(value.to_be_bytes());
+                media.iter().for_each(|ssrc| out.extend(ssrc.to_be_bytes()));
+            }
             Self::Feedback(feedback) => {
                 head(TRANSPORT, 15, &[feedback.sender, feedback.media]);
                 feedback.write(out);
@@ -448,6 +472,16 @@ mod tests {
         let lost = Rtcp::Nack { sender: 1, media: 2, lost: vec![65_530, 65_535, 0, 10, 11, 200] };
         assert_eq!(written(&lost).len(), 12 + 3 * 4);
         assert_eq!(one(&written(&lost)), lost);
+        for (bitrate, read) in [(0, 0), (1_200_000, 1_200_000), (262_143, 262_143), (u64::MAX, 0x3_FFFF << 46)] {
+            let limit = |bitrate| Rtcp::Limit { sender: 1, bitrate, media: vec![7, 9] };
+            assert_eq!(one(&written(&limit(bitrate))), limit(read));
+        }
+        // From the draft: 8927168 bits per second, for one stream.
+        let bytes = [
+            0x8F, 206, 0, 5, 0, 0, 0, 1, 0, 0, 0, 0, b'R', b'E', b'M', b'B', 1, 0x1A, 0x20, 0xDF, 0x48, 0x74, 0x37,
+            0xED,
+        ];
+        assert_eq!(one(&bytes), Rtcp::Limit { sender: 1, bitrate: 8_927_168, media: vec![0x4874_37ED] });
         let all = Rtcp::Nack { sender: 1, media: 2, lost: (0..5000).collect() };
         let Rtcp::Nack { lost, .. } = one(&written(&all)) else { panic!() };
         assert_eq!(lost.len(), MAX_LISTED);

@@ -8,7 +8,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering::Relaxed},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -43,7 +43,14 @@ struct Faults {
     lost: u64,
     delay: u64,
     noise: u64,
+    /// Bits per second towards the server, then towards the clients. 0 for no limit.
+    rates: [u64; 2],
+    /// When the line will have carried all it was given, both ways.
+    free: [Option<Instant>; 2],
 }
+
+/// What a narrow line keeps waiting. The rest is lost.
+const QUEUE: Duration = Duration::from_millis(300);
 
 impl Faults {
     /// Xorshift: the same numbers each time.
@@ -52,6 +59,22 @@ impl Faults {
         self.noise ^= self.noise >> 7;
         self.noise ^= self.noise << 17;
         self.noise
+    }
+
+    /// How long a packet waits for those before it on a narrow line. `None` when too many do.
+    fn queue(&mut self, way: usize, size: usize) -> Option<Duration> {
+        let now = Instant::now();
+        if self.rates[way] == 0 {
+            return Some(Duration::ZERO);
+        }
+        let begin = self.free[way].map_or(now, |free| free.max(now));
+        if begin - now > QUEUE {
+            return None;
+        }
+        // With the headers of UDP and IP.
+        let end = begin + Duration::from_micros((size as u64 + 28) * 8_000_000 / self.rates[way]);
+        self.free[way] = Some(end);
+        Some(end - now)
     }
 }
 
@@ -118,7 +141,7 @@ impl Network {
                 }
             };
             let datagram = buffer[..length].to_vec();
-            self.pass(async move { _ = path.send(&datagram).await });
+            self.pass(0, length, async move { _ = path.send(&datagram).await });
         }
     }
 
@@ -131,23 +154,25 @@ impl Network {
                 continue;
             };
             let (datagram, socket) = (buffer[..length].to_vec(), socket.clone());
-            self.pass(async move { _ = socket.send_to(&datagram, client).await });
+            self.pass(1, length, async move { _ = socket.send_to(&datagram, client).await });
         }
     }
 
-    fn pass(&self, send: impl Future<Output = ()> + Send + 'static) {
+    fn pass(&self, way: usize, size: usize, send: impl Future<Output = ()> + Send + 'static) {
         let (lost, delay) = {
             let mut faults = self.shared.faults.lock();
             let (chance, wait) = (faults.next() % 1000, faults.next());
-            (chance < faults.lost, wait % (faults.delay + 1))
+            let queue = faults.queue(way, size);
+            let delay = Duration::from_millis(wait % (faults.delay + 1)) + queue.unwrap_or_default();
+            (chance < faults.lost || queue.is_none(), delay)
         };
         if lost || self.shared.blocked.load(Relaxed) || *self.shared.cuts.borrow() % 2 == 1 {
             return;
         }
         self.shared.forwarded.fetch_add(1, Relaxed);
         tokio::spawn(async move {
-            if delay > 0 {
-                tokio::time::sleep(Duration::from_millis(delay)).await;
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
             }
             send.await;
         });
@@ -157,6 +182,12 @@ impl Network {
     pub fn disturb(&self, lost: u64, delay: u64) {
         let faults = &mut *self.shared.faults.lock();
         (faults.lost, faults.delay) = (lost * 10, delay);
+    }
+
+    /// How many bits per second pass, towards the server and towards the clients. 0 for no limit.
+    #[allow(dead_code, reason = "the tests of videos use it")]
+    pub fn narrow(&self, up: u64, down: u64) {
+        self.shared.faults.lock().rates = [up, down];
     }
 
     /// UDP passes no more, or again. The web does not change.

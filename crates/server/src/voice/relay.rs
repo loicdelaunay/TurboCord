@@ -5,11 +5,15 @@
 //! The other side of this module, the WebSockets, changes the table under its lock. The thread
 //! never waits for anything else, and does nothing while nobody talks.
 
-use super::{session::Session, tunnel::Tunnel};
+use super::{
+    session::Session,
+    tunnel::Tunnel,
+    video::{Cx, Offer, Types, Videos},
+};
 use crate::{id::random, limit::address_key, net::listen_on};
 use anyhow::{Context, Result};
 use aws_lc_rs::hmac;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::{
     collections::HashMap,
     io,
@@ -26,10 +30,10 @@ use turbocord_model::{
     voice::{SpeakingFlags, Wants, close},
 };
 use turbocord_rtp::{
-    Extensions, Header, Kind, MAX_LAYERS, OPUS, OVERHEAD, Opened, Opener, Packet, RENEW_BELOW, Role, Sealer,
+    Extensions, Header, Kind, MAX_LAYERS, OPUS, OVERHEAD, Opened, Opener, Packet, RENEW_BELOW, Role, Rtcp, Sealer,
     SessionKey, Side, Ssrcs,
     discovery::{self, Proof},
-    ping,
+    ping, rtcp,
 };
 
 /// Longer than what goes through any usual network in one piece.
@@ -38,8 +42,10 @@ pub const MAX_DATAGRAM: usize = 2048;
 pub const SOCKET_BUFFER: usize = 1 << 20;
 /// Of the packets of sound, besides the sound: 100 per second at most, with everything around.
 const SOUND_OVERHEAD: u64 = 100 * 80;
-/// 1080p at 30 pictures per second, and the packets sent again.
-const VIDEO_BITRATE: u64 = 6_000_000;
+/// In advance, for one very large picture.
+const PICTURE: u64 = 1 << 20;
+/// Reports about the network, per second: one every 100 ms, and requests after losses.
+const REPORTS: u64 = 200;
 
 /// What someone may do right now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -53,7 +59,7 @@ pub struct Rules {
 }
 
 /// Bytes allowed per second, with `burst` in advance.
-struct Budget {
+pub struct Budget {
     rate: u64,
     burst: u64,
     left: u64,
@@ -62,11 +68,21 @@ struct Budget {
 
 impl Budget {
     /// One second in advance: a thread that was kept waiting reads as much at once.
-    fn new(rate: u64, now: Instant) -> Self {
+    pub fn new(rate: u64, now: Instant) -> Self {
         Self { rate, burst: rate, left: rate, at: now }
     }
 
-    fn set(&mut self, rate: u64) {
+    /// For one person who sends video: the pictures and the packets sent again.
+    fn for_video(bitrate: u32, now: Instant) -> Self {
+        let rate = u64::from(bitrate) * 3 / 2 / 8;
+        Self { burst: rate + PICTURE, left: rate + PICTURE, ..Self::new(rate, now) }
+    }
+
+    pub fn rate(&self) -> u64 {
+        self.rate
+    }
+
+    pub fn set(&mut self, rate: u64) {
         (self.rate, self.burst, self.left) = (rate, rate, self.left.min(rate));
     }
 
@@ -77,11 +93,17 @@ impl Budget {
         }
     }
 
-    fn take(&mut self, bytes: usize, now: Instant) -> bool {
+    pub fn take(&mut self, bytes: usize, now: Instant) -> bool {
         self.refill(now);
         let left = self.left.checked_sub(bytes as u64);
         self.left = left.unwrap_or(self.left);
         left.is_some()
+    }
+
+    /// For what must leave a tenth of a second to the others.
+    pub fn take_above(&mut self, bytes: usize, now: Instant) -> bool {
+        self.refill(now);
+        self.left >= self.burst / 10 + bytes as u64 && self.take(bytes, now)
     }
 
     /// Counts what has to go anyway.
@@ -93,7 +115,7 @@ impl Budget {
 
 /// Where packets come from, and go to.
 #[derive(Clone)]
-enum Place {
+pub enum Place {
     Udp(SocketAddr),
     /// The WebSocket of someone whose network blocks UDP.
     Tunnel(Arc<Tunnel>),
@@ -109,27 +131,29 @@ impl PartialEq for Place {
     }
 }
 
-struct Peer {
-    session: Arc<Session>,
-    room: Snowflake,
+pub struct Peer {
+    pub session: Arc<Session>,
+    pub room: Snowflake,
     /// Where its WebSocket comes from: nothing is sent to another network without a proof.
     network: IpAddr,
     /// Where its last discovery came from.
     asked: Option<SocketAddr>,
     /// Where it receives.
-    place: Option<Place>,
+    pub place: Option<Place>,
     /// Opened with the token of this call. At most one.
     tunnel: Option<Arc<Tunnel>>,
     /// Once the way to seal was chosen.
     ways: Option<(Opener, Sealer)>,
     rules: Rules,
     /// Has the keys of the others: until then there is nothing to send them.
-    equipped: bool,
+    pub equipped: bool,
     /// Said, when connecting, to have a use for video. Otherwise anybody could fill their line with it.
-    watches: bool,
-    wants: Wants,
+    pub watches: bool,
+    pub wants: Wants,
+    pub types: Types,
     sound: Budget,
     video: Budget,
+    reports: Budget,
 }
 
 struct Table {
@@ -141,6 +165,7 @@ struct Table {
     reached: bool,
     /// Everything that leaves. Video is what stops when it runs out.
     total: Budget,
+    videos: Videos,
 }
 
 /// What goes out, built under the lock and sent after it.
@@ -183,11 +208,15 @@ pub struct Relay {
     /// Signs addresses, for clients to prove that they receive there.
     proofs: hmac::Key,
     stopping: AtomicBool,
+    /// Something is due for the videos sooner than their thread thinks.
+    due: Condvar,
+    /// Bits per second of the video of one person.
+    video: u32,
 }
 
 impl Relay {
-    /// `total` is in bits per second.
-    pub fn bind(address: SocketAddr, total: u64) -> Result<Arc<Self>> {
+    /// `total` and `video` are in bits per second.
+    pub fn bind(address: SocketAddr, total: u64, video: u32) -> Result<Arc<Self>> {
         let socket = bind(address).with_context(|| format!("cannot listen on {address} (UDP)"))?.socket;
         let relay = Arc::new(Self {
             port: socket.local_addr()?.port(),
@@ -198,15 +227,17 @@ impl Relay {
                 by_address: HashMap::new(),
                 reached: false,
                 total: Budget::new(total / 8, Instant::now()),
+                videos: Videos::new(video, Instant::now()),
             }),
             proofs: hmac::Key::new(hmac::HMAC_SHA256, &random::<32>()),
             stopping: AtomicBool::new(false),
+            due: Condvar::new(),
+            video,
         });
-        let thread = std::thread::Builder::new().name("voice".into()).stack_size(256 << 10);
-        thread.spawn({
-            let relay = relay.clone();
-            move || relay.run()
-        })?;
+        let thread = |name: &str| std::thread::Builder::new().name(name.into()).stack_size(256 << 10);
+        let (packets, videos) = (relay.clone(), relay.clone());
+        thread("voice").spawn(move || packets.run())?;
+        thread("voice-video").spawn(move || videos.run_videos())?;
         Ok(relay)
     }
 
@@ -218,9 +249,11 @@ impl Relay {
     /// Ends the thread, and the tunnels.
     pub fn stop(&self) {
         self.stopping.store(true, Relaxed);
-        for peer in self.table.lock().peers.values() {
-            peer.tunnel.iter().for_each(|tunnel| tunnel.close());
-        }
+        let table = self.table.lock();
+        table.peers.values().flat_map(|peer| &peer.tunnel).for_each(|tunnel| tunnel.close());
+        // Under the lock: the thread is waiting, or will look before it does.
+        self.due.notify_all();
+        drop(table);
         // It only looks when something comes.
         if let Ok(own) = self.socket.local_addr() {
             let ip = match own.ip() {
@@ -253,8 +286,10 @@ impl Relay {
             equipped: false,
             watches,
             wants: Wants::default(),
+            types: Types::default(),
             sound: Budget::new(sound_rate(rules.bitrate), now),
-            video: Budget::new(VIDEO_BITRATE / 8, now),
+            video: Budget::for_video(self.video, now),
+            reports: Budget::new(REPORTS, now),
         };
         table.peers.insert(id, peer);
         true
@@ -285,9 +320,50 @@ impl Relay {
         known
     }
 
-    pub fn remove(&self, ssrcs: Ssrcs) {
+    /// Wakes the thread of the videos up if it has to be sooner than it thinks.
+    fn notify(&self, mut table: MutexGuard<Table>) {
+        let urgent = std::mem::take(&mut table.videos.urgent);
+        drop(table);
+        if urgent {
+            self.due.notify_one();
+        }
+    }
+
+    /// Changes something about the videos, and sends what follows.
+    fn change<T>(&self, change: impl FnOnce(&mut Videos, &mut Cx) -> T) -> T {
+        let mut out = Outbox::default();
         let mut table = self.table.lock();
+        let done = table.videos(Instant::now(), &mut out, change);
+        self.notify(table);
+        self.send(&mut out);
+        done
+    }
+
+    /// What someone says that they send, the best quality first. All `None` for the end of it.
+    pub fn show(&self, ssrcs: Ssrcs, offers: [Option<Offer>; MAX_LAYERS as usize]) {
+        self.change(|videos, cx| videos.show(cx, ssrcs.sound(), offers));
+    }
+
+    /// The types that their packets of video have, both ways.
+    pub fn set_types(&self, ssrcs: Ssrcs, types: Types) {
+        if let Some(peer) = self.table.lock().peers.get_mut(&ssrcs.sound()) {
+            peer.types = types;
+        }
+    }
+
+    /// Whether one more person can watch something without spoiling it for the others.
+    pub fn has_room(&self) -> bool {
+        self.change(|videos, cx| videos.has_room(cx.total.rate() * 8))
+    }
+
+    pub fn remove(&self, ssrcs: Ssrcs) {
         let id = ssrcs.sound();
+        self.change(|videos, cx| {
+            if let Some(room) = cx.peers.get(&id).map(|peer| peer.room) {
+                videos.leave(cx, id, room);
+            }
+        });
+        let mut table = self.table.lock();
         let Some(peer) = table.peers.remove(&id) else { return };
         peer.tunnel.iter().for_each(|tunnel| tunnel.close());
         table.leave_address(id, peer.place.as_ref());
@@ -300,12 +376,17 @@ impl Relay {
     }
 
     pub fn set_rules(&self, ssrcs: Ssrcs, rules: Rules) {
-        if let Some(peer) = self.table.lock().peers.get_mut(&ssrcs.sound()) {
+        self.change(|videos, cx| {
+            let Some(peer) = cx.peers.get_mut(&ssrcs.sound()) else { return };
             if peer.rules.bitrate != rules.bitrate {
                 peer.sound.set(sound_rate(rules.bitrate));
             }
+            let stops = peer.rules.shows && !rules.shows;
             peer.rules = rules;
-        }
+            if stops {
+                videos.hide(cx, ssrcs.sound());
+            }
+        });
     }
 
     pub fn rules(&self, ssrcs: Ssrcs) -> Rules {
@@ -313,15 +394,19 @@ impl Relay {
     }
 
     pub fn set_equipped(&self, ssrcs: Ssrcs) {
-        if let Some(peer) = self.table.lock().peers.get_mut(&ssrcs.sound()) {
+        self.change(|videos, cx| {
+            let Some(peer) = cx.peers.get_mut(&ssrcs.sound()) else { return };
             peer.equipped = true;
-        }
+            videos.refresh(cx, ssrcs.sound());
+        });
     }
 
     pub fn set_wants(&self, ssrcs: Ssrcs, wants: Wants) {
-        if let Some(peer) = self.table.lock().peers.get_mut(&ssrcs.sound()) {
+        self.change(|videos, cx| {
+            let Some(peer) = cx.peers.get_mut(&ssrcs.sound()) else { return };
             peer.wants = wants;
-        }
+            videos.refresh(cx, ssrcs.sound());
+        });
     }
 
     /// Their WebSocket came back from somewhere, maybe another network.
@@ -419,6 +504,26 @@ impl Relay {
         }
     }
 
+    /// What the videos need when nothing comes: spreading what leaves, asking again for what is
+    /// missing. Sleeps for as long as nobody shows anything.
+    fn run_videos(&self) {
+        let mut out = Outbox::default();
+        let mut table = self.table.lock();
+        while !self.stopping.load(Relaxed) {
+            let now = Instant::now();
+            match table.videos.deadline {
+                None => self.due.wait(&mut table),
+                Some(deadline) if deadline > now => _ = self.due.wait_until(&mut table, deadline),
+                Some(_) => {
+                    table.videos(now, &mut out, |videos, cx| videos.tick(cx));
+                    drop(table);
+                    self.send(&mut out);
+                    table = self.table.lock();
+                }
+            }
+        }
+    }
+
     /// Sends what was prepared, and empties it.
     fn send(&self, out: &mut Outbox) {
         for (tunnel, range) in out.tunneled.drain(..) {
@@ -471,15 +576,13 @@ impl Relay {
             Some(Kind::Rtp) => {
                 let mut table = self.table.lock();
                 table.relay(datagram, from, Instant::now(), out);
+                self.notify(table);
             }
-            // What they say of the network matters once there is video. Until then it only shows
-            // where they are.
+            // About the videos. An empty one only shows where they are.
             Some(Kind::Rtcp) => {
-                let Some(ssrc) = datagram.get(4..8).and_then(|b| b.first_chunk()).map(|b| u32::from_be_bytes(*b))
-                else {
-                    return;
-                };
-                _ = self.table.lock().enter(ssrc, datagram, from);
+                let mut table = self.table.lock();
+                table.hear(datagram, from, Instant::now(), out);
+                self.notify(table);
             }
             None => {}
         }
@@ -544,6 +647,23 @@ fn admits(network: IpAddr, address: &SocketAddr) -> bool {
 }
 
 impl Peer {
+    /// Seals a packet of ours for them.
+    pub fn send(&mut self, out: &mut Outbox, write: impl FnOnce(&mut Vec<u8>)) {
+        let (Some(place), Some((_, sealer))) = (&self.place, &mut self.ways) else { return };
+        let start = out.bytes.len();
+        if sealer.append(&mut out.bytes, write).is_err() {
+            return;
+        }
+        out.address(place, start);
+        if sealer.left() < RENEW_BELOW {
+            self.session.end(close::SESSION_INVALID);
+        }
+    }
+
+    pub fn report(&mut self, messages: &[Rtcp], out: &mut Outbox) {
+        self.send(out, |out| messages.iter().for_each(|message| message.write(out)));
+    }
+
     /// Whether they may be found there because a good packet comes from it. A tunnel is theirs.
     fn may_be_at(&self, place: &Place) -> bool {
         match place {
@@ -554,10 +674,19 @@ impl Peer {
 }
 
 impl Table {
+    fn videos<T>(&mut self, now: Instant, out: &mut Outbox, change: impl FnOnce(&mut Videos, &mut Cx) -> T) -> T {
+        let Self { peers, rooms, total, videos, .. } = self;
+        change(videos, &mut Cx { peers, rooms, total, out, now })
+    }
+
     /// Sends what is for `id` there from now on.
     fn place(&mut self, id: u32, place: Place) {
         let Some(peer) = self.peers.get_mut(&id) else { return };
         let former = peer.place.replace(place.clone());
+        if former.is_none() {
+            // The videos could not go anywhere until now.
+            self.videos.look_soon();
+        }
         self.leave_address(id, former.as_ref());
         if let Place::Udp(address) = place {
             self.by_address.insert(address, id);
@@ -589,22 +718,21 @@ impl Table {
         Some((id, opened))
     }
 
+    /// Gives a packet to the others.
     fn relay(&mut self, datagram: &mut [u8], from: &Place, now: Instant, out: &mut Outbox) -> Option<()> {
         let ssrc = Header::read(datagram)?.ssrc;
         let (id, opened) = self.enter(ssrc, datagram, from)?;
         let packet = Packet::read(opened.packet)?;
         let peer = self.peers.get_mut(&id)?;
         let size = opened.packet.len() + OVERHEAD;
-        let is_sound = match peer.session.ssrcs.role(ssrc)? {
-            Role::Sound => {
-                let fits = packet.header.payload_type == OPUS && !packet.payload.is_empty();
-                (peer.rules.talks && fits && peer.sound.take(size, now)).then_some(true)?
-            }
-            Role::Video(layer) | Role::Repair(layer) => {
-                let fits = packet.header.payload_type != OPUS && layer < MAX_LAYERS;
-                (peer.rules.shows && fits && peer.video.take(size, now)).then_some(false)?
-            }
-        };
+        let role = peer.session.ssrcs.role(ssrc)?;
+        if role != Role::Sound {
+            let fits = packet.header.payload_type != OPUS;
+            (peer.rules.shows && fits && peer.video.take(size, now)).then_some(())?;
+            return self.videos(now, out, |videos, cx| videos.receive(cx, id, role, &packet));
+        }
+        let fits = packet.header.payload_type == OPUS && !packet.payload.is_empty();
+        (peer.rules.talks && fits && peer.sound.take(size, now)).then_some(())?;
         // Written again from what is understood: nothing else gets through.
         let flags = |f: u8| if peer.rules.priority { f } else { f & !(SpeakingFlags::PRIORITY.bits() as u8) };
         let extensions = Extensions {
@@ -614,32 +742,28 @@ impl Table {
             transport_sequence: None,
             ..packet.extensions
         };
-        let room = self.rooms.get(&peer.room)?;
         out.packet.clear();
         Packet { extensions, ..packet }.write(&mut out.packet);
-        let size = out.packet.len() + OVERHEAD;
-        if !is_sound && !self.total.take(size * (room.len() - 1), now) {
-            return None;
-        }
-        for other in room.iter().filter(|other| **other != id) {
+        let packet = std::mem::take(&mut out.packet);
+        for other in self.rooms.get(&peer.room)?.iter().filter(|other| **other != id) {
             let Some(peer) = self.peers.get_mut(other) else { continue };
-            let (Some(place), Some((_, sealer))) = (&peer.place, &mut peer.ways) else { continue };
-            let useful = if is_sound { peer.rules.hears } else { peer.watches };
-            if !peer.equipped || !useful || peer.wants.quality(ssrc) == 0 {
-                continue;
-            }
-            let start = out.bytes.len();
-            let Outbox { bytes, packet, .. } = out;
-            if sealer.append(bytes, |bytes| bytes.extend(&*packet)).is_err() {
-                continue;
-            }
-            out.address(place, start);
-            if sealer.left() < RENEW_BELOW {
-                peer.session.end(close::SESSION_INVALID);
+            if peer.equipped && peer.rules.hears && peer.wants.quality(ssrc) > 0 {
+                peer.send(out, |out| out.extend(&packet));
             }
         }
-        if is_sound {
-            self.total.spend(out.bytes.len(), now);
+        out.packet = packet;
+        self.total.spend(out.bytes.len(), now);
+        Some(())
+    }
+
+    /// What someone says of the packets, to us only.
+    fn hear(&mut self, datagram: &mut [u8], from: &Place, now: Instant, out: &mut Outbox) -> Option<()> {
+        let ssrc = u32::from_be_bytes(*datagram.get(4..8)?.first_chunk()?);
+        let (id, opened) = self.enter(ssrc, datagram, from)?;
+        self.peers.get_mut(&id)?.reports.take(1, now).then_some(())?;
+        // Few in a packet: each one may be about thousands.
+        for message in rtcp::read(opened.packet).take(8) {
+            self.videos(now, out, |videos, cx| videos.hear(cx, id, &message));
         }
         Some(())
     }
@@ -648,7 +772,7 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use turbocord_rtp::{H264, Mode, SILENCE, rtcp::Rtcp};
+    use turbocord_rtp::{H264, H264_REPAIR, Mode, SILENCE, h264};
 
     const ROOM: Snowflake = Snowflake(7);
     const RULES: Rules = Rules { talks: true, shows: true, hears: true, priority: false, bitrate: 64_000 };
@@ -663,7 +787,7 @@ mod tests {
     }
 
     fn relay() -> Arc<Relay> {
-        Relay::bind("127.0.0.1:0".parse().unwrap(), 80_000_000).unwrap()
+        Relay::bind("127.0.0.1:0".parse().unwrap(), 80_000_000, 4_000_000).unwrap()
     }
 
     fn join(relay: &Relay, number: u32, network: &str) -> Caller {
@@ -695,7 +819,7 @@ mod tests {
         }
 
         fn packet(&mut self, ssrc: u32, payload_type: u8, payload: &[u8]) -> Vec<u8> {
-            self.sequence += 1;
+            self.sequence = self.sequence.wrapping_add(1);
             let header = Header { marker: false, payload_type, sequence: self.sequence, timestamp: 0, ssrc };
             let mut out = Vec::new();
             let packet = Packet { header, payload, ..Default::default() };
@@ -708,11 +832,49 @@ mod tests {
             self.socket.send(&packet).unwrap();
         }
 
+        /// The next packet of someone else. What the relay says itself is left aside, with what it
+        /// sends again.
         fn hear(&mut self) -> Option<Vec<u8>> {
-            let mut buffer = [0; 2048];
-            let length = self.socket.recv(&mut buffer).ok()?;
-            let opened = self.opener.open(&mut buffer[..length]).unwrap();
-            Some(Packet::read(opened.packet).unwrap().payload.to_vec())
+            loop {
+                let (kind, payload) = self.hear_any()?;
+                if kind != H264_REPAIR {
+                    return Some(payload);
+                }
+            }
+        }
+
+        fn hear_any(&mut self) -> Option<(u8, Vec<u8>)> {
+            loop {
+                let mut buffer = [0; 2048];
+                let length = self.socket.recv(&mut buffer).ok()?;
+                let kind = Kind::of(&buffer[..length]);
+                let opened = self.opener.open(&mut buffer[..length]).unwrap();
+                if kind == Some(Kind::Rtp) {
+                    let packet = Packet::read(opened.packet).unwrap();
+                    return Some((packet.header.payload_type, packet.payload.to_vec()));
+                }
+            }
+        }
+
+        /// What the relay says of our packets, until this or until it is silent.
+        fn told(&mut self, last: impl Fn(&Rtcp) -> bool) -> Vec<Rtcp> {
+            let (mut all, mut buffer) = (Vec::new(), [0; 2048]);
+            while !all.iter().any(&last)
+                && let Ok(length) = self.socket.recv(&mut buffer)
+            {
+                let kind = Kind::of(&buffer[..length]);
+                let opened = self.opener.open(&mut buffer[..length]).unwrap();
+                if kind == Some(Kind::Rtcp) {
+                    all.extend(rtcp::read(opened.packet));
+                }
+            }
+            all
+        }
+
+        fn report(&mut self, message: &Rtcp) {
+            let mut out = Vec::new();
+            self.sealer.append(&mut out, |out| message.write(out)).unwrap();
+            self.socket.send(&out).unwrap();
         }
     }
 
@@ -792,13 +954,17 @@ mod tests {
             assert!(one.enter(&relay, None, None));
         }
         let (own, others) = (a.session.ssrcs, b.session.ssrcs);
+        // The beginning of a whole picture, and the same sent again under its first number.
+        const WHOLE: &[u8] = b"\x67x";
         for (ssrc, kind, payload, passes) in [
             (own.sound(), OPUS, &SILENCE[..], true),
             (own.sound(), H264, b"x", false),
             (own.sound(), OPUS, b"", false),
-            (own.video(0), H264, b"x", true),
-            (own.repair(1), H264, b"x", true),
-            (own.video(0), OPUS, b"x", false),
+            (own.video(0), H264, WHOLE, true),
+            (own.video(0), H264, b"\x41x", true),
+            (own.repair(1), H264_REPAIR, b"\x01\x01\x65x", false),
+            (own.video(0), H264_REPAIR, WHOLE, false),
+            (own.video(0), OPUS, WHOLE, false),
             (own.sound() + 5, OPUS, b"x", false),
             (others.sound(), OPUS, b"x", false),
         ] {
@@ -807,7 +973,7 @@ mod tests {
             assert_eq!(b.hear().is_some(), passes, "{ssrc} {kind}");
         }
         let video = |a: &mut Caller| {
-            let packet = a.packet(own.video(0), H264, b"x");
+            let packet = a.packet(own.video(0), H264, WHOLE);
             a.socket.send(&packet).unwrap();
         };
         relay.set_rules(own, Rules { shows: false, ..RULES });
@@ -820,8 +986,11 @@ mod tests {
         relay.set_wants(others, Wants::default());
         video(&mut a);
         assert!(b.hear().is_some());
+        // The one before was recent enough to be sent too.
+        while b.hear().is_some() {}
         // Someone who did not say, when connecting, that they watch.
         relay.table.lock().peers.get_mut(&others.sound()).unwrap().watches = false;
+        relay.set_wants(others, Wants::default());
         video(&mut a);
         assert_eq!(b.hear(), None);
         a.say(b"x");
@@ -832,6 +1001,113 @@ mod tests {
         a.sealer.append(&mut report, |out| pli.write(out)).unwrap();
         a.socket.send(&report).unwrap();
         assert_eq!(b.hear(), None);
+        relay.stop();
+    }
+
+    /// Two people, the second one watching.
+    fn pair(relay: &Relay) -> (Caller, Caller) {
+        let (a, b) = (join(relay, 1, "127.0.0.1"), join(relay, 2, "127.0.0.1"));
+        for one in [&a, &b] {
+            one.discover();
+            assert!(one.enter(relay, None, None));
+        }
+        (a, b)
+    }
+
+    /// Sends a whole picture of `size` bytes.
+    fn film(a: &mut Caller, size: usize) -> usize {
+        let picture = [&[0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x65, 0x88][..], &vec![7; size]].concat();
+        let parts = h264::split(&picture, h264::MAX_PAYLOAD);
+        let ssrc = a.session.ssrcs.video(0);
+        for part in &parts {
+            let packet = a.packet(ssrc, H264, part);
+            a.socket.send(&packet).unwrap();
+        }
+        parts.len()
+    }
+
+    #[test]
+    fn requests_without_end_cost_neither_the_author_nor_the_server() {
+        let relay = relay();
+        let (mut a, mut b) = pair(&relay);
+        let media = a.session.ssrcs.video(0);
+        let count = film(&mut a, 20_000);
+        let mut received = 0;
+        while b.hear().is_some() {
+            received += 1;
+        }
+        assert_eq!(received, count);
+        a.told(|_| false);
+        let start = Instant::now();
+        // Each one asks for everything again, which is a hundred times larger.
+        for i in 0..5000u16 {
+            b.report(&Rtcp::Nack { sender: 2, media, lost: (0..count as u16).collect() });
+            b.report(&Rtcp::Nack { sender: 2, media, lost: (i..i.saturating_add(4000)).collect() });
+            b.report(&Rtcp::Pli { sender: 2, media });
+        }
+        let mut again = 0;
+        while b.hear_any().is_some() {
+            again += 1;
+        }
+        let elapsed = start.elapsed().as_secs() + 2;
+        let asked = a.told(|_| false);
+        let wholes = asked.iter().filter(|m| matches!(m, Rtcp::Pli { .. })).count() as u64;
+        assert!(wholes <= elapsed, "{wholes} in {elapsed} s");
+        // Half of what their line is thought to carry, and the whole picture once a second.
+        assert!(again as u64 <= elapsed * (60 + count as u64 * 2) + 200, "{again} packets in {elapsed} s");
+        // The sound was never held back.
+        a.say(b"still here");
+        assert_eq!(b.hear().as_deref(), Some(&b"still here"[..]));
+        relay.stop();
+    }
+
+    #[test]
+    fn what_is_lost_is_asked_from_the_author_and_kept_for_the_others() {
+        let relay = relay();
+        let (mut a, mut b) = pair(&relay);
+        let ssrcs = a.session.ssrcs;
+        film(&mut a, 100);
+        assert!(b.hear().is_some());
+        let lost = a.packet(ssrcs.video(0), H264, b"\x41lost");
+        let after = a.packet(ssrcs.video(0), H264, b"\x41after");
+        a.socket.send(&after).unwrap();
+        let number = a.sequence - 1;
+        let is_it =
+            |m: &Rtcp| matches!(m, Rtcp::Nack { media, lost, .. } if *media == ssrcs.video(0) && *lost == [number]);
+        let asked = a.told(is_it);
+        assert!(asked.iter().any(is_it), "{asked:?}");
+        // Both ways of sending it again, the second one being of no use.
+        let again = a.packet(ssrcs.repair(0), H264_REPAIR, &turbocord_rtp::write_repair(number, b"\x41lost"));
+        a.socket.send(&again).unwrap();
+        a.socket.send(&lost).unwrap();
+        assert_eq!(b.hear().as_deref(), Some(&b"\x41after"[..]));
+        assert_eq!(b.hear().as_deref(), Some(&b"\x41lost"[..]));
+        assert_eq!(b.hear(), None);
+        relay.stop();
+    }
+
+    #[test]
+    fn nobody_sends_what_was_not_announced_nor_more_than_allowed() {
+        let relay = relay();
+        let (mut a, mut b) = pair(&relay);
+        relay.show(a.session.ssrcs, [None, Some(Offer::default())]);
+        film(&mut a, 100);
+        assert_eq!(b.hear(), None, "the best quality was not announced");
+        relay.show(a.session.ssrcs, [Some(Offer::default()), None]);
+        film(&mut a, 100);
+        assert!(b.hear().is_some());
+        // 4 Mb/s and half as much again, after one very large picture.
+        let (start, mut sent) = (Instant::now(), 0);
+        while start.elapsed() < Duration::from_secs(2) {
+            sent += film(&mut a, 40_000);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut passed = 0;
+        while b.hear().is_some() {
+            passed += 1;
+        }
+        let most = (2 * 6_000_000 / 8 + 2 * PICTURE as usize) / 1000;
+        assert!(passed < most, "{passed} of {sent}");
         relay.stop();
     }
 
@@ -853,6 +1129,10 @@ mod tests {
             let mut inside: Vec<u8> = (0..12 + random() % 60).map(|_| random() as u8).collect();
             inside[0] = 0x80 | inside[0] & 0x3F;
             inside[8..12].copy_from_slice(&(a.session.ssrcs.sound() + random() % 6).to_be_bytes());
+            if random() % 3 == 0 {
+                // A video, or a report about one.
+                inside[1] = [H264, H264 | 0x80, H264_REPAIR, 200, 201, 205, 206][random() as usize % 7];
+            }
             let mut out = Vec::new();
             if a.sealer.append(&mut out, |out| out.extend(&inside)).is_ok() {
                 a.socket.send(&out).unwrap();

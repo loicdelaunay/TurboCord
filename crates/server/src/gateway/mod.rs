@@ -11,7 +11,7 @@ use crate::{
     limit, member_list,
     net::{ClientIp, say_why},
     store::{self, Sql, ToDb},
-    voice,
+    voice::{self, streams::Ask},
 };
 use axum::{
     extract::{
@@ -26,7 +26,7 @@ use session::{Next, Packet, Session, frame};
 use std::{collections::HashMap, io::Write, sync::Arc, time::Duration};
 use tokio::time::{Instant, sleep_until, timeout};
 use turbocord_model::{
-    gateway::{RawFrame, RequestCallConnect, close},
+    gateway::{OnStream, RawFrame, RequestCallConnect, close},
     *,
 };
 
@@ -374,7 +374,16 @@ async fn serve(app: &Arc<App>, link: &mut Link, session: &Arc<Session>, epoch: u
                 let SubscribeBulk { subscriptions } = parse(frame.d)?;
                 reply(subscribe(app, session, subscriptions).await)?;
             }
-            // Streams, activities...: not offered here.
+            18..=20 | 22 => {
+                let ask = match frame.op {
+                    18 => Ask::Create(parse(frame.d)?),
+                    19 => Ask::Stop(parse::<OnStream>(frame.d)?.stream_key),
+                    20 => Ask::Watch(parse::<OnStream>(frame.d)?.stream_key),
+                    _ => Ask::Pause(parse(frame.d)?),
+                };
+                reply(voice::streams::ask(app, session, ask).await)?;
+            }
+            // Activities...: not offered here.
             _ => {}
         }
     }

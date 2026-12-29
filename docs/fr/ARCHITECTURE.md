@@ -172,9 +172,16 @@ pub trait Receive: Send + Sync { fn sound(&self, frame: SoundFrame<'_>); fn vide
 - Rien ne part tant que personne ne pourrait le lire : `Sender::sound` ne fait alors rien.
 - Un `VOICE_SERVER_UPDATE` dont l'endpoint est nul ne le regarde pas : `core` abandonne le
   handle, et se connecte de nouveau quand arrive le suivant.
-- La vidéo a ses types et ne voyage pas encore : `VoiceHandle::publish`, `ask_keyframe` et
-  `Sender::video` ne font rien. Les images viendront dans l'ordre, et aucune après un trou jusqu'à
-  une image entière, que la connexion demande d'elle-même.
+- La vidéo : `Options::video` dit à quoi sert la connexion, ce qui ne peut pas changer.
+  `VoiceHandle::publish` annonce la nôtre, `Sender::video` en envoie les images, abandonnées avec
+  celles qui en ont besoin quand le réseau est en retard ou que personne ne regarde cette qualité.
+  `want` demande celles de quelqu'un. Elles viennent dans l'ordre, et aucune après un trou jusqu'à
+  une image entière, que la connexion demande d'elle-même. `VoiceEvent::KeyframeWanted`, `Bitrate`
+  et `Wanted` s'adressent à l'encodeur. Voir
+  [Comment voyagent les images](VOICE.md#comment-voyagent-les-images).
+- `GatewayHandle::stream` demande à la passerelle principale de partager, de regarder, d'arrêter ou
+  de mettre en pause un écran. `Event::StreamCreate` puis `StreamServerUpdate` donnent ce qu'il faut
+  à `Target::stream`.
 - Le chemin des paquets ne regarde que lui, et peut changer pendant un appel : `Status::Connected`
   et `Measures::route` le disent. `Reason::NoRoute` : le réseau bloque l'UDP, et il n'y a pas de
   tunnel.
@@ -548,7 +555,9 @@ axum et SQLite (WAL, un écrivain, trois lecteurs) dans un seul binaire ; le sch
   qu'ils arrivent. Les places dans les salons
   (`voice::states`) changent pendant que l'écrivain est retenu, comme le reste, et sont jugées de
   nouveau chaque fois que leur guilde change. Un thread attend les paquets (`voice::relay`) et
-  jamais une base de données : l'autre côté écrit les permissions dans sa table. `voice::dave`
+  jamais une base de données : l'autre côté écrit les permissions dans sa table. Un second, endormi
+  tant que personne n'envoie de vidéo, étale les images dans le temps (`voice::video`).
+  `voice::streams` fait d'un écran partagé un appel à côté de celui de son salon. `voice::dave`
   décide du chiffrement sans réseau ni horloge. `voice::tunnel` est un autre chemin vers le relais,
   jamais d'autres règles. Les verrous se prennent dans l'ordre : l'écrivain,
   le hub, les appels, puis le relais, jamais à rebours.

@@ -78,6 +78,7 @@ fn examples() -> Vec<Vec<u8>> {
         compound,
         written(Rtcp::ReceiverReport { ssrc: 9, reports }),
         written(Rtcp::Feedback(rtcp::Feedback::new(1, 2, 3, &arrivals).0)),
+        written(Rtcp::Limit { sender: 1, bitrate: 2_500_000, media: vec![4, 5] }),
         discovery::request(7, true).to_vec(),
         answer.to_bytes().to_vec(),
         ping::request(3).to_vec(),
@@ -108,6 +109,7 @@ fn read_everything(bytes: &[u8]) {
             Rtcp::SenderReport { reports, .. } | Rtcp::ReceiverReport { reports, .. } => {
                 assert!(reports.len() * 24 <= bytes.len());
             }
+            Rtcp::Limit { media, .. } => assert!(media.len() * 4 <= bytes.len()),
             Rtcp::Pli { .. } => {}
         }
         if !out.is_empty() {

@@ -1,11 +1,14 @@
-//! Voice: who is in which channel ([`states`]), the calls of conversations ([`calls`]), the WebSocket of each call ([`socket`]), the
-//! changes of its encryption ([`dave`], [`mls`]), the packets themselves ([`relay`]) and the
-//! WebSocket that carries them where UDP is blocked ([`tunnel`]).
+//! Voice: who is in which channel ([`states`]), the calls of conversations ([`calls`]), the WebSocket
+//! of each call ([`socket`]), the changes of its encryption ([`dave`], [`mls`]), the packets
+//! themselves ([`relay`]) and the WebSocket that carries them where UDP is blocked ([`tunnel`]).
+//! Shared screens are calls next to those of the channels ([`streams`]), and [`video`] decides which
+//! pictures the relay sends to whom.
 //!
 //! The server never decodes, mixes nor decrypts what people say. All of it lives in memory: a
 //! restart ends the calls, and clients join again. See `docs/VOICE.md`.
 //!
-//! Locks are taken in this order, never backwards: writer of the database, hub, calls, relay.
+//! Locks are taken in this order, never backwards: writer of the database, hub, calls, relay. That of
+//! the streams is only held for a moment, and nothing else is taken meanwhile.
 
 pub mod calls;
 mod dave;
@@ -14,7 +17,9 @@ mod relay;
 pub mod session;
 pub mod socket;
 pub mod states;
+pub mod streams;
 pub mod tunnel;
+mod video;
 
 use relay::MAX_DATAGRAM;
 pub use relay::{Bound, Relay, Rules, SOCKET_BUFFER, bind};
@@ -35,8 +40,14 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use turbocord_model::{Snowflake, voice::*};
-use turbocord_rtp::{MAX_LAYERS, Mode, Role, SessionKey, Ssrcs};
+use streams::Streams;
+use turbocord_model::{
+    Snowflake,
+    gateway::{StreamKey, VideoLimits},
+    voice::*,
+};
+use turbocord_rtp::{H264, H264_REPAIR, MAX_LAYERS, Mode, OPUS, Role, SessionKey, Ssrcs};
+use video::{Offer, Types};
 
 /// How long a token may wait before it is used, and how long someone stays shown in a channel
 /// without being connected to it.
@@ -53,6 +64,8 @@ struct Ticket {
     channel: Snowflake,
     /// Of the main gateway.
     gateway: String,
+    /// In a stream, next to the call of the channel.
+    stream: Option<StreamKey>,
     state: State,
 }
 
@@ -91,13 +104,20 @@ pub struct Voice {
     /// Calls of private conversations.
     private: calls::Calls,
     calls: Mutex<Calls>,
+    streams: Mutex<Streams>,
     /// Where clients send their packets, as last found.
     found: Mutex<Option<(Instant, Vec<IpAddr>)>>,
 }
 
 impl Voice {
     pub fn new(relay: Option<Arc<Relay>>) -> Self {
-        Self { relay, private: Default::default(), calls: Mutex::default(), found: Mutex::default() }
+        Self {
+            relay,
+            private: Default::default(),
+            calls: Mutex::default(),
+            streams: Mutex::default(),
+            found: Mutex::default(),
+        }
     }
 
     pub fn is_on(&self) -> bool {
@@ -130,18 +150,51 @@ impl Voice {
         gateway: &str,
     ) -> (String, TicketId) {
         self.dismiss(app, user, close::DISCONNECTED);
+        self.issue(user, server, channel, gateway, None)
+    }
+
+    fn issue(
+        &self,
+        user: Snowflake,
+        server: Snowflake,
+        channel: Snowflake,
+        gateway: &str,
+        stream: Option<StreamKey>,
+    ) -> (String, TicketId) {
         let token = crate::id::hex(&random::<32>());
         let id = ticket_id(&token);
         let state = State::Fresh(Instant::now() + TICKET_WITHIN);
-        let ticket = Ticket { user, server, channel, gateway: gateway.to_owned(), state };
+        let ticket = Ticket { user, server, channel, gateway: gateway.to_owned(), stream, state };
         self.calls.lock().tickets.insert(id, ticket);
         (token, id)
     }
 
+    /// The same for a stream, next to the call they are in.
+    fn admit_to_stream(
+        &self,
+        app: &Arc<App>,
+        session: &crate::gateway::session::Session,
+        key: StreamKey,
+        server: Snowflake,
+        group: Snowflake,
+    ) -> (String, TicketId) {
+        self.dismiss_from_stream(app, Some(session.user), key, close::DISCONNECTED);
+        self.issue(session.user, server, group, &session.id, Some(key))
+    }
+
+    /// Ends the connections to a stream, or that of one person.
+    fn dismiss_from_stream(&self, app: &Arc<App>, user: Option<Snowflake>, key: StreamKey, code: u16) {
+        self.dismiss_all(app, code, |t| t.stream == Some(key) && user.is_none_or(|user| t.user == user));
+    }
+
     /// Ends the connection of someone, and forgets their token.
     fn dismiss(&self, app: &Arc<App>, user: Snowflake, code: u16) {
+        self.dismiss_all(app, code, |t| t.user == user && t.stream.is_none());
+    }
+
+    fn dismiss_all(&self, app: &Arc<App>, code: u16, matches: impl Fn(&Ticket) -> bool) {
         let mut calls = self.calls.lock();
-        let gone: Vec<_> = calls.tickets.extract_if(|_, t| t.user == user).collect();
+        let gone: Vec<_> = calls.tickets.extract_if(|_, t| matches(t)).collect();
         for (_, ticket) in gone {
             if let State::Open(session) = ticket.state {
                 session.end(code);
@@ -153,11 +206,11 @@ impl Voice {
     /// Whether they are connected, or were a moment ago.
     fn is_connected(&self, user: Snowflake) -> bool {
         let calls = self.calls.lock();
-        calls.tickets.values().any(|t| t.user == user && matches!(t.state, State::Open(_)))
+        calls.tickets.values().any(|t| t.user == user && t.stream.is_none() && matches!(t.state, State::Open(_)))
     }
 
-    /// The person of a ticket that nobody uses any more.
-    fn unused(&self, id: &TicketId) -> Option<Snowflake> {
+    /// The person of a ticket that nobody uses any more, and its stream.
+    fn unused(&self, id: &TicketId) -> Option<(Snowflake, Option<StreamKey>)> {
         let calls = self.calls.lock();
         let ticket = calls.tickets.get(id)?;
         let unused = match ticket.state {
@@ -165,15 +218,41 @@ impl Voice {
             State::Open(_) => false,
             State::Spent => true,
         };
-        unused.then_some(ticket.user)
+        unused.then_some((ticket.user, ticket.stream))
     }
 
     fn set_rules(&self, user: Snowflake, rules: Rules) {
-        let calls = self.calls.lock();
-        for ticket in calls.tickets.values().filter(|t| t.user == user) {
-            if let (State::Open(session), Some(relay)) = (&ticket.state, &self.relay) {
-                relay.set_rules(session.ssrcs, rules);
+        self.set_rules_of(user, None, rules);
+    }
+
+    fn set_stream_rules(&self, user: Snowflake, key: StreamKey, rules: Rules) {
+        self.set_rules_of(user, Some(key), rules);
+    }
+
+    fn set_rules_of(&self, user: Snowflake, stream: Option<StreamKey>, rules: Rules) {
+        let mut calls = self.calls.lock();
+        let Calls { tickets, rooms } = &mut *calls;
+        for ticket in tickets.values().filter(|t| t.user == user && t.stream == stream) {
+            let (State::Open(session), Some(relay)) = (&ticket.state, &self.relay) else { continue };
+            relay.set_rules(session.ssrcs, rules);
+            // The others would go on showing the last picture.
+            if !rules.shows
+                && let Some(room) = rooms.get_mut(&session.room)
+                && let Some(person) = room.people.get_mut(&user)
+                && let Some(video) = person.video.take_if(|video| !video.streams.is_empty())
+            {
+                let over = Video { video_ssrc: 0, streams: Vec::new(), ..video };
+                person.video = Some(over.clone());
+                room.tell(Some(user), &ServerMessage::Video(over));
             }
+        }
+    }
+
+    /// What someone may do where a token leads. `None` when that is nowhere any more.
+    fn rules(app: &App, user: Snowflake, stream: Option<StreamKey>) -> Option<Rules> {
+        match stream {
+            Some(key) => streams::rules(app, user, key),
+            None => states::rules(app, user),
         }
     }
 
@@ -186,9 +265,11 @@ impl Voice {
             return Err(close::ENCRYPTION_REQUIRED);
         }
         // The hub first: see the order of the locks. What it says is for who has the token.
-        let rules = states::rules(app, hello.user_id);
+        let id = ticket_id(hello.token.expose());
+        let stream = self.calls.lock().tickets.get(&id).and_then(|ticket| ticket.stream);
+        let rules = Self::rules(app, hello.user_id, stream);
         let mut calls = self.calls.lock();
-        let ticket = calls.tickets.get_mut(&ticket_id(hello.token.expose())).ok_or(close::AUTHENTICATION_FAILED)?;
+        let ticket = calls.tickets.get_mut(&id).ok_or(close::AUTHENTICATION_FAILED)?;
         if (ticket.user, ticket.server) != (hello.user_id, hello.server_id) {
             return Err(close::AUTHENTICATION_FAILED);
         }
@@ -209,7 +290,7 @@ impl Voice {
         // What was decided about them meanwhile did not find this connection. Read again after each
         // time, in case something was decided in between and would be overwritten.
         let mut known = rules;
-        while let Some(rules) = states::rules(app, hello.user_id).filter(|rules| *rules != known) {
+        while let Some(rules) = Self::rules(app, hello.user_id, stream).filter(|rules| *rules != known) {
             relay.set_rules(session.ssrcs, rules);
             known = rules;
         }
@@ -289,6 +370,16 @@ impl Voice {
         if !known {
             return Err(close::SESSION_INVALID);
         }
+        // What they say of their packets. H.264 is the only video here.
+        let h264 = chosen.codecs.iter().find(|codec| codec.name.eq_ignore_ascii_case(Codec::H264));
+        let is_free = |kind: &u8| !matches!(kind & 0x7F, OPUS | 64..=95);
+        let types = h264.map(|codec| Types {
+            video: Some(codec.payload_type).filter(is_free).unwrap_or(H264) & 0x7F,
+            repair: codec.rtx_payload_type.filter(is_free).unwrap_or(H264_REPAIR) & 0x7F,
+        });
+        if let Some(types) = types.filter(|types| types.video != types.repair) {
+            relay.set_types(session.ssrcs, types);
+        }
         let secret = random();
         let declared = data.address.parse().ok().map(|ip: IpAddr| (ip, data.port));
         let proof = data.proof.as_deref().and_then(|p| p.parse().ok());
@@ -326,6 +417,7 @@ impl Voice {
             secret_key: Some(SecretKey(secret)),
             dave_protocol_version: DAVE_VERSION,
             audio_codec: Some("opus".into()),
+            video_codec: h264.map(|_| Codec::H264.into()),
             ..Default::default()
         }))
     }
@@ -371,7 +463,9 @@ impl Voice {
                 });
             }
             ClientMessage::Video(video) => {
-                let state = own_video(video, user, ssrcs, relay.rules(ssrcs).shows);
+                let allowed = relay.rules(ssrcs).shows.then(|| app.config.voice.video_limits());
+                let state = own_video(video, user, ssrcs, allowed);
+                relay.show(ssrcs, offers(&state, ssrcs));
                 Self::in_room(app, session, |room| room.show(app, user, |p| &mut p.video, state, ServerMessage::Video));
             }
             ClientMessage::Wants(wants) => relay.set_wants(ssrcs, wants),
@@ -498,15 +592,24 @@ impl Room {
 }
 
 /// What others are told of a video: only the numbers of its author, and nothing at all without
-/// the permission.
-fn own_video(video: Video, user: Snowflake, ssrcs: Ssrcs, allowed: bool) -> Video {
+/// the permission, or beyond what the owner of the server allows.
+fn own_video(video: Video, user: Snowflake, ssrcs: Ssrcs, limits: Option<VideoLimits>) -> Video {
     let own = |s: &Stream| s.ssrc.is_some_and(|n| matches!(ssrcs.role(n), Some(Role::Video(_))));
-    let streams = video.streams.into_iter().filter(|s| allowed && own(s)).take(MAX_LAYERS.into());
+    let fits = |s: &Stream| {
+        let Some(limits) = limits else { return false };
+        let size = s.max_resolution.as_ref().map_or((0, 0), |r| (r.width, r.height));
+        // A tall window has the same right as a wide one.
+        size.0.max(size.1) <= limits.width.max(limits.height)
+            && u64::from(size.0) * u64::from(size.1) <= u64::from(limits.width) * u64::from(limits.height)
+    };
+    let streams = video.streams.into_iter().filter(|s| own(s) && fits(s)).take(MAX_LAYERS.into());
+    let most = limits.unwrap_or_default().bitrate;
     let streams: Vec<_> = streams
         .map(|s| Stream {
             kind: Some("video".into()),
             rid: s.rid.chars().take(16).collect(),
             rtx_ssrc: s.ssrc.map(|n| n + 1),
+            max_bitrate: s.max_bitrate.map(|rate| rate.min(most)),
             max_resolution: s.max_resolution.filter(|r| r.kind.len() <= 16),
             ..s
         })
@@ -514,6 +617,22 @@ fn own_video(video: Video, user: Snowflake, ssrcs: Ssrcs, allowed: bool) -> Vide
     let shown = |n: &u32| streams.iter().any(|s| s.ssrc == Some(*n) && s.active != Some(false));
     let video_ssrc = Some(video.video_ssrc).filter(shown).unwrap_or_default();
     Video { user_id: Some(user), audio_ssrc: ssrcs.sound(), video_ssrc, rtx_ssrc: None, streams }
+}
+
+/// The qualities that a video has right now, for the relay.
+fn offers(video: &Video, ssrcs: Ssrcs) -> [Option<Offer>; MAX_LAYERS as usize] {
+    std::array::from_fn(|layer| {
+        let active = |s: &&Stream| s.ssrc == Some(ssrcs.video(layer as u8)) && s.active != Some(false);
+        let stream = video.streams.iter().find(active).filter(|_| video.video_ssrc != 0)?;
+        let pixels = stream.max_resolution.as_ref().map_or(0, |r| r.width.saturating_mul(r.height));
+        Some(Offer { pixels, bitrate: stream.max_bitrate.unwrap_or_default() })
+    })
+}
+
+/// Where the WebSockets of the calls are, without a scheme.
+fn endpoint(app: &App) -> String {
+    let ws = &app.urls.ws;
+    format!("{}/voice", ws.split_once("://").map_or(ws.as_str(), |(_, host)| host))
 }
 
 fn send(session: &Session, message: ServerMessage) {
