@@ -53,6 +53,7 @@ pub enum Label {
     ColorCode,
     // Composer.
     Attach,
+    Translate,
     Gif,
     Sticker,
     Emoji,

@@ -18,6 +18,8 @@ pub struct Interface {
     pub background_told: bool,
     /// The Material You theme takes the colour of the system at each start.
     pub follow_accent: bool,
+    /// Conversations translated their own way, the last one chosen at the end.
+    pub translated: Vec<crate::translate::Conversation>,
     /// Those of the developer mode.
     pub tools: crate::dev::Open,
 }

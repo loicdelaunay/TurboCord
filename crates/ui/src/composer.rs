@@ -41,6 +41,8 @@ pub enum ComposerButton {
     Attach,
     Gif,
     Sticker,
+    /// What is written, into another language.
+    Translate,
     Emoji,
 }
 
@@ -205,6 +207,7 @@ impl RenderOnce for Composer {
                 ComposerButton::Attach => (Glyph::AddCircle, Label::Attach),
                 ComposerButton::Gif => (Glyph::Gif, Label::Gif),
                 ComposerButton::Sticker => (Glyph::Sticker, Label::Sticker),
+                ComposerButton::Translate => (Glyph::Translate, Label::Translate),
                 ComposerButton::Emoji => (Glyph::Emoji, Label::Emoji),
             };
             let on_button = on_button.clone();

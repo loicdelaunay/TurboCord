@@ -8,6 +8,7 @@
 //! - `shell`: the parts around the messages; `chat`: the messages themselves;
 //! - `plugins`, `updates`, `background`: extensions, new versions, and what goes on
 //!   without a window;
+//! - `translate`: translations, made on this computer;
 //! - `dev`: what the developer mode adds;
 //! - `menus`, `dialogs`, `popups`, `settings`, `pages`, `accounts`: one file for each.
 
@@ -47,6 +48,7 @@ mod start;
 #[cfg(test)]
 mod testing;
 mod themes;
+mod translate;
 mod updates;
 
 use futures::StreamExt;
@@ -208,6 +210,7 @@ fn run(
     cx.on_system_wake(|cx| cx.core().network_changed()).detach();
     plugins::init(&bridge, mail, cx);
     updates::init(installation.clone(), restart, &cache, cx);
+    translate::init(cx);
     background::init(hidden, cx);
     // The new version draws its window, or runs without one: it works.
     let confirm = move |_: &mut App| {

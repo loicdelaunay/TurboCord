@@ -1,6 +1,6 @@
 //! What TurboCord has and Discord has not, each with its own switch.
 
-use super::chat::toggle;
+use super::{chat::toggle, translator::TranslatorSettings};
 use crate::{
     bridge::follow,
     i18n::{Translate, features as t},
@@ -15,6 +15,7 @@ use turbocord_ui::{
 };
 
 pub struct Features {
+    translator: Entity<TranslatorSettings>,
     _follow: Subscription,
 }
 
@@ -25,7 +26,7 @@ impl Features {
                 cx.notify();
             }
         });
-        Self { _follow: follow }
+        Self { translator: cx.new(TranslatorSettings::new), _follow: follow }
     }
 }
 
@@ -57,6 +58,7 @@ impl Render for Features {
             .child(div().type_scale(Type::Body).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(cx.t(t::INTRO)))
             .child(setting_group(Some(cx.t(t::WRITING)), writing, cx))
             .child(setting_group(Some(cx.t(t::READING)), reading, cx))
+            .children(on.translator.then(|| self.translator.clone()))
             .child(setting_group(Some(cx.t(t::MEDIA)), media, cx))
     }
 }

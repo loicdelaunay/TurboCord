@@ -121,6 +121,10 @@ settings! {
         player: bool = false,
         /// Translations made on this computer.
         translator: bool = false,
+        /// What messages are translated into, `None` for the language of the application.
+        translate_to: Option<String> = None,
+        /// Languages that are not translated by themselves either, since the user reads them.
+        languages_read: BTreeSet<String> = BTreeSet::new(),
     }
 
     ExtensionSettings {

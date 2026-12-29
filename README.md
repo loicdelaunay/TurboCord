@@ -30,6 +30,7 @@ Tes guildes Discord et ton propre serveur, dans la même fenêtre.**
 - Réponses, modifications, réactions, sondages, fichiers, messages épinglés, transferts et recherche
 - Mise en forme complète : code coloré, spoilers, citations, listes, mentions
 - Commandes slash, boutons et menus des bots, recherche rapide avec <kbd>Ctrl</kbd> <kbd>K</kbd>
+- Traducteur intégré, sur ton ordinateur : aucun texte n'en sort, et tu ne télécharges que tes langues
 - GIF de plusieurs sources : Discord, KLIPY et GIPHY (avec ta propre clé gratuite), tes favoris et un dossier de ton ordinateur
 - 🔭 Salons vocaux, puis vidéo et partage d'écran, sur Discord et sur ton propre serveur ([ce qui est prévu](docs/ROADMAP.md))
 
@@ -151,6 +152,7 @@ It is under heavy development: there is nothing to download yet, and it has only
 - **Real tabs**, ten Material Design 3 themes and four display sizes
 - **Your own server:** one small program with SQLite, automatic HTTPS and registration by invitation ([guide](docs/SELF_HOSTING.md))
 - **Extensions in Rust:** fast, isolated, with explicit permissions, from as many lists as you like ([step-by-step guide](docs/CREATE_EXTENSION.md#english), [reference](docs/PLUGINS.md))
+- **Built-in translator:** runs on your computer, no text leaves it, and you only download your languages
 - **Also:** slash commands, several GIF sources, server and account settings, moderation, theme editor, background mode, developer tools
 - **Waiting for the first release:** extension catalogue and signed automatic updates
 - **Later:** voice, then video and screen sharing, on Discord and on your own server ([roadmap](docs/ROADMAP.md), in French)

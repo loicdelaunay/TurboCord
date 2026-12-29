@@ -151,6 +151,7 @@ glyphs! {
     Shield = "shield" 0 "shield",
     Keyboard = "keyboard" 0 "keyboard",
     Language = "language" 0 "language",
+    Translate = "translate" 0 "translate",
     Speed = "speed" 0 "speed",
     Network = "lan" 0 "lan",
     Terminal = "terminal" 0 "terminal",
