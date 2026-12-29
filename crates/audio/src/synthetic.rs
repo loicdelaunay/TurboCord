@@ -3,7 +3,8 @@
 
 use crate::{
     Activation, Backend, Device, DeviceId, Devices, Error, FRAME, Format, Input, Noise, OpenDevice, Output, Result,
-    SAMPLE_RATE, Settings, decibels, pace,
+    SAMPLE_RATE, Settings, decibels,
+    pace::{self, Ask},
 };
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -49,16 +50,8 @@ struct World {
     absent: AtomicBool,
     inputs: AtomicU32,
     outputs: AtomicU32,
-    late: AtomicU32,
-}
-
-impl World {
-    /// A real device is never a whole period late: its thread goes before all others.
-    fn note(&self, late: Duration) {
-        if late >= pace::PERIOD {
-            self.late.fetch_add(1, Relaxed);
-        }
-    }
+    /// Periods played since the start.
+    periods: AtomicU32,
 }
 
 impl Synthetic {
@@ -109,15 +102,14 @@ impl Ear {
         played.iter().skip(played.len().saturating_sub(count)).copied().collect()
     }
 
+    /// How much was played since the start. This time goes slower than ours on a busy computer.
+    pub fn time(&self) -> Duration {
+        self.world.periods.load(Relaxed) * pace::PERIOD
+    }
+
     /// Whether the microphone is open now, and the speaker.
     pub fn open(&self) -> (bool, bool) {
         (self.world.inputs.load(Relaxed) > 0, self.world.outputs.load(Relaxed) > 0)
-    }
-
-    /// How many times these devices were late, because the computer was busy. That makes holes in
-    /// the sound which say nothing of the engine.
-    pub fn late(&self) -> u32 {
-        self.world.late.load(Relaxed)
     }
 
     /// Makes the person say nothing, or speak again.
@@ -217,8 +209,10 @@ impl Backend for Synthetic {
         self.check(device, MICROPHONE)?;
         let sound = self.sound.ok_or(Error::NoDevice)?;
         let (counted, mut at) = (Counted::new(&self.ear.world, |world| &world.inputs), 0u64);
-        pace::start(MICROPHONE.into(), move |late| {
-            counted.world.note(late);
+        pace::start(MICROPHONE.into(), move |ask| {
+            if ask == Ask::Ready {
+                return true;
+            }
             if !counted.plugged() {
                 input.failed(Error::Lost);
                 return false;
@@ -234,8 +228,10 @@ impl Backend for Synthetic {
     fn open_output(&mut self, device: Option<&DeviceId>, mut output: Box<dyn Output>) -> Result<Box<dyn OpenDevice>> {
         self.check(device, SPEAKER)?;
         let counted = Counted::new(&self.ear.world, |world| &world.outputs);
-        pace::start(SPEAKER.into(), move |late| {
-            counted.world.note(late);
+        pace::start(SPEAKER.into(), move |ask| {
+            if ask == Ask::Ready {
+                return output.ready();
+            }
             if !counted.plugged() {
                 output.failed(Error::Lost);
                 return false;
@@ -246,6 +242,7 @@ impl Backend for Synthetic {
             let over = (played.len() + PERIOD).saturating_sub(MEMORY);
             played.drain(..over);
             played.extend(samples.iter().step_by(2));
+            counted.world.periods.fetch_add(1, Relaxed);
             true
         })
     }

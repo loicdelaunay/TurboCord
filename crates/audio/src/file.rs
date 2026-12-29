@@ -1,7 +1,10 @@
 //! A file for a microphone and another for speakers, at the pace of real devices: to try a call
 //! with a real voice on a computer without a sound card, and to listen to the result.
 
-use crate::{Backend, DeviceId, Devices, Error, Format, Input, OpenDevice, Output, Result, SAMPLE_RATE, pace};
+use crate::{
+    Backend, DeviceId, Devices, Error, Format, Input, OpenDevice, Output, Result, SAMPLE_RATE,
+    pace::{self, Ask},
+};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use std::path::{Path, PathBuf};
 
@@ -40,7 +43,10 @@ impl Backend for Files {
         let (format, samples) = read(path)?;
         let size = usize::from(format.channels) * format.rate as usize / 100;
         let mut at = 0;
-        pace::start(path.display().to_string(), move |_| {
+        pace::start(path.display().to_string(), move |ask| {
+            if ask == Ask::Ready {
+                return true;
+            }
             let mut period = vec![0.0; size];
             let part = &samples[at.min(samples.len())..(at + size).min(samples.len())];
             period[..part.len()].copy_from_slice(part);
@@ -56,7 +62,10 @@ impl Backend for Files {
             WavSpec { channels: 2, sample_rate: SAMPLE_RATE, bits_per_sample: 16, sample_format: SampleFormat::Int };
         let mut writer = WavWriter::create(path, spec).map_err(wrong)?;
         // It completes the file by itself when it is dropped.
-        pace::start(path.display().to_string(), move |_| {
+        pace::start(path.display().to_string(), move |ask| {
+            if ask == Ask::Ready {
+                return output.ready();
+            }
             let mut period = [0.0; 960];
             output.fill(Format { channels: 2, rate: SAMPLE_RATE }, &mut period);
             for sample in period {

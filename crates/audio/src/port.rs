@@ -75,15 +75,21 @@ pub struct Playing {
     engine: Thread,
     /// Something was given once: from then on, missing sound is a fault.
     started: bool,
+    /// Instants asked for the last time.
+    asked: usize,
 }
 
 pub fn playing(engine: Thread) -> (Playing, Arc<Port>, rtrb::Producer<f32>) {
     let (producer, consumer) = rtrb::RingBuffer::new(CAPACITY);
     let port = Arc::new(Port::default());
-    (Playing { port: port.clone(), ring: consumer, engine, started: false }, port, producer)
+    (Playing { port: port.clone(), ring: consumer, engine, started: false, asked: 0 }, port, producer)
 }
 
 impl Output for Playing {
+    fn ready(&self) -> bool {
+        !self.started || self.ring.slots() / 2 >= self.asked
+    }
+
     fn fill(&mut self, format: Format, samples: &mut [f32]) {
         let channels = usize::from(format.channels.max(1));
         let wanted = samples.len() / channels;
@@ -102,6 +108,7 @@ impl Output for Playing {
         }
         // Hears about it once: a pause of the engine is one fault, not one per call.
         self.started = ready == wanted;
+        self.asked = wanted;
         self.port.rate.store(format.rate, Relaxed);
         self.port.largest.fetch_max(wanted as u32, Relaxed);
         self.port.calls.fetch_add(1, Relaxed);

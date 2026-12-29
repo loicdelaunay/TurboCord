@@ -54,6 +54,13 @@ pub trait Input: Send {
 /// from one call to the next.
 pub trait Output: Send {
     fn fill(&mut self, format: Format, samples: &mut [f32]);
+
+    /// Whether as much as last time can be asked for without making a hole. Real devices do not
+    /// wait: only invented ones ask.
+    fn ready(&self) -> bool {
+        true
+    }
+
     fn failed(&mut self, error: Error);
 }
 
