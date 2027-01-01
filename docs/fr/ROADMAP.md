@@ -50,3 +50,33 @@ Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.
 - [ ] Essayer de vraies caméras, Windows, macOS et Wayland, et les codecs des systèmes
 - [ ] Décodage par la carte graphique : écrit, jamais exécuté
 - [ ] Dessiner sans le détour par la mémoire de l'ordinateur
+
+## 3. Ce que Discord a et que nous n'avons pas
+
+Cherché dans le code le 1er janvier 2027. Le plus utile d'abord.
+
+**Tous les jours**
+- [ ] Enregistrer un message vocal (ceux qu'on reçoit se lisent)
+- [ ] Le statut d'un salon vocal : le lire, et le choisir
+- [ ] La table de mixage, pour jouer des sons dans un salon
+- [ ] Un appel ou un partage dans une petite fenêtre qui reste au-dessus des autres
+- [ ] Le tag d'un serveur à côté des noms, les couleurs de rôle en dégradé, les décorations d'avatar et
+      de profil
+- [ ] Les demandes de message d'inconnus, et ignorer quelqu'un sans le bloquer
+- [ ] Les super réactions
+- [ ] Un arrière-plan flouté ou remplacé pour la caméra
+- [ ] Le mode streamer, qui cache ce qui est privé
+
+**Pour qui gère un serveur**
+- [ ] AutoMod : régler ses règles (ses alertes et ses actions s'affichent)
+- [ ] Les questions d'accueil d'un serveur, et l'acceptation de ses règles avant d'écrire
+- [ ] Les bots et intégrations d'un serveur, ses modèles, son adresse d'invitation à lui, ses chiffres
+
+**Compte**
+- [ ] Les clés de sécurité et les clés d'accès
+- [ ] Lier d'autres comptes, comme Spotify ou Steam, et un numéro de téléphone
+
+**Gros chantiers, ou ailleurs**
+- [ ] Les téléphones
+- [ ] La surcouche au-dessus des jeux, et les clips
+- [ ] Activités, Quêtes et boutique : elles s'ouvrent sur discord.com, comme décidé

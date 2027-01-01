@@ -144,8 +144,12 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   et ce qu'ils font), ou un bouton contre le bord pour les retrouver.
 - **Les serveurs où l'on parle ont un signe**, vert là où nous sommes. Le pointeur dessus dit qui est dans
   quel salon, parmi ceux que l'on voit.
+- **Onze polices viennent avec l'application**, chacune écrite avec elle-même dans **Paramètres › Apparence**,
+  avec un exemple de celle sous le pointeur. Une police de l'ordinateur peut aussi être nommée.
+- **Le jeu en cours est trouvé ici**, seulement si on le demande : ce qui tourne est comparé à la liste de jeux
+  de Discord, et seuls le jeu et son début sont transmis.
 - **Ce à quoi nous jouons se masque en un clic**, à côté de notre nom, pour un compte Discord. C'est le
-  réglage du compte : il vaut dans toutes les applications, et TurboCord ne détecte aucun jeu lui-même.
+  réglage du compte : il vaut dans toutes les applications.
 - **Un salon vocal a aussi ses messages** : un bouton de son en-tête les affiche à côté des personnes.
 - **Paramètres › Apparence** choisit la carte graphique sous Windows, par le réglage que Windows a pour chaque programme.
 

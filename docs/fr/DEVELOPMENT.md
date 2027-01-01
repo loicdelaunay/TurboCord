@@ -319,6 +319,10 @@ qui réécrit tout le dossier. Cette fonctionnalité n'intègre la police de 15 
 l'exemple. Une icône que le kit Material utilise de lui-même et qui manque dans la liste ne
 dessine rien ; un test vérifie celles qu'il nomme.
 
+**Polices.** `crates/ui/assets/fonts` vient des paquets npm `@fontsource/<police>`, chacun décompressé dans
+`x/<police>/package`, et est écrit par `crates/ui/scripts/fonts.py . crates/ui/assets/fonts`, qui demande
+`fonttools` et `brotli`. Une police qui réserve son nom ne peut pas être réduite : elle reste dehors.
+
 **Traducteur.** `crates/translate/engine.wasm` est compilé depuis `crates/translate/engine` par
 `crates/translate/engine/build.sh` (il faut la cible `wasm32-unknown-unknown`) ; un test échoue
 si on l'a oublié. `packs.tsv` est écrit par `scripts/packs.py`, qui télécharge chaque modèle une

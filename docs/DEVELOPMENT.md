@@ -303,6 +303,10 @@ which rewrites the whole directory. The feature embeds the 15 MB font in the exa
 only. An icon that the Material kit uses by itself and that is missing from the list
 draws nothing; a test checks the ones it names.
 
+**Fonts.** `crates/ui/assets/fonts` comes from the npm packages `@fontsource/<font>`, each unpacked in
+`x/<font>/package`, and is written by `crates/ui/scripts/fonts.py . crates/ui/assets/fonts`, which needs
+`fonttools` and `brotli`. A font that reserves its name cannot be reduced: it stays out.
+
 **Translator.** `crates/translate/engine.wasm` is built from `crates/translate/engine` with
 `crates/translate/engine/build.sh` (it needs the target `wasm32-unknown-unknown`); a test fails
 when it was forgotten. `packs.tsv` is written by `scripts/packs.py`, which downloads every

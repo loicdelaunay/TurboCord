@@ -14,6 +14,7 @@ pub mod content;
 pub mod controls;
 pub mod devtools;
 pub mod emoji;
+pub mod fonts;
 pub mod highlight;
 pub mod icons;
 pub mod interact;

@@ -1,14 +1,18 @@
 //! Themes and densities as small pictures of the window.
 
-use crate::look::{Look, ui_theme};
+use crate::{
+    i18n::{Translate, themes as th},
+    look::{Look, ui_theme},
+};
 use gpui_kit::{prelude::*, *};
 use std::collections::HashMap;
 use turbocord_core::Density;
 use turbocord_theme::Theme;
 use turbocord_ui::{
     UiExt,
+    avatar::Avatar,
     icons::{Glyph, icon},
-    theme::{ColorRole, Type, TypeExt, color, tint},
+    theme::{ColorRole, Type, TypeExt, color, text_px, tint},
 };
 
 /// The few colours a theme is recognized by. Deriving them takes long enough to
@@ -191,6 +195,63 @@ pub fn theme_card(theme: &Theme, card: Card, previews: &mut Previews, cx: &App) 
 fn choose(id: &str, cx: &mut App) {
     use crate::shared::AppExt;
     cx.core().update_settings(|s| s.theme = id.to_owned());
+}
+
+/// A font, which writes its own name.
+pub fn font_card(family: SharedString, label: SharedString, selected: bool, cx: &App) -> Stateful<Div> {
+    let frame = if selected { ColorRole::PRIMARY } else { ColorRole::OUTLINE_VARIANT };
+    div()
+        .id(ElementId::Name(format!("font-{label}").into()))
+        .role(Role::RadioButton)
+        .aria_label(label.clone())
+        .aria_selected(selected)
+        .tab_index(0)
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .w(px(127.0))
+        .px(px(12.0))
+        .py(px(10.0))
+        .rounded(cx.ui().radius(12.0))
+        .border_2()
+        .border_color(color(frame))
+        .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+        .cursor_pointer()
+        .hover(|s| s.bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST)))
+        .font_family(family)
+        .child(div().text_size(text_px(26.0)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).child("Aa"))
+        .child(div().truncate().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(label))
+}
+
+/// A message as it would be written with a font.
+pub fn font_sample(family: SharedString, cx: &App) -> impl IntoElement + use<> {
+    let head = div()
+        .flex()
+        .items_baseline()
+        .gap(px(8.0))
+        .child(
+            div()
+                .type_scale(Type::Label)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color(ColorRole::PRIMARY))
+                .child(cx.t(th::FONT_SAMPLE_NAME)),
+        )
+        .child(
+            div()
+                .type_scale(Type::Small)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(cx.t(th::FONT_SAMPLE_TIME)),
+        );
+    div()
+        .debug_selector(|| "font-sample".into())
+        .flex()
+        .gap(px(12.0))
+        .p(px(14.0))
+        .rounded(cx.ui().radius(12.0))
+        .bg(color(ColorRole::SURFACE))
+        .font_family(family)
+        .child(Avatar::new("sample", cx.t(th::FONT_SAMPLE_NAME), 40.0))
+        .child(div().flex_1().min_w_0().child(head).child(div().type_scale(Type::Body).child(cx.t(th::FONT_SAMPLE))))
 }
 
 /// `None` lets the width of the window decide.

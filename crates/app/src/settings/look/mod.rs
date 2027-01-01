@@ -14,7 +14,7 @@ use crate::{
     shared::{AppExt, copy},
     themes,
 };
-use cards::{Card, Previews, density_card, theme_card};
+use cards::{Card, Previews, density_card, font_card, font_sample, theme_card};
 use editor::{Editor, Left};
 use gpui_kit::{
     base::input::{InputEvent, InputState},
@@ -27,6 +27,7 @@ use turbocord_ui::{
     UiExt,
     base::IconBtn,
     controls::{Emphasis, button, segmented, switch, text_field},
+    fonts,
     icons::Glyph,
     overlay::MenuEntry,
     page::{SettingRow, setting_group},
@@ -37,6 +38,8 @@ pub struct Appearance {
     previews: Previews,
     editor: Option<(Entity<Editor>, Subscription)>,
     font: Entity<InputState>,
+    /// Under the pointer: its sample is shown instead of that of the chosen one.
+    tried: Option<Option<&'static str>>,
     /// Of the page around: the editor starts at its top.
     scroll: ScrollHandle,
     /// Files edited elsewhere show at once while this page is open.
@@ -106,9 +109,9 @@ const CARDS: [(&str, Text, graphics::Card); 3] = [
     ("fast", t::CARD_FAST, graphics::Card::Fast),
 ];
 
-/// Whether the text system has this font.
+/// Whether the text system has this font, or we do.
 fn is_installed(font: &str, cx: &App) -> bool {
-    cx.text_system().all_font_names().iter().any(|name| name.eq_ignore_ascii_case(font))
+    fonts::is_ours(font) || cx.text_system().all_font_names().iter().any(|name| name.eq_ignore_ascii_case(font))
 }
 
 impl Appearance {
@@ -133,12 +136,14 @@ impl Appearance {
                 }
             }),
         ];
+        fonts::load_all(cx);
         // The files may have changed since the start.
         themes::reload(cx);
         Self {
             previews: Previews::default(),
             editor: None,
             font,
+            tried: None,
             scroll,
             _watcher: themes::watch(cx),
             _subscriptions: subscriptions,
@@ -213,6 +218,47 @@ impl Appearance {
             )
         });
         broken.map(IntoElement::into_any_element).collect()
+    }
+
+    /// Ours, each written with itself, then a sample of the one under the pointer.
+    fn fonts(&self, chosen: Option<&str>, cx: &Context<Self>) -> Div {
+        let theme = cx.core().read(|s| s.settings.theme.clone());
+        let of_theme = cx.global::<Look>().library.get(&theme).and_then(|e| e.theme.font.family.clone());
+        let of_theme = of_theme.map(SharedString::from);
+        let all = std::iter::once(None).chain(fonts::ALL.iter().map(|font| Some(font.name)));
+        let cards = all.map(|name| {
+            let selected = match (name, chosen) {
+                (Some(name), Some(chosen)) => name.eq_ignore_ascii_case(chosen),
+                (None, None) => true,
+                _ => false,
+            };
+            let family = name.map(SharedString::from).or(of_theme.clone()).unwrap_or_else(|| cx.ui().default_family());
+            let label = name.map_or_else(|| cx.t(th::FONT_OF_THEME), SharedString::from);
+            let choose = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.font.update(cx, |field, cx| field.set_value(name.unwrap_or_default(), window, cx));
+                cx.core().update_settings(|s| s.font = name.map(str::to_owned));
+            });
+            let hover = cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.tried = Some(name);
+                } else if this.tried == Some(name) {
+                    this.tried = None;
+                }
+                cx.notify();
+            });
+            font_card(family, label, selected, cx).on_click(choose).on_hover(hover)
+        });
+        let shown = match self.tried {
+            Some(name) => name.map(SharedString::from).or(of_theme.clone()),
+            None => chosen.map(|name| name.to_owned().into()).or(of_theme.clone()),
+        };
+        let family = shown.unwrap_or_else(|| cx.ui().default_family());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(div().flex().flex_wrap().gap(px(8.0)).children(cards.collect::<Vec<_>>()))
+            .child(font_sample(family, cx))
     }
 
     /// The graphics card, with the name of the one in use.
@@ -388,7 +434,8 @@ impl Render for Appearance {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child(text_field("font", &self.font, cx.t(th::FONT), cx).error(unknown))
+            .child(self.fonts(s.font.as_deref(), cx).pb(px(8.0)))
+            .child(text_field("font", &self.font, cx.t(th::FONT_OTHER), cx).error(unknown))
             .children(unknown.then(|| {
                 div().type_scale(Type::Small).text_color(color(ColorRole::ERROR)).child(cx.t(th::FONT_UNKNOWN))
             }));

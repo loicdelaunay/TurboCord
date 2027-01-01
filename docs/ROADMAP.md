@@ -50,3 +50,32 @@ How it will be done, in which order and with what limits: [the plan](VOICE.md).
 - [ ] Trying real cameras, Windows, macOS and Wayland, and the codecs of the systems
 - [ ] Decoding on the graphics card: written, never run
 - [ ] Drawing without the detour through the memory of the computer
+
+## 3. What Discord has and we have not
+
+Looked for in the code on 1 January 2027. The most useful first.
+
+**Every day**
+- [ ] Recording a voice message (received ones are played)
+- [ ] The status of a voice channel: reading it, and setting it
+- [ ] The soundboard
+- [ ] A call or a shared screen in a small window that stays above the others
+- [ ] The tag of a server beside names, role colours in gradients, decorations of avatars and profiles
+- [ ] Message requests from strangers, and ignoring someone without blocking them
+- [ ] Super reactions
+- [ ] A blurred or replaced background for the camera
+- [ ] Streamer mode, which hides what is private
+
+**For those who run a server**
+- [ ] AutoMod: setting its rules (its alerts and its actions are shown)
+- [ ] The welcome questions of a server, and accepting its rules before writing
+- [ ] Bots and integrations of a server, its templates, its own invitation address, its figures
+
+**Account**
+- [ ] Security keys and passkeys
+- [ ] Linking other accounts, such as Spotify or Steam, and a phone number
+
+**Large, or elsewhere**
+- [ ] Phones
+- [ ] The overlay above games, and clips
+- [ ] Activities, Quests and the shop: they open on discord.com, as decided
