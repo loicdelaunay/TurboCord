@@ -67,6 +67,8 @@ pub const RING: Rule = rule(25, 15, 300);
 pub const RING_ONE: Rule = rule(26, 4, 120);
 /// Sharing a screen, watching one, stopping, pausing.
 pub const STREAM: Rule = rule(27, 30, 60);
+/// The words below the name of a voice channel, which everybody is told.
+pub const VOICE_STATUS: Rule = rule(40, 5, 20);
 
 /// Past this many tracked keys, forget the expired ones, then any.
 const MAX_KEYS: usize = 50_000;

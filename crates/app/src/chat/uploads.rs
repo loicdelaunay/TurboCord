@@ -60,7 +60,7 @@ impl Pending {
         let bytes = text.as_bytes().to_vec();
         let size = bytes.len() as u64;
         let source = turbocord_core::client::UploadSource::Memory(bytes.into());
-        let upload = Upload { source, filename: "message.txt".into(), description: None };
+        let upload = Upload { source, filename: "message.txt".into(), description: None, voice: None };
         Self { upload, size, preview: None, _file: None }
     }
 

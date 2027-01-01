@@ -100,7 +100,6 @@ texts! {
     // What went wrong.
     ended(channel, why) = "{channel}: {why}" | "{channel} : {why}";
     AWAY = "This server is not connected for now. Try again in a moment." | "Ce serveur n’est pas connecté pour l’instant. Réessayez dans un moment.";
-    STAGE = "TurboCord cannot join stage channels yet." | "TurboCord ne peut pas encore rejoindre les conférences.";
     FORBIDDEN = "You are not allowed to join this channel." | "Vous n’avez pas le droit de rejoindre ce salon.";
     FULL = "This channel is full." | "Ce salon est complet.";
     GONE = "This channel no longer exists, or you cannot see it any more." | "Ce salon n’existe plus, ou vous n’y avez plus accès.";

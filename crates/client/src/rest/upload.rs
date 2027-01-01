@@ -44,6 +44,16 @@ pub struct Upload {
     /// Prefixed with `SPOILER_` to hide it until clicked.
     pub filename: String,
     pub description: Option<String>,
+    /// For a voice message, which holds nothing else.
+    pub voice: Option<VoiceInfo>,
+}
+
+/// What a voice message says of its file, besides the flag of the message.
+#[derive(Clone, PartialEq, Debug, Default, Serialize)]
+pub struct VoiceInfo {
+    pub duration_secs: f64,
+    /// Its shape: one byte for each moment, 256 at most, in base64.
+    pub waveform: String,
 }
 
 impl Upload {
@@ -51,7 +61,7 @@ impl Upload {
     pub fn file(path: impl Into<PathBuf>) -> Option<Self> {
         let path = path.into();
         let filename = path.file_name()?.to_string_lossy().into_owned();
-        Some(Self { source: UploadSource::File(path), filename, description: None })
+        Some(Self { source: UploadSource::File(path), filename, description: None, voice: None })
     }
 
     async fn size(&self) -> Result<u64> {
@@ -100,6 +110,8 @@ pub(super) struct Uploaded {
     pub uploaded_filename: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(flatten)]
+    pub voice: Option<VoiceInfo>,
 }
 
 /// Files received by the server, which deletes them unless they are [`used`](Self::used):
@@ -140,6 +152,7 @@ impl Uploaded {
             filename: file.filename.clone(),
             uploaded_filename,
             description: file.description.clone(),
+            voice: file.voice.clone(),
         }
     }
 }

@@ -179,6 +179,12 @@ impl GuildState {
         let voice = std::mem::take(&mut info.voice_states).into_iter().map(|v| (v.user_id, v)).collect();
         let followed = threads.values().filter(|t| t.member.is_some()).map(|t| t.id).collect();
         info.presences = Vec::new();
+        for sound in &mut info.soundboard_sounds {
+            sound.guild_id = Some(info.id);
+        }
+        for stage in &mut info.stage_instances {
+            stage.guild_id = info.id;
+        }
         info.roles.shrink_to_fit();
         info.emojis.shrink_to_fit();
         // What Discord applies to new guilds, unless the server says otherwise.
@@ -231,6 +237,10 @@ impl State {
                 // People already met keep their name until the server says more.
                 for (user, member) in former.members {
                     guild.members.entry(user).or_insert(member);
+                }
+                // Few servers say them here. They are asked again when they are needed.
+                if guild.info.soundboard_sounds.is_empty() {
+                    guild.info.soundboard_sounds = former.info.soundboard_sounds;
                 }
             }
             fx.dirty.insert(guild_id);
@@ -341,6 +351,8 @@ impl State {
             | Event::StreamServerUpdate(_)
             | Event::StreamUpdate(_)
             | Event::StreamDelete(_)
+            // For `core::live`.
+            | Event::VoiceEffect(_)
             | Event::AuditLogEntryCreate(_) => return,
 
             // ---- Guilds ----
@@ -351,6 +363,9 @@ impl State {
                 let new = former.is_none();
                 if let Some(former) = former {
                     state.followed.extend(former.followed);
+                    if state.info.soundboard_sounds.is_empty() {
+                        state.info.soundboard_sounds = former.info.soundboard_sounds;
+                    }
                     for (user, member) in former.members {
                         state.members.entry(user).or_insert(member);
                     }
@@ -386,6 +401,12 @@ impl State {
                 }
                 if info.guild_scheduled_events.is_empty() {
                     info.guild_scheduled_events = former.guild_scheduled_events;
+                }
+                if info.soundboard_sounds.is_empty() {
+                    info.soundboard_sounds = former.soundboard_sounds;
+                }
+                if info.stage_instances.is_empty() {
+                    info.stage_instances = former.stage_instances;
                 }
                 info.voice_states = Vec::new();
                 info.default_message_notifications =
@@ -438,6 +459,34 @@ impl State {
                 guild.info.stickers = s.stickers;
                 fx.change(Change::Guild(key(s.guild_id)));
             }
+
+            // ---- In voice channels ----
+            Event::VoiceStatusUpdate(new) => instance.status_changed(new, fx),
+            Event::ChannelInfo(all) | Event::ChannelStatuses(all) => instance.statuses_told(all, fx),
+            Event::SoundboardSounds(all) => {
+                let Some(guild) = instance.guilds.get_mut(&all.guild_id) else { return };
+                let known = |mut sound: SoundboardSound| {
+                    sound.guild_id = Some(all.guild_id);
+                    sound
+                };
+                guild.info.soundboard_sounds = all.soundboard_sounds.into_iter().map(known).collect();
+                fx.change(Change::Guild(key(all.guild_id)));
+            }
+            Event::SoundsUpdate(some) => {
+                for sound in some.soundboard_sounds {
+                    instance.sound_changed(SoundboardSound { guild_id: Some(some.guild_id), ..sound }, fx);
+                }
+            }
+            Event::SoundCreate(sound) | Event::SoundUpdate(sound) => instance.sound_changed(*sound, fx),
+            Event::SoundDelete(gone) => {
+                let Some(guild) = instance.guilds.get_mut(&gone.guild_id) else { return };
+                guild.info.soundboard_sounds.retain(|sound| sound.sound_id != gone.sound_id);
+                fx.change(Change::Guild(key(gone.guild_id)));
+            }
+            Event::StageInstanceCreate(stage) | Event::StageInstanceUpdate(stage) => {
+                instance.stage_changed(stage, false, fx);
+            }
+            Event::StageInstanceDelete(stage) => instance.stage_changed(stage, true, fx),
 
             Event::ScheduledEventCreate(e) | Event::ScheduledEventUpdate(e) => {
                 let Some(guild) = instance.guilds.get_mut(&e.guild_id) else { return };
@@ -1420,6 +1469,8 @@ impl Instance {
         let mut channel = compact(Channel { guild_id: Some(guild_id), ..channel });
         if let Some(former) = guild.channels.get(&channel.id) {
             channel.last_message_id = channel.last_message_id.max(former.last_message_id);
+            // Told apart: nothing here means that it is not said.
+            channel.status = channel.status.or_else(|| former.status.clone());
         }
         self.homes.insert(channel.id, guild_id);
         guild.channels.insert(channel.id, channel);

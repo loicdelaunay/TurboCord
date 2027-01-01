@@ -4,7 +4,7 @@
 //! Every change is made while holding the writer of the database, like the others: see
 //! [`crate::hub`].
 
-use super::{Rules, TicketId, calls, streams};
+use super::{Rules, TicketId, calls, status, streams};
 use crate::{
     app::{App, Ctx, Tx},
     error::{Error, Result},
@@ -82,6 +82,12 @@ pub enum Change {
     Forsake {
         user: Snowflake,
         key: StreamKey,
+    },
+    /// What a channel says of itself.
+    Status {
+        guild: Snowflake,
+        channel: Snowflake,
+        status: Option<String>,
     },
     /// Something about a shared screen.
     Stream {
@@ -250,6 +256,7 @@ pub fn apply(cx: &Ctx, change: Change) -> Result<()> {
         Change::Ring { channel, users } => calls::ring(cx, channel, &users),
         Change::Hush { channel, users } => calls::stop_ringing(cx, channel, |called, _| users.contains(&called)),
         Change::RingOver { channel, time } => calls::stop_ringing(cx, channel, |_, own| own == time),
+        Change::Status { guild, channel, status } => status::set(cx, guild, channel, status),
         Change::Forsake { user, key } => streams::give_up(cx, user, key),
         Change::Stream { session, ask } => streams::apply(cx, &session, ask),
     }
@@ -305,6 +312,8 @@ fn show(cx: &Ctx, user: Snowflake, mut presence: Option<Presence>) -> Result<()>
         state.channel_id.filter(|_| state.guild_id.is_none())
     };
     let (from, to) = (private(&before), private(&presence));
+    let channel = |p: &Option<Presence>| p.as_ref().map(|p| (p.state.guild_id, p.state.channel_id));
+    let left = channel(&before).filter(|place| Some(*place) != channel(&presence));
     if before != presence {
         let guild = presence.as_ref().or(before.as_ref()).and_then(|p| p.state.guild_id);
         let member = guild.map(|g| store::member(cx, g, user)).transpose()?.flatten();
@@ -312,6 +321,9 @@ fn show(cx: &Ctx, user: Snowflake, mut presence: Option<Presence>) -> Result<()>
             channel.map_or_else(|| Ok(Vec::new()), |channel| store::recipients(cx, channel))
         };
         cx.app.hub.set_voice(user, presence, member, [people(from)?, people(to)?])?;
+    }
+    if let Some((Some(guild), Some(channel))) = left {
+        status::forget_if_empty(cx, guild, channel)?;
     }
     // Even then: what they may do can have changed alone.
     streams::follow(cx, user)?;

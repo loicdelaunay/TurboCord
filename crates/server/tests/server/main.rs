@@ -9,6 +9,7 @@ mod events;
 mod files;
 mod gateway;
 mod harness;
+mod live;
 mod management;
 mod moderation;
 #[path = "../../../core/tests/calls/network.rs"]

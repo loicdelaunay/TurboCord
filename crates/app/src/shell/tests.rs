@@ -507,7 +507,7 @@ fn picture(name: &str) -> Upload {
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::new(300, 200).write_to(&mut png, image::ImageFormat::Png).unwrap();
     let source = UploadSource::Memory(png.into_inner().into());
-    Upload { filename: name.into(), description: None, source }
+    Upload { filename: name.into(), description: None, voice: None, source }
 }
 
 #[gpui_kit::test]

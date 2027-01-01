@@ -274,6 +274,9 @@ fn voice(place: Key, user: Snowflake, me: bool, cx: &App) -> (Vec<MenuEntry>, Ve
             .checked(on)
             .stays()
     };
+    if let Some(channel) = there.channel_id {
+        silencing.extend(calls::stage::person_entries(guild.with(channel), user, cx));
+    }
     if permissions.contains(Permissions::MUTE_MEMBERS) {
         let edit = MemberEdit { mute: Some(!there.mute), ..Default::default() };
         silencing.push(toggle(c::SERVER_MUTE, Glyph::MicOff, there.mute, edit));

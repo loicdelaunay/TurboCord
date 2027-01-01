@@ -503,6 +503,20 @@ async fn joining_a_call_goes_both_ways_without_showing_its_token() {
 }
 
 #[tokio::test]
+async fn a_guild_is_asked_for_its_statuses_and_its_sounds() {
+    let server = Server::new().await;
+    let (handle, mut events) = server.connect(GatewayOptions::default()).await;
+    let mut peer = server.accept(200).await;
+    peer.ready(json!({})).await;
+    assert!(!online(&mut events).await);
+    handle.request_statuses(Snowflake(5));
+    handle.request_sounds(&(1..=150).map(Snowflake).collect::<Vec<_>>());
+    assert_eq!(peer.expect(43).await, json!({ "guild_id": "5", "fields": ["status"] }));
+    assert_eq!(peer.expect(31).await["guild_ids"].as_array().unwrap().len(), 100);
+    assert_eq!(peer.expect(31).await["guild_ids"][49], json!("150"));
+}
+
+#[tokio::test]
 async fn older_servers_get_one_subscription_per_frame() {
     let server = Server::new().await;
     let mut endpoints = server.endpoints();

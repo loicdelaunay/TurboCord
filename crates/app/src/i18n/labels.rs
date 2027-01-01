@@ -54,6 +54,7 @@ pub fn text(lang: Lang, label: Label) -> String {
         Label::Gif => t("GIF", "GIF"),
         Label::Sticker => t("Stickers", "Autocollants"),
         Label::Emoji => t("Emoji", "Émojis"),
+        Label::RecordVoice => t("Record a voice message", "Enregistrer un message vocal"),
         Label::Send => t("Send", "Envoyer"),
         Label::RemoveAttachment => t("Remove", "Retirer"),
         Label::EditAttachment => t("Name and description", "Nom et description"),

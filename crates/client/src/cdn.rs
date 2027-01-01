@@ -82,6 +82,11 @@ impl Cdn {
         Some(self.sized(&format!("emojis/{id}.{extension}"), size))
     }
 
+    /// The file of a sound of the soundboard, MP3 or OGG.
+    pub fn sound(&self, sound: Snowflake) -> String {
+        format!("{}/soundboard-sounds/{sound}", self.base)
+    }
+
     /// Lottie stickers are JSON animations, everything else is an image.
     pub fn sticker(&self, sticker: &Sticker) -> String {
         let extension = match sticker.format_type {

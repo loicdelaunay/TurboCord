@@ -5,6 +5,7 @@ mod guilds;
 mod instance;
 mod interactions;
 mod limits;
+mod live;
 mod members;
 mod messages;
 mod misc;
@@ -19,6 +20,7 @@ pub use guilds::{
 };
 pub use instance::{InstanceInfo, InstanceInvite, NewInstanceInvite, Registration};
 pub use interactions::{AppCommand, AppCommandIndex, Application, CommandOption, InteractionContext, OptionValue};
+pub use live::{SoundData, SoundEdit};
 pub use members::{MemberEdit, MemberOrder, MemberPage, MemberQuery, OwnMemberEdit};
 pub use messages::{
     AllowedMentions, KeptAttachment, MessageEdit, NewMessage, NewPoll, Page, SearchQuery, SearchResults,
@@ -28,7 +30,7 @@ pub use security::{AccountSession, BackupCode, SessionClient};
 pub use turbocord_model::{
     AuditEntry, AuditLog, CustomStatus, GuildFolder, ScheduledEvent, UserSettings, Webhook, gateway::Choice,
 };
-pub use upload::{Progress, Upload, UploadSource};
+pub use upload::{Progress, Upload, UploadSource, VoiceInfo};
 pub use users::{
     AccountEdit, ChannelNotificationEdit, ConnectedAccount, MuteConfig, MutualGuild, NotificationEdit, Profile,
     ProfileBadge, ProfileEdit, ProfileMetadata, SettingsEdit,

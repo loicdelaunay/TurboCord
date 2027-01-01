@@ -17,6 +17,7 @@ mod relay;
 pub mod session;
 pub mod socket;
 pub mod states;
+pub mod status;
 pub mod streams;
 pub mod tunnel;
 mod video;

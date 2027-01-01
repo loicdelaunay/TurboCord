@@ -75,6 +75,8 @@ struct Inner {
     guilds: HashMap<Snowflake, Arc<GuildState>>,
     /// Who is in a voice channel. One place for each account.
     voices: BTreeMap<Snowflake, InVoice>,
+    /// What voice channels say of themselves, until everybody has left.
+    statuses: HashMap<Snowflake, String>,
 }
 
 #[derive(Default)]
@@ -133,6 +135,11 @@ impl Hub {
             None => inner.guilds.remove(&id),
         };
         let mut revealed = Vec::new();
+        for gone in old.iter().flat_map(|g| g.channels.keys()) {
+            if !new.as_ref().is_some_and(|new| new.channels.contains_key(gone)) {
+                inner.statuses.remove(gone);
+            }
+        }
         let (Some(old), Some(new)) = (old, new) else { return Ok(revealed) };
         let mut packets: HashMap<(Snowflake, bool), Arc<Packet>> = HashMap::new();
         let ids: HashSet<_> = old.channels.keys().chain(new.channels.keys()).copied().collect();
@@ -151,7 +158,10 @@ impl Hub {
                 };
                 let packet = match packets.get(&(*channel, after)) {
                     Some(p) => p.clone(),
-                    None => packets.entry((*channel, after)).insert_entry(Packet::new(name, c)?).get().clone(),
+                    None => {
+                        let c = Channel { status: inner.statuses.get(channel).cloned(), ..c.clone() };
+                        packets.entry((*channel, after)).insert_entry(Packet::new(name, &c)?).get().clone()
+                    }
                 };
                 inner.send(*user, &packet);
                 if after { &mut shown } else { &mut hidden }.push(*channel);
@@ -292,6 +302,28 @@ impl Hub {
 
     pub fn voices(&self, matches: impl Fn(&VoiceState) -> bool) -> Vec<InVoice> {
         self.0.lock().voices.values().filter(|v| matches(&v.state)).cloned().collect()
+    }
+
+    pub fn voice_status(&self, channel: Snowflake) -> Option<String> {
+        self.0.lock().statuses.get(&channel).cloned()
+    }
+
+    /// Whether it was another one. Nobody is told.
+    pub fn set_voice_status(&self, channel: Snowflake, status: Option<String>) -> bool {
+        let statuses = &mut self.0.lock().statuses;
+        let before = match status.clone() {
+            Some(status) => statuses.insert(channel, status),
+            None => statuses.remove(&channel),
+        };
+        before != status
+    }
+
+    /// Writes in channels what they say of themselves, which is not in the database.
+    pub fn write_statuses(&self, channels: &mut [Channel]) {
+        let statuses = &self.0.lock().statuses;
+        for channel in channels {
+            channel.status = statuses.get(&channel.id).cloned();
+        }
     }
 
     /// How many people are in a voice channel, then in this one, `except` left out.

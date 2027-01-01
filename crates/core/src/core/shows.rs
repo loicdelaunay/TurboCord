@@ -37,7 +37,7 @@ use turbocord_client::{
     },
 };
 use turbocord_model::{
-    Event, Secret, Snowflake,
+    ChannelKind, Event, Secret, Snowflake,
     gateway::{Stream as Told, StreamDelete, StreamEnd, StreamKey, StreamServerUpdate},
     voice::close,
 };
@@ -823,10 +823,12 @@ impl Calls {
     // ---- Their connections ----
 
     fn connect_stream(&mut self, inner: &Arc<Inner>, which: Which, update: StreamServerUpdate) {
-        let Some(instance) = self.here.as_ref().map(|here| here.call.channel.instance) else { return };
-        let known = {
+        let Some(here) = self.here.as_ref().map(|here| here.call.channel) else { return };
+        let instance = here.instance;
+        let (known, stage) = {
             let state = inner.state.read();
-            state.instance(instance).map(|i| (i.config.endpoints.clone(), i.me.id))
+            let stage = state.channel(here).is_some_and(|c| c.kind == ChannelKind::Stage);
+            (state.instance(instance).map(|i| (i.config.endpoints.clone(), i.me.id)), stage)
         };
         let Some(((endpoints, user), session)) = known.zip(self.sessions.get(&instance).cloned()) else { return };
         let Some(playback) = self.sound.as_ref().map(|sound| sound.engine.playback()) else { return };
@@ -851,7 +853,8 @@ impl Calls {
             inspector: Some(Arc::new(Probe { tools: inner.tools.clone(), instance })),
             ..Options::new(ears.clone())
         };
-        let (handle, events) = voice::connect(&inner.rt, &endpoints, Target::stream(server, channel, access), options);
+        let target = Target { stage, ..Target::stream(server, channel, access) };
+        let (handle, events) = voice::connect(&inner.rt, &endpoints, target, options);
         let sender = handle.sender();
         stream.line = Some(Line::new(handle, events, ears));
         if let Some(ours) = self.shows.screen.as_mut().filter(|_| which == Which::Screen) {

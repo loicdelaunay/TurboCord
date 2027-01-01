@@ -2,10 +2,11 @@
 //! from one to another, and close.
 
 use super::{
+    recorder::Recording,
     rows::RowKey,
     uploads::{MAX_FILES, Pending},
 };
-use gpui_kit::Pixels;
+use gpui_kit::{Entity, Pixels};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use turbocord_core::{Key, PaneId, Snowflake};
 
@@ -30,6 +31,8 @@ struct Kept {
     /// The panes in the order they were last used, scrolled ones included.
     used: Vec<PaneId>,
     leaving: HashMap<Key, Leaving>,
+    /// Voice messages that were not sent yet.
+    recordings: HashMap<Key, Entity<Recording>>,
 }
 
 /// A long text on its way, as several messages.
@@ -63,6 +66,15 @@ impl Desk {
     pub fn unpark(&self, channel: Key) -> Option<Parked> {
         let parked = &mut self.0.borrow_mut().parked;
         parked.iter().position(|p| p.channel == channel).map(|i| parked.remove(i))
+    }
+
+    /// A voice message that waits to be sent, with its microphone closed.
+    pub fn keep_recording(&self, channel: Key, recording: Entity<Recording>) {
+        self.0.borrow_mut().recordings.insert(channel, recording);
+    }
+
+    pub fn take_recording(&self, channel: Key) -> Option<Entity<Recording>> {
+        self.0.borrow_mut().recordings.remove(&channel)
     }
 
     pub fn scrolled(&self, channel: Key, row: RowKey, offset: Pixels) {

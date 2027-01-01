@@ -82,6 +82,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+tokio-tungstenite = "0.29"
 gpui-kit = { workspace = true, features = ["test-support"] }
 turbocord-server = { path = "../server" }
 # Cameras and screens of the demo. Never in the application itself: see docs/ARCHITECTURE.md.

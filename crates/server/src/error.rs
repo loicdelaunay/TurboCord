@@ -81,6 +81,11 @@ known! {
     WRONG_CHANNEL_TYPE = 400, 50024, "Cannot execute action on this channel type";
     SYSTEM_MESSAGE = 403, 50021, "Cannot execute action on a system message";
     INVALID_WEBHOOK_TOKEN = 401, 50027, "Invalid Webhook Token";
+    VOICE_MESSAGE_ALONE = 400, 50159, "Voice messages do not support additional content.";
+    VOICE_MESSAGE_FILE = 400, 50160, "Voice messages must have a single audio attachment.";
+    VOICE_MESSAGE_METADATA = 400, 50161, "Voice messages must have supporting metadata.";
+    VOICE_MESSAGE_EDITED = 403, 50162, "Voice messages cannot be edited.";
+    NO_VOICE_MESSAGES = 403, 50173, "You cannot send voice messages in this channel.";
     INVALID_FORM = 400, 50035, "Invalid Form Body";
     INVALID_JSON = 400, 50109, "The request body contains invalid JSON.";
     MFA_ENROLLED = 400, 60001, "This account is already enrolled in two-factor authentication";

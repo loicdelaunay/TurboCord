@@ -37,7 +37,11 @@ pub enum Opcode {
     StreamPing = 21,
     /// [`SetStreamPaused`] (U).
     StreamSetPaused = 22,
+    /// The soundboards of some guilds: [`crate::Event::SoundboardSounds`].
+    RequestSoundboardSounds = 31,
     GuildSubscriptionsBulk = 37,
+    /// The statuses of the voice channels of a guild: [`crate::Event::ChannelInfo`].
+    RequestChannelInfo = 43,
 }
 
 impl Opcode {
@@ -61,7 +65,9 @@ impl Opcode {
             20 => Self::StreamWatch,
             21 => Self::StreamPing,
             22 => Self::StreamSetPaused,
+            31 => Self::RequestSoundboardSounds,
             37 => Self::GuildSubscriptionsBulk,
+            43 => Self::RequestChannelInfo,
             _ => return None,
         })
     }
@@ -659,6 +665,18 @@ events! {
     SessionsReplace(Vec<Session>) = "SESSIONS_REPLACE",
     VoiceStateUpdate(VoiceState) = "VOICE_STATE_UPDATE",
     VoiceServerUpdate(VoiceServerUpdate) = "VOICE_SERVER_UPDATE",
+    VoiceStatusUpdate(VoiceStatus) = "VOICE_CHANNEL_STATUS_UPDATE",
+    ChannelInfo(VoiceStatuses) = "CHANNEL_INFO",
+    ChannelStatuses(VoiceStatuses) = "CHANNEL_STATUSES",
+    VoiceEffect(VoiceEffect) = "VOICE_CHANNEL_EFFECT_SEND",
+    SoundboardSounds(GuildSounds) = "SOUNDBOARD_SOUNDS",
+    SoundsUpdate(GuildSounds) = "GUILD_SOUNDBOARD_SOUNDS_UPDATE",
+    SoundCreate(Box<SoundboardSound>) = "GUILD_SOUNDBOARD_SOUND_CREATE",
+    SoundUpdate(Box<SoundboardSound>) = "GUILD_SOUNDBOARD_SOUND_UPDATE",
+    SoundDelete(SoundDelete) = "GUILD_SOUNDBOARD_SOUND_DELETE",
+    StageInstanceCreate(StageInstance) = "STAGE_INSTANCE_CREATE",
+    StageInstanceUpdate(StageInstance) = "STAGE_INSTANCE_UPDATE",
+    StageInstanceDelete(StageInstance) = "STAGE_INSTANCE_DELETE",
     CallCreate(Call) = "CALL_CREATE",
     CallUpdate(Call) = "CALL_UPDATE",
     CallDelete(CallDelete) = "CALL_DELETE",
@@ -880,7 +898,7 @@ mod tests {
 
     #[test]
     fn voice_operations_are_known() {
-        for op in [4, 13, 18, 19, 20, 21, 22] {
+        for op in [4, 13, 18, 19, 20, 21, 22, 31, 43] {
             assert_eq!(Opcode::from_code(op).map(|o| o as u8), Some(op));
         }
     }

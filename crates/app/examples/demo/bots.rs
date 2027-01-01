@@ -24,6 +24,8 @@ use turbocord_core::{Snowflake, clock};
 
 const ME: &str = "1";
 const BOT: &str = "50";
+/// What the voice message says.
+const TONE: &[u8] = include_bytes!("../../../audio/tests/data/tone.ogg");
 const GUILD: &str = "10";
 const BUTTONS: u64 = 11;
 const LAYOUTS: u64 = 12;
@@ -149,8 +151,8 @@ impl Lab {
             (
                 COMMANDS,
                 json!({ "content": "", "flags": 1 << 13, "attachments": [
-                { "id": "1", "filename": "voice-message.ogg", "content_type": "audio/ogg", "size": 48_000, "duration_secs": 12.4,
-                  "url": format!("{}/pictures/1.png", self.origin), "waveform": "AAYQIEBggKDA4P/gwKCAYEBgoP/AgEAgIEBggMD/oGBAIBAgQGCAoMDggEAgEAYA" }] }),
+                { "id": "1", "filename": "voice-message.ogg", "content_type": "audio/ogg", "size": TONE.len(), "duration_secs": 1.0,
+                  "url": format!("{}/sounds/tone.ogg", self.origin), "waveform": "AAYQIEBggKDA4P/gwKCAYEBgoP/AgEAgIEBggMD/oGBAIBAgQGCAoMDggEAgEAYA" }] }),
             ),
             (
                 COMMANDS,
@@ -347,6 +349,9 @@ async fn handle(State(lab): State<Arc<Lab>>, request: Request) -> Response {
             Ok(socket) => socket.on_upgrade(move |socket| gateway(lab, socket)),
             Err(e) => e.into_response(),
         };
+    }
+    if full.starts_with("/sounds/") {
+        return ([("content-type", "audio/ogg")], TONE).into_response();
     }
     let pictures = ["/pictures/", "/stickers/", "/emojis/"];
     let picture = pictures.iter().find_map(|p| full.strip_prefix(p)).and_then(|n| n.split('.').next());

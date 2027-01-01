@@ -130,6 +130,7 @@ pub fn visible_guild(cx: &crate::app::Ctx, state: &crate::guild::GuildState, use
     let Some(mut guild) = store::guild(cx, state.id)? else { return Ok(None) };
     guild.channels = store::guild_channels(cx, state.id)?;
     guild.channels.retain(|c| state.can_see(user, c.id));
+    cx.app.hub.write_statuses(&mut guild.channels);
     guild.threads = cx.active_threads(state, user, None)?;
     let there = |s: &VoiceState| s.guild_id == Some(state.id) && s.channel_id.is_some_and(|c| state.can_see(user, c));
     guild.voice_states = cx.app.hub.voices(there).into_iter().map(|v| v.state).collect();

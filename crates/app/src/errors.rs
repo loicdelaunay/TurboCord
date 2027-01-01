@@ -46,6 +46,7 @@ fn of_client(error: &client::Error, lang: Lang) -> SharedString {
         E::NotCompatible => t::NOT_COMPATIBLE,
         E::InvalidToken => t::INVALID_TOKEN,
         E::InvalidImage => t::INVALID_IMAGE,
+        E::InvalidSound => crate::i18n::live::NOT_A_SOUND,
         E::Unsupported => t::UNSUPPORTED,
     };
     text.get(lang).into()

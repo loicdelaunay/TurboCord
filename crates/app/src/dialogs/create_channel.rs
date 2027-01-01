@@ -2,7 +2,7 @@
 
 use crate::{
     errors,
-    i18n::{Text, Translate, calls, common, dialogs as t, manage as mt},
+    i18n::{Text, Translate, calls, common, dialogs as t, live, manage as mt},
     manage::{
         channel::private_overwrites,
         choose::{self, Choice, row, sorted_roles},
@@ -28,9 +28,10 @@ use turbocord_ui::{
     theme::{ColorRole, Type, TypeExt, color, tint},
 };
 
-const KINDS: [(ChannelKind, Glyph, Text, Text); 5] = [
+const KINDS: [(ChannelKind, Glyph, Text, Text); 6] = [
     (ChannelKind::Text, Glyph::Text, t::KIND_TEXT, t::KIND_TEXT_D),
     (ChannelKind::Voice, Glyph::Voice, calls::KIND_VOICE, calls::KIND_VOICE_D),
+    (ChannelKind::Stage, Glyph::Stage, live::KIND_STAGE, live::KIND_STAGE_D),
     (ChannelKind::Announcement, Glyph::Announcement, t::KIND_NEWS, t::KIND_NEWS_D),
     (ChannelKind::Forum, Glyph::Forum, t::KIND_FORUM, t::KIND_FORUM_D),
     (ChannelKind::Media, Glyph::Media, t::KIND_MEDIA, t::KIND_MEDIA_D),
@@ -108,10 +109,13 @@ struct CreateChannel {
 impl CreateChannel {
     fn kinds(&self, cx: &App) -> Vec<(ChannelKind, Glyph, Text, Text)> {
         let features = cx.core().read(|s| s.guild(self.guild).map(|g| g.info.features.clone())).unwrap_or_default();
-        let community = !is_official(self.guild, cx) || features.iter().any(|f| f == "COMMUNITY");
+        let official = is_official(self.guild, cx);
+        let community = !official || features.iter().any(|f| f == "COMMUNITY");
         // Discord keeps the others for communities.
         let always = |kind| matches!(kind, ChannelKind::Text | ChannelKind::Voice);
-        KINDS.into_iter().filter(|(kind, ..)| community || always(*kind)).collect()
+        // Our own server has no stages.
+        let exists = |kind| official || kind != ChannelKind::Stage;
+        KINDS.into_iter().filter(|(kind, ..)| exists(*kind) && (community || always(*kind))).collect()
     }
 
     fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {

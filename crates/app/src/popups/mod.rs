@@ -11,5 +11,6 @@ pub mod profile;
 pub mod reverse;
 pub mod search;
 pub mod select;
+pub mod soundboard;
 pub mod threads;
 pub mod viewer;
