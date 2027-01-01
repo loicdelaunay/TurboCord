@@ -49,6 +49,10 @@ x11rb = { version = "0.13", default-features = false, features = ["xinput"] }
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# Not on Linux, where the program would no longer start without WebKitGTK.
+gpui-webview.workspace = true
+# The version of `gpui-webview`.
+wry = "0.57"
 tray-icon = { version = "0.29", default-features = false }
 
 [target.'cfg(windows)'.dependencies]

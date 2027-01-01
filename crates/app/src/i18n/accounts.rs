@@ -21,6 +21,9 @@ texts! {
     hosted_at(host) = "Address of the server: {host}" | "Adresse du serveur : {host}";
     log_in_to(name) = "Log in to {name}" | "Se connecter à {name}";
     FORGOTTEN = "Forgot your password?" | "Mot de passe oublié ?";
+    USE_PAGE = "Use the page of Discord" | "Utiliser la page de Discord";
+    PAGE_DETAIL = "This is the page of Discord itself. TurboCord only keeps the session you open there." | "C’est la page de Discord elle-même. TurboCord ne garde que la session que vous y ouvrez.";
+    PAGE_MISSING = "The browser of the system is missing. On Windows, install Microsoft Edge WebView2, then try again." | "Le navigateur du système est introuvable. Sous Windows, installez Microsoft Edge WebView2, puis réessayez.";
     USE_TOKEN = "Log in with a token" | "Se connecter avec un jeton";
     USE_PASSWORD = "Log in with a password" | "Se connecter avec un mot de passe";
     LOGIN = "E-mail or phone number" | "E-mail ou numéro de téléphone";

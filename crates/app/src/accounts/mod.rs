@@ -8,6 +8,8 @@ mod official;
 pub mod qr;
 mod register;
 mod server;
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+mod web;
 
 use crate::{
     errors,
@@ -15,6 +17,7 @@ use crate::{
     shared::AppExt,
     shell::with_shell,
 };
+use futures::StreamExt;
 use gpui_kit::{
     base::input::{InputEvent, InputState},
     prelude::*,
@@ -44,6 +47,7 @@ enum Method {
 enum Wanted {
     LogIn,
     Qr,
+    Page,
 }
 
 enum Step {
@@ -58,6 +62,11 @@ enum Step {
     Login {
         endpoints: Endpoints,
         method: Method,
+    },
+    /// Discord's own page, where its captcha can be answered.
+    Page {
+        endpoints: Endpoints,
+        view: AnyView,
     },
     Register {
         endpoints: Endpoints,
@@ -215,6 +224,20 @@ impl Accounts {
         }
     }
 
+    /// As if the page of Discord were open, and the user logged in there.
+    #[cfg(test)]
+    pub fn adopt_from_page(&mut self, token: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Step::Login { endpoints, .. } = &self.step else { panic!("not on the page to log in") };
+        let (endpoints, view) = (endpoints.clone(), cx.new(|_| gpui_kit::Empty).into());
+        self.go(Step::Page { endpoints, view }, window, cx);
+        self.adopt(token.to_owned(), window, cx);
+    }
+
+    #[cfg(test)]
+    pub fn complaint(&self) -> Option<SharedString> {
+        self.error.clone()
+    }
+
     /// The step, whether something was asked, and the state of the login by phone.
     #[cfg(test)]
     pub fn seen(&self, cx: &App) -> (&'static str, bool, &'static str, String) {
@@ -222,6 +245,7 @@ impl Accounts {
             Step::Warning { .. } => "warning",
             Step::Address => "address",
             Step::Login { .. } => "login",
+            Step::Page { .. } => "page",
             Step::Register { .. } => "register",
             Step::Mfa { .. } => "mfa",
         };
@@ -270,6 +294,7 @@ impl Accounts {
             Step::Address => discord(),
             Step::Login { endpoints, .. } if endpoints.quirks.official => return,
             Step::Login { .. } => Step::Address,
+            Step::Page { endpoints, .. } => Step::Login { endpoints: endpoints.clone(), method: Method::Password },
             Step::Register { endpoints } => Step::Login { endpoints: endpoints.clone(), method: Method::Password },
             Step::Mfa { session, .. } => {
                 Step::Login { endpoints: session.endpoints().clone(), method: Method::Password }
@@ -320,7 +345,7 @@ impl Accounts {
                 this.asking = None;
                 match answer {
                     Ok(value) => done(this, value, window, cx),
-                    Err(e) => this.error = Some(this.explain(&e, cx)),
+                    Err(e) => this.failed(&e, window, cx),
                 }
                 cx.notify();
             });
@@ -347,6 +372,48 @@ impl Accounts {
                 cx.core().go(Location::Friends);
             }
         });
+    }
+
+    /// A captcha is for the user to answer, where Discord asks for it. Any other error is shown.
+    fn failed(&mut self, error: &Error, window: &mut Window, cx: &mut Context<Self>) {
+        if !(matches!(error, Error::Client(client::Error::Captcha)) && self.open_page_of_discord(window, cx)) {
+            self.error = Some(self.explain(error, cx));
+        }
+    }
+
+    /// Returns whether there is such a page here.
+    fn open_page_of_discord(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Step::Login { endpoints, .. } = &self.step else { return false };
+        if !web::AVAILABLE || !endpoints.quirks.official {
+            return false;
+        }
+        let endpoints = endpoints.clone();
+        let data_dir = cx.shared().data_dir.clone();
+        let Some(web::Page { view, mut events }) = web::open(&data_dir, window, cx) else { return false };
+        self.go(Step::Page { endpoints, view }, window, cx);
+        // Leaving the step drops this with the page.
+        self.scanning = Some(cx.spawn_in(window, async move |this, cx| {
+            while let Some(event) = events.next().await {
+                match event {
+                    web::Event::Link(url) => {
+                        cx.update(|_, cx| _ = turbocord_ui::open_link(&url, cx)).unwrap_or_default()
+                    }
+                    web::Event::Session(token) => {
+                        let _ = this.update_in(cx, |this, window, cx| this.adopt(token, window, cx));
+                        return;
+                    }
+                }
+            }
+        }));
+        true
+    }
+
+    /// Goes on with the session that the page of Discord opened, and closes that page.
+    fn adopt(&mut self, token: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Step::Page { endpoints, .. } = &self.step else { return };
+        let endpoints = endpoints.clone();
+        self.step = Step::Login { endpoints: endpoints.clone(), method: Method::Password };
+        self.ask(|core| async move { core.log_in(endpoints)?.token(&token).await }, window, cx, Self::finish);
     }
 
     /// Why logging in failed. Where a phone can do it, a CAPTCHA is no dead end.
@@ -423,6 +490,46 @@ fn answer_invite(instance: InstanceId, code: String, complains: bool, cx: &mut A
     .detach();
 }
 
+impl Accounts {
+    /// The view of the system covers whatever is drawn where it is: our bar is above it.
+    fn page_of_discord(&self, view: AnyView, closes: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let back = IconBtn::new("back", Glyph::ArrowBack, cx.t(common::BACK))
+            .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)));
+        let close = closes.then(|| {
+            IconBtn::new("close", Glyph::Close, cx.tr(turbocord_ui::Label::Close)).on_click(|_, window, cx| {
+                with_shell(window, cx, |shell, window, cx| shell.close_page(window, cx));
+            })
+        });
+        let bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .child(back)
+            .child(icon(Glyph::Lock, px(18.0)))
+            .child(div().flex_none().type_scale(Type::Title).child("discord.com"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(cx.t(t::PAGE_DETAIL)),
+            )
+            .children(close);
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(color(ColorRole::SURFACE))
+            .type_scale(Type::Body)
+            .child(bar)
+            .child(div().flex_1().min_h_0().w_full().child(view))
+    }
+}
+
 /// Width of a form, and of the code beside it.
 const FORM: f32 = 400.0;
 const ASIDE: f32 = 260.0;
@@ -443,6 +550,7 @@ impl Render for Accounts {
                 };
                 (title, self.login(endpoints.quirks.official, *method, cx).into_any_element())
             }
+            Step::Page { view, .. } => return self.page_of_discord(view.clone(), has_accounts, cx).into_any_element(),
             Step::Register { endpoints } => {
                 (t::register_on(cx.lang(), &endpoints.name).into(), self.registration(cx).into_any_element())
             }
@@ -534,5 +642,6 @@ impl Render for Accounts {
                     .child(div().flex().min_h_full().items_center().justify_center().p(px(margin)).child(card)),
             )
             .children(close)
+            .into_any_element()
     }
 }

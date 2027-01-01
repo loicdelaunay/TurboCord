@@ -76,6 +76,7 @@ impl Accounts {
                             return this.show_qr(endpoints, window, cx);
                         }
                         Ok(QrStep::Expired) => cx.t(t::QR_EXPIRED),
+                        Err(Error::Client(client::Error::Captcha)) if this.open_page_of_discord(window, cx) => return,
                         Err(e) => this.explain_qr(&e, cx),
                     };
                     this.qr = State::Ended(ended);

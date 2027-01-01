@@ -31,8 +31,15 @@ impl Accounts {
         let (login, wanted) = (Step::Login { endpoints: endpoints.clone(), method: *method }, *wanted);
         cx.core().update_settings(|s| s.official_warning_accepted = true);
         self.go(login, window, cx);
-        if wanted == Wanted::LogIn {
-            self.submit(window, cx);
+        match wanted {
+            Wanted::LogIn => self.submit(window, cx),
+            // It shows itself beside the form.
+            Wanted::Qr => {}
+            Wanted::Page => {
+                if !self.open_page_of_discord(window, cx) {
+                    self.error = Some(cx.t(t::PAGE_MISSING));
+                }
+            }
         }
     }
 

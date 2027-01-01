@@ -143,7 +143,10 @@ mot de passe) à gauche, le QR code à droite, ou en dessous dans une fenêtre �
   la connexion part avec ce qui était saisi, ou le code apparaît.
 - **Le formulaire et le code ne dépendent pas l'un de l'autre.** Une erreur du code s'écrit à sa
   place. Il est renouvelé quelques fois tant que la fenêtre est utilisée, puis à la demande.
-- **Un captcha ne reçoit jamais de réponse.** Le message oriente alors vers le QR code.
+- **C'est à l'utilisateur de répondre à un captcha.** Sous Windows et macOS, la page de connexion de
+  Discord s'ouvre alors dans la fenêtre, avec le navigateur du système ; un lien sous le formulaire
+  l'ouvre à tout moment. Elle est privée, ne peut pas quitter Discord et se ferme une fois la
+  connexion faite : seule la session est gardée. Sous Linux, le message oriente vers le QR code.
 - Un serveur à soi n'a ni avertissement ni code ; son adresse est affichée au-dessus du formulaire.
 
 ## Finitions Material

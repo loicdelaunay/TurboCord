@@ -41,7 +41,13 @@ fn open(cx: &mut App, ready: impl FnOnce(&mut App) + 'static) {
         look::apply(window, cx);
         window.on_window_should_close(cx, |window, cx| {
             remember(window, cx);
-            crate::background::closing(window, cx)
+            let shell = cx.shared().window.as_ref().map(|main| main.shell.clone());
+            let closes = crate::background::closing(window, cx);
+            // A page with a view of the system has to go before the window that holds it.
+            if let Some(shell) = shell.filter(|_| closes) {
+                let _ = shell.update(cx, |shell, _| shell.page = None);
+            }
+            closes
         });
         let shell = cx.new(|cx| Shell::new(overlays, window, cx));
         if let Some(main) = &mut cx.global_mut::<Shared>().window {

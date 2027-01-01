@@ -132,7 +132,10 @@ are two links under the form.
   with what was typed, or the code appears.
 - **The form and the code do not depend on each other.** An error of the code is written in its
   place. It is renewed a few times while the window is in use, then on request.
-- **A captcha is never answered.** The message then points to the QR code.
+- **A captcha is for the user to answer.** On Windows and macOS, Discord's own login page then opens
+  inside the window, in the browser of the system; a link under the form opens it at any time. It is
+  private, cannot leave Discord, and is closed once logged in: only the session is kept. On Linux the
+  message points to the QR code.
 - A server of one's own has neither a warning nor a code; its address is shown above the form.
 
 ## Material finish

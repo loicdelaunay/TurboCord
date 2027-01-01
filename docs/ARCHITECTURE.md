@@ -12,7 +12,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | Topic | Decision |
 |---|---|
 | Official Discord | Supported with the user's own account, after a warning shown once: third-party clients are not sanctioned and the account may be suspended. The client names itself honestly (`browser: "TurboCord"`), only acts on user input, never solves or bypasses a CAPTCHA (it sends the user to the official client), and sends no telemetry. |
-| Login | E-mail + password + MFA, pasted token, QR code. The QR gateway only accepts connections whose `Origin` is discord.com; it is the only place that header is sent. |
+| Login | E-mail + password + MFA, pasted token, QR code. The QR gateway only accepts connections whose `Origin` is discord.com; it is the only place that header is sent. A captcha is answered by the user on Discord's own page (`accounts/web.rs`, WebView2 or WebKit, not on Linux), which gives us the session it opened. |
 | Several servers | One unified guild rail grouped by instance, DMs and friends merged with a filter, tabs may mix instances, and so may the panes that share the window. |
 | Self-hosting | `turbocord-server`, made for a VPS: file configuration, automatic HTTPS (ACME), Docker image, registration by invitation. Starting it locally from the app is secondary. Spacebar servers can be added as remote instances. |
 | Plugins | WebAssembly components (Rust SDK), explicit permissions, no access to tokens. Lists of extensions: ours, and any the user adds (`registry/index.json` of a GitHub repository); also any `owner/repo` directly. |
