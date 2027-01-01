@@ -63,6 +63,8 @@ fn api(error: &client::Error, status: u16, message: &str, lang: Lang) -> SharedS
         (40011, _) => t::OWNS_GUILDS.get(lang).into(),
         (50007, _) => t::NO_MESSAGES.get(lang).into(),
         (50009, _) => t::NOT_VERIFIED.get(lang).into(),
+        (50020, _) => crate::i18n::admin::VANITY_TAKEN.get(lang).into(),
+        (10057, _) => crate::i18n::admin::WRONG_TEMPLATE.get(lang).into(),
         (30001..=30099, _) => t::TOO_MANY.get(lang).into(),
         // A channel, or a message.
         (10003 | 10008, _) | (0, 404) => t::NOT_FOUND.get(lang).into(),

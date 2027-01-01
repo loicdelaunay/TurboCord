@@ -135,6 +135,25 @@ are two links under the form.
 - **A captcha is never answered.** The message then points to the QR code.
 - A server of one's own has neither a warning nor a code; its address is shown above the form.
 
+## Newcomers and administration
+
+The pages of Discord that other servers lack are only there when the server of the guild answers
+their requests: official Discord always, any other one is asked once, in silence, when the settings of
+the guild open. Each also takes its permission, and its feature where Discord wants one.
+
+- **Arriving.** A guild that asks questions shows them once to who just joined, one at a time over the
+  whole window, with "Later" to leave them. They stay in the sidebar above the channels, under
+  "Channels & Roles", where each change is sent at once. Rules to accept take the place of the
+  message field: a sentence and a button that opens them. So does the wait, when moderators decide.
+- **AutoMod** groups the rules by what they look for, with a switch on each. A list of words has
+  one per line. What a kind of rule cannot do is not shown.
+- **Integrations** says who added each one. The key next to an application opens who may use its
+  commands.
+- **The address of its own** is above the other invitations; without the feature, a line says which
+  boost level gives it.
+- **Insights** shows the figures that Discord gives to any client. Their history is only on its site,
+  where a button leads.
+
 ## Material finish
 
 - Surfaces separate by tone, not by lines: rail `surface-container-lowest`, sidebar

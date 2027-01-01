@@ -26,6 +26,8 @@ pub enum ChannelIcon {
     Friends,
     /// What is planned, above the channels.
     Events,
+    /// Our answers to the questions of a guild, there too.
+    Answers,
 }
 
 impl ChannelIcon {
@@ -40,6 +42,7 @@ impl ChannelIcon {
             Self::Thread => Glyph::Thread,
             Self::Friends => Glyph::Friends,
             Self::Events => Glyph::Event,
+            Self::Answers => Glyph::Tune,
         }
     }
 }

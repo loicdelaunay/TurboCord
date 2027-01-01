@@ -106,7 +106,7 @@ fn view(channel: Key, page: Page, window: &mut Window, cx: &mut App) -> Option<A
     Some(match page {
         Page::Overview => cx.new(|cx| overview::Overview::new(channel, window, cx)).into(),
         Page::Permissions => cx.new(|cx| permissions::ChannelPermissions::new(channel, guild, cx)).into(),
-        Page::Invites => cx.new(|cx| invites::Invites::new(guild, Some(channel), cx)).into(),
+        Page::Invites => cx.new(|cx| invites::Invites::new(guild, Some(channel), window, cx)).into(),
         Page::Webhooks => cx.new(|cx| webhooks::Webhooks::new(guild, Some(channel), cx)).into(),
         Page::Delete | Page::DeleteCategory => {
             let (_, name, _) = known(channel, cx)?;

@@ -146,6 +146,26 @@ mot de passe) à gauche, le QR code à droite, ou en dessous dans une fenêtre �
 - **Un captcha ne reçoit jamais de réponse.** Le message oriente alors vers le QR code.
 - Un serveur à soi n'a ni avertissement ni code ; son adresse est affichée au-dessus du formulaire.
 
+## Nouveaux venus et administration
+
+Les pages de Discord que les autres serveurs n'ont pas ne sont là que si le serveur répond à leurs
+requêtes : Discord officiel toujours, tout autre est interrogé une fois, en silence, à l'ouverture des
+paramètres. Chacune demande aussi sa permission, et sa fonctionnalité quand Discord en veut une.
+
+- **Arriver.** Un serveur qui pose des questions les montre une fois à qui vient de le rejoindre, une
+  par une sur toute la fenêtre, avec « Plus tard » pour les laisser. Elles restent dans la barre
+  latérale au-dessus des salons, sous « Salons et rôles », où chaque changement part aussitôt. Les
+  règles à accepter prennent la place du champ de message : une phrase, et un bouton qui les ouvre.
+  L'attente aussi, quand les modérateurs décident.
+- **AutoMod** regroupe les règles selon ce qu'elles cherchent, avec un interrupteur sur chacune. Une
+  liste de mots en a un par ligne. Ce qu'un type de règle ne peut pas faire n'est pas montré.
+- **Intégrations** dit qui a ajouté chacune. La clé à côté d'une application ouvre qui peut utiliser
+  ses commandes.
+- **L'adresse personnalisée** est au-dessus des autres invitations ; sans la fonctionnalité, une ligne
+  dit quel niveau de boost la donne.
+- **Statistiques** montre les chiffres que Discord donne à tout client. Leur historique n'est que sur
+  son site, où mène un bouton.
+
 ## Finitions Material
 
 - Les surfaces se distinguent par le ton, pas par des lignes : barre de guildes en

@@ -1,6 +1,9 @@
 //! The active invitations of a guild, or of one channel.
 
-use super::widgets::{Loaded, card, hint, person};
+use super::{
+    vanity::{self, Vanity},
+    widgets::{Loaded, card, hint, person},
+};
 use crate::{
     dialogs, format,
     i18n::{Translate, manage as t, menus as mt},
@@ -25,17 +28,21 @@ pub struct Invites {
     /// All the channels when absent.
     channel: Option<Key>,
     invites: Loaded<Vec<Invite>>,
+    /// The address of its own, for a whole guild.
+    vanity: Option<Entity<Vanity>>,
     _created: Subscription,
 }
 
 impl Invites {
-    pub fn new(guild: Key, channel: Option<Key>, cx: &mut Context<Self>) -> Self {
+    pub fn new(guild: Key, channel: Option<Key>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let created = signals::follow(cx, move |this: &mut Self, made: &dialogs::invite::Created, cx| {
             if made.0 == guild {
                 this.load(cx);
             }
         });
-        let this = Self { guild, channel, invites: Loaded::Waiting, _created: created };
+        let vanity =
+            (channel.is_none() && vanity::applies(guild, cx)).then(|| cx.new(|cx| Vanity::new(guild, window, cx)));
+        let this = Self { guild, channel, invites: Loaded::Waiting, vanity, _created: created };
         this.load(cx);
         this
     }
@@ -159,6 +166,7 @@ impl Render for Invites {
             .flex_col()
             .w_full()
             .gap(px(m.padding))
+            .children(self.vanity.clone())
             .child(hint(cx.t(intro)))
             .children(create)
             .children(waiting)

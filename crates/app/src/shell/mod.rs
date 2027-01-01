@@ -116,6 +116,7 @@ impl Shell {
                     this.welcome(cx);
                 }
                 title::refresh(cx);
+                crate::arrival::greet(batch, cx);
             }),
             drag::cancel_with_escape(cx),
             cx.observe_window_bounds(window, |this, window, cx| {

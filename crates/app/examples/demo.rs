@@ -18,6 +18,8 @@
 
 #[path = "demo/bots.rs"]
 mod bots;
+#[path = "demo/manage.rs"]
+mod manage;
 #[path = "demo/show.rs"]
 mod show;
 #[path = "demo/talk.rs"]

@@ -32,7 +32,7 @@ use turbocord_core::{
     gif::GifItem,
     markup,
     split::{Part, split},
-    state::Connection,
+    state::{Connection, Waiting},
 };
 use turbocord_model::{ChannelKind, Permissions};
 use turbocord_translate::{Failure, Language};
@@ -179,6 +179,9 @@ fn blocked(state: &State, channel: Key, lang: Lang) -> Option<SharedString> {
     }
     if info.thread_metadata.as_ref().is_some_and(|m| m.locked) && !permissions.contains(Permissions::MANAGE_THREADS) {
         return Some(t::BLOCKED_ARCHIVED.get(lang).into());
+    }
+    if let Some(waiting) = state.guild_of(channel).and_then(|guild| state.waiting(guild)) {
+        return Some(crate::arrival::why(&waiting, lang));
     }
     (!permissions.contains(Permissions::SEND_MESSAGES)).then(|| t::BLOCKED_PERMISSION.get(lang).into())
 }
@@ -1272,11 +1275,18 @@ impl Composer {
         };
         let typing_button = now.typing_button.filter(|_| !editing && !self.tight && command.is_none());
         let replying = matches!(self.mode, Mode::Reply(_));
+        // The rules to accept first are read from here.
+        let rules = cx.core().read(|s| s.guild_of(channel).filter(|g| s.waiting(*g) == Some(Waiting::Rules)));
+        let rules = rules.map(|guild| {
+            button("rules", cx.t(crate::i18n::arrival::READ_RULES), Emphasis::Filled, cx)
+                .on_click(move |_, window, cx| crate::arrival::read_rules(guild, window, cx))
+        });
         Field::new("composer", &self.input)
             .buttons(buttons)
             .mode(mode)
             .uploads(self.files.iter().map(|f| f.card(now.upload_limit, lang)).collect())
             .blocked(now.blocked)
+            .remedy(rules)
             .can_send(can_send)
             .notice(notice)
             .above(above)

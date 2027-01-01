@@ -398,12 +398,21 @@ impl Sidebar {
                     .on_click(move |_, window, cx| dialogs::events::open(guild, window, cx)),
             )
         });
+        // So are the answers to its questions, where it asks some.
+        let asks = cx.core().read(|s| s.guild(guild).is_some_and(|g| g.has_onboarding()));
+        let answers = asks.then(|| {
+            div().flex_none().px(px(m.gap)).pb(px(m.gap)).child(
+                ChannelRow::new("answers", cx.t(crate::i18n::arrival::CHANNELS_AND_ROLES), ChannelIcon::Answers)
+                    .on_click(move |_, window, cx| crate::arrival::open(guild, window, cx)),
+            )
+        });
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(header)
             .children(events)
+            .children(answers)
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()
     }
