@@ -1,6 +1,7 @@
 //! Everything the interface displays, for every instance.
 
 mod apply;
+mod arrival;
 mod badge;
 mod call;
 mod expressions;
@@ -16,6 +17,7 @@ mod window;
 #[cfg(test)]
 mod tests;
 
+pub use arrival::Waiting;
 pub use badge::{Badge, ChannelSettings, Notification, NotificationKind};
 pub use call::{Call, CallEnd, CallStatus, InCall, Sound};
 pub use expressions::{ExpressionRules, Locked};
@@ -45,8 +47,8 @@ use std::{
 };
 use turbocord_client::{CloseReason, DropReason, UserSettings};
 use turbocord_model::{
-    Channel, ChannelKind, ForumTag, Guild, GuildNotificationSettings, InstanceId, Key, Member, Permissions, Presence,
-    ReadState, Relationship, RelationshipKind, Snowflake, User, VoiceState,
+    Channel, ChannelKind, ForumTag, Guild, GuildNotificationSettings, InstanceId, JoinRequest, Key, Member,
+    Permissions, Presence, ReadState, Relationship, RelationshipKind, Snowflake, User, VoiceState,
     gateway::{Session, VideoLimits},
 };
 use window::{Ghosts, Recent};
@@ -129,6 +131,8 @@ pub struct GuildState {
     pub voice: HashMap<Snowflake, VoiceState>,
     /// Threads we take part in.
     pub(crate) followed: HashSet<Snowflake>,
+    /// What became of our answers to its rules, if it has some.
+    pub(crate) join_request: Option<JoinRequest>,
     pub badge: Badge,
 }
 
@@ -269,9 +273,8 @@ impl GuildState {
             allowed.set(Permissions::SEND_MESSAGES, allowed.contains(Permissions::SEND_MESSAGES_IN_THREADS));
         }
         let until = self.members.get(&user).and_then(|m| m.communication_disabled_until.as_deref());
-        if !allowed.contains(Permissions::ADMINISTRATOR)
-            && until.and_then(crate::clock::parse_iso).is_some_and(|until| until > crate::clock::now_ms())
-        {
+        let quiet = until.and_then(crate::clock::parse_iso).is_some_and(|until| until > crate::clock::now_ms());
+        if !allowed.contains(Permissions::ADMINISTRATOR) && (quiet || self.is_pending(user)) {
             allowed &= Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY;
         }
         allowed

@@ -25,6 +25,7 @@ macro_rules! forward {
         )+ }
     };
 }
+pub(super) use forward;
 
 forward! {
     // ---- Messages ----

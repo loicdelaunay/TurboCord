@@ -134,6 +134,11 @@ impl Prepared {
             let relationship = related(relationship, &mut out.users);
             out.relationships.insert(relationship.id, relationship);
         }
+        for request in ready.guild_join_requests {
+            if let Some(guild) = out.guilds.get_mut(&request.guild_id) {
+                guild.join_request = Some(request);
+            }
+        }
         out.presences = ready.presences.into_iter().filter_map(|p| Some((p.id()?, p))).collect();
         out.read_states = read_states;
         out
@@ -197,6 +202,11 @@ impl GuildState {
             users.insert(id, user);
         }
         member.user_id = None;
+        // Few lists say these two: what was known still holds.
+        if let Some(former) = self.members.get(&id) {
+            member.pending = member.pending.or(former.pending);
+            member.flags = member.flags.or(former.flags);
+        }
         self.members.insert(id, member);
         Some(id)
     }
@@ -351,6 +361,7 @@ impl State {
                 let new = former.is_none();
                 if let Some(former) = former {
                     state.followed.extend(former.followed);
+                    state.join_request = former.join_request;
                     for (user, member) in former.members {
                         state.members.entry(user).or_insert(member);
                     }
@@ -476,12 +487,14 @@ impl State {
                 if who != Some(instance.me.id) && !who.is_some_and(|id| guild.members.contains_key(&id)) {
                     return;
                 }
-                let before = guild.members.get(&instance.me.id).map(|m| m.roles.clone());
+                let before = guild.members.get(&instance.me.id).map(|m| (m.roles.clone(), m.pending));
                 guild.learn_member(m.member, &mut instance.users);
                 if who == Some(instance.me.id)
-                    && guild.members.get(&instance.me.id).map(|m| &m.roles) != before.as_ref()
+                    && guild.members.get(&instance.me.id).map(|m| (m.roles.clone(), m.pending)) != before
                 {
                     instance.permissions_changed(m.guild_id, &shown, fx);
+                    // The message field opens once the rules are accepted.
+                    fx.changes.extend(shown.channels.iter().map(|c| Change::Messages(key(*c))));
                 } else if shown.guild(m.guild_id) {
                     fx.change(Change::Members(key(m.guild_id)));
                     fx.changes.extend(shown.channels.iter().map(|c| Change::Messages(key(*c))));
@@ -512,6 +525,33 @@ impl State {
                 }
             }
             Event::GuildBanAdd(_) | Event::GuildBanRemove(_) => return,
+            Event::JoinRequestCreate(e) | Event::JoinRequestUpdate(e) => {
+                let mut request = e.request;
+                // Those of the others are for who decides of them.
+                if request.user_id != instance.me.id {
+                    return;
+                }
+                if let Some(status) = e.status {
+                    request.application_status = status;
+                }
+                return self.join_request(id, e.guild_id, Some(request), fx);
+            }
+            Event::JoinRequestDelete(e) => {
+                if e.user_id == instance.me.id {
+                    self.join_request(id, e.guild_id, None, fx);
+                }
+                return;
+            }
+
+            // ---- What only the settings of a guild show ----
+            Event::AutoModRuleCreate(r) | Event::AutoModRuleUpdate(r) | Event::AutoModRuleDelete(r) => {
+                fx.change(Change::AutoMod(key(r.guild_id)));
+                return;
+            }
+            Event::IntegrationsUpdate(i) => {
+                fx.change(Change::Integrations(key(i.guild_id)));
+                return;
+            }
 
             // ---- Channels ----
             Event::ChannelCreate(c) | Event::ChannelUpdate(c) => {
@@ -1314,7 +1354,7 @@ impl Instance {
         }
     }
 
-    fn permissions_changed(&mut self, guild: Snowflake, shown: &Shown, fx: &mut Fx) {
+    pub(super) fn permissions_changed(&mut self, guild: Snowflake, shown: &Shown, fx: &mut Fx) {
         fx.dirty.insert(guild);
         fx.change(Change::Guild(self.key(guild)));
         if shown.guild(guild) {

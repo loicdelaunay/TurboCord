@@ -1,6 +1,7 @@
 //! The application: instances, their connections, and one method per action.
 
 mod actions;
+mod admin;
 mod call;
 mod instances;
 mod messages;
