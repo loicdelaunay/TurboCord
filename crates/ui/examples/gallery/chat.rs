@@ -41,7 +41,11 @@ pub fn tabs() -> Vec<Tab> {
 
 /// Some show colours, a tag or a nameplate.
 fn flair(name: &str) -> Flair {
-    let tag = |tag| GuildTag { tag: shared(tag), badge: Some(picture("emoji", 7, 32, 32)), label: "Tag of Rust France".into() };
+    let tag = |tag| GuildTag {
+        tag: shared(tag),
+        badge: Some(picture("emoji", 7, 32, 32)),
+        label: "Tag of Rust France".into(),
+    };
     match seed_of(name) % 4 {
         0 => Flair { gradient: Some(Gradient::two(0xff5fa2, 0xffc24d)), tag: Some(tag("RUST")), ..Default::default() },
         1 => Flair {
@@ -281,8 +285,12 @@ impl Gallery {
         let names = self.names.clone();
         match i {
             0 => {
-                let reaction =
-                    |emoji: &str, count, me| Reaction { emoji: ReactionEmoji::Unicode(shared(emoji)), count, me, burst: None };
+                let reaction = |emoji: &str, count, me| Reaction {
+                    emoji: ReactionEmoji::Unicode(shared(emoji)),
+                    count,
+                    me,
+                    burst: None,
+                };
                 let custom = Reaction {
                     emoji: ReactionEmoji::Custom { name: "cat".into(), image: picture("emoji", 7, 96, 96) },
                     count: 2,

@@ -1,5 +1,6 @@
 //! Ignoring someone, answering strangers and super reactions, as the server is asked.
 
+#[expect(dead_code, reason = "shared with the other tests")]
 mod common;
 
 use common::*;

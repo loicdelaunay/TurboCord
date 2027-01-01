@@ -84,6 +84,11 @@ impl Shades {
         self.second = known.gradient().and_then(|c| c.secondary_color).unwrap_or(self.second);
     }
 
+    /// The same for what is typed.
+    pub fn rewrite(&self, window: &mut Window, cx: &mut App) {
+        self.hex.update(cx, |field, cx| field.set_value(hex(self.second), window, cx));
+    }
+
     pub fn change(&self, known: &Role, first: u32) -> (Option<u32>, Option<RoleColors>) {
         change(known, chosen(self.style, first, self.second))
     }
@@ -170,20 +175,20 @@ pub fn row(editor: &Editor, guild: Key, known: &Role, locked: bool, cx: &mut Con
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(ink(colors.primary_color))
         .child(flair::name(&editor.title(cx), gradient(colors)));
-    let control = div()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(m.gap * 1.5))
-        .child(picker)
-        .children(swatches)
-        .child(div().flex().flex_col().gap(px(4.0)).child(div().type_scale(Type::Small).child(cx.t(account::PREVIEW))).child(preview));
+    let control = div().flex().flex_col().items_start().gap(px(m.gap * 1.5)).child(picker).children(swatches).child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(div().type_scale(Type::Small).child(cx.t(account::PREVIEW)))
+            .child(preview),
+    );
     Some(SettingRow::new(cx.t(t::GRADIENT)).detail(cx.t(t::GRADIENT_D)).control(control).below().into_any_element())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RoleColors, Role, Style, change, chosen, style};
+    use super::{Role, RoleColors, Style, change, chosen, style};
 
     #[test]
     fn servers_with_one_colour_are_asked_for_one() {

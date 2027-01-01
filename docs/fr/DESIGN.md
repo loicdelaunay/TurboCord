@@ -132,6 +132,25 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
 - Avec plusieurs volets, la liste des membres reste tant que l'un d'eux a des membres : les
   volets ne doivent pas bouger sous le pointeur quand on clique sur un autre.
 
+## Ce que les gens affichent
+
+- **Tag de serveur**, après le nom dans les messages, dans la liste des membres, sous un salon vocal et
+  dans le profil : sa petite image et ses lettres, dans le ton discret d’un compteur. Sous le pointeur, il dit
+  de quel serveur il s’agit quand on y est, et le profil y mène. Le nôtre se choisit dans le profil.
+- **Rôles à plusieurs couleurs** : chaque lettre prend la sienne, rendue lisible sur la surface comme une
+  couleur unique. C’est fixe : rien n’est redessiné. Les mentions et les points des rôles gardent la première couleur.
+- **Autour d’un avatar, derrière un membre** : selon le réglage des images animées, mais fixe dans
+  les listes sauf si elles bougent toujours. La version animée n’est lue que lorsqu’elle doit bouger. Ce qui est derrière un nom s’efface
+  avant de l’atteindre. Un seul interrupteur des fonctionnalités désactive les deux.
+- **Les super réactions** ont leur propre pastille avant la normale, aux couleurs de l’émoji. Des étincelles en
+  partent une fois, quand il en arrive une de plus à l’écran, et jamais sans les animations. Sans Nitro,
+  l’entrée du menu le dit et reste grise.
+- **Demandes de message**, sous les amis : les inconnus qui ont écrit, le spam en dernier. Elles n’ont pas de
+  pastille et n’avertissent personne. Au-dessus de la zone de saisie, une barre accepte ou supprime ; d’ici là,
+  rien ne peut être écrit.
+- **Ignorer**, au-dessus de bloquer dans le menu d’une personne : ses messages se replient en une ligne, sans
+  pastille, notification ni sonnerie. Elle n’en sait rien, et les paramètres la listent près des comptes bloqués.
+
 ## Connexion
 
 Une seule page, disposée comme celle de Discord : le formulaire (e-mail ou numéro de téléphone,

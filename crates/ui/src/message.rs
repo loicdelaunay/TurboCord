@@ -682,9 +682,8 @@ impl RenderOnce for ReactionsBar {
                 None => transparent_black(),
             };
             // Under what is written, over the tone of the chip.
-            let ground = reaction.burst.as_ref().map(|burst| {
-                div().absolute().inset_0().rounded(radius).bg(burst.ground())
-            });
+            let ground =
+                reaction.burst.as_ref().map(|burst| div().absolute().inset_0().rounded(radius).bg(burst.ground()));
             let sparks = reaction.burst.map(|burst| Sparks { burst, count: reaction.count });
             div()
                 .id(("reaction", i))

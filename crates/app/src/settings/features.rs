@@ -62,12 +62,6 @@ impl Render for Features {
             let control = switch("player", cx.t(t::PLAYER), false, |_, _, _| ()).disabled(true);
             SettingRow::new(cx.t(t::PLAYER)).detail(cx.t(t::PLAYER_UNAVAILABLE)).control(control).into_any_element()
         };
-        let media = [
-            feature!(gallery, GALLERY, GALLERY_DETAIL),
-            feature!(save_button, SAVE, SAVE_DETAIL),
-            feature!(reverse_search, REVERSE, REVERSE_DETAIL),
-            player,
-        ];
         let decorations = toggle(
             "decorations",
             people::DECORATIONS,
@@ -76,6 +70,13 @@ impl Render for Features {
             |s, on| s.features.decorations = on,
             cx,
         );
+        let media = [
+            feature!(gallery, GALLERY, GALLERY_DETAIL),
+            feature!(save_button, SAVE, SAVE_DETAIL),
+            feature!(reverse_search, REVERSE, REVERSE_DETAIL),
+            decorations,
+            player,
+        ];
         let timer = toggle(
             "call_timer",
             calls::TIMER,
@@ -93,7 +94,6 @@ impl Render for Features {
             .child(setting_group(Some(cx.t(t::READING)), reading, cx))
             .children(on.translator.then(|| self.translator.clone()))
             .child(setting_group(Some(cx.t(t::MEDIA)), media, cx))
-            .child(setting_group(Some(cx.t(people::DECORATIONS)), [decorations], cx))
             .child(setting_group(Some(cx.t(calls::CALLS)), [timer], cx))
     }
 }

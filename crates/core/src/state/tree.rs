@@ -218,9 +218,7 @@ impl State {
                         matches!(relationship.kind, RelationshipKind::Incoming | RelationshipKind::Outgoing)
                     }
                     FriendList::Blocked => relationship.kind == RelationshipKind::Blocked,
-                    FriendList::Ignored => {
-                        relationship.user_ignored && relationship.kind != RelationshipKind::Blocked
-                    }
+                    FriendList::Ignored => relationship.user_ignored && relationship.kind != RelationshipKind::Blocked,
                 };
                 if wanted {
                     let friend = Friend { user: instance.key(relationship.id), kind: relationship.kind, status };

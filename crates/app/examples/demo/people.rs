@@ -29,13 +29,9 @@ pub fn name(id: &str) -> Option<&'static str> {
 
 /// Adds to someone what they wear.
 pub fn dress(mut user: Value, guild: &str) -> Value {
-    let tag = |guild: &str, tag: &str, badge: &str| {
-        json!({ "identity_guild_id": guild, "identity_enabled": true, "tag": tag, "badge": badge })
-    };
+    let tag = |guild: &str, tag: &str, badge: &str| json!({ "identity_guild_id": guild, "identity_enabled": true, "tag": tag, "badge": badge });
     let decoration = |asset: &str| json!({ "asset": asset, "sku_id": "1", "expires_at": null });
-    let nameplate = |palette: &str| {
-        json!({ "nameplate": { "asset": format!("nameplates/{palette}/"), "palette": palette, "label": "", "sku_id": "2" } })
-    };
+    let nameplate = |palette: &str| json!({ "nameplate": { "asset": format!("nameplates/{palette}/"), "palette": palette, "label": "", "sku_id": "2" } });
     let worn = match user["id"].as_str().unwrap_or_default() {
         "1" => json!({ "primary_guild": tag(guild, "LAB", "1") }),
         ANA => json!({ "global_name": "Ana", "primary_guild": tag("99", "HEAT", "2"),
@@ -112,7 +108,11 @@ pub fn history() -> Vec<(u64, &'static str, Value)> {
             "count_details": { "normal": normal, "burst": burst }, "burst_colors": colors })
     };
     vec![
-        (CHANNEL, ANA, json!({ "content": "My tag is that of another server, and there are beads around my picture." })),
+        (
+            CHANNEL,
+            ANA,
+            json!({ "content": "My tag is that of another server, and there are beads around my picture." }),
+        ),
         (
             CHANNEL,
             OMAR,
@@ -129,9 +129,8 @@ pub fn history() -> Vec<(u64, &'static str, Value)> {
 
 /// The list of members of the guild, as the gateway sends it once asked.
 pub fn members(guild: &str, user: impl Fn(&str) -> Value) -> Value {
-    let member = |id: &str, role: &str| {
-        json!({ "member": { "user": user(id), "roles": [role], "presence": presence(id) } })
-    };
+    let member =
+        |id: &str, role: &str| json!({ "member": { "user": user(id), "roles": [role], "presence": presence(id) } });
     let group = |id: &str, count: u32| json!({ "group": { "id": id, "count": count } });
     let groups = json!([{ "id": "22", "count": 1 }, { "id": "23", "count": 1 }, { "id": "online", "count": 2 }]);
     json!({ "guild_id": guild, "id": "everyone", "member_count": 5, "online_count": 4, "groups": groups, "ops": [{
@@ -144,13 +143,7 @@ pub fn members(guild: &str, user: impl Fn(&str) -> Value) -> Value {
 /// An answer, and what the gateway says.
 type Changed = (Value, Vec<(&'static str, Value)>);
 
-pub fn change(
-    method: &str,
-    path: &[&str],
-    query: &str,
-    body: &Value,
-    user: impl Fn(&str) -> Value,
-) -> Option<Changed> {
+pub fn change(method: &str, path: &[&str], query: &str, body: &Value, user: impl Fn(&str) -> Value) -> Option<Changed> {
     let reaction = |channel: &str, message: &str, emoji: &str, burst: bool| {
         let colors = if burst { json!(FLAME) } else { json!([]) };
         json!({ "user_id": "1", "channel_id": channel, "message_id": message, "type": u8::from(burst),

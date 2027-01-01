@@ -1865,7 +1865,10 @@ fn someone_ignored_says_nothing_but_can_write() {
     assert_eq!(world.state.friends(FriendList::All, None).len(), 1, "still a friend");
     world.receive("MESSAGE_CREATE", message(5, DM, FRIEND, json!({})));
     assert!(world.notified().is_none());
-    world.receive("TYPING_START", json!({ "channel_id": DM.to_string(), "user_id": FRIEND.to_string(), "timestamp": 1 }));
+    world.receive(
+        "TYPING_START",
+        json!({ "channel_id": DM.to_string(), "user_id": FRIEND.to_string(), "timestamp": 1 }),
+    );
     let called = json!({ "mentions": [{ "id": ME.to_string(), "username": "loic" }] });
     world.receive("MESSAGE_CREATE", message(6, GENERAL, FRIEND, called));
     assert!(world.notified().is_none());
@@ -1877,7 +1880,10 @@ fn someone_ignored_says_nothing_but_can_write() {
     assert!(!instance(&world) && world.state.friends(FriendList::Ignored, None).is_empty());
     assert!(world.state.badge(ONE, None).unread, "what was written meanwhile");
     // Someone who is nothing else to us.
-    world.receive("RELATIONSHIP_ADD", json!({ "id": "901", "type": 0, "user_ignored": true, "user": { "id": "901", "username": "eve" } }));
+    world.receive(
+        "RELATIONSHIP_ADD",
+        json!({ "id": "901", "type": 0, "user_ignored": true, "user": { "id": "901", "username": "eve" } }),
+    );
     assert_eq!(world.state.friends(FriendList::Ignored, None).len(), 1);
     world.receive("RELATIONSHIP_REMOVE", json!({ "id": "901", "type": 0, "user_ignored": true }));
     assert!(world.state.friends(FriendList::Ignored, None).is_empty());
@@ -1889,8 +1895,10 @@ fn super_reactions_are_counted_beside_the_others() {
     let known = json!({ "reactions": [{ "count": 2, "me": true, "me_burst": false, "emoji": { "name": "🔥" },
         "count_details": { "normal": 2, "burst": 0 }, "burst_colors": [] }] });
     world.open(GENERAL, vec![message(1, GENERAL, FRIEND, known)]);
-    let event = |user: u64, kind: u8| json!({ "user_id": user.to_string(), "channel_id": GENERAL.to_string(), "message_id": nth(1),
-        "emoji": { "name": "🔥" }, "type": kind, "burst_colors": ["#f0ca59", "#4c704f"] });
+    let event = |user: u64, kind: u8| {
+        json!({ "user_id": user.to_string(), "channel_id": GENERAL.to_string(), "message_id": nth(1),
+        "emoji": { "name": "🔥" }, "type": kind, "burst_colors": ["#f0ca59", "#4c704f"] })
+    };
     let reaction = |world: &World| world.window(GENERAL).get(nth(1)).unwrap().message.reactions[0].clone();
     world.receive("MESSAGE_REACTION_ADD", event(FRIEND, 1));
     world.receive("MESSAGE_REACTION_ADD", event(ME, 1));
@@ -1925,7 +1933,8 @@ fn what_people_show_with_their_name() {
         start["users"][0][field] = value.clone();
     }
     start["guilds"][0]["properties"]["profile"] = json!({ "tag": "RUST", "badge": "b1" });
-    start["guilds"][0]["roles"][2]["colors"] = json!({ "primary_color": 7, "secondary_color": 9, "tertiary_color": null });
+    start["guilds"][0]["roles"][2]["colors"] =
+        json!({ "primary_color": 7, "secondary_color": 9, "tertiary_color": null });
     start["merged_members"][0].as_array_mut().unwrap().push(json!({ "user_id": FRIEND.to_string(), "roles": ["21"],
         "avatar_decoration_data": { "asset": "here" } }));
     let world = World::with(server(), start);

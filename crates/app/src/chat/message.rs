@@ -477,10 +477,13 @@ fn reactions(channel: Key, message: &Message, can_add: bool, cx: &App) -> Reacti
         };
         message.reactions.iter().flat_map(chips).collect::<Vec<_>>()
     });
-    let (shown, given): (Vec<_>, Vec<_>) = shown.into_iter().map(|(r, emoji)| {
-        let burst = r.burst.is_some();
-        (r, (emoji, burst))
-    }).unzip();
+    let (shown, given): (Vec<_>, Vec<_>) = shown
+        .into_iter()
+        .map(|(r, emoji)| {
+            let burst = r.burst.is_some();
+            (r, (emoji, burst))
+        })
+        .unzip();
     let bar = ReactionsBar::new(shown).on_toggle(move |i, _, cx| match given.get(i).cloned() {
         Some((emoji, true)) => crate::popups::super_reaction::toggle(channel, id, emoji, cx),
         Some((emoji, false)) => act(cx, |core| async move { core.toggle_reaction(channel, id, emoji).await }),

@@ -224,7 +224,8 @@ impl Instance {
             own.unread &= !self.channel_settings(*id).muted;
             badge.add(own);
         }
-        let asked = self.relationships.values().filter(|r| r.kind == RelationshipKind::Incoming && !r.user_ignored).count();
+        let asked =
+            self.relationships.values().filter(|r| r.kind == RelationshipKind::Incoming && !r.user_ignored).count();
         badge.add(Badge { unread: asked > 0, mentions: asked as u32 });
         badge
     }

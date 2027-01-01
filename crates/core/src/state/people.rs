@@ -3,8 +3,7 @@
 use super::{Conversation, Instance, Locked, State};
 use std::cmp::Reverse;
 use turbocord_model::{
-    AvatarDecoration, Channel, ChannelKind, Guild, InstanceId, Key, Message, Nameplate, RoleColors,
-    Snowflake, User,
+    AvatarDecoration, Channel, ChannelKind, Guild, InstanceId, Key, Message, Nameplate, RoleColors, Snowflake, User,
 };
 
 /// The tag of a guild that someone shows beside their name.

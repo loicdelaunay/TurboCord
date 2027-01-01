@@ -157,7 +157,8 @@ async fn ignoring_someone_stays_between_us() {
     assert_eq!(a.expect("MESSAGE_CREATE").await["content"], "hello?");
     let ready = alice.connect().await.ready;
     assert_eq!(ready["relationships"][0]["user_ignored"], true);
-    let counted = ready["read_state"]["entries"].as_array().unwrap().iter().any(|e| e["id"] == dm && e["mention_count"] != 0);
+    let counted =
+        ready["read_state"]["entries"].as_array().unwrap().iter().any(|e| e["id"] == dm && e["mention_count"] != 0);
     assert!(!counted, "{}", ready["read_state"]);
 
     // No longer friends, she still ignores him.

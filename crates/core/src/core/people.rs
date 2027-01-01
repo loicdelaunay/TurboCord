@@ -50,12 +50,13 @@ impl Core {
     /// Gives our super reaction, or takes it back. Shown before the server agrees, as
     /// [`Self::toggle_reaction`]; its colours come with the event.
     pub async fn toggle_super_reaction(&self, channel: Key, message: Snowflake, emoji: Emoji) -> Result<()> {
-        let (allowed, mine) = self.read(|state| {
-            let item = state.message(channel, message)?;
-            let mine = item.message.reactions.iter().any(|r| r.me_burst && r.emoji.same(&emoji));
-            Some((state.super_reactions(channel, &item.message) == Some(Ok(())), mine))
-        })
-        .unwrap_or_default();
+        let (allowed, mine) = self
+            .read(|state| {
+                let item = state.message(channel, message)?;
+                let mine = item.message.reactions.iter().any(|r| r.me_burst && r.emoji.same(&emoji));
+                Some((state.super_reactions(channel, &item.message) == Some(Ok(())), mine))
+            })
+            .unwrap_or_default();
         // What takes a subscription is never asked for without one.
         if !allowed && !mine {
             return Err(Error::Client(turbocord_client::Error::Unsupported));

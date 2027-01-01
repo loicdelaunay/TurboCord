@@ -121,6 +121,24 @@ shapes, state layers, type scale and motion come from Material 3.
 - With several panes the member list stays as long as one of them has members: the panes must
   not move under the pointer when another one is clicked.
 
+## What people show
+
+- **Tag of a server**, after the name in messages, in the member list, below a voice channel and in
+  the profile: its little picture and its letters, in the quiet tone of a counter. The pointer over it
+  says which server it is when we are in it, and the profile leads there. Ours is chosen in the profile.
+- **Roles with several colours**: each letter takes its own, made readable on the surface like a
+  single one. It is still: nothing is drawn again. Mentions and the dots of roles keep the first colour.
+- **Around an avatar, behind a member**: they follow the setting of the animated pictures,
+  but are still in lists unless these always move. The moving version is only read once it has to move. What is behind a name fades before
+  reaching it. One switch of the features turns both off.
+- **Super reactions** have a chip of their own before the plain one, in the colours of the emoji. Sparks leave it
+  once, when one more comes while it is on screen, and never with the animations off. Without Nitro, the
+  entry of the menu says so and stays grey.
+- **Message requests**, below the friends: strangers who wrote, spam last. They have no badge and notify
+  nobody. Above the field, a bar accepts or deletes; until then nothing can be written.
+- **Ignoring**, above blocking in the menu of someone: their messages fold into a line, without a badge,
+  a notification or a ring. They are not told, and the settings list them beside the blocked people.
+
 ## Signing in
 
 One page, arranged like Discord's: the form (e-mail or phone number, password) on the left, the

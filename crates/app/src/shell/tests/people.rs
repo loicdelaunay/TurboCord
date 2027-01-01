@@ -8,6 +8,8 @@ fn someone_ignored_is_folded_and_the_menu_says_how_to_stop(cx: &mut TestAppConte
     let mut app = App::open(cx);
     let channel = app.channels[0];
     app.core.go(Location::Channel(channel));
+    // There is no desktop here to show one on.
+    app.core.update_settings(|s| s.notifications.enabled = false);
     let bob = app.guest("bob");
     let (guild, person) = (app.guild(), channel.with(bob.user));
     let sent = bob.core.send(Key::new(bob.id, channel.id), Outgoing::text("hello"));

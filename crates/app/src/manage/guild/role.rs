@@ -1,9 +1,6 @@
 //! One role: how it looks, what it allows, who has it.
 
-use super::{
-    is_official, permissions, role_colors,
-    roles::is_editable,
-};
+use super::{is_official, permissions, role_colors, roles::is_editable};
 use crate::{
     bridge::follow,
     i18n::{Translate, manage as t},
@@ -299,13 +296,11 @@ impl Editor {
             text_field("name", &self.name, cx.t(t::ROLE_NAME), cx).max_length(100).disabled(locked).into_any_element(),
             setting_group(
                 None,
-                [
-                    SettingRow::new(cx.t(t::ROLE_COLOR))
-                        .detail(cx.t(t::ROLE_COLOR_D))
-                        .control(colors)
-                        .below()
-                        .into_any_element(),
-                ]
+                [SettingRow::new(cx.t(t::ROLE_COLOR))
+                    .detail(cx.t(t::ROLE_COLOR_D))
+                    .control(colors)
+                    .below()
+                    .into_any_element()]
                 .into_iter()
                 .chain(shades)
                 .chain([
@@ -552,6 +547,7 @@ impl Drafted for Editor {
         (self.rgb, self.hoist, self.mentionable) = (known.color, known.hoist, known.mentionable);
         (self.permissions, self.mark) = (known.permissions, None);
         self.shades.reset(&self.known);
+        self.shades.rewrite(window, cx);
         cx.notify();
     }
 }

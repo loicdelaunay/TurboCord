@@ -412,9 +412,8 @@ impl Sidebar {
     fn private(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let m = *cx.ui().metrics();
         let wanted = self.find.read(cx).value().trim().to_lowercase();
-        let (waiting, asked) = cx.core().read(|s| {
-            (s.message_requests(None).len(), s.tabs().active().location.is_requests())
-        });
+        let (waiting, asked) =
+            cx.core().read(|s| (s.message_requests(None).len(), s.tabs().active().location.is_requests()));
         // Kept while it is shown, to say that none is left.
         let waiting = (waiting > 0 || asked).then(|| {
             let title = crate::i18n::people::REQUESTS;
@@ -623,8 +622,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
         Some(Shown {
             name: name.into(),
             avatar: images::conversation(instance, channel, side),
-            decoration: person
-                .and_then(|user| flair::decoration(s, instance, None, user, side, flair::Place::List)),
+            decoration: person.and_then(|user| flair::decoration(s, instance, None, user, side, flair::Place::List)),
             presence: person.map(|_| presence(status.map(|p| p.status))),
             detail: (!detail.is_empty()).then(|| detail.into()),
             call,

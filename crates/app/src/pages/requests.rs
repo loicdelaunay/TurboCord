@@ -166,8 +166,7 @@ impl Render for Requests {
         let waiting: Vec<_> = cx.core().read(|s| s.message_requests(None).into_iter().map(|c| c.key).collect());
         let page = div().flex().flex_col().size_full();
         if waiting.is_empty() {
-            return page
-                .child(EmptyState::new(Glyph::Mail, cx.t(t::NO_REQUEST)).detail(cx.t(t::NO_REQUEST_DETAIL)));
+            return page.child(EmptyState::new(Glyph::Mail, cx.t(t::NO_REQUEST)).detail(cx.t(t::NO_REQUEST_DETAIL)));
         }
         let text = div()
             .flex_none()

@@ -97,7 +97,10 @@ impl Members {
                 batch.has(Change::Typing(key))
                     || batch.any(|c| matches!(c, Change::Members(g) | Change::Guild(g) if g.instance == key.instance))
             });
-            if mine || batch.has(Change::Presence) || batch.has(Change::Tabs) || batch.has(Change::PrivateChannels)
+            if mine
+                || batch.has(Change::Presence)
+                || batch.has(Change::Tabs)
+                || batch.has(Change::PrivateChannels)
                 || batch.has(Change::Settings)
             {
                 cx.notify();
