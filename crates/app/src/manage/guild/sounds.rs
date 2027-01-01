@@ -124,7 +124,7 @@ impl Sounds {
         let change = ours.then(|| {
             [
                 small("edit", Glyph::Edit, l::EDIT_SOUND).on_click(move |_, window, cx| {
-                    Editor::open(guild, Sound::Known(edited.clone()), window, cx);
+                    Editor::open(guild, Sound::Known(Box::new(edited.clone())), window, cx);
                 }),
                 small("delete", Glyph::Delete, d::DELETE)
                     .tone(Tone::Danger)
@@ -212,7 +212,7 @@ impl Render for Sounds {
             .w_full()
             .gap(field_gap(cx))
             .child(hint(cx.t(l::SOUNDS_INTRO)))
-            .child(div().flex().children(add))
+            .child(div().flex().children(add.map(|add| div().debug_selector(|| "add-sound".into()).child(add))))
             .child(heading(l::sounds_used(cx.lang(), sounds.len(), most)))
             .child(div().flex().flex_wrap().gap(px(m.gap)).children(tiles))
             .children(empty)
@@ -252,7 +252,7 @@ impl New {
 
 enum Sound {
     New(New),
-    Known(SoundboardSound),
+    Known(Box<SoundboardSound>),
 }
 
 /// The name, the emoji and the volume of a sound, new or not.

@@ -144,7 +144,7 @@ impl State {
         guild.channels.get(&channel.id).filter(|c| c.kind == ChannelKind::Stage)?;
         let allowed = instance.permissions(channel.id);
         let there = guild.voice.values().filter(|v| v.channel_id == Some(channel.id));
-        let mut parts: BTreeMap<Part, Vec<(Option<&str>, String, Snowflake)>> = BTreeMap::new();
+        let mut parts = BTreeMap::<Part, Vec<_>>::new();
         for state in there {
             let part = Part::of(state);
             let asked = state.request_to_speak_timestamp.as_deref().filter(|_| part == Part::Asking);

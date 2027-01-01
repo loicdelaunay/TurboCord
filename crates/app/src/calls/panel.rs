@@ -140,6 +140,10 @@ impl CallPanel {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let shown = cx.core().read(|s| shown(s, cx.lang()));
+        // To know whether there is a soundboard: asked once.
+        if let Some(shown) = &shown {
+            cx.core().load_sounds(shown.channel.instance);
+        }
         if shown != self.shown {
             // Kept as it is drawn.
             cx.notify();
@@ -304,11 +308,13 @@ fn buttons(show: Option<(bool, bool)>, sounds: bool, cx: &App) -> Div {
             .on_click(move |_, _, cx| run(cx))
     };
     let board = sounds.then(|| {
-        IconBtn::new("panel-soundboard", Glyph::Soundboard, cx.t(live::SOUNDBOARD))
-            .size(m.touch_target.min(32.0))
-            .icon_size(m.icon_small)
-            .tone(Tone::Tonal)
-            .on_click(|e, window, cx| soundboard::open(e.position(), window, cx))
+        div().debug_selector(|| "panel-soundboard".into()).child(
+            IconBtn::new("panel-soundboard", Glyph::Soundboard, cx.t(live::SOUNDBOARD))
+                .size(m.touch_target.min(32.0))
+                .icon_size(m.icon_small)
+                .tone(Tone::Tonal)
+                .on_click(|e, window, cx| soundboard::open(e.position(), window, cx)),
+        )
     });
     let shown = show.map(|(camera, sharing)| {
         let (eye, eye_label) = match camera {

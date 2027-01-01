@@ -696,7 +696,7 @@ impl Composer {
     // ---- Voice messages ----
 
     /// Opens the microphone. What is written stays for later: a voice message holds nothing else.
-    fn record(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn record(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.may_post(cx).is_none() || self.recording.is_some() || self.command.is_some() {
             return;
         }

@@ -28,6 +28,9 @@ use turbocord_translate::{Failure, Language, State as Pack};
 
 mod accounts;
 mod calls;
+mod live;
+#[path = "../../../core/tests/calls/pretend.rs"]
+mod pretend;
 
 const PASSWORD: &str = "correct horse battery";
 

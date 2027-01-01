@@ -4,6 +4,7 @@ use super::listen::BEAT;
 use crate::{
     calls, format,
     i18n::{Text, Translate, calls as c, live as t},
+    keys::Escape,
     overlay,
     shared::AppExt,
 };
@@ -189,7 +190,6 @@ impl Recording {
 
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "escape" => cx.emit(Wish::Discard),
             "enter" if self.can_send() => cx.emit(Wish::Send),
             "space" => match &self.stage {
                 Stage::Live(..) => self.stop(cx),
@@ -216,6 +216,8 @@ impl Render for Recording {
             .debug_selector(|| "recording".into())
             .key_context("Recording")
             .track_focus(&self.focus)
+            // That of the window would mark the channel read.
+            .on_action(cx.listener(|_, _: &Escape, _, cx| cx.emit(Wish::Discard)))
             .on_key_down(cx.listener(Self::key))
             .flex()
             .flex_1()

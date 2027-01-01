@@ -32,13 +32,13 @@ texts! {
     SOUNDBOARD = "Soundboard" | "Soundboard";
     SEARCH_SOUNDS = "Search for a sound" | "Rechercher un son";
     FAVOURITE_SOUNDS = "Favourites" | "Favoris";
-    DEFAULT_SOUNDS = "Sounds of everybody" | "Sons pour tous";
+    DEFAULT_SOUNDS = "Default sounds" | "Sons par défaut";
     NO_SOUND = "No sound of that name" | "Aucun son de ce nom";
     NO_SOUNDS = "No sound yet" | "Aucun son pour l’instant";
     PREVIEW = "Listen for yourself" | "Écouter pour vous seul";
     ADD_FAVOURITE = "Add to favourites" | "Ajouter aux favoris";
     REMOVE_FAVOURITE = "Remove from favourites" | "Retirer des favoris";
-    SOUNDBOARD_VOLUME = "Volume of the sounds" | "Volume des sons";
+    SOUNDBOARD_VOLUME = "Soundboard volume" | "Volume du soundboard";
     SOUNDBOARD_VOLUME_DETAIL = "Of those that people play in a call, yours included. At zero, you hear none." | "De ceux que l’on joue dans un appel, vous compris. À zéro, vous n’en entendez aucun.";
     SOUNDS_FORBIDDEN = "You are not allowed to play sounds in this channel." | "Vous n’avez pas le droit de jouer des sons dans ce salon.";
     SOUNDS_SILENCED = "A moderator muted you: you cannot play sounds for now." | "Un modérateur a coupé votre micro : vous ne pouvez pas jouer de sons pour l’instant.";

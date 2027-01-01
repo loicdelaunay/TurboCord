@@ -110,6 +110,26 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   Les volets utilisent Ctrl+\, Ctrl+Maj+\, Ctrl+Maj+W, et Alt+Maj avec les flèches gauche et
   droite, Page précédente et Page suivante.
 
+## Messages vocaux, statuts, sons et conférences
+
+- **Message vocal** : le micro du champ de message, là où l'on peut envoyer des fichiers et où le salon le
+  permet ; dans le (+) d'un volet étroit. Le champ devient l'enregistrement : abandonner, un point rouge, la
+  durée, le niveau au fur et à mesure, arrêter, envoyer. Une fois arrêté, il s'écoute. Espace arrête ou écoute,
+  Entrée envoie, Échap abandonne. Aller ailleurs l'arrête, et il attend dans sa conversation. Le micro n'est
+  ouvert que pendant ce temps. Les personnes en appel l'entendent aussi, sauf si notre micro y est coupé, et
+  le champ le dit.
+- **Ceux que l'on reçoit** se lisent sur place ; un clic sur le tracé va à cet endroit. Un seul se lit à la
+  fois, par les haut-parleurs de l'appel s'il y en a un.
+- **Statut d'un salon vocal** : une ligne sous son nom, dans la barre latérale et sur sa page, et à la place
+  du sujet dans l'en-tête. Qui peut le changer clique dessus sur la page, ou passe par le menu du salon.
+- **Soundboard** : un bouton parmi ceux d'un appel, seulement là où le serveur en a un. Les favoris d'abord,
+  puis les sons de ce serveur, ceux des autres et ceux de tout le monde, une recherche, et leur volume ici.
+  Sur un son : l'écouter seul, et l'étoile. Ce qui ne peut pas être joué est estompé et dit pourquoi, Nitro
+  compris. Les sons d'un serveur se gèrent dans ses paramètres, après les autocollants.
+- **Conférence** : son sujet et à qui elle s'adresse en haut, ceux qui parlent comme dans tout appel, et le
+  public au-dessous, mains levées d'abord. Qui écoute a une main à lever au lieu d'un micro, et ne parle
+  qu'après avoir accepté. Le menu d'une personne permet aux modérateurs de l'inviter ou de la renvoyer.
+
 ## Volets
 
 - Chaque volet a sa propre barre d'onglets, son en-tête, son contenu et son champ de message. La

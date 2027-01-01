@@ -103,6 +103,25 @@ shapes, state layers, type scale and motion come from Material 3.
   Panes use Ctrl+\, Ctrl+Shift+\, Ctrl+Shift+W, and Alt+Shift with the left and right arrows,
   Page Up and Page Down.
 
+## Voice messages, statuses, sounds and stages
+
+- **Voice message**: the microphone of the message field, where files may be sent and the channel allows
+  it; in the (+) of a narrow pane. The field becomes the recording: give up, a red dot, the time, the level
+  as it comes, stop, send. Once stopped it can be listened to. Space stops or listens, Enter sends, Escape
+  gives up. Going elsewhere stops it, and it waits in its conversation. The microphone is only open
+  meanwhile. People in a call hear it too, unless our microphone is off there, and the field says so.
+- **Received ones** play where they are; a click on the shape goes there. One plays at a time, through
+  the speakers of the call if there is one.
+- **Status of a voice channel**: a line under its name, in the sidebar and on its page, and instead of
+  the topic in the header. Who may change it clicks it on the page or uses the menu of the channel.
+- **Soundboard**: a button among those of a call, only where the server has one. Favourites first, then the
+  sounds of this server, of the others and of everybody, a search field, and how loud they are here. On a
+  sound: listen alone, and the star. What cannot be played is dimmed and says why, Nitro included. The sounds of a
+  server are managed in its settings, after the stickers.
+- **Stage**: its topic and who it is for on top, those who speak as in any call, and the audience below,
+  raised hands first. Who listens has a hand to raise instead of a microphone, and speaks only after
+  accepting. The menu of a person lets moderators invite them or send them back.
+
 ## Panes
 
 - Each pane has its own tab strip, header, content and message field. The rail, the sidebar,

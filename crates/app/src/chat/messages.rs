@@ -27,7 +27,7 @@ use turbocord_core::{
     Change, ChatSettings, Key, PaneId, Snowflake,
     state::{Item, LoadFailure},
 };
-use turbocord_model::{ChannelKind, MessageKind};
+use turbocord_model::{ChannelKind, MessageFlags, MessageKind};
 use turbocord_plugin_host::Target;
 use turbocord_ui::{
     Metrics, UiExt,
@@ -368,6 +368,7 @@ impl Messages {
             m.author.id == me
                 && written
                 && m.webhook_id.is_none()
+                && !m.flags.contains(MessageFlags::IS_VOICE_MESSAGE)
                 && r.item.deleted_at.is_none()
                 && !r.item.is_pending()
         };

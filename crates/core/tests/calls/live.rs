@@ -47,7 +47,7 @@ impl Person {
 /// a moment. A sound is short, and a busy computer may look too late.
 fn strongest(ear: &Ear, tone: f32, since: Duration) -> f32 {
     let played = ear.played(ear.time() - since);
-    let parts = played.chunks_exact(4800).map(|part| {
+    let parts = played.as_chunks::<4800>().0.iter().map(|part| {
         let turn = tone * std::f32::consts::TAU / 48_000.0;
         let (sine, cosine) = part.iter().enumerate().fold((0.0, 0.0), |(sine, cosine), (at, sample)| {
             (sine + sample * (at as f32 * turn).sin(), cosine + sample * (at as f32 * turn).cos())

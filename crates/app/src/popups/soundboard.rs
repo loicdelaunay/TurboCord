@@ -221,6 +221,7 @@ impl Soundboard {
 
     fn tile(&self, tile: &Tile, (width, height): (f32, f32), cx: &Context<Self>) -> AnyElement {
         let m = cx.ui().metrics();
+        let (radius, muted) = (cx.ui().radius(10.0), color(ColorRole::ON_SURFACE_VARIANT));
         let (sound, usable) = (tile.key, self.refused.is_none() && tile.locked.is_none());
         let mark = match &tile.emoji {
             Mark::Unicode(emoji) => turbocord_ui::base::emoji_glyph(emoji.clone(), 20.0, cx).into_any_element(),
@@ -231,7 +232,7 @@ impl Soundboard {
         };
         let group = SharedString::from("sound");
         // Small ones: the whole tile plays.
-        let small = |id: &'static str, glyph, label: SharedString, shown: bool| {
+        let small = |id: &'static str, glyph, label: SharedString| {
             div()
                 .id(id)
                 .role(Role::Button)
@@ -240,7 +241,6 @@ impl Soundboard {
                 .rounded_full()
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .hover(|s| s.bg(tint(ColorRole::ON_SURFACE, 0.14)).text_color(color(ColorRole::ON_SURFACE)))
-                .when(!shown, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
                 .tooltip(tip(label))
                 .child(icon(glyph, px(15.0)))
         };
@@ -248,21 +248,21 @@ impl Soundboard {
             true => (Glyph::StarFill, t::REMOVE_FAVOURITE),
             false => (Glyph::Star, t::ADD_FAVOURITE),
         };
-        let star = small("star", star, cx.t(label), tile.favourite).on_click(move |_, _, cx| {
+        let star = small("star", star, cx.t(label)).on_click(move |_, _, cx| {
             cx.stop_propagation();
             cx.core().toggle_favourite_sound(sound);
         });
-        let listen = small("preview", Glyph::Headphones, cx.t(t::PREVIEW), false).on_click(cx.listener(
-            move |this, _, _, cx| {
+        let listen =
+            small("preview", Glyph::Headphones, cx.t(t::PREVIEW)).on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.listen(sound, cx);
-            },
-        ));
+            }));
         let why = tile.locked.or(self.refused).map(|why| cx.t(why));
         div()
             .id(("sound", sound.id.0))
             .debug_selector(move || format!("sound-{}", sound.id))
             .group(group.clone())
+            .relative()
             .role(Role::Button)
             .aria_label(tile.name.clone())
             .flex()
@@ -272,8 +272,8 @@ impl Soundboard {
             .h(px(height))
             .gap(px(m.gap * 0.5))
             .pl(px(m.gap))
-            .pr(px(2.0))
-            .rounded(cx.ui().radius(10.0))
+            .pr(px(m.gap * 0.75))
+            .rounded(radius)
             .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
             .child(div().flex_none().when(!usable, |d| d.opacity(0.45)).child(mark))
             .child(
@@ -285,8 +285,24 @@ impl Soundboard {
                     .when(!usable, |d| d.opacity(0.45))
                     .child(tile.name.clone()),
             )
-            .child(listen)
-            .child(star)
+            .children(tile.favourite.then(|| icon(Glyph::StarFill, px(13.0)).text_color(muted)))
+            // Over the name, which needs the whole width.
+            .child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .px(px(2.0))
+                    .rounded(radius)
+                    .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .child(listen)
+                    .child(star),
+            )
             .map(|d| match why.filter(|_| !usable) {
                 Some(why) => d.aria_description(why.clone()).tooltip(tip(why)),
                 None => d
@@ -349,7 +365,15 @@ impl Render for Soundboard {
                 cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                     range
                         .map(|i| {
-                            let line = div().flex().items_end().w_full().h(px(height + gap)).pb(px(gap)).gap(px(gap));
+                            // A favourite is there twice.
+                            let line = div()
+                                .id(("row", i))
+                                .flex()
+                                .items_end()
+                                .w_full()
+                                .h(px(height + gap))
+                                .pb(px(gap))
+                                .gap(px(gap));
                             match &rows[i] {
                                 Row::Title(title) => line.child(
                                     div().truncate().type_scale(Type::Label).text_color(muted).child(title.clone()),

@@ -288,7 +288,7 @@ impl Inner {
             let own = effect.sound_volume.or_else(|| state.sound(sound).map(|s| s.volume)).unwrap_or(1.0);
             own.clamp(0.0, 1.0) * state.settings.voice.soundboard.clamp(0.0, 2.0)
         };
-        if !(volume > 0.0) {
+        if volume.is_nan() || volume <= 0.0 {
             return;
         }
         let inner = self.clone();
