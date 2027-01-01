@@ -5,6 +5,7 @@ use crate::{
     shared::AppExt,
 };
 use gpui_kit::{App, Global, SharedString, Window, WindowAppearance};
+use serde::{Deserialize, Serialize};
 use turbocord_core::{Animations, Appearance, Settings};
 use turbocord_theme::{self as theme, Library, Source, Theme};
 use turbocord_ui::{
@@ -12,6 +13,25 @@ use turbocord_ui::{
     media::Animate,
     theme::{ColorRole, MessageLayout, Variant, set_metrics, set_strings, set_theme},
 };
+
+/// What the user made of the panels, without the zoom. `None` is the width of the density.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sizes {
+    pub sidebar: Option<f32>,
+    pub members: Option<f32>,
+    /// The list of members is reduced to their avatars.
+    pub faces: bool,
+    /// The messages of a voice channel are beside its people.
+    pub voice_chat: bool,
+}
+
+impl Sizes {
+    fn apply(self, m: &theme::Metrics) -> theme::Metrics {
+        let members = if self.faces { m.avatar_list + m.gap * 3.0 } else { self.members.unwrap_or(m.members_width) };
+        theme::Metrics { sidebar_width: self.sidebar.unwrap_or(m.sidebar_width), members_width: members, ..*m }
+    }
+}
 
 /// Themes that can be chosen, and the density of the moment.
 pub struct Look {
@@ -22,6 +42,7 @@ pub struct Look {
     locale: String,
     density: theme::Density,
     animate: Animate,
+    sizes: Sizes,
 }
 
 impl Global for Look {}
@@ -60,7 +81,7 @@ impl Look {
         }
         Wanted {
             theme: look,
-            metrics: metrics(density.metrics(), zoom),
+            metrics: metrics(&self.sizes.apply(density.metrics()), zoom),
             density,
             lang: i18n::choose(settings.language, &self.locale),
             animate: match settings.animations {
@@ -105,10 +126,22 @@ pub fn animate(cx: &App) -> Animate {
     cx.global::<Look>().animate
 }
 
+pub fn sizes(cx: &App) -> Sizes {
+    cx.global::<Look>().sizes
+}
+
+/// Shows the panels at other sizes. They are kept by [`crate::interface`].
+pub fn set_sizes(sizes: Sizes, window: &mut Window, cx: &mut App) {
+    if self::sizes(cx) != sizes {
+        cx.global_mut::<Look>().sizes = sizes;
+        apply(window, cx);
+    }
+}
+
 /// Zoomed metrics of the density in use, for the layout of the panels.
 pub fn panel_metrics(cx: &App) -> theme::Metrics {
     let zoom = cx.core().read(|s| f32::from(s.settings.zoom.clamp(50, 200)) / 100.0);
-    let m = *current_density(cx).metrics();
+    let m = sizes(cx).apply(current_density(cx).metrics());
     theme::Metrics {
         rail_width: m.rail_width * zoom,
         sidebar_width: m.sidebar_width * zoom,
@@ -132,6 +165,7 @@ pub fn init(library: Library, cx: &mut App) {
         locale: i18n::system_locale(),
         density: theme::Density::Normal,
         animate: Animate::default(),
+        sizes: crate::interface::read(cx.core()).panels,
     };
     let settings = cx.core().read(|s| s.settings.clone());
     let wanted = look.wanted(&settings, is_dark(cx.window_appearance()), None);
@@ -186,6 +220,7 @@ pub fn metrics(m: &theme::Metrics, zoom: f32) -> Metrics {
         sidebar_width: m.sidebar_width * zoom,
         members_width: m.members_width * zoom,
         header_height: m.header_height * zoom,
+        tabs_min_height: if crate::shell::chrome::is_bare() { crate::shell::chrome::HEIGHT } else { 26.0 },
         channel_row: m.channel_row * zoom,
         member_row: m.member_row * zoom,
         list_row: m.list_row * zoom,
@@ -251,6 +286,7 @@ mod tests {
             locale: "fr-FR".into(),
             density: theme::Density::Normal,
             animate: Animate::Always,
+            sizes: Sizes::default(),
         }
     }
 

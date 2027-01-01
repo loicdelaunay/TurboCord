@@ -3,11 +3,11 @@
 use super::{CallStatus, Connection, Fx, Instance, Notification, NotificationKind, State};
 use crate::{Change, Key, Notice};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     time::{Duration, Instant},
 };
 use turbocord_audio::Ring;
-use turbocord_model::{ChannelKind, InstanceId, Snowflake, Status, VoiceState, gateway};
+use turbocord_model::{ChannelKind, InstanceId, Permissions, Snowflake, Status, VoiceState, gateway};
 
 /// A server says when to stop, sooner than this. One that does not must not ring for ever.
 const LONGEST: Duration = Duration::from_secs(60);
@@ -52,6 +52,37 @@ impl State {
             Some(guild) => guild.voice.values().filter(|v| v.channel_id == Some(channel.id)).collect(),
             None => instance.calls.get(&channel.id).into_iter().flat_map(|call| call.people.values()).collect(),
         }
+    }
+
+    /// The voice channels of a guild where there is someone, among those we can see, from top to
+    /// bottom.
+    pub fn talking_in(&self, guild: Key) -> Vec<(Key, Vec<&VoiceState>)> {
+        let Some(known) = self.guild(guild).filter(|g| !g.voice.is_empty()) else { return Vec::new() };
+        let mut places: HashMap<Snowflake, Vec<&VoiceState>> = HashMap::new();
+        for voice in known.voice.values() {
+            places.entry(voice.channel_id.unwrap_or_default()).or_default().push(voice);
+        }
+        let seen = |id: &Snowflake| self.permissions(guild.with(*id)).contains(Permissions::VIEW_CHANNEL);
+        let mut places: Vec<_> = places.into_iter().filter(|(id, _)| seen(id)).collect();
+        places.sort_by_key(|(id, _)| (known.channels.get(id).map(|c| c.position), *id));
+        places.into_iter().map(|(id, people)| (guild.with(id), people)).collect()
+    }
+
+    /// Whether we are in a voice channel of that guild, with this application or another one.
+    pub fn is_talking_in(&self, guild: Key) -> bool {
+        let elsewhere = || {
+            let instance = self.instance(guild.instance)?;
+            Some(instance.guilds.get(&guild.id)?.voice.contains_key(&instance.me.id))
+        };
+        self.call.as_ref().is_some_and(|call| call.guild == Some(guild)) || elsewhere() == Some(true)
+    }
+
+    /// Who is in the voice channels of a guild without anything having named them.
+    pub(crate) fn strangers_in_voice(&self, guild: Key) -> Option<Vec<Snowflake>> {
+        let instance = self.instance(guild.instance)?;
+        let there = instance.guilds.get(&guild.id)?.voice.keys().copied();
+        let strangers: Vec<_> = there.filter(|id| !instance.users.contains_key(id)).collect();
+        (!strangers.is_empty()).then_some(strangers)
     }
 
     pub fn voice_state(&self, channel: Key, user: Snowflake) -> Option<&VoiceState> {

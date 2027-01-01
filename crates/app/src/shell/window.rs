@@ -25,11 +25,18 @@ fn open(cx: &mut App, ready: impl FnOnce(&mut App) + 'static) {
         return ready(cx);
     }
     let screens: Vec<_> = cx.displays().iter().map(|d| d.visible_bounds()).collect();
-    let saved = interface::read(cx.core()).window.and_then(|w| w.restore(&screens));
-    let bounds = saved.unwrap_or_else(|| interface::first_place(cx.primary_display().map(|d| d.visible_bounds())));
+    let bare = super::chrome::decide(&cx.core().read(|s| s.settings.clone()));
+    let frame = interface::frame(bare);
+    let saved = interface::read(cx.core()).window.and_then(|w| w.restore(&screens, frame));
+    let bounds =
+        saved.unwrap_or_else(|| interface::first_place(cx.primary_display().map(|d| d.visible_bounds()), frame));
     let options = WindowOptions {
         window_bounds: Some(bounds),
-        titlebar: Some(TitlebarOptions { title: Some("TurboCord".into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions {
+            title: Some("TurboCord".into()),
+            appears_transparent: bare && super::chrome::AVAILABLE,
+            ..Default::default()
+        }),
         app_id: Some(APP_ID.into()),
         window_min_size: Some(size(px(320.0), px(320.0))),
         ..Default::default()

@@ -102,6 +102,8 @@ pub fn open(tx: &mut Tx, token: &str, capabilities: u64, presence: Option<(Statu
         // Those in a voice channel are shown before the member list is asked for.
         merged_members: ready.guilds.iter().map(|g| people_in_voice(tx, g.as_ref())).collect::<Result<_>>()?,
         lazy_private_channels: Vec::new(),
+        // Said in the guilds of `READY`.
+        guilds: Vec::new(),
     };
 
     let session = Arc::new(Session::new(ready.session_id.clone(), me, login.id));

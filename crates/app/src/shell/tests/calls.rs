@@ -191,6 +191,39 @@ fn a_click_joins_and_another_one_moves(cx: &mut TestAppContext) {
     assert!(app.bounds("call-panel").is_none());
 }
 
+/// The messages of a voice channel, written without leaving the call.
+#[gpui_kit::test]
+fn a_voice_channel_is_written_in_too(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let lounge = app.make("Lounge", Default::default());
+    app.click(&row(lounge), Modifiers::none());
+    app.connected(lounge);
+    assert!(app.bounds("voice-chat").is_none());
+    let guild = app.guild();
+    assert!(app.core.read(|s| s.is_talking_in(guild)));
+    assert_eq!(
+        app.core.read(|s| s.talking_in(guild).iter().map(|(c, who)| (*c, who.len())).collect::<Vec<_>>()),
+        [(lounge, 1)]
+    );
+
+    let shell = app.shell.clone();
+    app.cx.update(|window, cx| shell.update(cx, |shell, cx| shell.toggle_voice_chat(window, cx)));
+    assert!(app.bounds("voice-chat").is_some() && app.bounds("voice-page").is_some());
+    app.press("h e l l o enter");
+    app.until(|s| {
+        s.messages(lounge).is_some_and(|w| w.iter().any(|i| !i.is_pending() && i.message.content == "hello"))
+    });
+    assert_eq!(app.call(), Some(lounge));
+    // It stays for the next voice channel, and leaves the other ones alone.
+    app.core.go(Location::Channel(app.channels[0]));
+    assert!(app.bounds("voice-chat").is_none());
+    app.core.go(Location::Channel(lounge));
+    assert!(app.bounds("voice-chat").is_some());
+    app.cx.update(|window, cx| shell.update(cx, |shell, cx| shell.toggle_voice_chat(window, cx)));
+    assert!(app.bounds("voice-chat").is_none() && app.bounds("voice-page").is_some());
+}
+
 #[gpui_kit::test]
 fn what_prevents_a_call_is_explained(cx: &mut TestAppContext) {
     let mut app = App::open(cx);

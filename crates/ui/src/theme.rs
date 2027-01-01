@@ -86,6 +86,8 @@ pub struct Metrics {
     pub sidebar_width: f32,
     pub members_width: f32,
     pub header_height: f32,
+    /// The least height of the tabs: they may hold the buttons of the window.
+    pub tabs_min_height: f32,
     pub channel_row: f32,
     pub member_row: f32,
     /// A row of menus, settings and pickers.
@@ -117,6 +119,7 @@ impl Default for Metrics {
             sidebar_width: 248.0,
             members_width: 240.0,
             header_height: 48.0,
+            tabs_min_height: 26.0,
             channel_row: 34.0,
             member_row: 42.0,
             list_row: 40.0,

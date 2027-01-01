@@ -121,6 +121,19 @@ shapes, state layers, type scale and motion come from Material 3.
 - With several panes the member list stays as long as one of them has members: the panes must
   not move under the pointer when another one is clicked.
 
+## Window and panels
+
+- **No title bar on Windows.** The tabs are the first line of the window: their empty part moves it, and
+  the buttons of the window are at their end. A bar of its own comes back above a page, a banner or a
+  warning. **Settings › Appearance** gives back the bar of the system, which macOS and Linux keep.
+- **The edges of the channels and of the members are dragged** to change their width; a double click
+  gives back the usual one. Made small, the members are reduced to their avatars, then hidden.
+- **The members have three states**: the whole list, only the avatars (the pointer over one says who it
+  is and what they do), or a button against the edge to have them back.
+- **The servers where people talk have a sign**, green where we are. The pointer over it says who is in
+  which channel, among the channels we can see.
+- **A voice channel has its messages too**: a button of its header shows them beside the people.
+
 ## Signing in
 
 One page, arranged like Discord's: the form (e-mail or phone number, password) on the left, the

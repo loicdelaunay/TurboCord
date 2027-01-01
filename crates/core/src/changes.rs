@@ -45,6 +45,8 @@ pub enum Change {
     /// of private conversations, whether they ring here or not. Who comes and goes in the channels of a
     /// guild is a [`Self::Channels`].
     Call,
+    /// Who is in the voice channels of any guild, for the rail.
+    Voice,
     /// The keyring stopped or started working.
     Secrets,
 }

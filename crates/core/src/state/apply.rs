@@ -14,7 +14,7 @@ use turbocord_client::Page;
 use turbocord_model::{
     gateway::{
         ChannelUnread, GuildDelete, MemberListItem, MemberListUpdate, ReactionEvent, Ready, ReadySupplemental, Session,
-        Suggestions, ThreadListSync, TypingStart, VideoLimits,
+        Suggestions, SupplementalGuild, ThreadListSync, TypingStart, VideoLimits,
     },
     *,
 };
@@ -728,8 +728,12 @@ impl State {
             // ---- People ----
             Event::TypingStart(t) => return self.typing_started(id, *t, fx),
             Event::PresenceUpdate(p) => return self.presence_changed(id, p, fx),
-            Event::UserUpdate(user) => {
+            Event::UserUpdate(mut user) => {
                 if user.id == instance.me.id {
+                    // Without what did not change: the plan decides which emoji can be used.
+                    user.premium_type = user.premium_type.or(instance.me.premium_type);
+                    user.mfa_enabled = user.mfa_enabled.or(instance.me.mfa_enabled);
+                    user.email = user.email.take().or(instance.me.email.take());
                     instance.me = *user;
                     fx.change(Change::Instances);
                 } else if instance.users.contains_key(&user.id) {
@@ -800,6 +804,10 @@ impl State {
                 // What a moderator does to us shows wherever we look.
                 if visible && voice.user_id == instance.me.id {
                     fx.change(Change::Call);
+                }
+                let before = guild.voice.get(&voice.user_id).and_then(|v| v.channel_id);
+                if visible && before != voice.channel_id {
+                    fx.change(Change::Voice);
                 }
                 match voice.channel_id {
                     Some(_) => _ = guild.voice.insert(voice.user_id, voice),
@@ -1267,6 +1275,20 @@ impl Instance {
             for member in members {
                 guild.learn_member(member, &mut self.users);
             }
+        }
+        for SupplementalGuild { id, voice_states } in supplement.guilds {
+            let key = self.key(id);
+            let Some(guild) = self.guilds.get_mut(&id) else { continue };
+            if voice_states.is_empty() {
+                continue;
+            }
+            for voice in voice_states.into_iter().filter(|v| v.channel_id.is_some()) {
+                // What came since then is newer.
+                guild.voice.entry(voice.user_id).or_insert(VoiceState { guild_id: Some(id), ..voice });
+            }
+            fx.changes.extend([Change::Channels(key), Change::Voice]);
+            // Some of them may have to be asked about.
+            fx.work.push(Work::Sync);
         }
         for channel in supplement.lazy_private_channels {
             let channel = private(channel, &mut self.users, self.me.id);

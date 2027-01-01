@@ -72,6 +72,10 @@ pub struct Setting {
     pub active: bool,
     /// Docked on its right, under the header: only next to a single pane.
     pub beside: Vec<(AnyView, f32)>,
+    /// At the end of its tabs, under the buttons of the window.
+    pub trailing: f32,
+    /// Its tabs take the place of a title bar.
+    pub moves_window: bool,
 }
 
 pub struct Pane {
@@ -83,6 +87,8 @@ pub struct Pane {
     center: Center,
     /// The call of the conversation on screen, above its messages.
     call: Option<Entity<VoicePage>>,
+    /// The messages of a voice channel are beside its people.
+    voice_chat: bool,
     location: Location,
     setting: Setting,
     /// Where what is being dragged over it would go.
@@ -117,6 +123,7 @@ impl Pane {
             composer,
             center: Center::Nothing,
             call: None,
+            voice_chat: false,
             location: Location::default(),
             setting: Setting::default(),
             landing: None,
@@ -152,7 +159,7 @@ impl Pane {
     }
 
     pub fn is_chat(&self) -> bool {
-        matches!(self.center, Center::Chat)
+        matches!(self.center, Center::Chat) || (self.voice_chat && matches!(self.center, Center::Voice(_)))
     }
 
     /// Whether the keyboard is somewhere in it.
@@ -214,8 +221,11 @@ impl Pane {
                 Kind::Nothing => Center::Nothing,
             };
         }
-        if !same || self.location != location {
+        let voice_chat = crate::look::sizes(cx).voice_chat;
+        if !same || self.location != location || self.voice_chat != voice_chat {
             self.location = location;
+            self.voice_chat = voice_chat;
+            self.header.update(cx, |_, cx| cx.notify());
             cx.notify();
         }
         self.follow_call(cx);
@@ -240,9 +250,9 @@ impl Pane {
         if self.setting == setting {
             return;
         }
-        let Setting { narrow, members_docked, width, several, active, .. } = setting;
+        let Setting { narrow, members_docked, width, several, active, trailing, moves_window, .. } = setting;
         self.header.update(cx, |h, cx| h.set_layout(narrow, members_docked, width, cx));
-        self.tabs.update(cx, |t, cx| t.arrange(several && !active, cx));
+        self.tabs.update(cx, |t, cx| t.arrange(several && !active, trailing, moves_window, cx));
         self.setting = setting;
         cx.notify();
     }
@@ -317,11 +327,31 @@ impl Pane {
         match &self.center {
             Center::Friends(page) => page.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
             Center::Forum(page) => page.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
-            Center::Voice(page) => page.clone().into_any_element(),
+            Center::Voice(page) if !self.voice_chat => page.clone().into_any_element(),
+            Center::Voice(page) => {
+                // The people above the messages where both do not fit side by side.
+                let wide = self.setting.width >= 720.0 * cx.ui().metrics().text_scale;
+                let people = div().min_w_0().min_h_0().child(page.clone());
+                let messages = div()
+                    .debug_selector(|| "voice-chat".into())
+                    .flex_none()
+                    .bg(color(ColorRole::SURFACE))
+                    .border_color(color(ColorRole::OUTLINE_VARIANT))
+                    .child(self.conversation(None, cx));
+                let place = div().flex().size_full();
+                match wide {
+                    true => place
+                        .child(people.flex_1().h_full())
+                        .child(messages.w(relative(0.4)).min_w(px(320.0)).max_w(px(520.0)).h_full().border_l_1()),
+                    false => place
+                        .flex_col()
+                        .child(people.w_full().h(relative(0.38)).flex_none())
+                        .child(messages.w_full().flex_1().min_h_0().border_t_1()),
+                }
+                .into_any_element()
+            }
             Center::Nothing => crate::pages::nothing(cx).into_any_element(),
             Center::Chat => {
-                // Views are only cached with a known size: the field tells its own.
-                let height = self.composer.read(cx).height();
                 // The messages keep the larger part, the people enough to be recognised.
                 let call = self.call.as_ref().map(|page| {
                     div()
@@ -338,29 +368,36 @@ impl Pane {
                         .bg(color(ColorRole::SURFACE_CONTAINER_LOWEST))
                         .child(page.clone())
                 });
-                div()
-                    .id("chat")
-                    .on_drag_move(cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
-                        // A menu or a dialog is in front of the field.
-                        let here = event.bounds.contains(&event.event.position) && !crate::overlay::is_open(cx);
-                        let landing = here.then_some(Zone::Whole);
-                        if this.landing != landing {
-                            this.landing = landing;
-                            cx.notify();
-                        }
-                    }))
-                    // Dropped before the mark could be drawn.
-                    .on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| this.attach(files, window, cx)))
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    .children(call)
-                    .child(self.messages.clone().cached(StyleRefinement::default().flex_1().min_h_0().w_full()))
-                    .child(self.composer.clone().cached(StyleRefinement::default().flex_none().w_full().h(height)))
-                    .children(self.location.channel().and_then(|c| plugins::shown::under_composer(c, cx)))
-                    .into_any_element()
+                self.conversation(call, cx)
             }
         }
+    }
+
+    /// The messages, and the field to write one. `call` is above them.
+    fn conversation(&self, call: Option<Div>, cx: &mut Context<Self>) -> AnyElement {
+        // Views are only cached with a known size: the field tells its own.
+        let height = self.composer.read(cx).height();
+        div()
+            .id("chat")
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                // A menu or a dialog is in front of the field.
+                let here = event.bounds.contains(&event.event.position) && !crate::overlay::is_open(cx);
+                let landing = here.then_some(Zone::Whole);
+                if this.landing != landing {
+                    this.landing = landing;
+                    cx.notify();
+                }
+            }))
+            // Dropped before the mark could be drawn.
+            .on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| this.attach(files, window, cx)))
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(call)
+            .child(self.messages.clone().cached(StyleRefinement::default().flex_1().min_h_0().w_full()))
+            .child(self.composer.clone().cached(StyleRefinement::default().flex_none().w_full().h(height)))
+            .children(self.location.channel().and_then(|c| plugins::shown::under_composer(c, cx)))
+            .into_any_element()
     }
 }
 

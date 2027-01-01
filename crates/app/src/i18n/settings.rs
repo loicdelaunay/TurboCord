@@ -35,6 +35,8 @@ texts! {
     MODE_DARK = "Dark" | "Sombre";
     DENSITY = "Density" | "Densité";
     DENSITY_DETAIL = "How much fits on the screen." | "La quantité de choses à l’écran.";
+    SYSTEM_BAR = "Title bar of the system" | "Barre de titre du système";
+    SYSTEM_BAR_DETAIL = "Otherwise the tabs take its place. Applies the next time the window opens." | "Sinon, les onglets prennent sa place. S’applique à la prochaine ouverture de la fenêtre.";
     SUPER_COMPACT = "Super compact" | "Ultra-compact";
     COMPACT = "Compact" | "Compact";
     NORMAL = "Normal" | "Normal";

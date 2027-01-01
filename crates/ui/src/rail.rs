@@ -1,7 +1,7 @@
 //! The guild rail.
 
 use crate::avatar::Avatar;
-use crate::base::{InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip};
+use crate::base::{InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip_with};
 use crate::icons::{Glyph, icon};
 use crate::media::{Picture, Source};
 use crate::ornament::Ornament;
@@ -31,6 +31,15 @@ struct DraggedGuild {
 
 type OnDrop = Rc<dyn Fn(u64, bool, &mut Window, &mut App)>;
 
+/// People talk in the guild.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Voice {
+    /// We are one of them.
+    pub ours: bool,
+    /// Who, a line for each channel.
+    pub people: Option<SharedString>,
+}
+
 /// A guild, or a button, of the rail.
 #[derive(IntoElement)]
 pub struct RailItem {
@@ -43,6 +52,7 @@ pub struct RailItem {
     muted: bool,
     instance: Option<(SharedString, Option<Source>)>,
     typing: bool,
+    voice: Option<Voice>,
     ornaments: Vec<Ornament>,
     accent: bool,
     on_click: Option<OnClick>,
@@ -63,6 +73,7 @@ impl RailItem {
             muted: false,
             instance: None,
             typing: false,
+            voice: None,
             ornaments: Vec::new(),
             accent: false,
             on_click: None,
@@ -121,6 +132,12 @@ impl RailItem {
     /// Someone is typing somewhere in the guild.
     pub fn typing(mut self, typing: bool) -> Self {
         self.typing = typing;
+        self
+    }
+
+    /// Shows that people talk there, and who when the pointer is over it.
+    pub fn voice(mut self, voice: Option<Voice>) -> Self {
+        self.voice = voice;
         self
     }
 
@@ -244,10 +261,30 @@ impl RenderOnce for RailItem {
                 .bottom(px(-3.0))
         });
 
+        let voice = self.voice.as_ref().map(|voice| {
+            let (container, content) = match voice.ours {
+                true => (ColorRole::TERTIARY, ColorRole::ON_TERTIARY),
+                false => (ColorRole::SURFACE_CONTAINER_HIGHEST, ColorRole::ON_SURFACE_VARIANT),
+            };
+            let side = (size * 0.34).max(12.0);
+            let sign = div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(side))
+                .rounded_full()
+                .bg(color(container))
+                .text_color(color(content))
+                .child(icon(Glyph::Voice, px(side * 0.72)));
+            ring(sign.into_any_element()).right(px(-6.0)).top(px(-5.0))
+        });
+
         let side = (size * 0.36).max(12.0);
+        // Under the sign of the voice, which has the corner.
+        let first = if voice.is_some() { 1.0 } else { 0.0 };
         let ornaments = self.ornaments.iter().enumerate().map(|(i, ornament)| {
             let drawn = ornament.render(("ornament", i), side, surface, cx);
-            div().absolute().top(px(-4.0 + side * i as f32)).right(px(-6.0)).child(drawn)
+            div().absolute().top(px(-4.0 + side * (first + i as f32))).right(px(-6.0)).child(drawn)
         });
         let ornaments: Vec<_> = ornaments.collect();
 
@@ -283,7 +320,7 @@ impl RenderOnce for RailItem {
                 });
             })
             .when(self.muted && !self.selected, |b| b.opacity(0.55))
-            .tooltip(tip(name))
+            .tooltip(tip_with(name, self.voice.and_then(|voice| voice.people)))
             .child(face)
             .when_some(self.on_click, |b, f| b.on_click(f))
             .middle_click(self.on_middle_click)
@@ -312,6 +349,7 @@ impl RenderOnce for RailItem {
                     .children(origin)
                     .children(badge)
                     .children(typing)
+                    .children(voice)
                     .children(ornaments),
             )
             .when_some(self.on_drop, |slot, on_drop| {

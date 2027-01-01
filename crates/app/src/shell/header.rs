@@ -168,6 +168,7 @@ struct Shown {
     call: Option<bool>,
     /// Holds messages, which can be pinned and searched.
     messages: bool,
+    voice: bool,
     threads: bool,
 }
 
@@ -189,6 +190,7 @@ fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown 
         guild: false,
         call: None,
         messages: false,
+        voice: false,
         threads: false,
     };
     let key = match &tab.location {
@@ -228,6 +230,7 @@ fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown 
             .filter(|_| channel.kind.is_dm() && state.call.as_ref().is_none_or(|call| call.channel != key)),
         // Voice channels have some too, but no list to show them yet.
         messages: channel.kind.has_messages() && !channel.kind.is_voice(),
+        voice: channel.kind.is_voice(),
         threads: matches!(channel.kind, ChannelKind::Text | ChannelKind::Announcement),
     }
 }
@@ -319,6 +322,14 @@ impl Render for Header {
                     popups::pins::open(channel, Some(at), window, cx);
                 }));
             }
+        }
+        if shown.voice {
+            let open = crate::look::sizes(cx).voice_chat;
+            let label = if open { t::HIDE_VOICE_CHAT } else { t::SHOW_VOICE_CHAT };
+            let toggle = |_, window: &mut Window, cx: &mut App| {
+                with_shell(window, cx, |shell, window, cx| shell.toggle_voice_chat(window, cx));
+            };
+            actions.push(Action { selected: open, ..Action::new("voice-chat", Glyph::Direct, cx.t(label), toggle) });
         }
         if has_members {
             let label = if members_open { t::HIDE_MEMBERS } else { t::SHOW_MEMBERS };

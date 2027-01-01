@@ -700,6 +700,7 @@ impl State {
             Change::Relationships,
             Change::Tabs,
             Change::Call,
+            Change::Voice,
         ];
         for location in self.on_screen().map(|p| &p.active().location) {
             all.extend(location.channel().into_iter().flat_map(|c| [Change::Messages(c), Change::Typing(c)]));

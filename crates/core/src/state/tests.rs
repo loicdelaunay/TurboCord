@@ -232,6 +232,42 @@ fn supplement_gives_presences_to_people_we_know() {
     assert_eq!(world.state.channel_name(key(301)), "group");
 }
 
+/// Discord leaves them out of `READY`, where our server has them.
+#[test]
+fn supplement_says_who_is_in_voice() {
+    let mut world = World::new();
+    let voice = |user: u64, channel: Option<u64>| json!({ "user_id": user.to_string(), "channel_id": channel.map(|c| c.to_string()) });
+    let arrived = json!({ "guild_id": GUILD.to_string(), "channel_id": null, "user_id": "900" });
+    world.receive(
+        "READY_SUPPLEMENTAL",
+        json!({
+            "guilds": [
+                { "id": GUILD.to_string(), "voice_states": [voice(FRIEND, Some(LOUNGE)), voice(900, Some(LOUNGE)), voice(901, None)], "embedded_activities": [] },
+                { "id": "424242", "voice_states": [voice(5, Some(6))] },
+                { "id": "424243" },
+            ],
+            "merged_members": [],
+            "merged_presences": { "guilds": [], "friends": [] },
+        }),
+    );
+    let there = |world: &World| {
+        let mut there: Vec<_> = world.state.voice_states(key(LOUNGE)).iter().map(|v| v.user_id.0).collect();
+        there.sort_unstable();
+        there
+    };
+    assert_eq!(there(&world), [FRIEND.min(900), FRIEND.max(900)]);
+    assert!(world.fx.changes.contains(&Change::Channels(key(GUILD))) && world.fx.work.contains(&Work::Sync));
+    assert!(world.fx.changes.contains(&Change::Voice));
+    let places = world.state.talking_in(key(GUILD));
+    assert_eq!((places.len(), places[0].0, places[0].1.len()), (1, key(LOUNGE), 2));
+    assert!(!world.state.is_talking_in(key(GUILD)));
+    // Nobody named the second one yet.
+    assert_eq!(world.state.strangers_in_voice(key(GUILD)), Some(vec![Snowflake(900)]));
+    world.receive("VOICE_STATE_UPDATE", arrived);
+    assert_eq!(there(&world), [FRIEND]);
+    assert_eq!(world.state.strangers_in_voice(key(GUILD)), None);
+}
+
 #[test]
 fn who_joins_a_call_is_known_by_name() {
     let mut world = World::new();
@@ -1281,7 +1317,8 @@ fn member_lists_of_other_channels_are_ignored() {
         json!({ "guild_id": GUILD.to_string(), "id": id, "member_count": 9, "online_count": 1,
             "groups": [{ "id": "online", "count": 1 }],
             "ops": [{ "op": "SYNC", "range": [0, 99], "items": [
-                { "group": { "id": "online", "count": 1 } },
+                // As on Discord, without the number.
+                { "group": { "id": "online" } },
                 { "member": { "user": { "id": "777", "username": "zoe" }, "nick": "Zoé", "roles": [], "presence": { "status": "idle" } } },
             ]}] })
     };
@@ -1294,6 +1331,7 @@ fn member_lists_of_other_channels_are_ignored() {
     let guild = world.state.guild(key(GUILD)).unwrap();
     let list = guild.member_list.as_ref().unwrap();
     assert_eq!((list.len(), list.row(1)), (2, Some(&MemberRow::Member(Snowflake(777)))));
+    assert_eq!((list.count("online"), list.count("offline")), (1, 0));
     let instance = world.state.instance(ONE).unwrap();
     assert_eq!(instance.presences[&Snowflake(777)].status, turbocord_model::Status::Idle);
     // On official Discord every thread received at first is followed.

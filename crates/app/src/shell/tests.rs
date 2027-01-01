@@ -28,6 +28,7 @@ use turbocord_translate::{Failure, Language, State as Pack};
 
 mod accounts;
 mod calls;
+mod panels;
 
 const PASSWORD: &str = "correct horse battery";
 

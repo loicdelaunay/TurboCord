@@ -75,6 +75,7 @@ pub struct TabStrip {
     takers: Vec<Taker>,
     on_new: Option<OnClick>,
     on_overflow: Option<OnClick>,
+    moves_window: bool,
 }
 
 impl TabStrip {
@@ -85,6 +86,7 @@ impl TabStrip {
             tabs,
             selected,
             quiet: false,
+            moves_window: false,
             scroll: scroll.clone(),
             on_select: None,
             on_close: None,
@@ -147,6 +149,12 @@ impl TabStrip {
 
     fn zone(&self, index: usize, after: bool) -> Div {
         self.takers.iter().fold(div(), |zone, taker| taker(zone, index, after))
+    }
+
+    /// The empty part of the strip moves the window, in place of a title bar.
+    pub fn moves_window(mut self, moves: bool) -> Self {
+        self.moves_window = moves;
+        self
     }
 
     pub fn on_new(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -266,7 +274,8 @@ impl TabStrip {
 
 /// Height of the strip in the current density.
 pub fn tab_height(cx: &App) -> f32 {
-    (cx.ui().metrics().header_height * 0.8).max(26.0)
+    let m = cx.ui().metrics();
+    (m.header_height * 0.8).max(m.tabs_min_height)
 }
 
 impl RenderOnce for TabStrip {
@@ -275,8 +284,15 @@ impl RenderOnce for TabStrip {
         let button = height - 6.0;
         let tabs: Vec<_> = (0..self.tabs.len()).map(|i| self.tab(i, cx)).collect();
         // All the way to the end of the strip, the button of a new tab included.
-        let rest = self.zone(self.tabs.len(), false).flex().flex_1().items_center().h_full();
-        let new = self.on_new.map(|f| IconBtn::new("new", Glyph::Add, cx.tr(Label::NewTab)).size(button).on_click(f));
+        let moves = self.moves_window;
+        let rest = self.zone(self.tabs.len(), false).flex().flex_1().items_center().h_full().when(moves, |d| {
+            // Always something to take the window by, however many tabs there are.
+            d.min_w(px(96.0)).window_control_area(WindowControlArea::Drag)
+        });
+        let new = self.on_new.map(|f| {
+            let new = IconBtn::new("new", Glyph::Add, cx.tr(Label::NewTab)).size(button).on_click(f);
+            div().flex_none().when(moves, |d| d.occlude()).child(new)
+        });
         let overflow = self
             .on_overflow
             .map(|f| IconBtn::new("all", Glyph::ChevronDown, cx.tr(Label::AllTabs)).size(button).on_click(f));

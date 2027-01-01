@@ -749,6 +749,7 @@ pub struct MemberRow {
     role: Option<RoleBadge>,
     owner: Option<SharedString>,
     typing: bool,
+    compact: bool,
     ornaments: Vec<Ornament>,
     on_click: Option<OnClick>,
     on_menu: Option<OnMenu>,
@@ -767,6 +768,7 @@ impl MemberRow {
             role: None,
             owner: None,
             typing: false,
+            compact: false,
             ornaments: Vec::new(),
             on_click: None,
             on_menu: None,
@@ -813,6 +815,12 @@ impl MemberRow {
         self
     }
 
+    /// The avatar alone; the pointer over it says the rest.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
     /// What plugins add to the row.
     pub fn ornaments(mut self, ornaments: Vec<Ornament>) -> Self {
         self.ornaments = ornaments;
@@ -836,6 +844,34 @@ impl RenderOnce for MemberRow {
         let m = *cx.ui().metrics();
         let surface = ColorRole::SURFACE_CONTAINER_LOW;
         let radius = cx.ui().radius(m.member_row / 2.0);
+        if self.compact {
+            let detail = self.status.unwrap_or_else(|| cx.tr(self.presence.label()));
+            let face = div()
+                .id(self.id.clone())
+                .role(Role::ListItem)
+                .aria_label(self.name.clone())
+                .aria_description(detail.clone())
+                .tab_index(0)
+                .flex()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .h(px(m.member_row))
+                .rounded(radius)
+                .states(None, ColorRole::ON_SURFACE)
+                .tooltip(crate::base::tip_with(self.name.clone(), Some(detail)))
+                .when(self.presence == Presence::Offline, |d| d.opacity(0.5))
+                .child(
+                    Avatar::new("avatar", self.name, m.avatar_list)
+                        .image(self.avatar)
+                        .presence(self.presence)
+                        .speaking(self.typing)
+                        .on(surface),
+                )
+                .when_some(self.on_click, |d, f| d.on_click(f))
+                .context_menu(self.on_menu);
+            return ripple(ElementId::from((self.id, "ripple")), radius, ColorRole::ON_SURFACE, face);
+        }
         let name_color = self.name_color.map_or_else(|| color(ColorRole::ON_SURFACE).into(), crate::theme::readable);
         let title = div()
             .flex()

@@ -25,7 +25,7 @@ use turbocord_theme::{Theme, Watcher};
 use turbocord_ui::{
     UiExt,
     base::IconBtn,
-    controls::{Emphasis, button, segmented, text_field},
+    controls::{Emphasis, button, segmented, switch, text_field},
     icons::Glyph,
     overlay::MenuEntry,
     page::{SettingRow, setting_group},
@@ -375,6 +375,17 @@ impl Render for Appearance {
             SettingRow::new(cx.t(th::FONT)).detail(cx.t(th::FONT_DETAIL)).below().control(font),
         ];
         let density = if s.auto_density { th::AUTOMATIC_DETAIL } else { t::DENSITY_DETAIL };
+        let bar = crate::shell::chrome::AVAILABLE.then(|| {
+            SettingRow::new(cx.t(t::SYSTEM_BAR)).detail(cx.t(t::SYSTEM_BAR_DETAIL)).control(switch(
+                "system-bar",
+                cx.t(t::SYSTEM_BAR),
+                s.system_title_bar,
+                |on, _, cx| {
+                    let on = *on;
+                    cx.core().update_settings(|s| s.system_title_bar = on);
+                },
+            ))
+        });
         let space = [
             SettingRow::new(cx.t(t::DENSITY)).detail(cx.t(density)).below().control(self.densities(&s, cx)),
             SettingRow::new(cx.t(t::ZOOM)).control(zoom),
@@ -394,7 +405,7 @@ impl Render for Appearance {
             .gap(px(cx.ui().metrics().padding))
             .child(setting_group(None, look, cx))
             .child(setting_group(None, rows(changes.into()), cx))
-            .child(setting_group(None, rows(space.into()), cx))
+            .child(setting_group(None, rows(space.into_iter().chain(bar).collect()), cx))
             .into_any_element()
     }
 }

@@ -26,6 +26,8 @@ pub struct Interface {
     pub follow_accent: bool,
     /// The controls of what plays are reduced to one line.
     pub player_folded: bool,
+    /// The widths of the panels.
+    pub panels: crate::look::Sizes,
     /// Conversations translated their own way, the last one chosen at the end.
     pub translated: Vec<crate::translate::Conversation>,
     /// Those of the developer mode.
@@ -57,7 +59,14 @@ impl From<WindowBounds> for SavedWindow {
 
 /// What the system draws around the bounds it is given: the title bar, then the other sides.
 /// Only Windows places it outside of them without checking that it stays on the screen.
-const FRAME: (f32, f32) = if cfg!(windows) { (32.0, 8.0) } else { (0.0, 0.0) };
+/// `bare` is a window whose title bar we draw ourselves.
+pub fn frame(bare: bool) -> (f32, f32) {
+    match (cfg!(windows), bare) {
+        (true, false) => (32.0, 8.0),
+        (true, true) => (0.0, 8.0),
+        (false, _) => (0.0, 0.0),
+    }
+}
 
 /// The largest window of at most `wanted`, in the middle of `area`, with its frame visible.
 pub fn placed(wanted: Size<Pixels>, area: Bounds<Pixels>, (title, side): (f32, f32)) -> Bounds<Pixels> {
@@ -69,19 +78,15 @@ pub fn placed(wanted: Size<Pixels>, area: Bounds<Pixels>, (title, side): (f32, f
 }
 
 /// Where the window opens the first time.
-pub fn first_place(area: Option<Bounds<Pixels>>) -> WindowBounds {
+pub fn first_place(area: Option<Bounds<Pixels>>, frame: (f32, f32)) -> WindowBounds {
     let wanted = size(px(1280.0), px(800.0));
-    WindowBounds::Windowed(area.map_or(Bounds::new(point(px(0.0), px(0.0)), wanted), |a| placed(wanted, a, FRAME)))
+    WindowBounds::Windowed(area.map_or(Bounds::new(point(px(0.0), px(0.0)), wanted), |a| placed(wanted, a, frame)))
 }
 
 impl SavedWindow {
     /// `None` when most of it would be outside of every screen.
     /// `screens` are the parts that the bars of the system leave free.
-    pub fn restore(self, screens: &[Bounds<Pixels>]) -> Option<WindowBounds> {
-        self.restore_framed(screens, FRAME)
-    }
-
-    fn restore_framed(self, screens: &[Bounds<Pixels>], frame: (f32, f32)) -> Option<WindowBounds> {
+    pub fn restore(self, screens: &[Bounds<Pixels>], frame: (f32, f32)) -> Option<WindowBounds> {
         let mut bounds = Bounds::new(point(px(self.x), px(self.y)), size(px(self.width), px(self.height)));
         let seen = |s: &&Bounds<Pixels>| {
             let common = s.intersect(&bounds);
@@ -127,12 +132,12 @@ mod tests {
         let screen = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
         let bounds = Bounds::new(point(px(100.0), px(50.0)), size(px(900.0), px(700.0)));
         let saved = SavedWindow::from(WindowBounds::Maximized(bounds));
-        assert_eq!(saved.restore(&[screen]), Some(WindowBounds::Maximized(bounds)));
+        assert_eq!(saved.restore(&[screen], (0.0, 0.0)), Some(WindowBounds::Maximized(bounds)));
         // That screen was unplugged.
         let away = SavedWindow { x: 1900.0, ..saved };
-        assert_eq!(away.restore(&[screen]), None);
-        assert_eq!(saved.restore(&[]), None);
-        assert_eq!(SavedWindow { width: 3.0, ..saved }.restore(&[screen]), None);
+        assert_eq!(away.restore(&[screen], (0.0, 0.0)), None);
+        assert_eq!(saved.restore(&[], (0.0, 0.0)), None);
+        assert_eq!(SavedWindow { width: 3.0, ..saved }.restore(&[screen], (0.0, 0.0)), None);
     }
 
     #[test]
@@ -145,17 +150,17 @@ mod tests {
 
         let saved = |x, y, width, height| SavedWindow { x, y, width, height, maximized: false };
         // Kept on a larger screen, then the screen changed.
-        let back = saved(0.0, -40.0, 1280.0, 800.0).restore_framed(&[area], frame);
+        let back = saved(0.0, -40.0, 1280.0, 800.0).restore(&[area], frame);
         assert_eq!(back, Some(WindowBounds::Windowed(first)));
         // Against the top, or lower than the screen: this is where the user put it.
         for kept in [saved(100.0, 31.0, 900.0, 600.0), saved(100.0, 300.0, 900.0, 600.0)] {
             let bounds = Bounds::new(point(px(kept.x), px(kept.y)), size(px(900.0), px(600.0)));
-            assert_eq!(kept.restore_framed(&[area], frame), Some(WindowBounds::Windowed(bounds)));
+            assert_eq!(kept.restore(&[area], frame), Some(WindowBounds::Windowed(bounds)));
         }
         // Between two screens, one above the other.
         let above = Bounds::new(point(px(0.0), px(-1080.0)), size(px(1920.0), px(1080.0)));
         let across = saved(0.0, -300.0, 900.0, 600.0);
         let bounds = Bounds::new(point(px(0.0), px(-300.0)), size(px(900.0), px(600.0)));
-        assert_eq!(across.restore_framed(&[area, above], frame), Some(WindowBounds::Windowed(bounds)));
+        assert_eq!(across.restore(&[area, above], frame), Some(WindowBounds::Windowed(bounds)));
     }
 }

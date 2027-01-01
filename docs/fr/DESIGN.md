@@ -132,6 +132,20 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
 - Avec plusieurs volets, la liste des membres reste tant que l'un d'eux a des membres : les
   volets ne doivent pas bouger sous le pointeur quand on clique sur un autre.
 
+## Fenêtre et panneaux
+
+- **Pas de barre de titre sous Windows.** Les onglets sont la première ligne de la fenêtre : leur partie
+  vide la déplace, et les boutons de la fenêtre sont au bout. Une barre à part revient au-dessus d'une
+  page, d'une bannière ou d'un avertissement. **Paramètres › Apparence** remet la barre du système, que
+  macOS et Linux gardent.
+- **Les bords des salons et des membres se glissent** pour changer leur largeur ; un double-clic remet la
+  largeur habituelle. Rendus petits, les membres se réduisent à leurs avatars, puis disparaissent.
+- **Les membres ont trois états** : la liste entière, les avatars seuls (le pointeur dessus dit qui c'est
+  et ce qu'ils font), ou un bouton contre le bord pour les retrouver.
+- **Les serveurs où l'on parle ont un signe**, vert là où nous sommes. Le pointeur dessus dit qui est dans
+  quel salon, parmi ceux que l'on voit.
+- **Un salon vocal a aussi ses messages** : un bouton de son en-tête les affiche à côté des personnes.
+
 ## Connexion
 
 Une seule page, disposée comme celle de Discord : le formulaire (e-mail ou numéro de téléphone,

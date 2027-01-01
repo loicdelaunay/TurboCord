@@ -252,9 +252,20 @@ pub struct MergedPresences {
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReadySupplemental {
+    /// Who is in the voice channels of each guild: Discord leaves it out of [`Ready`].
+    #[serde(deserialize_with = "null_default")]
+    pub guilds: Vec<SupplementalGuild>,
     pub merged_presences: MergedPresences,
     pub merged_members: Vec<Vec<Member>>,
     pub lazy_private_channels: Vec<Channel>,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SupplementalGuild {
+    pub id: Snowflake,
+    #[serde(deserialize_with = "null_default")]
+    pub voice_states: Vec<VoiceState>,
 }
 
 /// Group header or member, in the member list the server sorts for us.
@@ -264,6 +275,7 @@ pub enum MemberListItem {
     /// `id` is a role, or `"online"` / `"offline"`.
     Group {
         id: String,
+        /// Not always there: [`MemberListUpdate::groups`] has it.
         #[serde(default)]
         count: u32,
     },

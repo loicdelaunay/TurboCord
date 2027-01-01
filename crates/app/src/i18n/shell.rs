@@ -36,6 +36,15 @@ texts! {
     INBOX = "Inbox" | "Boîte de réception";
     BACK = "Go back" | "Page précédente";
     FORWARD = "Go forward" | "Page suivante";
+    SHOW_VOICE_CHAT = "Show the messages of this channel" | "Afficher les messages de ce salon";
+    HIDE_VOICE_CHAT = "Hide the messages of this channel" | "Masquer les messages de ce salon";
+    REDUCE_MEMBERS = "Show only the avatars" | "N’afficher que les avatars";
+    WHOLE_MEMBERS = "Show names again" | "Réafficher les noms";
+    EDGE = "Drag to resize, double-click for the usual width" | "Glisser pour redimensionner, double-cliquer pour la largeur habituelle";
+    MINIMIZE = "Minimize" | "Réduire";
+    MAXIMIZE = "Maximize" | "Agrandir";
+    RESTORE = "Restore" | "Restaurer";
+    CLOSE = "Close" | "Fermer";
     DIVIDER = "Drag to resize, double-click to share equally" | "Glisser pour redimensionner, double-cliquer pour égaliser";
     NO_ROOM = "The window has no room for another pane." | "La fenêtre n’a pas la place pour un autre volet.";
     too_many_panes(count) = "{count} panes at most." | "{count} volets au maximum.";

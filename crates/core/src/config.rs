@@ -60,6 +60,8 @@ settings! {
         /// Tells the others when we are typing.
         send_typing: bool = true,
         show_member_list: bool = true,
+        /// Keeps the bar of the system above the window, where we can do without.
+        system_title_bar: bool = false,
         /// Closing the window keeps receiving messages.
         run_in_background: bool = true,
         start_hidden: bool = false,
