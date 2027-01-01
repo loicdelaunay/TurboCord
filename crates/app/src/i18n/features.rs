@@ -10,6 +10,13 @@ texts! {
     SPLIT = "Split long texts" | "Découper les textes trop longs";
     SPLIT_DETAIL = "A text over the limit can leave as several messages, in order. How many is shown first." | "Un texte trop long peut partir en plusieurs messages, dans l’ordre. Leur nombre est affiché avant.";
     LOCKED_EMOJIS = "Hide the emoji you cannot use" | "Masquer les émojis inutilisables";
+    GAMES = "Games" | "Jeux";
+    DETECT_GAMES = "Show the game I am playing" | "Afficher le jeu auquel je joue";
+    DETECT_GAMES_DETAIL = "TurboCord looks at the programs that run, compares them on this computer with the list of games of Discord, and only tells the name of the game and since when. The list is downloaded from Discord once a week. Leave this off when the application of Discord runs as well: it already does it." | "TurboCord regarde les programmes ouverts, les compare sur cet ordinateur à la liste de jeux de Discord, et n’envoie que le nom du jeu et depuis quand. La liste est téléchargée chez Discord une fois par semaine. Laissez ceci éteint si l’application de Discord est ouverte aussi : elle le fait déjà.";
+    game_found(name) = "Found: {name}" | "Trouvé : {name}";
+    GAME_NONE = "No game is running for now" | "Aucun jeu ouvert pour l’instant";
+    GAMES_DOWNLOADING = "Downloading the list of games…" | "Téléchargement de la liste de jeux…";
+    GAMES_FAILED = "The list of games could not be downloaded: another try in ten minutes" | "La liste de jeux n’a pas pu être téléchargée : nouvel essai dans dix minutes";
     GAME_BUTTON = "Hide my game in one click" | "Masquer mon jeu en un clic";
     GAME_BUTTON_DETAIL = "A button beside your name, for Discord: the others see what you are playing, or not. It counts in every application where you are logged in." | "Un bouton à côté de votre nom, pour Discord : les autres voient à quoi vous jouez, ou non. Cela vaut dans toutes les applications où vous êtes connecté.";
     LOCKED_EMOJIS_DETAIL = "Those that need Nitro, or a permission you do not have here." | "Ceux qui demandent Nitro, ou une permission que vous n’avez pas ici.";

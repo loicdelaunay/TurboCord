@@ -23,7 +23,7 @@ pub use members::{MemberEdit, MemberOrder, MemberPage, MemberQuery, OwnMemberEdi
 pub use messages::{
     AllowedMentions, KeptAttachment, MessageEdit, NewMessage, NewPoll, Page, SearchQuery, SearchResults,
 };
-pub use misc::{Gif, GifCategory, GifTrends, ImageData};
+pub use misc::{DetectableGame, Executable, Gif, GifCategory, GifTrends, ImageData};
 pub use security::{AccountSession, BackupCode, SessionClient};
 pub use turbocord_model::{
     AuditEntry, AuditLog, CustomStatus, GuildFolder, ScheduledEvent, UserSettings, Webhook, gateway::Choice,

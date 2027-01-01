@@ -26,6 +26,7 @@ mod dialogs;
 mod errors;
 mod files;
 mod format;
+mod games;
 mod graphics;
 mod http;
 mod i18n;
@@ -228,6 +229,7 @@ fn run(
     translate::init(cx);
     background::init(hidden, cx);
     voice::init(cx);
+    games::init(cx);
     // The new version draws its window, or runs without one: it works.
     let confirm = move |_: &mut App| {
         if let Err(e) = installation.confirm() {

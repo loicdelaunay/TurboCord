@@ -3,6 +3,7 @@
 use super::{chat::toggle, translator::TranslatorSettings};
 use crate::{
     bridge::follow,
+    games::Games,
     i18n::{Translate, calls, features as t},
     player,
     shared::AppExt,
@@ -18,17 +19,21 @@ use turbocord_ui::{
 
 pub struct Features {
     translator: Entity<TranslatorSettings>,
+    games: Option<Entity<Games>>,
+    _games: Option<Subscription>,
     _follow: Subscription,
 }
 
 impl Features {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let follow = follow(cx, |_, batch, cx| {
-            if batch.has(Change::Settings) {
+            if batch.has(Change::Settings) || batch.has(Change::Instances) {
                 cx.notify();
             }
         });
-        Self { translator: cx.new(TranslatorSettings::new), _follow: follow }
+        let games = crate::games::entity(cx);
+        let told = games.as_ref().map(|games| cx.observe(games, |_, _, cx| cx.notify()));
+        Self { translator: cx.new(TranslatorSettings::new), games, _games: told, _follow: follow }
     }
 }
 
@@ -68,7 +73,18 @@ impl Render for Features {
             |s, on| s.features.call_timer = on,
             cx,
         );
-        let game = feature!(game_button, GAME_BUTTON, GAME_BUTTON_DETAIL);
+        let mut games = vec![feature!(detect_games, DETECT_GAMES, DETECT_GAMES_DETAIL)];
+        if on.detect_games {
+            let trouble = self.games.as_ref().and_then(|games| games.read(cx).trouble());
+            let playing = cx.core().read(|s| s.playing.as_ref().map(|game| game.name.clone()));
+            let now = match (playing, trouble) {
+                (Some(name), _) => t::game_found(cx.lang(), name).into(),
+                (None, Some(trouble)) => cx.t(trouble),
+                (None, None) => cx.t(t::GAME_NONE),
+            };
+            games.push(SettingRow::new(now).into_any_element());
+        }
+        games.push(feature!(game_button, GAME_BUTTON, GAME_BUTTON_DETAIL));
         div()
             .flex()
             .flex_col()
@@ -78,6 +94,7 @@ impl Render for Features {
             .child(setting_group(Some(cx.t(t::READING)), reading, cx))
             .children(on.translator.then(|| self.translator.clone()))
             .child(setting_group(Some(cx.t(t::MEDIA)), media, cx))
-            .child(setting_group(Some(cx.t(calls::CALLS)), [timer, game], cx))
+            .child(setting_group(Some(cx.t(calls::CALLS)), [timer], cx))
+            .child(setting_group(Some(cx.t(t::GAMES)), games, cx))
     }
 }

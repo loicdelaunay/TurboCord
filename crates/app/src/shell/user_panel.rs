@@ -146,7 +146,9 @@ impl Render for UserPanel {
             let online = instance.connection == Connection::Online;
             let status = if online { instance.account.status.unwrap_or(Status::Online) } else { Status::Offline };
             let custom = instance.account.custom_status.as_ref().and_then(|c| c.text.clone()).filter(|t| !t.is_empty());
-            let detail = match (custom, s.instances.len()) {
+            let hidden = instance.account.show_current_game == Some(false);
+            let playing = s.playing.as_ref().filter(|_| online && !hidden).map(|game| t::playing(lang, &game.name));
+            let detail = match (custom.or(playing), s.instances.len()) {
                 (Some(text), _) => text,
                 // Which of the accounts this is.
                 (None, 2..) => instance.config.name.clone(),

@@ -112,6 +112,8 @@ settings! {
     FeatureSettings {
         /// A button in the message field to hide that we are typing.
         typing_button: bool = true,
+        /// Looks at the programs of this computer for the game being played, and tells it.
+        detect_games: bool = false,
         /// A button beside our name to hide what we play, on official Discord.
         game_button: bool = true,
         /// A button to mark everything as read, on every server.

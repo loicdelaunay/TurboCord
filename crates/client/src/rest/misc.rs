@@ -22,6 +22,34 @@ impl ImageData {
     }
 }
 
+/// A game that Discord recognises by the programs it runs.
+#[derive(Clone, PartialEq, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct DetectableGame {
+    pub id: turbocord_model::Snowflake,
+    pub name: String,
+    pub executables: Vec<Executable>,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Executable {
+    /// The end of its path, in lowercase and with `/`. `>` before it says that it is its whole name.
+    pub name: String,
+    /// `win32`, `darwin` or `linux`.
+    pub os: String,
+    pub is_launcher: bool,
+    /// To be found among its arguments.
+    pub arguments: Option<String>,
+}
+
+impl Rest {
+    /// Every game known by official Discord: 3 MB, asked without an account.
+    pub async fn detectable_games(&self) -> Result<Vec<DetectableGame>> {
+        self.get("/applications/detectable").anonymous().receive("games").await
+    }
+}
+
 answer! {
     Gif {
         id: String,

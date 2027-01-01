@@ -377,6 +377,8 @@ pub struct State {
     /// GIF providers whose key the user gave.
     pub gif_keys: BTreeSet<crate::gif::GifSource>,
     pub view: View,
+    /// What is being played on this computer, when it is looked for.
+    pub playing: Option<turbocord_client::Game>,
     /// How many times another place came on screen in each pane, see [`Self::moves`].
     moves: HashMap<PaneId, u64>,
     /// Receives who is typing everywhere, and not only where we are.

@@ -32,6 +32,8 @@ reqwest.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# What runs, to find the game being played.
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 sha2.workspace = true
 sys-locale = "0.3"
 tempfile.workspace = true

@@ -272,6 +272,8 @@ impl Core {
             };
             patch.apply(&mut instance.account);
         }
+        // What we play may be hidden from now on, or shown again.
+        self.0.show_status(instance);
         self.0.changes.send([Change::Instances], []);
         Ok(())
     }

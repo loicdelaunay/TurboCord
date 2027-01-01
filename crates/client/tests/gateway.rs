@@ -420,13 +420,19 @@ async fn commands_survive_reconnections_and_are_grouped() {
     assert_eq!(peer.expect(8).await, expected);
 
     let custom = CustomStatus { text: Some("busy".into()), ..Default::default() };
-    let presence = PresenceUpdate { status: Presence::Dnd, custom_status: Some(custom), idle_since: None };
+    let presence = PresenceUpdate { status: Presence::Dnd, custom_status: Some(custom), ..Default::default() };
     handle.set_presence(presence);
     let expected = json!({
         "status": "dnd", "since": 0, "afk": false,
         "activities": [{ "name": "Custom Status", "type": 4, "state": "busy" }],
     });
     assert_eq!(peer.expect(3).await, expected);
+
+    let game = Game { name: "Chess".into(), application: Some(Snowflake(77)), since: 1_000 };
+    let presence = PresenceUpdate { status: Presence::Dnd, game: Some(game), ..Default::default() };
+    handle.set_presence(presence);
+    let playing = json!([{ "name": "Chess", "type": 0, "application_id": "77", "timestamps": { "start": 1000 } }]);
+    assert_eq!(peer.expect(3).await["activities"], playing);
 
     handle.unsubscribe(Snowflake(4));
     let nothing = json!({ "typing": false, "threads": false, "activities": false, "channels": {} });

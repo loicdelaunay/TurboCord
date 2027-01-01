@@ -36,6 +36,7 @@ texts! {
     INBOX = "Inbox" | "Boîte de réception";
     BACK = "Go back" | "Page précédente";
     FORWARD = "Go forward" | "Page suivante";
+    playing(name) = "Playing {name}" | "Joue à {name}";
     GAME = "Show the game I am playing" | "Afficher le jeu auquel je joue";
     HIDE_GAME = "Hide the game I am playing" | "Masquer le jeu auquel je joue";
     SHOW_GAME = "Show the game I am playing again" | "Réafficher le jeu auquel je joue";

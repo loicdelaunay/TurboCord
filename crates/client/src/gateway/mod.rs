@@ -97,6 +97,17 @@ pub struct PresenceUpdate {
     /// When the user left the computer, in Unix milliseconds. Mobile
     /// notifications are only sent for people who are away.
     pub idle_since: Option<u64>,
+    pub game: Option<Game>,
+}
+
+/// What is being played, for the others to see.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Game {
+    pub name: String,
+    /// Its number at Discord, which gives it its picture.
+    pub application: Option<Snowflake>,
+    /// Since when, in Unix milliseconds.
+    pub since: u64,
 }
 
 impl PresenceUpdate {
@@ -114,6 +125,13 @@ impl PresenceUpdate {
                 }
                 activity
             })
+            .chain(self.game.iter().map(|game| {
+                let mut activity = json!({ "name": game.name, "type": 0, "timestamps": { "start": game.since } });
+                if let Some(application) = game.application {
+                    activity["application_id"] = json!(application);
+                }
+                activity
+            }))
             .collect();
         json!({
             "status": self.status,
