@@ -285,7 +285,11 @@ fn who_joins_a_call_is_known_by_name() {
     let user = world.state.user(key(900)).cloned().unwrap();
     assert_eq!(world.state.display_name(key(GUILD), &user), "Newcomer");
     assert!(world.state.guild(key(GUILD)).unwrap().voice[&Snowflake(900)].member.is_none(), "kept once");
-    assert!(world.fx.changes.is_empty(), "their guild is not on screen");
+    // Their guild is not on screen: only the rail says that somebody talks there.
+    assert_eq!(world.fx.changes.iter().collect::<Vec<_>>(), [&Change::Voice]);
+    world.fx.changes.clear();
+    world.receive("VOICE_STATE_UPDATE", state(900, true));
+    assert!(world.fx.changes.is_empty(), "nobody came nor left");
     // Silenced by a moderator, we have to know it wherever we look.
     world.receive("VOICE_STATE_UPDATE", state(ME, true));
     assert!(world.fx.changes.contains(&Change::Call));
