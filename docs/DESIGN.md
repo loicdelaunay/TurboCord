@@ -121,6 +121,20 @@ shapes, state layers, type scale and motion come from Material 3.
 - With several panes the member list stays as long as one of them has members: the panes must
   not move under the pointer when another one is clicked.
 
+## Signing in
+
+One page, arranged like Discord's: the form (e-mail or phone number, password) on the left, the
+QR code on the right, below it in a narrow window. Signing in to another server and with a token
+are two links under the form.
+
+- **The warning comes before anything reaches Discord.** Until it is accepted there is no code,
+  only a button that asks for one. Accepting it resumes what it interrupted: the login starts
+  with what was typed, or the code appears.
+- **The form and the code do not depend on each other.** An error of the code is written in its
+  place. It is renewed a few times while the window is in use, then on request.
+- **A captcha is never answered.** The message then points to the QR code.
+- A server of one's own has neither a warning nor a code; its address is shown above the form.
+
 ## Material finish
 
 - Surfaces separate by tone, not by lines: rail `surface-container-lowest`, sidebar

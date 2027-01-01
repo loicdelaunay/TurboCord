@@ -132,6 +132,20 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
 - Avec plusieurs volets, la liste des membres reste tant que l'un d'eux a des membres : les
   volets ne doivent pas bouger sous le pointeur quand on clique sur un autre.
 
+## Connexion
+
+Une seule page, disposée comme celle de Discord : le formulaire (e-mail ou numéro de téléphone,
+mot de passe) à gauche, le QR code à droite, ou en dessous dans une fenêtre étroite. La connexion
+à un autre serveur et celle avec un token sont deux liens sous le formulaire.
+
+- **L'avertissement vient avant tout contact avec Discord.** Tant qu'il n'est pas accepté, il n'y
+  a pas de code, seulement un bouton pour le demander. L'accepter reprend ce qu'il a interrompu :
+  la connexion part avec ce qui était saisi, ou le code apparaît.
+- **Le formulaire et le code ne dépendent pas l'un de l'autre.** Une erreur du code s'écrit à sa
+  place. Il est renouvelé quelques fois tant que la fenêtre est utilisée, puis à la demande.
+- **Un captcha ne reçoit jamais de réponse.** Le message oriente alors vers le QR code.
+- Un serveur à soi n'a ni avertissement ni code ; son adresse est affichée au-dessus du formulaire.
+
 ## Finitions Material
 
 - Les surfaces se distinguent par le ton, pas par des lignes : barre de guildes en
