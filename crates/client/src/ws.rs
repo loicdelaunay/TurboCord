@@ -33,7 +33,9 @@ pub(crate) async fn connect(url: &Url, origin: Option<&'static str>, max: usize)
     let mut address = url.clone();
     let scheme = if is_encrypted(url) { "https" } else { "http" };
     address.set_scheme(scheme).map_err(|()| Error::InvalidAddress)?;
-    let http = tls::http(url, tls::HTTP1)?.http1_only().redirect(Policy::none()).build()?;
+    // `Connection`, not `connection`: the names mean the same, but what stands before the servers
+    // of Discord answers 403 to a handshake that does not write them as the standard does.
+    let http = tls::http(url, tls::HTTP1)?.http1_only().http1_title_case_headers().redirect(Policy::none()).build()?;
     let key = generate_key();
     let mut request = http
         .get(address)
@@ -77,4 +79,38 @@ pub(crate) async fn close(mut socket: Socket, code: u16) {
         }
     };
     let _ = tokio::time::timeout(Duration::from_secs(2), leave).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    /// Discord refused the login by QR code to lowercase names.
+    #[tokio::test]
+    async fn the_handshake_is_written_as_the_standard_does() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/?v=2", listener.local_addr().unwrap()).parse().unwrap();
+        let server = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut seen = Vec::new();
+            while !seen.ends_with(b"\r\n\r\n") {
+                seen.push(socket.read_u8().await.unwrap());
+            }
+            socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+            String::from_utf8(seen).unwrap()
+        };
+        let (seen, answer) = tokio::join!(server, connect(&url, Some("https://discord.com"), MAX_MESSAGE));
+        assert!(matches!(answer, Err(Error::Api { status: 403, .. })));
+        for line in
+            ["Connection: Upgrade", "Upgrade: websocket", "Sec-Websocket-Version: 13", "Origin: https://discord.com"]
+        {
+            assert!(seen.lines().any(|l| l == line), "{line} in {seen}");
+        }
+        // Under our own name.
+        assert!(seen.contains(&format!("User-Agent: {}\r\n", crate::USER_AGENT)), "{seen}");
+    }
 }

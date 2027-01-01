@@ -90,6 +90,10 @@ pub fn field(error: &client::FieldError, lang: Lang) -> SharedString {
 pub fn login(error: &Error, lang: Lang) -> SharedString {
     match error {
         Error::Client(client::Error::Captcha) => t::CAPTCHA.get(lang).into(),
+        // Nobody is there yet to have rights or not.
+        Error::Client(e @ client::Error::Api { status: 403, .. }) if e.api_code() == 0 => {
+            t::LOGIN_REFUSED.get(lang).into()
+        }
         _ => describe(error, lang),
     }
 }
@@ -117,5 +121,8 @@ mod tests {
         assert_eq!(describe(&api_error(404, gone), Lang::French), t::NOT_FOUND.fr);
         assert_eq!(describe(&api_error(503, serde_json::json!({})), Lang::English), t::SERVER_DOWN.en);
         assert_eq!(login(&Error::Client(client::Error::Captcha), Lang::English), t::CAPTCHA.en);
+        let blocked = api_error(403, serde_json::json!({}));
+        assert_eq!(describe(&blocked, Lang::English), t::FORBIDDEN.en);
+        assert_eq!(login(&blocked, Lang::English), t::LOGIN_REFUSED.en);
     }
 }
