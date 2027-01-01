@@ -72,6 +72,19 @@ pub(crate) fn ripple(id: impl Into<ElementId>, radius: Pixels, content: ColorRol
     Ripple::new(id, child).corners(Corners::all(radius)).ink(color(content))
 }
 
+/// The surface of a bubble, of the same family as menus and cards.
+fn bubble(cx: &App) -> Div {
+    div()
+        .max_w(px(360.0))
+        .rounded(cx.ui().radius(10.0))
+        .border_1()
+        .border_color(tint(ColorRole::OUTLINE_VARIANT, 0.8))
+        .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+        .text_color(color(ColorRole::ON_SURFACE))
+        .font_family(cx.ui().font_family())
+        .shadow(elevation::level2())
+}
+
 struct Tip {
     text: SharedString,
     detail: Option<SharedString>,
@@ -79,18 +92,31 @@ struct Tip {
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .max_w(px(360.0))
-            .px_2()
-            .py_1()
-            .rounded(cx.ui().radius(6.0))
-            .bg(color(ColorRole::INVERSE_SURFACE))
-            .text_color(color(ColorRole::INVERSE_ON_SURFACE))
-            .font_family(cx.ui().font_family())
+        bubble(cx)
+            .px(px(10.0))
+            .py(px(6.0))
             .type_scale(Type::Small)
-            .child(self.text.clone())
-            .children(self.detail.clone().map(|detail| div().opacity(0.75).child(detail)))
+            .child(div().font_weight(FontWeight::MEDIUM).child(self.text.clone()))
+            .children(
+                self.detail.clone().map(|detail| div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(detail)),
+            )
     }
+}
+
+type Drawn = Rc<dyn Fn(&App) -> AnyElement>;
+
+struct RichTip(Drawn);
+
+impl Render for RichTip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        bubble(cx).p(px(12.0)).min_w(px(160.0)).child((self.0)(cx))
+    }
+}
+
+/// A bubble with more than words, drawn when it shows.
+pub fn tip_rich(draw: impl Fn(&App) -> AnyElement + 'static) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let draw: Drawn = Rc::new(draw);
+    move |_, cx| cx.new(|_| RichTip(draw.clone())).into()
 }
 
 /// Builder for GPUI's `tooltip`.

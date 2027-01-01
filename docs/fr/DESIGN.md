@@ -144,6 +144,8 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   et ce qu'ils font), ou un bouton contre le bord pour les retrouver.
 - **Les serveurs où l'on parle ont un signe**, vert là où nous sommes. Le pointeur dessus dit qui est dans
   quel salon, parmi ceux que l'on voit.
+- **Ce à quoi nous jouons se masque en un clic**, à côté de notre nom, pour un compte Discord. C'est le
+  réglage du compte : il vaut dans toutes les applications, et TurboCord ne détecte aucun jeu lui-même.
 - **Un salon vocal a aussi ses messages** : un bouton de son en-tête les affiche à côté des personnes.
 - **Paramètres › Apparence** choisit la carte graphique sous Windows, par le réglage que Windows a pour chaque programme.
 

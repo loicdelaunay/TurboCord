@@ -36,6 +36,11 @@ texts! {
     INBOX = "Inbox" | "Boîte de réception";
     BACK = "Go back" | "Page précédente";
     FORWARD = "Go forward" | "Page suivante";
+    GAME = "Show the game I am playing" | "Afficher le jeu auquel je joue";
+    HIDE_GAME = "Hide the game I am playing" | "Masquer le jeu auquel je joue";
+    SHOW_GAME = "Show the game I am playing again" | "Réafficher le jeu auquel je joue";
+    GAME_SHOWN = "The others see what you are playing" | "Les autres voient à quoi vous jouez";
+    GAME_HIDDEN = "The others no longer see what you are playing" | "Les autres ne voient plus à quoi vous jouez";
     SHOW_VOICE_CHAT = "Show the messages of this channel" | "Afficher les messages de ce salon";
     HIDE_VOICE_CHAT = "Hide the messages of this channel" | "Masquer les messages de ce salon";
     REDUCE_MEMBERS = "Show only the avatars" | "N’afficher que les avatars";

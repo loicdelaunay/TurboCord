@@ -1,7 +1,7 @@
 //! The guild rail.
 
 use crate::avatar::Avatar;
-use crate::base::{InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip_with};
+use crate::base::{InputExt, OnClick, OnMenu, StatesExt, count_badge, ripple, tip, tip_rich};
 use crate::icons::{Glyph, icon};
 use crate::media::{Picture, Source};
 use crate::ornament::Ornament;
@@ -36,8 +36,74 @@ type OnDrop = Rc<dyn Fn(u64, bool, &mut Window, &mut App)>;
 pub struct Voice {
     /// We are one of them.
     pub ours: bool,
-    /// Who, a line for each channel.
-    pub people: Option<SharedString>,
+    /// The channels with someone in them, among those we can see.
+    pub places: Vec<VoicePlace>,
+}
+
+/// A voice channel, and who is there.
+#[derive(Clone, PartialEq, Debug)]
+pub struct VoicePlace {
+    pub name: SharedString,
+    pub people: Vec<Talker>,
+    /// How many others there are.
+    pub more: usize,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Talker {
+    pub name: SharedString,
+    pub avatar: Option<Source>,
+    /// What they turned off or show, in a few signs.
+    pub marks: Vec<(Glyph, ColorRole)>,
+}
+
+/// The name of a guild, then who talks in which of its channels.
+fn voice_bubble(name: &SharedString, detail: Option<&SharedString>, places: &[VoicePlace], cx: &App) -> AnyElement {
+    let muted = color(ColorRole::ON_SURFACE_VARIANT);
+    let channels =
+        places.iter().enumerate().map(|(i, place)| {
+            let title = div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .type_scale(Type::Small)
+                .text_color(muted)
+                .child(icon(Glyph::Voice, px(14.0)))
+                .child(div().truncate().child(place.name.clone()));
+            let people = place.people.iter().enumerate().map(|(j, person)| {
+                let marks = person.marks.iter().map(|(glyph, role)| icon(*glyph, px(14.0)).text_color(color(*role)));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .type_scale(Type::Body)
+                    .child(
+                        Avatar::new(ElementId::Name(format!("talker-{i}-{j}").into()), person.name.clone(), 24.0)
+                            .image(person.avatar.clone())
+                            .on(ColorRole::SURFACE_CONTAINER_HIGHEST),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(person.name.clone()))
+                    .children(marks.collect::<Vec<_>>())
+            });
+            let more = (place.more > 0).then(|| {
+                div().pl(px(32.0)).type_scale(Type::Small).text_color(muted).child(format!("+{}", place.more))
+            });
+            div().flex().flex_col().gap(px(6.0)).child(title).child(
+                div().flex().flex_col().gap(px(6.0)).pl(px(4.0)).children(people.collect::<Vec<_>>()).children(more),
+            )
+        });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .w(px(216.0 * cx.ui().metrics().text_scale))
+        .child(
+            div()
+                .child(div().truncate().type_scale(Type::Title).child(name.clone()))
+                .children(detail.cloned().map(|d| div().type_scale(Type::Small).text_color(muted).child(d))),
+        )
+        .children(channels.collect::<Vec<_>>())
+        .into_any_element()
 }
 
 /// A guild, or a button, of the rail.
@@ -320,7 +386,14 @@ impl RenderOnce for RailItem {
                 });
             })
             .when(self.muted && !self.selected, |b| b.opacity(0.55))
-            .tooltip(tip_with(name, self.voice.and_then(|voice| voice.people)))
+            .map(|b| {
+                let places = self.voice.map(|voice| voice.places).unwrap_or_default();
+                if places.is_empty() {
+                    return b.tooltip(tip(name));
+                }
+                let (title, origin) = (self.name.clone(), self.instance.as_ref().map(|(origin, _)| origin.clone()));
+                b.tooltip(tip_rich(move |cx| voice_bubble(&title, origin.as_ref(), &places, cx)))
+            })
             .child(face)
             .when_some(self.on_click, |b, f| b.on_click(f))
             .middle_click(self.on_middle_click)

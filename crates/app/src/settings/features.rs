@@ -68,6 +68,7 @@ impl Render for Features {
             |s, on| s.features.call_timer = on,
             cx,
         );
+        let game = feature!(game_button, GAME_BUTTON, GAME_BUTTON_DETAIL);
         div()
             .flex()
             .flex_col()
@@ -77,6 +78,6 @@ impl Render for Features {
             .child(setting_group(Some(cx.t(t::READING)), reading, cx))
             .children(on.translator.then(|| self.translator.clone()))
             .child(setting_group(Some(cx.t(t::MEDIA)), media, cx))
-            .child(setting_group(Some(cx.t(calls::CALLS)), [timer], cx))
+            .child(setting_group(Some(cx.t(calls::CALLS)), [timer, game], cx))
     }
 }

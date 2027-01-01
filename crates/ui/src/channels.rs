@@ -839,11 +839,42 @@ impl MemberRow {
     }
 }
 
+/// Who it is, and what they do.
+fn person_bubble(
+    name: &SharedString,
+    ink: Hsla,
+    image: Option<Source>,
+    presence: Presence,
+    detail: &SharedString,
+    cx: &App,
+) -> AnyElement {
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .child(div().truncate().type_scale(Type::Title).text_color(ink).child(name.clone()))
+        .child(div().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(detail.clone()));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .max_w(px(280.0 * cx.ui().metrics().text_scale))
+        .child(
+            Avatar::new("bubble", name.clone(), 40.0)
+                .image(image)
+                .presence(presence)
+                .on(ColorRole::SURFACE_CONTAINER_HIGHEST),
+        )
+        .child(words)
+        .into_any_element()
+}
+
 impl RenderOnce for MemberRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let m = *cx.ui().metrics();
         let surface = ColorRole::SURFACE_CONTAINER_LOW;
         let radius = cx.ui().radius(m.member_row / 2.0);
+        let name_color: Hsla =
+            self.name_color.map_or_else(|| color(ColorRole::ON_SURFACE).into(), crate::theme::readable);
         if self.compact {
             let detail = self.status.unwrap_or_else(|| cx.tr(self.presence.label()));
             let face = div()
@@ -859,7 +890,12 @@ impl RenderOnce for MemberRow {
                 .h(px(m.member_row))
                 .rounded(radius)
                 .states(None, ColorRole::ON_SURFACE)
-                .tooltip(crate::base::tip_with(self.name.clone(), Some(detail)))
+                .tooltip({
+                    let (name, image, presence) = (self.name.clone(), self.avatar.clone(), self.presence);
+                    crate::base::tip_rich(move |cx| {
+                        person_bubble(&name, name_color, image.clone(), presence, &detail, cx)
+                    })
+                })
                 .when(self.presence == Presence::Offline, |d| d.opacity(0.5))
                 .child(
                     Avatar::new("avatar", self.name, m.avatar_list)
@@ -872,7 +908,6 @@ impl RenderOnce for MemberRow {
                 .context_menu(self.on_menu);
             return ripple(ElementId::from((self.id, "ripple")), radius, ColorRole::ON_SURFACE, face);
         }
-        let name_color = self.name_color.map_or_else(|| color(ColorRole::ON_SURFACE).into(), crate::theme::readable);
         let title = div()
             .flex()
             .items_center()

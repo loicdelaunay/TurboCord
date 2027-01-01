@@ -10,6 +10,8 @@ texts! {
     SPLIT = "Split long texts" | "Découper les textes trop longs";
     SPLIT_DETAIL = "A text over the limit can leave as several messages, in order. How many is shown first." | "Un texte trop long peut partir en plusieurs messages, dans l’ordre. Leur nombre est affiché avant.";
     LOCKED_EMOJIS = "Hide the emoji you cannot use" | "Masquer les émojis inutilisables";
+    GAME_BUTTON = "Hide my game in one click" | "Masquer mon jeu en un clic";
+    GAME_BUTTON_DETAIL = "A button beside your name, for Discord: the others see what you are playing, or not. It counts in every application where you are logged in." | "Un bouton à côté de votre nom, pour Discord : les autres voient à quoi vous jouez, ou non. Cela vaut dans toutes les applications où vous êtes connecté.";
     LOCKED_EMOJIS_DETAIL = "Those that need Nitro, or a permission you do not have here." | "Ceux qui demandent Nitro, ou une permission que vous n’avez pas ici.";
 
     READING = "Reading" | "Lire";

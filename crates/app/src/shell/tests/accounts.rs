@@ -1,7 +1,7 @@
 //! Logging in to what looks like official Discord, on a server of this computer.
 
 use super::{App, PASSWORD, TestAppContext, until};
-use crate::accounts::Accounts;
+use crate::{accounts::Accounts, shell::user_panel};
 use std::io::{Read, Write};
 use turbocord_core::client::{Rest, RestOptions, auth};
 
@@ -46,6 +46,18 @@ fn discord_hears_nothing_before_the_warning(cx: &mut TestAppContext) {
         app.cx.update(|_, cx| shell.read(cx).page.is_none())
     });
     assert!(app.core.read(|s| s.settings.official_warning_accepted));
+
+    // What we play is an affair of Discord, and of the whole account.
+    let id = app.core.read(|s| s.instances.last().unwrap().id());
+    let shown = |app: &App| app.core.read(|s| (user_panel::shows_game(s, id), user_panel::shows_game(s, instance)));
+    assert_eq!(shown(&app), (Some(true), None));
+    for wanted in [false, true] {
+        app.cx.update(|_, cx| user_panel::show_game(id, wanted, cx));
+        until(|| {
+            app.cx.run_until_parked();
+            shown(&app).0 == Some(wanted)
+        });
+    }
 }
 
 #[gpui_kit::test]

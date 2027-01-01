@@ -132,6 +132,8 @@ shapes, state layers, type scale and motion come from Material 3.
   is and what they do), or a button against the edge to have them back.
 - **The servers where people talk have a sign**, green where we are. The pointer over it says who is in
   which channel, among the channels we can see.
+- **What we play is hidden in one click**, beside our name, for an account of Discord. It is the setting
+  of the account: it counts in every application, and TurboCord finds out no game by itself.
 - **A voice channel has its messages too**: a button of its header shows them beside the people.
 - **Settings › Appearance** chooses the graphics card on Windows, by the setting Windows has for each program.
 

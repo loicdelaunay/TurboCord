@@ -1094,6 +1094,8 @@ pub struct UserSettings {
     pub default_guilds_restricted: bool,
     /// Absent when nothing was chosen: everyone may.
     pub friend_source_flags: Option<FriendSources>,
+    /// Whether the others see what we play. Absent when nothing was chosen: they do.
+    pub show_current_game: Option<bool>,
 }
 
 impl UserSettings {
@@ -1110,6 +1112,7 @@ impl UserSettings {
             restricted_guilds: changed(&self.restricted_guilds, &before.restricted_guilds),
             default_guilds_restricted: changed(&self.default_guilds_restricted, &before.default_guilds_restricted),
             friend_source_flags: changed(&self.friend_source_flags, &before.friend_source_flags).flatten(),
+            show_current_game: changed(&self.show_current_game, &before.show_current_game).flatten(),
         }
     }
 }
@@ -1132,6 +1135,8 @@ pub struct UserSettingsPatch {
     pub default_guilds_restricted: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub friend_source_flags: Option<FriendSources>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_current_game: Option<bool>,
 }
 
 impl UserSettingsPatch {
@@ -1152,6 +1157,7 @@ impl UserSettingsPatch {
         settings.default_guilds_restricted =
             self.default_guilds_restricted.unwrap_or(settings.default_guilds_restricted);
         settings.friend_source_flags = self.friend_source_flags.or(settings.friend_source_flags);
+        settings.show_current_game = self.show_current_game.or(settings.show_current_game);
     }
 }
 

@@ -56,6 +56,8 @@ glyphs! {
     MicOff = "mic_off" 1 "mic_off-fill",
     Headphones = "headphones" 1 "headphones-fill",
     HeadphonesOff = "headset_off" 1 "headset_off-fill",
+    Game = "videogame_asset" 1 "videogame_asset-fill",
+    GameOff = "videogame_asset_off" 1 "videogame_asset_off-fill",
     VolumeOff = "volume_off" 0 "volume_off",
     CallEnd = "call_end" 1 "call_end-fill",
     Call = "call" 1 "call-fill",

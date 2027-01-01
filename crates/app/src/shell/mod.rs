@@ -20,7 +20,7 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 mod title;
-mod user_panel;
+pub mod user_panel;
 pub mod window;
 
 pub use navigate::{go, jump, open_in_new_tab};

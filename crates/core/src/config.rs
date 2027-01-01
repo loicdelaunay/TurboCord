@@ -112,6 +112,8 @@ settings! {
     FeatureSettings {
         /// A button in the message field to hide that we are typing.
         typing_button: bool = true,
+        /// A button beside our name to hide what we play, on official Discord.
+        game_button: bool = true,
         /// A button to mark everything as read, on every server.
         read_all_button: bool = true,
         /// Offers to send a text that is too long as several messages.

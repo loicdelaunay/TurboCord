@@ -24,7 +24,7 @@ use turbocord_ui::{
     Metrics, UiExt,
     icons::Glyph,
     media::Source,
-    rail::{RailItem, Voice, rail_folder, rail_separator},
+    rail::{RailItem, Talker, Voice, VoicePlace, rail_folder, rail_separator},
     theme::{ColorRole, color},
 };
 
@@ -107,22 +107,38 @@ struct Section {
     faces: Vec<Face>,
 }
 
-/// Who talks in a guild, a line for each channel.
+/// Who talks in a guild, channel by channel.
 fn voice(state: &State, guild: Key) -> Option<Voice> {
     const NAMED: usize = 8;
     let ours = state.is_talking_in(guild);
     let places = state.talking_in(guild);
-    let lines = places.iter().map(|(channel, people)| {
-        let names = people.iter().filter_map(|v| state.user(guild.with(v.user_id)));
-        let mut names: Vec<_> = names.map(|user| state.display_name(guild, user)).collect();
-        names.sort_unstable();
-        names.truncate(NAMED);
-        let more = people.len() - names.len();
-        let more = if more > 0 { format!(" +{more}") } else { String::new() };
-        format!("{} : {}{more}", state.channel_name(*channel), names.join(", "))
-    });
-    let people = lines.collect::<Vec<_>>().join("\n");
-    (ours || !places.is_empty()).then(|| Voice { ours, people: (!people.is_empty()).then(|| people.into()) })
+    let instance = state.instance(guild.instance)?;
+    let places: Vec<_> = places
+        .into_iter()
+        .map(|(channel, there)| {
+            let mut people: Vec<_> = there
+                .iter()
+                .filter_map(|v| Some((v, state.user(guild.with(v.user_id))?)))
+                .map(|(v, user)| {
+                    let signs = [
+                        (v.self_stream, Glyph::ScreenShare, ColorRole::ERROR),
+                        (v.self_video, Glyph::Camcorder, ColorRole::ON_SURFACE_VARIANT),
+                        (v.self_deaf || v.deaf, Glyph::HeadphonesOff, ColorRole::ON_SURFACE_VARIANT),
+                        ((v.self_mute || v.mute) && !v.self_deaf, Glyph::MicOff, ColorRole::ON_SURFACE_VARIANT),
+                    ];
+                    Talker {
+                        name: state.display_name(guild, user).to_owned().into(),
+                        avatar: images::member_avatar(instance, Some(guild.id), user, 24.0),
+                        marks: signs.into_iter().filter(|(on, ..)| *on).map(|(_, glyph, role)| (glyph, role)).collect(),
+                    }
+                })
+                .collect();
+            people.sort_by_key(|p| p.name.to_lowercase());
+            people.truncate(NAMED);
+            VoicePlace { name: state.channel_name(channel).into(), more: there.len() - people.len(), people }
+        })
+        .collect();
+    (ours || !places.is_empty()).then_some(Voice { ours, places })
 }
 
 fn sections(state: &State, size: f32) -> Vec<Section> {

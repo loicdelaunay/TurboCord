@@ -38,6 +38,7 @@ edit! {
         restricted_guilds: Vec<Snowflake>,
         default_guilds_restricted: bool,
         friend_source_flags: FriendSources,
+        show_current_game: bool,
     }
 
     NotificationEdit {
