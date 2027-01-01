@@ -63,7 +63,8 @@ impl From<WindowBounds> for SavedWindow {
 pub fn frame(bare: bool) -> (f32, f32) {
     match (cfg!(windows), bare) {
         (true, false) => (32.0, 8.0),
-        (true, true) => (0.0, 8.0),
+        // Windows still puts the border that resizes it outside, at the top as well.
+        (true, true) => (8.0, 8.0),
         (false, _) => (0.0, 0.0),
     }
 }
