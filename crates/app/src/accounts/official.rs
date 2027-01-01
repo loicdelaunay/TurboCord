@@ -1,4 +1,4 @@
-use super::{Accounts, Method, Step, card};
+use super::{Accounts, Step, Wanted};
 use crate::{
     i18n::{Translate, accounts as t},
     shared::AppExt,
@@ -13,28 +13,27 @@ use turbocord_ui::{
 };
 
 impl Accounts {
-    pub(super) fn choose(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let official = cx.listener(|this, _: &ClickEvent, window, cx| {
-            // Read once, and never hidden from whoever comes next to this computer.
-            let accepted = cx.core().read(|s| s.settings.official_warning_accepted);
-            let next = if accepted { discord() } else { Step::Warning };
-            this.go(next, window, cx);
-        });
-        let other = cx.listener(|this, _: &ClickEvent, window, cx| this.go(Step::Address, window, cx));
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .text_center()
-                    .pb(px(8.0))
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child(cx.t(t::WELCOME_DETAIL)),
-            )
-            .child(card("official", Glyph::Direct, cx.t(t::DISCORD), cx.t(t::DISCORD_DETAIL), cx).on_click(official))
-            .child(card("other", Glyph::Dns, cx.t(t::SERVER), cx.t(t::SERVER_DETAIL), cx).on_click(other))
+    /// Whether Discord may be contacted: the user has to know first what it means for the account.
+    /// Other servers have nothing against us.
+    pub(super) fn allowed(endpoints: &Endpoints, cx: &App) -> bool {
+        !endpoints.quirks.official || cx.core().read(|s| s.settings.official_warning_accepted)
+    }
+
+    /// Says what using another client than Discord's means, then goes on with what was asked.
+    pub(super) fn warn(&mut self, wanted: Wanted, window: &mut Window, cx: &mut Context<Self>) {
+        let Step::Login { endpoints, method } = &self.step else { return };
+        let next = Step::Warning { endpoints: endpoints.clone(), method: *method, wanted };
+        self.go(next, window, cx);
+    }
+
+    pub fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Step::Warning { endpoints, method, wanted } = &self.step else { return };
+        let (login, wanted) = (Step::Login { endpoints: endpoints.clone(), method: *method }, *wanted);
+        cx.core().update_settings(|s| s.official_warning_accepted = true);
+        self.go(login, window, cx);
+        if wanted == Wanted::LogIn {
+            self.submit(window, cx);
+        }
     }
 
     pub(super) fn warning(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -52,10 +51,7 @@ impl Accounts {
                 .child(icon(glyph, px(22.0)).text_color(color(ink)))
                 .child(div().flex_1().min_w_0().child(cx.t(text)))
         });
-        let accept = cx.listener(|this, _: &ClickEvent, window, cx| {
-            cx.core().update_settings(|s| s.official_warning_accepted = true);
-            this.go(discord(), window, cx);
-        });
+        let accept = cx.listener(|this, _: &ClickEvent, window, cx| this.accept(window, cx));
         div()
             .flex()
             .flex_col()
@@ -73,8 +69,4 @@ impl Accounts {
             )
             .child(button("accept", cx.t(t::WARNING_ACCEPT), Emphasis::Filled, cx).on_click(accept))
     }
-}
-
-fn discord() -> Step {
-    Step::Login { endpoints: Endpoints::discord(), method: Method::Password }
 }

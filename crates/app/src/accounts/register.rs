@@ -52,11 +52,8 @@ impl Accounts {
                     .disabled(!filled || self.asking.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
             )
-            .child(self.other_way(
-                t::HAVE_ACCOUNT,
-                t::LOG_IN,
-                |endpoints| Step::Login { endpoints, method: Method::Password },
-                cx,
-            ))
+            .child(self.other_way(t::HAVE_ACCOUNT, t::LOG_IN, cx, |this, endpoints, window, cx| {
+                this.go(Step::Login { endpoints, method: Method::Password }, window, cx);
+            }))
     }
 }

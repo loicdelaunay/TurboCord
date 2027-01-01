@@ -18,14 +18,7 @@ impl Accounts {
             window,
             cx,
             |this, endpoints, window, cx| {
-                // Someone may type Discord's address here: the warning applies all the same.
-                let accepted = crate::shared::AppExt::core(&**cx).read(|s| s.settings.official_warning_accepted);
-                let next = if endpoints.quirks.official && !accepted {
-                    Step::Warning
-                } else {
-                    Step::Login { endpoints, method: Method::Password }
-                };
-                this.go(next, window, cx);
+                this.go(Step::Login { endpoints, method: Method::Password }, window, cx);
             },
         );
     }

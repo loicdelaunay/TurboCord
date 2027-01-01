@@ -26,6 +26,7 @@ use turbocord_core::{
 use turbocord_server::{Server, admin::Admin, config::Config};
 use turbocord_translate::{Failure, Language, State as Pack};
 
+mod accounts;
 mod calls;
 
 const PASSWORD: &str = "correct horse battery";

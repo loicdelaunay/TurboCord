@@ -1,9 +1,9 @@
 use super::{Accounts, Method, Step};
 use crate::i18n::{Translate, accounts as t};
 use gpui_kit::{prelude::*, *};
-use turbocord_core::LoginStep;
+use turbocord_core::{LoginStep, client::Endpoints};
 use turbocord_ui::{
-    controls::{Emphasis, button, segmented},
+    controls::{Emphasis, button},
     theme::{ColorRole, color},
 };
 
@@ -43,62 +43,65 @@ impl Accounts {
         self.ask(|core| async move { core.log_in(endpoints)?.token(&token).await }, window, cx, Self::finish);
     }
 
+    /// The form. The code to scan is beside it, see `render`.
     pub(super) fn login(&self, official: bool, method: Method, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let mut methods = vec![("password", t::PASSWORD_METHOD, Method::Password)];
-        if official {
-            methods.push(("qr", t::QR_METHOD, Method::Qr));
-        }
-        methods.push(("token", t::TOKEN_METHOD, Method::Token));
-        let selected = methods.iter().find(|(.., m)| *m == method).map_or("", |(key, ..)| key);
-        let options: Vec<_> = methods.iter().map(|(key, label, _)| (SharedString::from(*key), cx.t(*label))).collect();
-        let this = cx.weak_entity();
-        let choice = segmented(
-            "method",
-            cx.t(t::LOG_IN),
-            options,
-            selected,
-            move |key, window, cx| {
-                let Some((.., method)) = methods.iter().find(|(k, ..)| *k == key.as_ref()) else { return };
-                let _ = this.update(cx, |this, cx| {
-                    if let Step::Login { endpoints, .. } = &this.step {
-                        let endpoints = endpoints.clone();
-                        this.go(Step::Login { endpoints, method: *method }, window, cx);
-                    }
-                });
-            },
-            cx,
-        );
         let idle = self.asking.is_none();
         let submit = |ready: bool| {
             button("log-in", cx.t(t::LOG_IN), Emphasis::Filled, cx)
+                .w_full()
                 .disabled(!ready || !idle)
                 .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
         };
         let form = div().flex().flex_col().w_full().gap(px(16.0));
-        let form = match method {
+        let (form, other, label) = match method {
             Method::Password => {
                 let label = if official { t::LOGIN } else { t::LOGIN_NAME };
-                let ready = [&self.fields.login, &self.fields.password].iter().all(|f| !f.read(cx).value().is_empty());
-                form.child(self.input("login", &self.fields.login, label, cx))
+                let ready = Self::filled(&self.fields.login, cx) && Self::filled(&self.fields.password, cx);
+                // Discord does both on its own site.
+                let forgotten = official.then(|| {
+                    div().flex().mt(px(-8.0)).child(
+                        button("forgotten", cx.t(t::FORGOTTEN), Emphasis::Text, cx)
+                            .on_click(|_, _, cx| _ = turbocord_ui::open_link("https://discord.com/login", cx)),
+                    )
+                });
+                let form = form
+                    .mt(px(8.0))
+                    .child(self.input("login", &self.fields.login, label, cx))
                     .child(self.input("password", &self.fields.password, t::PASSWORD, cx))
+                    .children(forgotten)
                     .child(submit(ready))
-                    // Discord creates its accounts on its own site.
-                    .when(!official, |f| {
-                        f.child(self.other_way(
-                            t::NO_ACCOUNT,
-                            t::CREATE_ACCOUNT,
-                            |endpoints| Step::Register { endpoints },
-                            cx,
-                        ))
-                    })
+                    .child(self.other_way(t::NO_ACCOUNT, t::CREATE_ACCOUNT, cx, |this, endpoints, window, cx| {
+                        if endpoints.quirks.official {
+                            turbocord_ui::open_link("https://discord.com/register", cx);
+                        } else {
+                            this.go(Step::Register { endpoints }, window, cx);
+                        }
+                    }));
+                (form, Method::Token, t::USE_TOKEN)
             }
-            Method::Token => form
-                .child(self.input("token", &self.fields.token, t::TOKEN, cx))
-                .child(div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(cx.t(t::TOKEN_DETAIL)))
-                .child(submit(!self.fields.token.read(cx).value().is_empty())),
-            Method::Qr => form.child(self.qr_code(cx)),
+            Method::Token => {
+                let form = form
+                    .child(self.input("token", &self.fields.token, t::TOKEN, cx))
+                    .child(div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(cx.t(t::TOKEN_DETAIL)))
+                    .child(submit(Self::filled(&self.fields.token, cx)));
+                (form, Method::Password, t::USE_PASSWORD)
+            }
         };
-        div().flex().flex_col().w_full().gap(px(20.0)).child(div().flex().child(choice)).child(form)
+        // What few people need stays out of the way of the others.
+        let other = button("method", cx.t(label), Emphasis::Text, cx).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
+                if let Step::Login { endpoints, .. } = &this.step {
+                    let endpoints = endpoints.clone();
+                    this.go(Step::Login { endpoints, method: other }, window, cx);
+                }
+            },
+        ));
+        let server = official.then(|| {
+            button("other", cx.t(t::SERVER), Emphasis::Text, cx)
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.go(Step::Address, window, cx)))
+        });
+        form.child(div().h(px(1.0)).w_full().bg(color(ColorRole::OUTLINE_VARIANT)))
+            .child(div().flex().flex_col().items_center().gap(px(4.0)).children(server).child(other))
     }
 
     /// "No account yet? Create one", and the reverse.
@@ -106,17 +109,18 @@ impl Accounts {
         &self,
         question: crate::i18n::Text,
         action: crate::i18n::Text,
-        step: fn(turbocord_core::client::Endpoints) -> Step,
         cx: &Context<Self>,
+        go: fn(&mut Self, Endpoints, &mut Window, &mut Context<Self>),
     ) -> impl IntoElement + use<> {
         let go = cx.listener(move |this, _: &ClickEvent, window, cx| {
             if let Step::Login { endpoints, .. } | Step::Register { endpoints } = &this.step {
-                let next = step(endpoints.clone());
-                this.go(next, window, cx);
+                let endpoints = endpoints.clone();
+                go(this, endpoints, window, cx);
             }
         });
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_center()
             .gap(px(4.0))

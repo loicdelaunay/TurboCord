@@ -2,12 +2,8 @@ use super::texts;
 
 texts! {
     WELCOME = "Welcome to TurboCord" | "Bienvenue dans TurboCord";
-    WELCOME_DETAIL = "Choose where to connect. You can add others later." | "Choisissez où vous connecter. Vous pourrez en ajouter d’autres.";
-    ADD = "Add an account" | "Ajouter un compte";
-    DISCORD = "Discord" | "Discord";
-    DISCORD_DETAIL = "With the account you already have." | "Avec le compte que vous avez déjà.";
-    SERVER = "Another server" | "Un autre serveur";
-    SERVER_DETAIL = "A TurboCord or Spacebar server, by its address." | "Un serveur TurboCord ou Spacebar, par son adresse.";
+    WELCOME_DETAIL = "Log in with your Discord account." | "Connectez-vous avec votre compte Discord.";
+    SERVER = "Connect to another server" | "Se connecter à un autre serveur";
 
     WARNING_TITLE = "Before you connect to Discord" | "Avant de vous connecter à Discord";
     WARNING_1 = "TurboCord is not made, approved or supported by Discord." | "TurboCord n’est ni fait, ni approuvé, ni pris en charge par Discord.";
@@ -24,20 +20,24 @@ texts! {
 
     hosted_at(host) = "Address of the server: {host}" | "Adresse du serveur : {host}";
     log_in_to(name) = "Log in to {name}" | "Se connecter à {name}";
-    PASSWORD_METHOD = "Password" | "Mot de passe";
-    QR_METHOD = "QR code" | "QR code";
-    TOKEN_METHOD = "Token" | "Jeton";
+    FORGOTTEN = "Forgot your password?" | "Mot de passe oublié ?";
+    USE_TOKEN = "Log in with a token" | "Se connecter avec un jeton";
+    USE_PASSWORD = "Log in with a password" | "Se connecter avec un mot de passe";
     LOGIN = "E-mail or phone number" | "E-mail ou numéro de téléphone";
     LOGIN_NAME = "Username or e-mail" | "Nom d’utilisateur ou e-mail";
     PASSWORD = "Password" | "Mot de passe";
     LOG_IN = "Log in" | "Se connecter";
     TOKEN = "Account token" | "Jeton du compte";
     TOKEN_DETAIL = "For those who already have it. It opens your whole account: never give it to anyone." | "Pour ceux qui l’ont déjà. Il ouvre tout votre compte : ne le donnez à personne.";
-    NO_ACCOUNT = "No account there yet?" | "Pas encore de compte là-bas ?";
+    NO_ACCOUNT = "No account yet?" | "Pas encore de compte ?";
     CREATE_ACCOUNT = "Create one" | "En créer un";
     HAVE_ACCOUNT = "Already have an account?" | "Vous avez déjà un compte ?";
 
-    QR_DETAIL = "In the Discord app on your phone: Settings, then Scan QR code. The code is renewed by itself." | "Dans l’application Discord de votre téléphone : Paramètres, puis Scanner le QR code. Le code se renouvelle tout seul.";
+    QR_TITLE = "Log in with your phone" | "Se connecter avec le téléphone";
+    QR_DETAIL = "Scan this from the Discord app: Settings, then Scan QR code." | "Scannez ce code depuis l’application Discord : Paramètres, puis Scanner le QR code.";
+    QR_SHOW = "Show the code" | "Afficher le code";
+    QR_FAILED = "The code could not be made." | "Le code n’a pas pu être créé.";
+    CAPTCHA_QR = "Discord wants proof that you are not a robot, which TurboCord never answers for you. Scan the QR code with your phone instead." | "Discord veut vérifier que vous n’êtes pas un robot, et TurboCord n’y répond jamais à votre place. Scannez plutôt le QR code avec votre téléphone.";
     QR_WAITING = "Preparing the code…" | "Préparation du code…";
     qr_scanned(name) = "Confirm on your phone, {name}." | "Confirmez sur votre téléphone, {name}.";
     QR_CANCELLED = "Refused on the phone." | "Refusé sur le téléphone.";

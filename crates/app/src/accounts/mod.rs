@@ -22,30 +22,39 @@ use gpui_kit::{
 };
 use std::future::Future;
 use turbocord_core::{
-    Core, InstanceId, Location, LoginSession,
-    client::{Endpoints, MfaMethod, auth::MfaLogin},
+    Core, Error, InstanceId, Location, LoginSession,
+    client::{self, Endpoints, MfaMethod, auth::MfaLogin},
 };
 use turbocord_ui::{
     UiExt,
     base::IconBtn,
     controls::text_field,
     icons::{Glyph, icon},
-    theme::{ColorRole, Type, TypeExt, color, tint},
+    theme::{ColorRole, Type, TypeExt, color},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Method {
     Password,
-    Qr,
     Token,
 }
 
+/// What the warning interrupted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Wanted {
+    LogIn,
+    Qr,
+}
+
 enum Step {
-    /// Official Discord, or another server.
-    Choose,
     /// What using another client than Discord's means.
-    Warning,
+    Warning {
+        endpoints: Endpoints,
+        method: Method,
+        wanted: Wanted,
+    },
     Address,
+    /// The first page, for Discord. Its QR code is beside the form.
     Login {
         endpoints: Endpoints,
         method: Method,
@@ -74,6 +83,10 @@ pub struct Accounts {
     step: Step,
     fields: Fields,
     qr: qr::State,
+    /// The login by phone, which goes on while the form is filled.
+    scanning: Option<Task<()>>,
+    /// How many codes expired in a row without anyone scanning them.
+    expired: u8,
     error: Option<SharedString>,
     /// The request under way. Leaving the step drops it, and its answer.
     asking: Option<Task<()>>,
@@ -83,7 +96,8 @@ pub struct Accounts {
 }
 
 impl Accounts {
-    fn new(step: Step, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// On the page of Discord.
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Their labels say what they are; only the address needs an example.
         let field = |hint: Option<Text>, secret: bool, window: &mut Window, cx: &mut Context<Self>| {
             let hint = hint.map(|h| cx.t(h)).unwrap_or_default();
@@ -110,9 +124,11 @@ impl Accounts {
         });
         let subscriptions = subscriptions.into();
         Self {
-            step,
+            step: discord(),
             fields,
             qr: qr::State::default(),
+            scanning: None,
+            expired: 0,
             error: None,
             asking: None,
             then_join: None,
@@ -122,19 +138,21 @@ impl Accounts {
 
     /// For the first start, when there is nothing to come back to.
     pub fn welcome(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::new(Step::Choose, window, cx)
+        let mut page = Self::new(window, cx);
+        page.go(discord(), window, cx);
+        page
     }
 
     /// To add another account.
     pub fn open(window: &mut Window, cx: &mut App) {
-        let page = cx.new(|cx| Self::new(Step::Choose, window, cx));
+        let page = cx.new(|cx| Self::welcome(window, cx));
         with_shell(window, cx, |shell, window, cx| shell.open_page(page, window, cx));
     }
 
     /// To connect to a server by its address.
     pub fn open_address(window: &mut Window, cx: &mut App) {
         let page = cx.new(|cx| {
-            let mut page = Self::new(Step::Choose, window, cx);
+            let mut page = Self::new(window, cx);
             page.go(Step::Address, window, cx);
             page
         });
@@ -144,7 +162,7 @@ impl Accounts {
     /// To answer an invitation of a server where we have no account.
     pub fn open_with(endpoints: Endpoints, invite: String, register: bool, window: &mut Window, cx: &mut App) {
         let page = cx.new(|cx| {
-            let mut page = Self::new(Step::Choose, window, cx);
+            let mut page = Self::new(window, cx);
             page.fields.address.update(cx, |f, cx| f.set_value(endpoints.address(), window, cx));
             page.fields.invite.update(cx, |f, cx| f.set_value(invite.clone(), window, cx));
             page.then_join = Some(invite);
@@ -167,7 +185,7 @@ impl Accounts {
         let page = cx.new(|cx| {
             // Discord wants an address or a number, which is not kept.
             let official = endpoints.quirks.official;
-            let mut page = Self::new(Step::Choose, window, cx);
+            let mut page = Self::new(window, cx);
             if !official {
                 page.fields.login.update(cx, |f, cx| f.set_value(username, window, cx));
             }
@@ -177,15 +195,54 @@ impl Accounts {
         with_shell(window, cx, |shell, window, cx| shell.open_page(page, window, cx));
     }
 
+    /// The page of a server that is not found by its address.
+    #[cfg(test)]
+    pub fn open_on(endpoints: Endpoints, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let page = cx.new(|cx| {
+            let mut page = Self::new(window, cx);
+            page.go(Step::Login { endpoints, method: Method::Password }, window, cx);
+            page
+        });
+        let shown = page.clone();
+        with_shell(window, cx, |shell, window, cx| shell.open_page(shown, window, cx));
+        page
+    }
+
+    #[cfg(test)]
+    pub fn fill(&self, login: &str, password: &str, window: &mut Window, cx: &mut App) {
+        for (field, text) in [(&self.fields.login, login), (&self.fields.password, password)] {
+            field.update(cx, |f, cx| f.set_value(text.to_owned(), window, cx));
+        }
+    }
+
+    /// The step, whether something was asked, and the state of the login by phone.
+    #[cfg(test)]
+    pub fn seen(&self, cx: &App) -> (&'static str, bool, &'static str, String) {
+        let step = match &self.step {
+            Step::Warning { .. } => "warning",
+            Step::Address => "address",
+            Step::Login { .. } => "login",
+            Step::Register { .. } => "register",
+            Step::Mfa { .. } => "mfa",
+        };
+        let scan = match &self.qr {
+            _ if self.scanning.is_none() => "off",
+            qr::State::Ended(_) => "ended",
+            _ => "on",
+        };
+        (step, self.asking.is_some(), scan, Self::text(&self.fields.login, cx))
+    }
+
     fn go(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.step = step;
         self.error = None;
         self.asking = None;
         self.qr = qr::State::default();
-        let filled = |f: &Entity<InputState>, cx: &App| !f.read(cx).value().is_empty();
+        self.scanning = None;
+        self.expired = 0;
         let first = match &self.step {
             Step::Address => Some(&self.fields.address),
-            Step::Login { method: Method::Password, .. } if filled(&self.fields.login, cx) => {
+            Step::Login { method: Method::Password, .. } if Self::filled(&self.fields.login, cx) => {
                 Some(&self.fields.password)
             }
             Step::Login { method: Method::Password, .. } | Step::Register { .. } => Some(&self.fields.login),
@@ -197,18 +254,21 @@ impl Accounts {
             // The field has to be drawn before it can have the keyboard.
             window.defer(cx, move |window, cx| first.update(cx, |f, cx| f.focus(window, cx)));
         }
-        if let Step::Login { method: Method::Qr, endpoints } = &self.step {
+        if let Step::Login { method: Method::Password, endpoints } = &self.step
+            && endpoints.remote_auth.is_some()
+            && Self::allowed(endpoints, cx)
+        {
             let endpoints = endpoints.clone();
             self.show_qr(endpoints, window, cx);
         }
         cx.notify();
     }
 
-    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let former = match &self.step {
-            Step::Choose => return,
-            Step::Warning | Step::Address => Step::Choose,
-            Step::Login { endpoints, .. } if endpoints.quirks.official => Step::Choose,
+            Step::Warning { endpoints, method, .. } => Step::Login { endpoints: endpoints.clone(), method: *method },
+            Step::Address => discord(),
+            Step::Login { endpoints, .. } if endpoints.quirks.official => return,
             Step::Login { .. } => Step::Address,
             Step::Register { endpoints } => Step::Login { endpoints: endpoints.clone(), method: Method::Password },
             Step::Mfa { session, .. } => {
@@ -219,11 +279,20 @@ impl Accounts {
     }
 
     /// What the Enter key does.
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.asking.is_some() {
             return;
         }
         match &self.step {
+            Step::Login { endpoints, method } if !Self::allowed(endpoints, cx) => {
+                let filled = match method {
+                    Method::Password => Self::filled(&self.fields.login, cx) && Self::filled(&self.fields.password, cx),
+                    Method::Token => Self::filled(&self.fields.token, cx),
+                };
+                if filled {
+                    self.warn(Wanted::LogIn, window, cx);
+                }
+            }
             Step::Address => self.find(window, cx),
             Step::Login { method: Method::Password, .. } => self.log_in(window, cx),
             Step::Login { method: Method::Token, .. } => self.use_token(window, cx),
@@ -251,7 +320,7 @@ impl Accounts {
                 this.asking = None;
                 match answer {
                     Ok(value) => done(this, value, window, cx),
-                    Err(e) => this.error = Some(errors::login(&e, cx.lang())),
+                    Err(e) => this.error = Some(this.explain(&e, cx)),
                 }
                 cx.notify();
             });
@@ -280,7 +349,24 @@ impl Accounts {
         });
     }
 
+    /// Why logging in failed. Where a phone can do it, a CAPTCHA is no dead end.
+    fn explain(&self, error: &Error, cx: &App) -> SharedString {
+        match (error, &self.step) {
+            (Error::Client(client::Error::Captcha), Step::Login { endpoints, .. })
+                if endpoints.remote_auth.is_some() =>
+            {
+                cx.t(t::CAPTCHA_QR)
+            }
+            _ => errors::login(error, cx.lang()),
+        }
+    }
+
     // ---- Pieces shared by the steps ----
+
+    /// Spaces count in passwords, and a field with only them is not empty.
+    fn filled(field: &Entity<InputState>, cx: &App) -> bool {
+        !field.read(cx).value().is_empty()
+    }
 
     fn text(field: &Entity<InputState>, cx: &App) -> String {
         field.read(cx).value().trim().to_owned()
@@ -302,6 +388,10 @@ impl Accounts {
                 .child(div().flex_1().min_w_0().child(e))
         })
     }
+}
+
+fn discord() -> Step {
+    Step::Login { endpoints: Endpoints::discord(), method: Method::Password }
 }
 
 /// Goes to what an invitation opens. Creating the account may have used it up,
@@ -333,57 +423,24 @@ fn answer_invite(instance: InstanceId, code: String, complains: bool, cx: &mut A
     .detach();
 }
 
-/// A large button with an icon, a title and a sentence.
-fn card(id: &'static str, glyph: Glyph, title: SharedString, detail: SharedString, cx: &App) -> Stateful<Div> {
-    div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(title.clone())
-        .tab_index(0)
-        .flex()
-        .items_center()
-        .w_full()
-        .gap(px(16.0))
-        .p(px(16.0))
-        .rounded(cx.ui().radius(16.0))
-        .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
-        .cursor_pointer()
-        .hover(|s| s.bg(tint(ColorRole::ON_SURFACE, 0.12)))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(44.0))
-                .rounded(cx.ui().radius(14.0))
-                .bg(color(ColorRole::PRIMARY_CONTAINER))
-                .text_color(color(ColorRole::ON_PRIMARY_CONTAINER))
-                .child(icon(glyph, px(24.0))),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().type_scale(Type::Title).child(title))
-                .child(div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(detail)),
-        )
-        .child(icon(Glyph::ChevronRight, px(20.0)))
-}
+/// Width of a form, and of the code beside it.
+const FORM: f32 = 400.0;
+const ASIDE: f32 = 260.0;
 
 impl Render for Accounts {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_accounts = cx.core().read(|s| !s.instances.is_empty());
-        let first = matches!(self.step, Step::Choose);
+        let official = |endpoints: &Endpoints| endpoints.quirks.official;
+        let first = matches!(&self.step, Step::Login { endpoints, .. } if official(endpoints));
         let (title, content) = match &self.step {
-            Step::Choose => {
-                let title = if has_accounts { t::ADD } else { t::WELCOME };
-                (cx.t(title), self.choose(cx).into_any_element())
-            }
-            Step::Warning => (cx.t(t::WARNING_TITLE), self.warning(cx).into_any_element()),
+            Step::Warning { .. } => (cx.t(t::WARNING_TITLE), self.warning(cx).into_any_element()),
             Step::Address => (cx.t(t::ADDRESS_TITLE), self.address(cx).into_any_element()),
             Step::Login { endpoints, method } => {
-                let title = t::log_in_to(cx.lang(), &endpoints.name).into();
+                let title = if first && !has_accounts {
+                    cx.t(t::WELCOME)
+                } else {
+                    t::log_in_to(cx.lang(), &endpoints.name).into()
+                };
                 (title, self.login(endpoints.quirks.official, *method, cx).into_any_element())
             }
             Step::Register { endpoints } => {
@@ -400,12 +457,11 @@ impl Render for Accounts {
             Step::Mfa { session, .. } => Some(session.endpoints()),
             _ => None,
         };
-        let address = address.map(|endpoints| {
-            div()
-                .w_full()
-                .truncate()
-                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .child(t::hosted_at(cx.lang(), endpoints.address()))
+        let muted = color(ColorRole::ON_SURFACE_VARIANT);
+        let detail = address.filter(|_| !first).map(|endpoints| t::hosted_at(cx.lang(), endpoints.address()).into());
+        let detail = detail.or_else(|| first.then(|| cx.t(t::WELCOME_DETAIL)));
+        let detail = detail.map(|text: SharedString| {
+            div().w_full().truncate().when(first, |d| d.text_center()).text_color(muted).child(text)
         });
         let back = (!first).then(|| {
             IconBtn::new("back", Glyph::ArrowBack, cx.t(common::BACK))
@@ -418,13 +474,14 @@ impl Render for Accounts {
                 }),
             )
         });
-        let logo =
-            first.then(|| div().flex().justify_center().pb(px(4.0)).child(img(crate::assets::LOGO).size(px(88.0))));
-        let column = div()
+        let logo = first.then(|| div().flex().justify_center().child(img(crate::assets::LOGO).size(px(64.0))));
+        let form = div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_w_0()
             .w_full()
-            .max_w(px(480.0))
+            .max_w(px(FORM))
             .gap(px(16.0))
             .children(logo)
             .child(
@@ -436,9 +493,33 @@ impl Render for Accounts {
                     .children(back)
                     .child(div().min_w_0().type_scale(Type::Headline).child(title)),
             )
-            .children(address)
+            .children(detail)
             .child(content)
             .children(self.error_line());
+
+        let scan = match &self.step {
+            Step::Login { endpoints, method: Method::Password } if endpoints.remote_auth.is_some() => {
+                Some(div().flex_none().w(px(ASIDE)).child(self.qr_code(Self::allowed(endpoints, cx), cx)))
+            }
+            _ => None,
+        };
+        // Both side by side, as people know it from Discord, or the code below.
+        let room = window.viewport_size().width;
+        let (margin, inside) = if room < px(600.0) { (12.0, 20.0) } else { (24.0, 32.0) };
+        let wide = scan.is_some() && room >= px(FORM + ASIDE + 40.0 + 2.0 * (margin + inside));
+        let width = if wide { FORM + 40.0 + ASIDE } else { FORM } + 2.0 * inside;
+        let card = div()
+            .flex()
+            .items_center()
+            .when(!wide, |d| d.flex_col())
+            .gap(px(if wide { 40.0 } else { 28.0 }))
+            .w_full()
+            .max_w(px(width))
+            .p(px(inside))
+            .rounded(cx.ui().radius(28.0))
+            .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
+            .child(form)
+            .children(scan);
         div()
             .relative()
             .size_full()
@@ -450,7 +531,7 @@ impl Render for Accounts {
                     .size_full()
                     .overflow_y_scroll()
                     // Grows with its content and stays centred when there is room.
-                    .child(div().flex().min_h_full().items_center().justify_center().p(px(24.0)).child(column)),
+                    .child(div().flex().min_h_full().items_center().justify_center().p(px(margin)).child(card)),
             )
             .children(close)
     }
