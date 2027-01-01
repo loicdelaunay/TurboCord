@@ -27,6 +27,7 @@ pub fn router() -> Router<Arc<App>> {
     Router::new()
         .route("/users/@me/relationships", get(list).post(request))
         .route("/users/@me/relationships/{id}", put(set).patch(rename).delete(remove))
+        .route("/users/@me/relationships/{id}/ignore", put(ignore).delete(unignore))
         .route("/users/@me/notes", get(notes))
         .route("/users/@me/notes/{id}", get(note).put(set_note))
 }
@@ -46,10 +47,21 @@ fn write(tx: &mut Tx, user: Snowflake, other: Snowflake, kind: RelationshipKind)
 }
 
 pub fn erase(tx: &mut Tx, user: Snowflake, other: Snowflake) -> Result<()> {
+    // Ignoring someone is something else, which stays.
+    let sql = "UPDATE relationships SET kind = 0, nickname = NULL
+               WHERE user_id = ? AND other_id = ? AND ignored AND kind != 0";
+    if tx.run(sql, [user.db(), other.db()])? > 0 {
+        tx.touch_friends(user);
+        return told(tx, user, other);
+    }
     let sql = "DELETE FROM relationships WHERE user_id = ? AND other_id = ? RETURNING kind";
     let Some(kind) = tx.one(sql, [user.db(), other.db()], |r| r.get::<_, u8>(0))? else { return Ok(()) };
     tx.touch_friends(user);
     tx.emit(Audience::user(user), "RELATIONSHIP_REMOVE", &json!({"id": other, "type": kind}))
+}
+
+fn told(tx: &mut Tx, user: Snowflake, other: Snowflake) -> Result<()> {
+    tx.emit(Audience::user(user), "RELATIONSHIP_UPDATE", &store::relationship(tx, user, other)?)
 }
 
 /// Asks to be friends, or accepts if the other one already asked. Returns
@@ -149,10 +161,46 @@ async fn set(State(app): State<Arc<App>>, me: Login, P(other): P<Snowflake>, In(
 
 async fn remove(State(app): State<Arc<App>>, me: Login, P(other): P<Snowflake>) -> Result<StatusCode> {
     app.write(move |tx| {
-        let mine = store::relationship(tx, me.user, other)?.ok_or(Error::UNKNOWN_USER)?;
+        let mine = store::relationship(tx, me.user, other)?.filter(|r| r.kind != RelationshipKind::None);
+        let mine = mine.ok_or(Error::UNKNOWN_USER)?;
         erase(tx, me.user, other)?;
         if mine.kind != Blocked {
             erase(tx, other, me.user)?;
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+/// Nothing changes for the other person, who is not told: hiding is up to the client.
+async fn ignore(State(app): State<Arc<App>>, me: Login, P(other): P<Snowflake>) -> Result<StatusCode> {
+    app.write(move |tx| {
+        if other == me.user || !tx.knows(me.user, other)? {
+            return Err(Error::UNKNOWN_USER);
+        }
+        tx.run(
+            "INSERT INTO relationships (user_id, other_id, kind, since, ignored) VALUES (?, ?, 0, ?, 1)
+             ON CONFLICT DO UPDATE SET ignored = 1",
+            (me.user.db(), other.db(), now_ms().db()),
+        )?;
+        told(tx, me.user, other)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn unignore(State(app): State<Arc<App>>, me: Login, P(other): P<Snowflake>) -> Result<StatusCode> {
+    app.write(move |tx| {
+        let key = [me.user.db(), other.db()];
+        if tx.run("UPDATE relationships SET ignored = 0 WHERE user_id = ? AND other_id = ? AND ignored", key)? == 0 {
+            return Err(Error::UNKNOWN_USER);
+        }
+        // Nothing may be left between them.
+        let sql = "DELETE FROM relationships WHERE user_id = ? AND other_id = ? AND kind = 0";
+        if tx.run(sql, key)? > 0 {
+            tx.emit(Audience::user(me.user), "RELATIONSHIP_REMOVE", &json!({"id": other, "type": 0}))?;
+        } else {
+            told(tx, me.user, other)?;
         }
         Ok(StatusCode::NO_CONTENT)
     })
@@ -177,8 +225,7 @@ async fn rename(
         if tx.run(sql, (nickname, me.user.db(), other.db()))? == 0 {
             return Err(Error::UNKNOWN_USER);
         }
-        let updated = store::relationship(tx, me.user, other)?;
-        tx.emit(Audience::user(me.user), "RELATIONSHIP_UPDATE", &updated)?;
+        told(tx, me.user, other)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

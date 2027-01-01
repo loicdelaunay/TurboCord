@@ -4,6 +4,7 @@ mod actions;
 mod call;
 mod instances;
 mod messages;
+mod people;
 mod places;
 mod read_all;
 mod shows;

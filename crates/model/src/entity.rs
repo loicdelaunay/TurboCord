@@ -13,6 +13,11 @@ pub fn double_option<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Re
     Option::deserialize(d).map(Some)
 }
 
+/// What only decorates: something odd there must not hide the person or the message.
+fn readable<'de, D: Deserializer<'de>, T: Default + serde::de::DeserializeOwned>(d: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
+}
+
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }
@@ -89,6 +94,59 @@ pub struct User {
     /// Ours only, on `turbocord-server`: whether we administer the server itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub admin: Option<bool>,
+    /// Boxed like the next two: few people have any, and people are kept by thousands.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub primary_guild: Option<Box<PrimaryGuild>>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub avatar_decoration_data: Option<Box<AvatarDecoration>>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub collectibles: Option<Box<Collectibles>>,
+}
+
+/// The guild whose tag someone shows beside their name.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrimaryGuild {
+    pub identity_guild_id: Option<Snowflake>,
+    /// `None` when the guild changed its tag since they chose it: nothing shows then.
+    pub identity_enabled: Option<bool>,
+    pub tag: Option<String>,
+    pub badge: Option<String>,
+}
+
+impl PrimaryGuild {
+    /// The guild and its tag, when they are to be shown.
+    pub fn shown(&self) -> Option<(Snowflake, &str)> {
+        let tag = self.tag.as_deref().filter(|t| !t.trim().is_empty() && self.identity_enabled == Some(true))?;
+        Some((self.identity_guild_id?, tag))
+    }
+}
+
+/// A picture around an avatar.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AvatarDecoration {
+    /// Starts with `a_` when it moves.
+    pub asset: String,
+    pub sku_id: Option<Snowflake>,
+}
+
+/// What someone shows besides, of which only the nameplate is known here.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Collectibles {
+    #[serde(deserialize_with = "readable")]
+    pub nameplate: Option<Nameplate>,
+}
+
+/// A picture behind someone in the lists.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Nameplate {
+    /// A folder of the CDN, with its final slash.
+    pub asset: String,
+    /// The name of a colour: `crimson`, `sky`...
+    pub palette: String,
 }
 
 impl User {
@@ -111,6 +169,11 @@ pub struct Member {
     pub roles: Vec<Snowflake>,
     pub joined_at: Option<String>,
     pub communication_disabled_until: Option<String>,
+    /// Instead of those of the account.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub avatar_decoration_data: Option<Box<AvatarDecoration>>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub collectibles: Option<Box<Collectibles>>,
 }
 
 impl Member {
@@ -185,6 +248,9 @@ pub struct Relationship {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<User>,
     pub since: Option<String>,
+    /// Their messages are hidden from us without them knowing, whatever `kind` is.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
+    pub user_ignored: bool,
 }
 
 // ---- Guilds ---------------------------------------------------------------
@@ -205,6 +271,37 @@ pub struct Role {
     pub mentionable: bool,
     pub icon: Option<String>,
     pub unicode_emoji: Option<String>,
+    /// Absent from the servers that only know `color`.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub colors: Option<RoleColors>,
+}
+
+/// The colours of a role: one, or two or three from one end of a name to the other.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoleColors {
+    /// The same as [`Role::color`].
+    #[serde(deserialize_with = "null_default")]
+    pub primary_color: u32,
+    pub secondary_color: Option<u32>,
+    pub tertiary_color: Option<u32>,
+}
+
+impl RoleColors {
+    /// The only three colours that Discord takes together.
+    pub const HOLOGRAPHIC: Self =
+        Self { primary_color: 11_127_295, secondary_color: Some(16_759_788), tertiary_color: Some(16_761_760) };
+
+    pub fn is_gradient(&self) -> bool {
+        self.secondary_color.is_some()
+    }
+}
+
+impl Role {
+    /// Its colours when there are several.
+    pub fn gradient(&self) -> Option<RoleColors> {
+        self.colors.filter(RoleColors::is_gradient)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -305,6 +402,16 @@ pub struct Guild {
     pub voice_states: Vec<VoiceState>,
     #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
     pub guild_scheduled_events: Vec<ScheduledEvent>,
+    /// The tag that its members may show, if it has one.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub profile: Option<GuildIdentity>,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GuildIdentity {
+    pub tag: Option<String>,
+    pub badge: Option<String>,
 }
 
 impl Guild {
@@ -491,6 +598,19 @@ pub struct Channel {
     pub member_count: u32,
     pub bitrate: Option<u32>,
     pub user_limit: Option<u32>,
+    /// A conversation started by a stranger, until we accept it.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
+    pub is_message_request: bool,
+    /// The same, that the server takes for spam.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
+    pub is_spam: bool,
+}
+
+impl Channel {
+    /// Whether it waits for our answer, apart from the other conversations.
+    pub fn is_request(&self) -> bool {
+        self.is_message_request || self.is_spam
+    }
 }
 
 // ---- Messages -------------------------------------------------------------
@@ -614,9 +734,64 @@ fn footer<S: Serializer>(footer: &Option<EmbedCredit>, s: S) -> Result<S::Ok, S:
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reaction {
+    /// Of both kinds.
     pub count: u32,
     pub me: bool,
     pub emoji: Emoji,
+    /// Absent from the servers that do not have super reactions.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub count_details: Option<ReactionCounts>,
+    /// Whether we gave the super reaction.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
+    pub me_burst: bool,
+    /// Of the super reaction, written `#rrggbb`.
+    #[serde(deserialize_with = "readable", skip_serializing_if = "Vec::is_empty")]
+    pub burst_colors: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReactionCounts {
+    pub normal: u32,
+    pub burst: u32,
+}
+
+int_enum! {
+    ReactionKind {
+        Normal = 0,
+        /// A super reaction.
+        Burst = 1,
+    } default Normal
+}
+
+impl Reaction {
+    /// How many gave it, by kind.
+    pub fn counts(&self) -> ReactionCounts {
+        self.count_details.unwrap_or(ReactionCounts { normal: self.count, burst: 0 })
+    }
+
+    /// Whether it is ours, in that kind.
+    pub fn is_mine(&self, kind: ReactionKind) -> bool {
+        if kind == ReactionKind::Burst { self.me_burst } else { self.me }
+    }
+
+    /// Counts one more, or one less. Ours counts once, however often it is told.
+    pub fn change(&mut self, kind: ReactionKind, mine: bool, add: bool) {
+        if mine && self.is_mine(kind) == add {
+            return;
+        }
+        let burst = kind == ReactionKind::Burst;
+        let mut counts = self.counts();
+        let own = if burst { &mut counts.burst } else { &mut counts.normal };
+        *own = if add { *own + 1 } else { own.saturating_sub(1) };
+        self.count = counts.normal + counts.burst;
+        if burst || self.count_details.is_some() {
+            self.count_details = Some(counts);
+        }
+        if mine {
+            *(if burst { &mut self.me_burst } else { &mut self.me }) = add;
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -1200,6 +1375,74 @@ mod tests {
         ] {
             assert_eq!(Guild::normalize(v).unwrap().name, "g");
         }
+    }
+
+    #[test]
+    fn what_decorates_never_hides_who_wears_it() {
+        let user: User = serde_json::from_value(json!({
+            "id": "3", "username": "loic",
+            "primary_guild": {"identity_guild_id": "9", "identity_enabled": true, "tag": "HEAT", "badge": "abc"},
+            "avatar_decoration_data": {"asset": "a_fed", "sku_id": "11", "expires_at": null},
+            "collectibles": {"nameplate": {"asset": "nameplates/angel/", "palette": "sky", "label": "L", "expires_at": null}},
+        }))
+        .unwrap();
+        assert_eq!(user.primary_guild.as_ref().unwrap().shown(), Some((Snowflake(9), "HEAT")));
+        assert_eq!(user.avatar_decoration_data.as_ref().unwrap().asset, "a_fed");
+        assert_eq!(user.collectibles.as_ref().unwrap().nameplate.as_ref().unwrap().palette, "sky");
+        let odd: User = serde_json::from_value(json!({
+            "id": "3", "username": "loic", "primary_guild": 12, "avatar_decoration_data": "x", "collectibles": {"nameplate": []},
+        }))
+        .unwrap();
+        assert_eq!((odd.username.as_str(), odd.primary_guild, odd.avatar_decoration_data), ("loic", None, None));
+        // Nothing is added to what our own server writes.
+        let plain = serde_json::to_value(User::default()).unwrap();
+        assert!(plain.get("primary_guild").is_none() && plain.get("collectibles").is_none());
+    }
+
+    #[test]
+    fn a_tag_shows_only_while_it_is_confirmed() {
+        let read = |v| serde_json::from_value::<PrimaryGuild>(v).unwrap();
+        for hidden in [
+            json!({"identity_guild_id": "9", "identity_enabled": false, "tag": "HEAT"}),
+            json!({"identity_guild_id": "9", "identity_enabled": null, "tag": null}),
+            json!({"identity_guild_id": null, "identity_enabled": true, "tag": "HEAT"}),
+            json!({"identity_guild_id": "9", "identity_enabled": true, "tag": " "}),
+        ] {
+            assert_eq!(read(hidden).shown(), None);
+        }
+    }
+
+    #[test]
+    fn roles_have_one_colour_or_several() {
+        let read = |colors| {
+            let role = json!({"id": "1", "color": 5, "colors": colors});
+            serde_json::from_value::<Role>(role).unwrap().gradient()
+        };
+        assert_eq!(read(json!(null)), None);
+        assert_eq!(read(json!({"primary_color": 5, "secondary_color": null, "tertiary_color": null})), None);
+        let two = RoleColors { primary_color: 5, secondary_color: Some(6), tertiary_color: None };
+        assert_eq!(read(json!({"primary_color": 5, "secondary_color": 6})), Some(two));
+        assert_eq!(read(serde_json::to_value(RoleColors::HOLOGRAPHIC).unwrap()), Some(RoleColors::HOLOGRAPHIC));
+    }
+
+    #[test]
+    fn both_kinds_of_reaction_are_counted_apart() {
+        let mut r: Reaction = serde_json::from_value(json!({
+            "count": 3, "me": false, "me_burst": false, "emoji": {"name": "🔥"},
+            "count_details": {"burst": 1, "normal": 2}, "burst_colors": ["#f0ca59"],
+        }))
+        .unwrap();
+        r.change(ReactionKind::Burst, true, true);
+        r.change(ReactionKind::Burst, true, true);
+        assert_eq!((r.count, r.counts(), r.me, r.me_burst), (4, ReactionCounts { normal: 2, burst: 2 }, false, true));
+        r.change(ReactionKind::Normal, false, false);
+        assert_eq!((r.count, r.counts().normal), (3, 1));
+        r.change(ReactionKind::Burst, true, false);
+        assert_eq!((r.count, r.me_burst), (2, false));
+        // A server that says nothing of super reactions.
+        let mut plain = Reaction { count: 1, ..Default::default() };
+        plain.change(ReactionKind::Normal, true, true);
+        assert_eq!((plain.count, plain.me, plain.count_details), (2, true, None));
     }
 
     #[test]

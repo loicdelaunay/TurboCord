@@ -234,15 +234,15 @@ impl State {
 }
 
 impl Instance {
-    /// Whether nobody there may call us: those we blocked, whatever the server lets through. Nor does
+    /// Whether nobody there may call us: those we blocked or ignore, whatever the server lets through. Nor does
     /// a conversation that we do not know, or not yet.
     fn ignores(&self, channel: Snowflake) -> bool {
         let Some(info) = self.private_channels.get(&channel) else { return true };
         let others =
             || self.calls.get(&channel).into_iter().flat_map(|c| c.people.keys()).filter(|u| **u != self.me.id);
         if info.kind == ChannelKind::Dm {
-            return info.recipient_ids.iter().any(|user| self.is_blocked(*user));
+            return info.is_request() || info.recipient_ids.iter().any(|user| self.is_silenced(*user));
         }
-        others().next().is_some() && others().all(|user| self.is_blocked(*user))
+        others().next().is_some() && others().all(|user| self.is_silenced(*user))
     }
 }

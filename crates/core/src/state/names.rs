@@ -1,7 +1,7 @@
 //! How people and places are named and coloured.
 
 use super::{GuildState, Instance, State};
-use turbocord_model::{Channel, ChannelKind, Key, Role, Snowflake, User};
+use turbocord_model::{Channel, ChannelKind, Key, Role, RoleColors, Snowflake, User};
 
 impl GuildState {
     pub fn role(&self, id: Snowflake) -> Option<&Role> {
@@ -18,6 +18,11 @@ impl GuildState {
     /// Colour of someone's name, `None` for the default one.
     pub fn color(&self, user: Snowflake) -> Option<u32> {
         self.top_role(user, |r| r.color != 0).map(|r| r.color)
+    }
+
+    /// The colours of that same role, when it has several.
+    pub(super) fn gradient(&self, user: Snowflake) -> Option<RoleColors> {
+        self.top_role(user, |r| r.color != 0).and_then(Role::gradient)
     }
 
     /// The role whose icon stands next to someone's name.

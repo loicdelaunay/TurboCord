@@ -2,7 +2,7 @@ use super::{Rest, answer, edit, encode, upload::Uploaded};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize, ser::SerializeMap};
 use std::time::Duration;
-use turbocord_model::{Channel, Emoji, Message, MessageFlags, PollMedia, Snowflake, User};
+use turbocord_model::{Channel, Emoji, Message, MessageFlags, PollMedia, ReactionKind, Snowflake, User};
 
 /// Which messages of a channel to read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -313,6 +313,17 @@ impl Rest {
     ) -> Result<()> {
         let who = user.map_or_else(|| "/@me".to_owned(), |user| format!("/{user}"));
         self.delete(Self::reaction(channel, message, emoji, &who)).done().await
+    }
+
+    /// Gives a super reaction, which takes a subscription on official Discord.
+    pub async fn super_react(&self, channel: Snowflake, message: Snowflake, emoji: &Emoji) -> Result<()> {
+        let call = self.put(Self::reaction(channel, message, emoji, "/@me"));
+        call.query("type", ReactionKind::Burst.code()).done().await
+    }
+
+    pub async fn super_unreact(&self, channel: Snowflake, message: Snowflake, emoji: &Emoji) -> Result<()> {
+        let tail = format!("/{}/@me", ReactionKind::Burst.code());
+        self.delete(Self::reaction(channel, message, emoji, &tail)).done().await
     }
 
     /// Removes the reactions of everyone, for one emoji or for all of them.

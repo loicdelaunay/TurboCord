@@ -182,6 +182,7 @@ impl Ctx<'_> {
                 emoji: stored_emoji(&r.get::<_, String>(0)?, r.get(1)?, r.get(2)?),
                 count: r.get(3)?,
                 me: r.get(4)?,
+                ..Default::default()
             })
         })?)
     }
@@ -631,10 +632,13 @@ impl Tx<'_> {
             )?;
         }
         for user in self.notified(author, access, mentions) {
+            // Nobody is called by those they blocked or ignore.
             self.run(
-                "INSERT INTO read_states (user_id, channel_id, last_message_id, mention_count) VALUES (?, ?, 0, 1)
+                "INSERT INTO read_states (user_id, channel_id, last_message_id, mention_count)
+                 SELECT ?1, ?2, 0, 1 WHERE NOT EXISTS
+                 (SELECT 1 FROM relationships WHERE user_id = ?1 AND other_id = ?3 AND (ignored OR kind = 2))
                  ON CONFLICT DO UPDATE SET mention_count = mention_count + 1",
-                [user.db(), channel.id.db()],
+                [user.db(), channel.id.db(), author.unwrap_or_default().db()],
             )?;
         }
         if access.guild.is_none() {

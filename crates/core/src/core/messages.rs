@@ -320,6 +320,7 @@ impl Core {
                     message_id: message,
                     guild_id: None,
                     emoji: emoji.clone(),
+                    ..Default::default()
                 };
                 instance.react(&event, add, &shown, fx);
             });

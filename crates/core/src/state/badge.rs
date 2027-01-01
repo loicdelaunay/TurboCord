@@ -190,6 +190,9 @@ impl Instance {
 
     /// What a channel shows in the lists, whether it is muted or not.
     pub fn channel_badge(&self, channel: Snowflake) -> Badge {
+        if self.private_channels.get(&channel).is_some_and(|c| self.is_quiet(c)) {
+            return Badge::default();
+        }
         Badge { unread: self.is_unread(channel), mentions: self.mentions(channel) }
     }
 
@@ -221,7 +224,7 @@ impl Instance {
             own.unread &= !self.channel_settings(*id).muted;
             badge.add(own);
         }
-        let asked = self.relationships.values().filter(|r| r.kind == RelationshipKind::Incoming).count();
+        let asked = self.relationships.values().filter(|r| r.kind == RelationshipKind::Incoming && !r.user_ignored).count();
         badge.add(Badge { unread: asked > 0, mentions: asked as u32 });
         badge
     }
@@ -241,7 +244,7 @@ impl Instance {
 
     /// Whether a message received adds to the number on the channel's badge.
     pub(super) fn counts_as_mention(&self, channel: &Channel, message: &Message) -> bool {
-        if self.is_blocked(message.author.id) {
+        if self.is_silenced(message.author.id) || channel.is_request() {
             return false;
         }
         let mentioned = self.mentions_us(channel.id, message);
@@ -347,7 +350,8 @@ impl State {
         let silent = !wanted.enabled
             || wanted.muted_instances.contains(&channel.instance)
             || message.author.id == instance.me.id
-            || instance.is_blocked(message.author.id)
+            || instance.is_silenced(message.author.id)
+            || info.is_request()
             || instance.account.status == Some(Status::Dnd)
             || message.flags.intersects(MessageFlags::EPHEMERAL | MessageFlags::SUPPRESS_NOTIFICATIONS)
             || self.is_attended(channel);
