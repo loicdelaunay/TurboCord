@@ -542,10 +542,23 @@ async fn what_was_chosen_for_some_people_is_not_shown_to_others() {
     let (alice, bob, lounge) = in_a_lounge(&world).await;
     let elsewhere = alice.new_voice_channel(world.guild, "Elsewhere").await;
     bob.until("the other channel", |s| s.channel(bob.key(elsewhere)).is_some()).await;
-    bob.core.join_call(bob.key(elsewhere)).unwrap();
-    // What is shown is still the lounge.
-    bob.share(false);
-    bob.turn_camera(true);
+    // What is shown is still the lounge. A busy computer may already be elsewhere: that is another
+    // story, where both are for the people of the new channel.
+    let mut tries = 0;
+    loop {
+        bob.core.join_call(bob.key(elsewhere)).unwrap();
+        bob.share(false);
+        bob.turn_camera(true);
+        if bob.call().is_some_and(|call| call.channel.id == lounge) {
+            break;
+        }
+        tries += 1;
+        assert!(tries < 20, "always too late");
+        bob.core.stop_sharing();
+        bob.turn_camera(false);
+        bob.join(bob.key(lounge)).await;
+        while bob.video_ended().is_some() {}
+    }
     bob.until("there", |s| s.call.as_ref().is_some_and(|c| c.channel.id == elsewhere && c.since.is_some())).await;
     sleep(Duration::from_secs(1)).await;
     let videos = bob.core.read(|s| s.videos.clone());
