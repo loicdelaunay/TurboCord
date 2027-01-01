@@ -3,6 +3,7 @@
 
 use super::{move_to, show::Screen};
 use crate::{
+    flair,
     i18n::{Lang, Text, Translate, calls as t, video as video_text},
     images, menus, popups,
     shared::AppExt,
@@ -18,6 +19,7 @@ use turbocord_ui::{
     UiExt,
     avatar::Avatar,
     channels::{Speaker, VoiceMark},
+    flair::Flair,
     icons::Glyph,
     media::Source,
     theme::{ColorRole, Type, TypeExt, color, tint},
@@ -35,6 +37,7 @@ pub enum Look {
 struct Shown {
     name: SharedString,
     avatar: Option<Source>,
+    flair: Flair,
     speaking: bool,
     marks: Vec<VoiceMark>,
     note: Option<(SharedString, ColorRole)>,
@@ -193,6 +196,7 @@ fn shown(state: &State, channel: Key, place: Key, user: Snowflake, (side, tile):
     Shown {
         name: known.map_or_else(|| t::SOMEONE.get(lang).into(), |u| state.display_name(place, u).to_owned().into()),
         avatar: known.and_then(|u| images::member_avatar(instance, state.guild_of(channel).map(|g| g.id), u, side)),
+        flair: known.map(|u| flair::of(state, place, u, side, flair::Place::List, lang)).unwrap_or_default(),
         speaking,
         marks,
         note,
@@ -285,6 +289,7 @@ impl Render for PersonView {
         let person = Speaker::new("person", shown.name.clone())
             .picture(picture, ground(channel, place))
             .avatar(shown.avatar.clone())
+            .flair(shown.flair)
             .speaking(shown.speaking.then(|| cx.t(t::SPEAKING)))
             .marks(shown.marks)
             .note(shown.note)

@@ -38,6 +38,9 @@ pub fn text(lang: Lang, label: Label) -> String {
         Label::Copy => t("Copy", "Copier"),
         Label::SpoilerTag => t("SPOILER", "SPOILER"),
         Label::ReactionCount(c) => n(c, ("{} reaction", "{} réaction"), ("{} reactions", "{} réactions")),
+        Label::SuperReactionCount(c) => {
+            n(c, ("{} super reaction", "{} super réaction"), ("{} super reactions", "{} super réactions"))
+        }
         Label::Download => t("Download", "Télécharger"),
         Label::OpenImage => t("Open image", "Ouvrir l’image"),
         Label::PlayVideo => t("Play video", "Lire la vidéo"),

@@ -35,6 +35,7 @@ pub mod media;
 pub mod menus;
 pub mod moderation;
 pub mod pages;
+pub mod people;
 pub mod permissions;
 pub mod popups;
 pub mod preferences;
@@ -175,6 +176,7 @@ mod tests {
         ("menus", menus::TEXTS),
         ("moderation", moderation::TEXTS),
         ("pages", pages::TEXTS),
+        ("people", people::TEXTS),
         ("permissions", permissions::TEXTS),
         ("popups", popups::TEXTS),
         ("settings", settings::TEXTS),

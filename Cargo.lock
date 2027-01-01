@@ -11192,6 +11192,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "parking_lot 0.12.5",
+ "png",
  "qrcodegen",
  "reqwest 0.13.5",
  "semver",

@@ -7,6 +7,7 @@ mod emojis;
 mod members;
 mod overview;
 mod role;
+mod role_colors;
 mod roles;
 mod safety;
 mod stickers;

@@ -510,6 +510,7 @@ impl State {
     fn is_private(&self, location: &Location) -> bool {
         match location {
             Location::Friends => true,
+            page if page.is_requests() => true,
             Location::Channel(key) => self.guild_of(*key).is_none(),
             _ => false,
         }

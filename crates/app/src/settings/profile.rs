@@ -316,6 +316,7 @@ impl Profile {
                     .supporting_text(cx.t(t::BIO_HINT))
                     .max_length(if self.account.is_some_and(|a| whose::is_official(a, cx)) { 190 } else { 1000 }),
             )
+            .children(self.account.and_then(|account| super::server_tag::section(account, cx)))
     }
 
     fn choose_guild(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {

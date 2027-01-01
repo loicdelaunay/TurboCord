@@ -141,15 +141,33 @@ impl Render for Framed {
     }
 }
 
+fn reaction_of(choice: EmojiChoice) -> Emoji {
+    match choice {
+        EmojiChoice::Unicode(emoji) => Emoji { name: Some(emoji.to_string()), ..Default::default() },
+        EmojiChoice::Custom(c) => {
+            Emoji { id: Some(Snowflake(c.id)), name: Some(c.name.to_string()), ..Default::default() }
+        }
+    }
+}
+
+/// Adds a super reaction to a message.
+pub fn super_react(channel: Key, message: Snowflake, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    open(channel, true, at, window, cx, move |choice, _, cx| {
+        let emoji = reaction_of(choice);
+        let present = cx.core().read(|s| {
+            s.message(channel, message)
+                .is_some_and(|i| i.message.reactions.iter().any(|r| r.me_burst && r.emoji.same(&emoji)))
+        });
+        if !present {
+            super::super_reaction::toggle(channel, message, emoji, cx);
+        }
+    });
+}
+
 /// Adds a reaction to a message.
 pub fn react(channel: Key, message: Snowflake, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     open(channel, true, at, window, cx, move |choice, _, cx| {
-        let emoji = match choice {
-            EmojiChoice::Unicode(emoji) => Emoji { name: Some(emoji.to_string()), ..Default::default() },
-            EmojiChoice::Custom(c) => {
-                Emoji { id: Some(Snowflake(c.id)), name: Some(c.name.to_string()), ..Default::default() }
-            }
-        };
+        let emoji = reaction_of(choice);
         // The picker adds: taking a reaction back is done on the message.
         let present = cx.core().read(|s| {
             s.message(channel, message)

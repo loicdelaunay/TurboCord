@@ -234,6 +234,7 @@ async fn handle(State(shared): State<Arc<Shared>>, request: Request) -> Response
             let _ = shared.push.send(Some(json!({ "op": 0, "s": 6, "t": "MESSAGE_CREATE", "d": sent.clone() })));
             answer(200, sent)
         }
+        ("PUT", ["channels", channel, "recipients", "@me"]) => answer(200, json!({ "id": channel, "type": 1 })),
         // An archived thread, which no event mentions.
         ("GET", ["channels", "77"]) => {
             let (guild, parent) = (GUILD.to_string(), GENERAL.to_string());

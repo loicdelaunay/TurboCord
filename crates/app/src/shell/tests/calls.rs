@@ -14,17 +14,17 @@ use turbocord_core::{
 use turbocord_model::{ChannelKind, Overwrite, OverwriteKind, Permissions};
 
 /// Someone else, with an application of their own.
-struct Guest {
-    core: Core,
-    id: InstanceId,
+pub(super) struct Guest {
+    pub(super) core: Core,
+    pub(super) id: InstanceId,
     ear: Ear,
     /// Draws what their screen and their camera see.
     hand: Hand,
-    user: Snowflake,
+    pub(super) user: Snowflake,
 }
 
 impl App<'_> {
-    fn guild(&self) -> Key {
+    pub(super) fn guild(&self) -> Key {
         self.core.read(|s| s.guild_of(self.channels[0]).unwrap())
     }
 
@@ -38,7 +38,7 @@ impl App<'_> {
     }
 
     /// A member of the guild, silent until told otherwise.
-    fn guest(&mut self, name: &str) -> Guest {
+    pub(super) fn guest(&mut self, name: &str) -> Guest {
         let guild = self.guild().id;
         let user = self._servers[0].add_user(name, PASSWORD, false).unwrap();
         self.device(name, name, user, guild)
@@ -75,7 +75,7 @@ impl App<'_> {
         self.settle();
     }
 
-    fn bounds(&mut self, what: &str) -> Option<gpui_kit::Bounds<Pixels>> {
+    pub(super) fn bounds(&mut self, what: &str) -> Option<gpui_kit::Bounds<Pixels>> {
         self.settle();
         // The names of what can be drawn are not known beforehand.
         self.cx.debug_bounds(String::leak(what.to_owned()))

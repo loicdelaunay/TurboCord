@@ -10,7 +10,7 @@ use super::{
 use crate::{
     bridge::{Batch, Hub, follow},
     format,
-    i18n::{Translate, chat as t, common},
+    i18n::{Translate, chat as t, common, people},
     interactions, menus, plugins,
     shared::AppExt,
     shell::{Rows, with_composer_of},
@@ -391,7 +391,7 @@ impl Messages {
             let (Some(window), Some(instance)) = (s.messages(channel), s.instance(channel.instance)) else {
                 return Default::default();
             };
-            let mut lines = rows(window, |user| instance.is_blocked(user));
+            let mut lines = rows(window, |user| instance.is_silenced(user));
             for line in &mut lines {
                 line.folded &= !unfolded.contains(&line.item.message.id);
                 line.button = system::call_button(s, channel, &line.item.message).is_some();
@@ -606,7 +606,7 @@ impl Messages {
         let day = line.day.map(|day| date_divider(format::date(lang, day), cx));
         let unread = line.unread.then(|| new_messages_divider(cx));
         let row = if line.folded {
-            self.folded(id, cx)
+            self.folded(id, line.item.message.author.id, cx)
         } else {
             let this = cx.weak_entity();
             let multiple = line.item.message.poll.as_ref().is_some_and(|p| p.allow_multiselect);
@@ -687,10 +687,15 @@ impl Messages {
             .into_any_element()
     }
 
-    fn folded(&self, id: Snowflake, cx: &Context<Self>) -> AnyElement {
+    fn folded(&self, id: Snowflake, author: Snowflake, cx: &Context<Self>) -> AnyElement {
         let m = cx.ui().metrics();
+        let blocked = self.channel.is_some_and(|channel| {
+            cx.core().read(|s| s.instance(channel.instance).is_some_and(|i| i.is_blocked(author)))
+        });
+        let text = if blocked { t::BLOCKED } else { people::IGNORED_ONE };
         div()
             .id(("folded", id.0))
+            .debug_selector(move || format!("folded-{id}"))
             .role(Role::Button)
             .flex()
             .items_center()
@@ -701,7 +706,7 @@ impl Messages {
             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
             .cursor_pointer()
             .child(icon(Glyph::VisibilityOff, px(m.icon_small)))
-            .child(cx.t(t::BLOCKED))
+            .child(cx.t(text))
             .child(div().text_color(color(ColorRole::PRIMARY)).child(cx.t(t::SHOW)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.unfolded.insert(id);

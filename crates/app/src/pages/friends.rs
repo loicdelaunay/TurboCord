@@ -3,7 +3,7 @@
 use crate::{
     bridge::follow,
     errors,
-    i18n::{Text, Translate, pages as t, shell, social},
+    i18n::{Text, Translate, pages as t, people, shell, social},
     images, menus,
     people::{presence, status_text},
     shared::{AppExt, act},
@@ -369,6 +369,7 @@ impl Render for Friends {
                 FriendList::All => (Glyph::Friends, social::NO_FRIEND),
                 FriendList::Pending => (Glyph::CheckCircle, social::ALL_CAUGHT_UP),
                 FriendList::Blocked => (Glyph::Shield, social::NO_BLOCKED),
+                FriendList::Ignored => (Glyph::VisibilityOff, people::NOBODY_IGNORED),
             };
             let empty = EmptyState::new(glyph, cx.t(text));
             let empty =
@@ -387,6 +388,7 @@ impl Render for Friends {
             FriendList::All => t::ALL,
             FriendList::Pending => t::PENDING,
             FriendList::Blocked => t::BLOCKED,
+            FriendList::Ignored => people::IGNORED_SECTION,
         };
         page.child(div().flex_none().px(px(m.padding)).pb(px(m.gap)).child(SearchBox::new("query", &self.query)))
             .child(

@@ -13,6 +13,7 @@ use turbocord_ui::composer::{Completion, CompletionIcon, CompletionItem, Compose
 use turbocord_ui::content::{
     Embed, EmbedCredit, EmbedData, EmbedField, FileCard, ImageActions, ImageGrid, MediaItem, Poll, PollAnswer,
 };
+use turbocord_ui::flair::{Burst, Decoration, Flair, Gradient, GuildTag, Nameplate};
 use turbocord_ui::icons::{Glyph, icon};
 use turbocord_ui::markdown::{self, parse, parse_inline};
 use turbocord_ui::message::{
@@ -36,6 +37,24 @@ pub fn tabs() -> Vec<Tab> {
     help.mentions = 3;
     help.unread = true;
     vec![pinned, general, releases, help, Tab::new(5, "self-hosting", Glyph::Text)]
+}
+
+/// Some show colours, a tag or a nameplate.
+fn flair(name: &str) -> Flair {
+    let tag = |tag| GuildTag { tag: shared(tag), badge: Some(picture("emoji", 7, 32, 32)), label: "Tag of Rust France".into() };
+    match seed_of(name) % 4 {
+        0 => Flair { gradient: Some(Gradient::two(0xff5fa2, 0xffc24d)), tag: Some(tag("RUST")), ..Default::default() },
+        1 => Flair {
+            gradient: Some(Gradient::three(0xa9c9ff, 0xffbbec, 0xffc3a0)),
+            nameplate: Some(Nameplate { image: None, rgb: 0x3f9bd8 }),
+            ..Default::default()
+        },
+        2 => {
+            let still = picture("avatar", 5, 96, 96);
+            Flair { decoration: Some(Decoration { still, moving: None, quiet: true }), ..Default::default() }
+        }
+        _ => Flair::default(),
+    }
 }
 
 fn typists(names: &[&str]) -> Vec<Typist> {
@@ -263,14 +282,17 @@ impl Gallery {
         match i {
             0 => {
                 let reaction =
-                    |emoji: &str, count, me| Reaction { emoji: ReactionEmoji::Unicode(shared(emoji)), count, me };
+                    |emoji: &str, count, me| Reaction { emoji: ReactionEmoji::Unicode(shared(emoji)), count, me, burst: None };
                 let custom = Reaction {
                     emoji: ReactionEmoji::Custom { name: "cat".into(), image: picture("emoji", 7, 96, 96) },
                     count: 2,
                     me: false,
+                    burst: None,
                 };
+                let burst = Burst { colors: vec![0xf0ca59, 0xe07f45] };
+                let fire = Reaction { burst: Some(burst), ..reaction("🔥", 3, true) };
                 vec![
-                    ReactionsBar::new(vec![reaction("👍", 12, true), reaction("🎉", 4, false), custom])
+                    ReactionsBar::new(vec![fire, reaction("👍", 12, true), reaction("🎉", 4, false), custom])
                         .on_toggle(|_, _, _| {})
                         .on_add(|_, _, _| {})
                         .into_any_element(),
@@ -364,6 +386,7 @@ impl Gallery {
             2 => Some(ReplyPreview {
                 author: Some("Amélie Dubois".into()),
                 author_color: Some(0xE91E63),
+                gradient: None,
                 avatar: avatar("Amélie Dubois"),
                 text: "Hello everyone, the new build is out. Please read the notes in #announcements before updating"
                     .into(),
@@ -376,6 +399,7 @@ impl Gallery {
         let row =
             MessageRow::new(i as u64, sample.author, sample.time, format!("Monday, 28 December 2026 {}", sample.time))
                 .author_color(sample.color)
+                .flair(flair(sample.author))
                 .avatar(avatar(sample.author))
                 .tag((sample.author == "deploy-bot").then(|| "APP".into()))
                 .grouped(grouped)
@@ -418,6 +442,7 @@ impl Gallery {
                 .name_color(
                     data::s("", "", "").color.or([Some(0xE91E63), Some(0x111111), None][seed_of(name) as usize % 3]),
                 )
+                .flair(flair(name))
                 .status([None, Some("Reviewing pull requests all day long".into())][i % 2].clone())
                 .tag((name == "deploy-bot").then(|| "APP".into()))
                 .owner((i == 0).then(|| "Owner".into()))

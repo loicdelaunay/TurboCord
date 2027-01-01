@@ -24,6 +24,7 @@ mod look;
 pub mod privacy;
 pub mod profile;
 mod server_invites;
+mod server_tag;
 mod translator;
 mod updates;
 mod video;

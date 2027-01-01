@@ -9,7 +9,7 @@ use super::{
 use crate::{
     bridge::{Batch, follow},
     calls::{self, Look, PersonView, names_of},
-    dialogs,
+    dialogs, flair,
     i18n::{Translate, shell as t},
     images,
     manage::channel::Access,
@@ -36,6 +36,7 @@ use turbocord_ui::{
     base::IconBtn,
     channels::{CategoryHeader, ChannelIcon, ChannelRow},
     controls::SearchBox,
+    flair::Decoration,
     icons::{Glyph, icon},
     media::Source,
     page::{EmptyState, row_skeletons},
@@ -411,6 +412,22 @@ impl Sidebar {
     fn private(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let m = *cx.ui().metrics();
         let wanted = self.find.read(cx).value().trim().to_lowercase();
+        let (waiting, asked) = cx.core().read(|s| {
+            (s.message_requests(None).len(), s.tabs().active().location.is_requests())
+        });
+        // Kept while it is shown, to say that none is left.
+        let waiting = (waiting > 0 || asked).then(|| {
+            let title = crate::i18n::people::REQUESTS;
+            div().flex_none().px(px(m.gap)).pb(px(m.gap)).child(draggable(
+                "drag-requests",
+                DraggedPlace { place: Some(Location::requests()), moved: None, name: cx.t(title), glyph: Glyph::Mail },
+                ChannelRow::new("requests", cx.t(title), ChannelIcon::Requests)
+                    .selected(asked)
+                    .detail((waiting > 0).then(|| waiting.to_string().into()))
+                    .on_click(|e, _, cx| follow_click(Location::requests(), e, cx))
+                    .on_middle_click(|_, _, cx| open_in_new_tab(Location::requests(), false, cx)),
+            ))
+        });
         let (conversations, shown, friends, requests) = cx.core().read(|s| {
             let named = |key: Key| wanted.is_empty() || s.channel_name(key).to_lowercase().contains(&wanted);
             let all: Vec<_> = s.conversations(None).into_iter().filter(|c| named(c.key)).collect();
@@ -465,6 +482,7 @@ impl Sidebar {
                         .on_middle_click(|_, _, cx| open_in_new_tab(Location::Friends, false, cx)),
                 )),
             )
+            .children(waiting)
             .child(
                 div()
                     .flex()
@@ -575,6 +593,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
     struct Shown {
         name: SharedString,
         avatar: Option<Source>,
+        decoration: Option<Decoration>,
         presence: Option<Presence>,
         detail: Option<SharedString>,
         call: Option<turbocord_ui::channels::VoiceMark>,
@@ -604,6 +623,8 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
         Some(Shown {
             name: name.into(),
             avatar: images::conversation(instance, channel, side),
+            decoration: person
+                .and_then(|user| flair::decoration(s, instance, None, user, side, flair::Place::List)),
             presence: person.map(|_| presence(status.map(|p| p.status))),
             detail: (!detail.is_empty()).then(|| detail.into()),
             call,
@@ -623,6 +644,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
         view.presence,
     )
     .called(cx.core().read(|s| s.channel_name(key)))
+    .decoration(view.decoration)
     .subtitle(view.detail)
     .mark(view.call)
     .selected(shown == Some(key))

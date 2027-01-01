@@ -11,5 +11,6 @@ pub mod profile;
 pub mod reverse;
 pub mod search;
 pub mod select;
+pub mod super_reaction;
 pub mod threads;
 pub mod viewer;

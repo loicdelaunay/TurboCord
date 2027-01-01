@@ -3,7 +3,7 @@
 use super::{chat::toggle, translator::TranslatorSettings};
 use crate::{
     bridge::follow,
-    i18n::{Translate, calls, features as t},
+    i18n::{Translate, calls, features as t, people},
     player,
     shared::AppExt,
 };
@@ -18,17 +18,25 @@ use turbocord_ui::{
 
 pub struct Features {
     translator: Entity<TranslatorSettings>,
+    /// As it was last drawn everywhere.
+    decorations: bool,
     _follow: Subscription,
 }
 
 impl Features {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let follow = follow(cx, |_, batch, cx| {
+        let follow = follow(cx, |this: &mut Self, batch, cx| {
             if batch.has(Change::Settings) {
+                let now = cx.core().read(|s| s.settings.features.decorations);
+                if std::mem::replace(&mut this.decorations, now) != now {
+                    // People are everywhere.
+                    cx.refresh_windows();
+                }
                 cx.notify();
             }
         });
-        Self { translator: cx.new(TranslatorSettings::new), _follow: follow }
+        let decorations = cx.core().read(|s| s.settings.features.decorations);
+        Self { decorations, translator: cx.new(TranslatorSettings::new), _follow: follow }
     }
 }
 
@@ -60,6 +68,14 @@ impl Render for Features {
             feature!(reverse_search, REVERSE, REVERSE_DETAIL),
             player,
         ];
+        let decorations = toggle(
+            "decorations",
+            people::DECORATIONS,
+            Some(people::DECORATIONS_DETAIL),
+            on.decorations,
+            |s, on| s.features.decorations = on,
+            cx,
+        );
         let timer = toggle(
             "call_timer",
             calls::TIMER,
@@ -77,6 +93,7 @@ impl Render for Features {
             .child(setting_group(Some(cx.t(t::READING)), reading, cx))
             .children(on.translator.then(|| self.translator.clone()))
             .child(setting_group(Some(cx.t(t::MEDIA)), media, cx))
+            .child(setting_group(Some(cx.t(people::DECORATIONS)), [decorations], cx))
             .child(setting_group(Some(cx.t(calls::CALLS)), [timer], cx))
     }
 }

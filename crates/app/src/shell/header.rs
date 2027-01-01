@@ -197,6 +197,9 @@ fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown 
             let name = state.guild(*key).map(|g| g.info.name.clone()).unwrap_or_default();
             return nowhere(Glyph::Dns, name.into());
         }
+        page if page.is_requests() => {
+            return nowhere(Glyph::Mail, crate::i18n::people::REQUESTS.get(lang).into());
+        }
         _ => return nowhere(Glyph::Friends, t::FRIENDS.get(lang).into()),
     };
     let known = state.instance(key.instance).and_then(|i| Some((i, i.channel(key.id)?)));

@@ -2,6 +2,7 @@
 //! none: commands, buttons, menus, layouts and forms, answered as Discord does.
 //! It also stands in for the GIF providers, see `TURBOCORD_DEV_GIFS`.
 
+use super::people;
 use anyhow::Result;
 use axum::{
     Router,
@@ -50,6 +51,9 @@ pub async fn serve(port: u16) -> Result<()> {
     for (channel, message) in lab.history() {
         lab.write(channel, BOT, message);
     }
+    for (channel, author, message) in people::history() {
+        lab.write(channel, author, message);
+    }
     println!("ready on {origin}: log in as loic with the token {TOKEN}");
     let app = Router::new().fallback(handle).with_state(lab);
     axum::serve(listener, app).with_graceful_shutdown(async { _ = tokio::signal::ctrl_c().await }).await?;
@@ -61,9 +65,9 @@ fn user(id: &str) -> Value {
         ME => "loic",
         BOT => "Helper",
         "2" => "ana",
-        _ => "omar",
+        _ => people::name(id).unwrap_or("omar"),
     };
-    json!({ "id": id, "username": name, "bot": id == BOT })
+    people::dress(json!({ "id": id, "username": name, "bot": id == BOT }), GUILD)
 }
 
 fn button(style: u8, label: &str, id: &str) -> Value {
@@ -167,7 +171,9 @@ impl Lab {
             *last = Snowflake::from_timestamp_ms(clock::now_ms()).0.max(*last + 1);
             *last
         };
-        let fixed = json!({ "id": id.to_string(), "channel_id": channel.to_string(), "guild_id": GUILD, "type": 0,
+        // The private ones are numbered from 20.
+        let guild = (channel < 20).then_some(GUILD);
+        let fixed = json!({ "id": id.to_string(), "channel_id": channel.to_string(), "guild_id": guild, "type": 0,
             "author": user(author), "timestamp": clock::to_iso(clock::now_ms()) });
         for (key, value) in fixed.as_object().into_iter().flatten() {
             message[key] = value.clone();
@@ -190,8 +196,12 @@ impl Lab {
             let last = messages.get(&id).and_then(|m| m.last()).map(|m| m["id"].clone());
             json!({ "id": id.to_string(), "type": 0, "name": name, "position": id, "last_message_id": last })
         };
+        let last = |id: u64| {
+            let messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
+            messages.get(&id).and_then(|m| m.last()).map_or(Value::Null, |m| m["id"].clone())
+        };
         let role = |id: &str, name: &str, color: u32, permissions: &str| json!({ "id": id, "name": name, "color": color, "permissions": permissions, "position": 1 });
-        json!({
+        let mut ready = json!({
             "v": 9, "session_id": "lab", "user": user(ME),
             "guilds": [{
                 "stickers": (1..=9).map(|i| json!({ "id": format!("7{i}"), "name": format!("Landscape {i}"), "format_type": 1 })).collect::<Value>(),
@@ -203,7 +213,9 @@ impl Lab {
             "merged_members": [[{ "user_id": ME, "roles": ["20"] }, { "user_id": BOT, "roles": [] }, { "user_id": "2", "roles": ["21"] }, { "user_id": "3", "roles": [] }]],
             "users": [user(ME), user(BOT), user("2"), user("3")],
             "read_state": [], "user_guild_settings": [], "private_channels": [], "relationships": [],
-        })
+        });
+        people::furnish(&mut ready, user, last);
+        ready
     }
 
     fn commands() -> Value {
@@ -307,6 +319,10 @@ async fn gateway(lab: Arc<Lab>, mut socket: WebSocket) {
                     Some(1) => json!({ "op": 11 }),
                     Some(2) => json!({ "op": 0, "s": 1, "t": "READY", "d": lab.ready() }),
                     Some(6) => json!({ "op": 9, "d": false }),
+                    // Whatever part was asked for: there are few people.
+                    Some(14 | 37) => {
+                        json!({ "op": 0, "s": 2, "t": "GUILD_MEMBER_LIST_UPDATE", "d": people::members(GUILD, user) })
+                    }
                     _ => continue,
                 }
             }
@@ -348,6 +364,9 @@ async fn handle(State(lab): State<Arc<Lab>>, request: Request) -> Response {
             Err(e) => e.into_response(),
         };
     }
+    if let Some(picture) = people::picture(&full, &query) {
+        return ([("content-type", "image/png")], picture).into_response();
+    }
     let pictures = ["/pictures/", "/stickers/", "/emojis/"];
     let picture = pictures.iter().find_map(|p| full.strip_prefix(p)).and_then(|n| n.split('.').next());
     if let Some(seed) = picture {
@@ -376,6 +395,12 @@ async fn handle(State(lab): State<Arc<Lab>>, request: Request) -> Response {
     let raw = to_bytes(body, 64 << 20).await.unwrap_or_default();
     let body: Value = serde_json::from_slice(&raw).unwrap_or_default();
     let segments: Vec<_> = path.split('/').skip(1).collect();
+    if let Some((found, told)) = people::change(parts.method.as_str(), &segments, &query, &body, user) {
+        for (name, data) in told {
+            lab.dispatch(name, data);
+        }
+        return if found.is_null() { StatusCode::NO_CONTENT.into_response() } else { answer(StatusCode::OK, found) };
+    }
     let found = match (parts.method.as_str(), segments.as_slice()) {
         ("GET", ["users", "@me"]) => user(ME),
         ("GET", ["users", "@me", "settings"]) => json!({ "status": "online" }),

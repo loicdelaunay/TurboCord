@@ -2,7 +2,7 @@
 
 use crate::{
     chat::{Medium, names},
-    dialogs, errors, format,
+    dialogs, errors, flair, format,
     i18n::{Translate, popups as t, shell, social},
     images, menus, overlay,
     people::{custom_text, presence, status_text},
@@ -20,6 +20,7 @@ use turbocord_ui::{
     UiExt,
     avatar::{Avatar, Presence},
     base::{IconBtn, Tone, tag},
+    flair::Flair,
     icons::{Glyph, icon},
     markdown::{parse, render},
     media::{Picture, Source},
@@ -64,6 +65,9 @@ pub struct Shown {
     pub name: SharedString,
     pub username: SharedString,
     pub color: Option<u32>,
+    pub flair: Flair,
+    /// The guild of their tag, when we are in it.
+    pub tagged: Option<(Key, SharedString)>,
     pub accent: Option<u32>,
     pub banner: Option<Source>,
     pub avatar: Option<Source>,
@@ -96,6 +100,8 @@ pub fn shown(place: Key, person: Key, profile: Option<&Profile>, side: f32, cx: 
             name: s.display_name(place, user).to_owned().into(),
             username: user.username.clone().into(),
             color: s.name_color(place, user.id),
+            flair: flair::of(s, place, user, side, flair::Place::Alone, cx.lang()),
+            tagged: instance.guild_tag(user).and_then(|tag| Some((tag.guild, tag.name?.into()))),
             accent: user.accent_color.or_else(|| profile.and_then(|p| p.user_profile.accent_color)),
             banner: banner.map(|hash| instance.config.endpoints.cdn().user_banner(user.id, hash, 1024, false).into()),
             avatar: images::member_avatar(instance, guild.map(|g| g.info.id), user, side),
@@ -252,6 +258,29 @@ impl Card {
     }
 }
 
+/// Which guild the tag of someone is of, and the way there.
+pub fn tag_section(shown: &Shown, cx: &App) -> Option<Div> {
+    let tag = shown.flair.tag.clone()?;
+    let line = div().flex().items_center().gap(px(8.0)).type_scale(Type::Small);
+    let line = match shown.tagged.clone() {
+        Some((guild, name)) => line.child(tag.render(None)).child(
+            div().id("tagged").min_w_0().truncate().cursor_pointer().hover(|s| s.underline()).child(name).on_click(
+                move |_, window, cx| {
+                    window.defer(cx, move |window, cx| {
+                        overlay::close(window, cx);
+                        cx.core().go_to_guild(guild);
+                    });
+                },
+            ),
+        ),
+        None => {
+            let label = tag.label.clone();
+            line.child(tag.render(None)).child(div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(label))
+        }
+    };
+    Some(section(cx.t(crate::i18n::people::SERVER_TAG), line))
+}
+
 /// Round chips with the colour of each role.
 pub fn roles(roles: Vec<(SharedString, Option<u32>)>, cx: &App) -> Div {
     let muted = color(ColorRole::ON_SURFACE_VARIANT);
@@ -375,6 +404,7 @@ impl Render for Card {
             .child(
                 Avatar::new("avatar", shown.name.clone(), AVATAR)
                     .image(shown.avatar.clone())
+                    .decoration(shown.flair.decoration.clone())
                     .presence(shown.presence)
                     .on(surface),
             );
@@ -434,9 +464,10 @@ impl Render for Card {
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .when_some(shown.color, |d, c| d.text_color(readable(c)))
-                    .child(shown.name.clone())
+                    .child(turbocord_ui::flair::name(&shown.name, shown.flair.gradient))
                     .on_click(full),
             )
+            .children(shown.flair.tag.clone().map(|tag| tag.render(None)))
             .when(shown.bot, |d| d.child(tag(cx.t(shell::APP_TAG), ColorRole::PRIMARY, ColorRole::ON_PRIMARY)));
         let quiet_field = |field: &Entity<InputState>, cx: &App| {
             div()
@@ -491,9 +522,11 @@ impl Render for Card {
                         .children(shown.status.clone().map(|s| div().pt(px(6.0)).type_scale(Type::Body).child(s)))
                         .children(mutual.map(|m| div().pt(px(4.0)).child(m))),
                 )
+                .children(menus::ignoring::note(person, cx))
                 .children(badges(self.profile.as_ref()))
                 .children(about)
                 .children(member_roles)
+                .children(tag_section(&shown, cx))
                 .child(section(cx.t(social::MEMBER_SINCE), dates(person, shown.joined, cx)))
                 .children(note)
                 .child(foot),

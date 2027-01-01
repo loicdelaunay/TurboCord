@@ -5,7 +5,7 @@ use crate::{
     format,
     i18n::{Translate, popups as t, social},
     images, menus, overlay,
-    popups::profile::{Note, Shown, badges, banner, bio, dates, look, roles, section, shown, watch},
+    popups::profile::{Note, Shown, badges, banner, bio, dates, look, roles, section, shown, tag_section, watch},
     shared::{AppExt, act, copy},
 };
 use gpui_kit::{component::input::Input, prelude::*, *};
@@ -114,9 +114,11 @@ impl Full {
             .flex()
             .flex_col()
             .gap(px(16.0))
+            .children(menus::ignoring::note(self.person, cx))
             .children(badges(self.profile.as_ref()))
             .children(about)
             .children(member_roles)
+            .children(tag_section(shown, cx))
             .child(section(cx.t(social::MEMBER_SINCE), dates(self.person, shown.joined, cx)))
             .children(since)
             .children(accounts)
@@ -308,6 +310,7 @@ impl Render for Full {
         };
         let avatar = Avatar::new("avatar", shown.name.clone(), AVATAR)
             .image(shown.avatar.clone())
+            .decoration(shown.flair.decoration.clone())
             .presence(shown.presence)
             .on(surface);
         let avatar = match &shown.avatar {
@@ -361,10 +364,18 @@ impl Render for Full {
                     .pt(px(8.0))
                     .child(
                         div()
-                            .truncate()
-                            .type_scale(Type::Headline)
-                            .when_some(shown.color, |d, c| d.text_color(readable(c)))
-                            .child(shown.name.clone()),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .type_scale(Type::Headline)
+                                    .when_some(shown.color, |d, c| d.text_color(readable(c)))
+                                    .child(turbocord_ui::flair::name(&shown.name, shown.flair.gradient)),
+                            )
+                            .children(shown.flair.tag.clone().map(|tag| tag.render(None))),
                     )
                     .child(
                         div()
