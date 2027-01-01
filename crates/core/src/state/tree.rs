@@ -333,7 +333,8 @@ impl State {
             return None;
         }
         let own = match instance.me.premium_type {
-            Some(2) => 500,
+            // "1 GB uploads", says discord.com/nitro.
+            Some(2) => 1024,
             Some(1 | 3) => 50,
             _ => 10,
         };

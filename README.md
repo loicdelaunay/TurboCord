@@ -70,7 +70,7 @@ Your Discord guilds and your own server, in the same window.**
 - What you do not look at is neither received nor decoded, and each video is decoded in a process of its own, without rights
 - You always see that you are sharing, and stop in one click, even with the window closed
 
-⚠️ Voice, calls and video were tried between accounts of our own server, on Linux, with invented pictures and sounds. **Nobody has tried them on Discord yet**, nor on Windows, macOS or with a real camera.
+⚠️ Voice, calls and video were tried between accounts of our own server, on Linux, with invented pictures and sounds. On Discord, a voice channel was joined from Windows; **private calls, sharing and cameras have not been tried there yet**, nor anything on macOS or with a real camera.
 
 ### 🗂️ Real tabs
 - Open a channel in a new tab with a middle click
@@ -140,7 +140,7 @@ Discord's own two clients, and the five community clients written in Rust that p
 | Open source | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | Official client | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-⚠️ for our voice and our video: channels, private calls, cameras and shared screens work, tried on `turbocord-server` only, never on Discord.
+⚠️ for our voice and our video: channels, private calls, cameras and shared screens work, tried on `turbocord-server`; on Discord, only a voice channel was.
 
 ### Performance
 
@@ -182,13 +182,13 @@ cargo run --release -p turbocord
 ```
 
 > [!NOTE]
-> TurboCord has only been tried by hand on Linux so far. On Windows and macOS it is compiled and tested automatically, but nobody has used it there yet.
+> TurboCord has been used by hand on Linux, and a little on Windows. On macOS it is compiled and tested automatically, but nobody has used it there yet.
 
 ## ⚠️ With your Discord account
 
 TurboCord is neither affiliated with Discord nor endorsed by it. **Discord does not allow third-party clients on user accounts: your account could be suspended.** The application reminds you of it before the first connection.
 
-TurboCord says who it is, automates nothing and gets around no captcha. Your session is kept in the keyring of your system, never in a plain file. Signing in to the real Discord has not been tested yet.
+TurboCord says who it is, automates nothing and gets around no captcha. Your session is kept in the keyring of your system, never in a plain file. Signing in to the real Discord and joining a voice channel there work, as first tried on Windows; the rest of it has been used very little.
 
 ## 🏠 Host your own server
 

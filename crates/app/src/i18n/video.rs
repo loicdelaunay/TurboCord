@@ -52,6 +52,8 @@ texts! {
     NO_SCREENS = "No screen can be shared here." | "Aucun écran ne peut être partagé ici.";
     NO_WINDOWS = "No other window is open." | "Aucune autre fenêtre n’est ouverte.";
     DESKTOP_ASKS = "Your desktop will ask which screen or window to share." | "Votre bureau vous demandera quel écran ou quelle fenêtre partager.";
+    best_plan(lines, rate) = "Up to {lines}p at {rate} pictures a second here, with your subscription and the boosts of the server." | "Jusqu’à {lines}p à {rate} images par seconde ici, selon votre abonnement et les boosts du serveur.";
+    best_server(lines, rate) = "Up to {lines}p at {rate} pictures a second on this server." | "Jusqu’à {lines}p à {rate} images par seconde sur ce serveur.";
     QUALITY = "Quality" | "Qualité";
     lines(n) = "{n}p" | "{n}p";
     RATE = "Pictures per second" | "Images par seconde";

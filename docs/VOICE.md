@@ -148,9 +148,18 @@ Built in `turbocord_video`, `client::voice`, `server::voice` and `core::shows`, 
 | | Screen | Camera |
 |---|---|---|
 | Our server | What its owner decides, told in `READY` as `video_limits {width, height, framerate, bitrate}`; without it 1920×1080, 30 a second, 4 Mb/s | The same, at most 1280×720, 30 a second, 2.5 Mb/s |
-| Official Discord | 1280×720, 30 a second, 2.5 Mb/s, whatever the account and the server | The same |
+| Official Discord | What was paid for, see below: from 1280×720, 30 a second, 2.5 Mb/s, to 2560×1440, 60 a second, 12 Mb/s | 1280×720, 30 a second, 2.5 Mb/s |
 
-For Discord, the size is the one its help gives to everybody ("[all users can stream up to 720p/30fps](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share)"), and what its developer documentation calls the full quality of a camera. It gives no rate that we found: 2.5 Mb/s is our choice, enough for that size. More is what Discord sells, with a subscription or a boosted server. We do not know for sure who is entitled to what, so nobody is offered more, not even those who paid. The permission is `STREAM` for screens and cameras alike; private calls have none.
+For Discord, the size is the one its help gives to everybody ("[all users can stream up to 720p/30fps](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share)"), and what its developer documentation calls the full quality of a camera. It gives no rate that we found: those here are our choice, enough for each size. More is what Discord sells, and comes only with what the account (`premium_type`) or the server of the call (`premium_tier`) was paid for, the better of the two:
+
+| | Screen |
+|---|---|
+| Nothing, or Nitro Basic | 720p, 30 a second |
+| Server of level 1 | 720p, 60 a second |
+| Server of level 2 or 3, Nitro Classic | 1080p, 60 a second |
+| Nitro | 1440p, 60 a second |
+
+Only the first line comes from Discord's help. The boosts are as members of its forum quote them, and Nitro says "HD video streaming" without a number: 1440p is a careful guess. The permission is `STREAM` for screens and cameras alike; private calls have none.
 
 ### Streams
 

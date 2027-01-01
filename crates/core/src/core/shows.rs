@@ -554,12 +554,12 @@ impl Calls {
     /// Opens a source. Says why when it cannot be.
     fn record(&mut self, inner: &Arc<Inner>, source: Source, name: String, asked: Settings) -> Option<Ours> {
         let here = self.here.as_ref()?;
-        let instance = here.call.channel.instance;
+        let (instance, channel) = (here.call.channel.instance, here.call.channel.id);
         let (person, settings, most) = {
             let state = inner.state.read();
             let known = state.instance(instance)?;
-            let limits = known.video_limits(source.is_camera());
-            (known.key(known.me.id), known.allowed_video(&source, asked), limits.bitrate)
+            let limits = known.video_limits(source.is_camera(), channel);
+            (known.key(known.me.id), known.allowed_video(&source, asked, channel), limits.bitrate)
         };
         self.numbers += 1;
         let (number, video) = (self.numbers, VideoId { person, screen: !source.is_camera() });

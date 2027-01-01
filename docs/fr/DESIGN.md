@@ -145,6 +145,7 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
 - **Les serveurs où l'on parle ont un signe**, vert là où nous sommes. Le pointeur dessus dit qui est dans
   quel salon, parmi ceux que l'on voit.
 - **Un salon vocal a aussi ses messages** : un bouton de son en-tête les affiche à côté des personnes.
+- **Paramètres › Apparence** choisit la carte graphique sous Windows, par le réglage que Windows a pour chaque programme.
 
 ## Connexion
 

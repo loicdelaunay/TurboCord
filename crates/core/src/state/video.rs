@@ -135,13 +135,34 @@ impl VideoEnd {
     }
 }
 
-/// What anyone may send on official Discord: "all users can stream up to 720p/30fps", as its help
-/// says of Go Live (support.discord.com, article 360040816151), and 720p is what its documentation
-/// calls the full quality of a camera (`video_quality_mode` of a channel). More is part of paid
-/// subscriptions and of boosted servers. How an account or a server gets it is only known in part, so
-/// it is never offered, not even to those who paid: better too little than going around what
-/// Discord sells. No official page gives a rate: this one is enough for that size, no more.
+/// What anyone may share on official Discord: "all users can stream up to 720p/30fps", as its help
+/// says of Go Live (support.discord.com, article 360040816151). More comes with what was paid, by the
+/// account or for the server where the call is, and only then. No official page gives a rate: these
+/// are enough for those sizes, no more.
 const DISCORD: VideoLimits = VideoLimits { width: 1280, height: 720, framerate: 30, bitrate: 2_500_000 };
+/// A server of level 1.
+const SMOOTH: VideoLimits = VideoLimits { framerate: 60, bitrate: 4_000_000, ..DISCORD };
+/// A server of level 2 or 3, and Nitro Classic.
+const HD: VideoLimits = VideoLimits { width: 1920, height: 1080, framerate: 60, bitrate: 8_000_000 };
+/// Nitro. Discord says "HD video streaming" without a number: this stays below what its
+/// application offers.
+const NITRO: VideoLimits = VideoLimits { width: 2560, height: 1440, framerate: 60, bitrate: 12_000_000 };
+
+/// What an account and a server were paid for. Nitro Basic (3) has no better video.
+fn bought(plan: Option<u8>, tier: u8) -> VideoLimits {
+    let own = match plan {
+        Some(2) => NITRO,
+        Some(1) => HD,
+        _ => DISCORD,
+    };
+    let server = match tier {
+        0 => DISCORD,
+        1 => SMOOTH,
+        _ => HD,
+    };
+    if (own.height, own.framerate) >= (server.height, server.framerate) { own } else { server }
+}
+
 /// The best a camera sends anywhere: faces in a grid need no more.
 const CAMERA: VideoLimits = VideoLimits { width: 1280, height: 720, framerate: 30, bitrate: 2_500_000 };
 /// Whatever a server says: beyond, this computer and its line would suffer for nothing.
@@ -159,16 +180,20 @@ fn within(limits: VideoLimits, most: VideoLimits) -> VideoLimits {
 }
 
 impl Instance {
-    /// The best video that may be sent there: what its owner decided on our server, the usual limits
-    /// where nothing is said, and what is free on official Discord, whatever it says.
-    pub fn video_limits(&self, camera: bool) -> VideoLimits {
-        let told = if self.config.endpoints.quirks.official { DISCORD } else { self.video_limits.unwrap_or_default() };
+    /// The best video that may be sent in a channel: what its owner decided on our server, the usual
+    /// limits where nothing is said, and what was paid for on official Discord, whatever it says.
+    pub fn video_limits(&self, camera: bool, channel: Snowflake) -> VideoLimits {
+        let told = if self.config.endpoints.quirks.official {
+            bought(self.me.premium_type, self.guild_of(channel).map_or(0, |g| g.info.premium_tier))
+        } else {
+            self.video_limits.unwrap_or_default()
+        };
         within(told, if camera { CAMERA } else { MOST })
     }
 
     /// The settings that will really be used, whatever was asked.
-    pub fn allowed_video(&self, source: &Source, asked: Settings) -> Settings {
-        let limits = self.video_limits(source.is_camera());
+    pub fn allowed_video(&self, source: &Source, asked: Settings, channel: Snowflake) -> Settings {
+        let limits = self.video_limits(source.is_camera(), channel);
         Settings {
             width: asked.width.clamp(LEAST.width, limits.width),
             height: asked.height.clamp(LEAST.height, limits.height),

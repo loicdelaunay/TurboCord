@@ -26,6 +26,7 @@ mod dialogs;
 mod errors;
 mod files;
 mod format;
+mod graphics;
 mod http;
 mod i18n;
 mod images;

@@ -22,7 +22,7 @@ Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.
 
 **Application**
 - [x] Rejoindre un salon vocal sur votre propre serveur
-- [ ] La même chose sur Discord : c'est écrit, mais personne ne l'a encore essayé
+- [x] La même chose sur Discord : rejoint une première fois depuis Windows ; à utiliser davantage
 - [x] Choix du micro et de la sortie, touche pour parler, réduction de bruit
 - [x] Chiffrement de bout en bout de tous les appels
 - [x] Durée de l'appel, au-dessus de votre nom
@@ -30,7 +30,10 @@ Comment ce sera fait, dans quel ordre et avec quelles limites : [le plan](VOICE.
 
 - [ ] Essayer de vrais micros et casques, Windows, macOS et Wayland
 - [x] Appels privés et de groupe sur votre propre serveur : sonner, répondre, refuser
-- [ ] Conférences, et la conversation écrite d'un salon vocal
+- [x] La conversation écrite d'un salon vocal
+- [ ] Conférences
+- [ ] Une réduction de bruit plus forte au choix, elle aussi libre : Krisp ne l'est pas, il ne peut donc
+      pas venir avec TurboCord. Aujourd'hui, c'est RNNoise
 
 ## 2. La vidéo et le partage d'écran
 

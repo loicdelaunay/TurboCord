@@ -35,6 +35,14 @@ texts! {
     MODE_DARK = "Dark" | "Sombre";
     DENSITY = "Density" | "Densité";
     DENSITY_DETAIL = "How much fits on the screen." | "La quantité de choses à l’écran.";
+    CARD = "Graphics card" | "Carte graphique";
+    CARD_DETAIL = "For this application only. Counts from its next start." | "Pour cette application seulement. Compte à partir de son prochain démarrage.";
+    card_in_use(name) = "In use: {name}" | "Utilisée : {name}";
+    CARD_AUTOMATIC = "Automatic" | "Automatique";
+    CARD_SAVING = "Saves power" | "Économe";
+    CARD_FAST = "Fastest" | "La plus rapide";
+    CARD_NEXT_START = "TurboCord will use it from its next start" | "TurboCord l’utilisera à partir de son prochain démarrage";
+    CARD_FAILED = "Windows did not keep this choice" | "Windows n’a pas gardé ce choix";
     SYSTEM_BAR = "Title bar of the system" | "Barre de titre du système";
     SYSTEM_BAR_DETAIL = "Otherwise the tabs take its place. Applies the next time the window opens." | "Sinon, les onglets prennent sa place. S’applique à la prochaine ouverture de la fenêtre.";
     SUPER_COMPACT = "Super compact" | "Ultra-compact";

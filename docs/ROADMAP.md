@@ -22,7 +22,7 @@ How it will be done, in which order and with what limits: [the plan](VOICE.md).
 
 **Application**
 - [x] Joining a voice channel on your own server
-- [ ] The same on Discord: written, but nobody has tried it yet
+- [x] The same on Discord: first joined from Windows; to be used more
 - [x] Choice of the microphone and of the output, push to talk, noise reduction
 - [x] End-to-end encryption of every call
 - [x] Duration of the call, above our name
@@ -30,7 +30,10 @@ How it will be done, in which order and with what limits: [the plan](VOICE.md).
 
 - [ ] Trying real microphones and headsets, Windows, macOS and Wayland
 - [x] Private and group calls on your own server: ringing, answering, refusing
-- [ ] Stage channels, and the text conversation of a voice channel
+- [x] The text conversation of a voice channel
+- [ ] Stage channels
+- [ ] A stronger noise reduction to choose, free software too: Krisp is not, so it cannot come with
+      TurboCord. Today it is RNNoise
 
 ## 2. Video and screen sharing
 

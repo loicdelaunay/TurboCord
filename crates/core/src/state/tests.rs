@@ -1687,7 +1687,8 @@ fn video_stays_within_what_a_server_allows() {
     use turbocord_model::gateway::VideoLimits;
     use turbocord_video::{Settings, Source, SourceId};
     let limits = |world: &World, camera| {
-        let VideoLimits { width, height, framerate, bitrate } = world.state.instances[0].video_limits(camera);
+        let VideoLimits { width, height, framerate, bitrate } =
+            world.state.instances[0].video_limits(camera, Snowflake(LOUNGE));
         (width, height, framerate, bitrate)
     };
     let told = |limits: Value| {
@@ -1704,6 +1705,22 @@ fn video_stays_within_what_a_server_allows() {
     // What official Discord sells is not taken, even if it were offered.
     let free = (1280, 720, 30, 2_500_000);
     assert_eq!(limits(&World::with(Endpoints::discord(), generous), false), free);
+    // What was paid for is there: by the account, or for the server, and the better of the two.
+    let paid = |plan: Value, tier: u8| {
+        let mut ready = ready();
+        ready["user"]["premium_type"] = plan;
+        let mut world = World::with(Endpoints::discord(), ready);
+        world.state.instances[0].guilds.get_mut(&Snowflake(GUILD)).unwrap().info.premium_tier = tier;
+        let (_, height, framerate, _) = limits(&world, false);
+        (height, framerate)
+    };
+    let basic = json!(3);
+    assert_eq!([paid(json!(null), 0), paid(json!(0), 0), paid(basic.clone(), 0)], [(720, 30); 3]);
+    assert_eq!([paid(json!(null), 1), paid(basic, 2), paid(json!(null), 3)], [(720, 60), (1080, 60), (1080, 60)]);
+    assert_eq!(
+        [paid(json!(1), 0), paid(json!(1), 1), paid(json!(2), 0), paid(json!(2), 3)],
+        [(1080, 60), (1080, 60), (1440, 60), (1440, 60)]
+    );
     assert_eq!(limits(&World::with(server(), told(json!("many"))), false), (1920, 1080, 30, 4_000_000));
     assert_eq!(
         limits(&World::with(server(), told(json!({ "width": 0, "bitrate": 0 }))), false),
@@ -1712,9 +1729,10 @@ fn video_stays_within_what_a_server_allows() {
 
     let asked = Settings { width: 3840, height: 2160, framerate: 144, ..Settings::default() };
     let discord = World::with(Endpoints::discord(), ready());
-    let screen = discord.state.instances[0].allowed_video(&Source::Screen(SourceId("1".into())), asked);
+    let screen =
+        discord.state.instances[0].allowed_video(&Source::Screen(SourceId("1".into())), asked, Snowflake(LOUNGE));
     assert_eq!((screen.width, screen.height, screen.framerate, screen.layers), (1280, 720, 30, 1));
-    assert_eq!(discord.state.instances[0].allowed_video(&Source::Camera(None), asked).layers, 2);
+    assert_eq!(discord.state.instances[0].allowed_video(&Source::Camera(None), asked, Snowflake(LOUNGE)).layers, 2);
 }
 
 #[test]

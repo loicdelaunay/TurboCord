@@ -70,7 +70,7 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - Ce que vous ne regardez pas n'est ni reçu ni décodé, et chaque vidéo est décodée dans un processus à part, sans droits
 - Vous voyez toujours que vous partagez, et vous arrêtez d'un clic, même fenêtre fermée
 
-⚠️ Le vocal, les appels et la vidéo ont été essayés entre des comptes de notre propre serveur, sous Linux, avec des images et des sons inventés. **Personne ne les a encore essayés sur Discord**, ni sous Windows ou macOS, ni avec une vraie caméra.
+⚠️ Le vocal, les appels et la vidéo ont été essayés entre des comptes de notre propre serveur, sous Linux, avec des images et des sons inventés. Sur Discord, un salon vocal a été rejoint depuis Windows ; **les appels privés, le partage et les caméras n'y ont pas encore été essayés**, ni rien sous macOS ou avec une vraie caméra.
 
 ### 🗂️ De vrais onglets
 - Ouvrez un salon dans un nouvel onglet avec un clic du milieu
@@ -140,7 +140,7 @@ Les deux clients de Discord, et les cinq clients de la communauté écrits en Ru
 | Code libre | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | Client officiel | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-⚠️ pour notre vocal et notre vidéo : les salons, les appels privés, les caméras et le partage d'écran marchent, essayés sur `turbocord-server` seulement, jamais sur Discord.
+⚠️ pour notre vocal et notre vidéo : les salons, les appels privés, les caméras et le partage d'écran marchent, essayés sur `turbocord-server` ; sur Discord, seulement un salon vocal.
 
 ### Performances
 
@@ -182,13 +182,13 @@ cargo run --release -p turbocord
 ```
 
 > [!NOTE]
-> TurboCord n'a été essayé à la main que sous Linux pour l'instant. Sous Windows et macOS, il est compilé et testé automatiquement, mais personne ne l'y a encore utilisé.
+> TurboCord a été utilisé à la main sous Linux, et un peu sous Windows. Sous macOS, il est compilé et testé automatiquement, mais personne ne l'y a encore utilisé.
 
 ## ⚠️ Avec votre compte Discord
 
 TurboCord n'est ni affilié à Discord, ni approuvé par Discord. **Discord n'autorise pas les clients tiers sur les comptes d'utilisateurs : votre compte pourrait être suspendu.** L'application vous le rappelle avant la première connexion.
 
-TurboCord se présente sous son vrai nom, n'automatise rien et ne contourne aucun captcha. Votre session est gardée dans le trousseau de votre système, jamais dans un fichier en clair. La connexion au vrai Discord n'a pas encore été testée.
+TurboCord se présente sous son vrai nom, n'automatise rien et ne contourne aucun captcha. Votre session est gardée dans le trousseau de votre système, jamais dans un fichier en clair. La connexion au vrai Discord et l'entrée dans un salon vocal marchent, d'après un premier essai sous Windows ; le reste a très peu servi.
 
 ## 🏠 Héberger votre propre serveur
 

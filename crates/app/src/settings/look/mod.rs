@@ -7,6 +7,7 @@ mod seeds;
 
 use crate::{
     bridge::follow,
+    graphics,
     i18n::{Text, Translate, settings as t, themes as th},
     look::Look,
     overlay::{self, Confirm},
@@ -98,6 +99,12 @@ fn choice<T: Copy + PartialEq + 'static, const N: usize>(
         cx,
     )
 }
+
+const CARDS: [(&str, Text, graphics::Card); 3] = [
+    ("automatic", t::CARD_AUTOMATIC, graphics::Card::Automatic),
+    ("saving", t::CARD_SAVING, graphics::Card::Saving),
+    ("fast", t::CARD_FAST, graphics::Card::Fast),
+];
 
 /// Whether the text system has this font.
 fn is_installed(font: &str, cx: &App) -> bool {
@@ -208,6 +215,36 @@ impl Appearance {
         broken.map(IntoElement::into_any_element).collect()
     }
 
+    /// The graphics card, with the name of the one in use.
+    fn card(&self, window: &Window, cx: &Context<Self>) -> SettingRow {
+        let current = graphics::chosen();
+        let selected = CARDS.iter().find(|(.., card)| *card == current).map_or("", |(key, ..)| *key);
+        let options: Vec<_> = CARDS.iter().map(|(key, label, _)| (SharedString::from(*key), cx.t(*label))).collect();
+        let this = cx.weak_entity();
+        let choice = segmented(
+            "card",
+            cx.t(t::CARD),
+            options,
+            selected,
+            move |key, _, cx| {
+                let Some((.., card)) = CARDS.iter().find(|(k, ..)| *k == key.as_ref()) else { return };
+                match graphics::choose(*card) {
+                    Ok(()) => overlay::toast(cx.t(t::CARD_NEXT_START), cx),
+                    Err(e) => {
+                        tracing::warn!("cannot choose the graphics card: {e:#}");
+                        overlay::toast(cx.t(t::CARD_FAILED), cx);
+                    }
+                }
+                let _ = this.update(cx, |_, cx| cx.notify());
+            },
+            cx,
+        );
+        let used = window.gpu_specs().map(|specs| t::card_in_use(cx.lang(), specs.device_name));
+        let detail =
+            [used, Some(cx.t(t::CARD_DETAIL).to_string())].into_iter().flatten().collect::<Vec<_>>().join("\n");
+        SettingRow::new(cx.t(t::CARD)).detail(detail).below().control(choice)
+    }
+
     fn densities(&self, s: &Settings, cx: &App) -> Div {
         let automatic = density_card(
             None,
@@ -296,7 +333,7 @@ fn export(id: &str, cx: &mut App) {
 }
 
 impl Render for Appearance {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some((editor, _)) = &self.editor {
             return editor.clone().into_any_element();
         }
@@ -386,6 +423,7 @@ impl Render for Appearance {
                 },
             ))
         });
+        let card = graphics::AVAILABLE.then(|| self.card(window, cx));
         let space = [
             SettingRow::new(cx.t(t::DENSITY)).detail(cx.t(density)).below().control(self.densities(&s, cx)),
             SettingRow::new(cx.t(t::ZOOM)).control(zoom),
@@ -405,7 +443,7 @@ impl Render for Appearance {
             .gap(px(cx.ui().metrics().padding))
             .child(setting_group(None, look, cx))
             .child(setting_group(None, rows(changes.into()), cx))
-            .child(setting_group(None, rows(space.into_iter().chain(bar).collect()), cx))
+            .child(setting_group(None, rows(space.into_iter().chain(bar).chain(card).collect()), cx))
             .into_any_element()
     }
 }

@@ -21,8 +21,8 @@ The first version to download. It is a young program: please read what has not b
 
 **What to know before you install it**
 - **Discord does not allow third-party clients: your account could be suspended.** Signing in to
-  the real Discord, and calls there, have not been tried yet.
-- It was used by hand on Linux only. On Windows and macOS it is tested automatically.
+  the real Discord and joining a voice channel there work, but have been used very little.
+- It was used by hand on Linux, and a little on Windows. On macOS it is only tested automatically.
 - Voice and video were tried with invented sounds and pictures, never with a real microphone or
   camera.
 - On Linux without a graphics card, as in some virtual machines, the window may stay black with

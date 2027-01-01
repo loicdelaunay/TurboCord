@@ -148,9 +148,18 @@ Fait dans `turbocord_video`, `client::voice`, `server::voice` et `core::shows`, 
 | | Écran | Caméra |
 |---|---|---|
 | Notre serveur | Ce que décide son propriétaire, dit dans `READY` par `video_limits {width, height, framerate, bitrate}` ; sans cela 1920×1080, 30 par seconde, 4 Mb/s | Pareil, au plus 1280×720, 30 par seconde, 2,5 Mb/s |
-| Discord officiel | 1280×720, 30 par seconde, 2,5 Mb/s, quels que soient le compte et le serveur | Pareil |
+| Discord officiel | Ce qui a été payé, voir plus bas : de 1280×720, 30 par seconde, 2,5 Mb/s, à 2560×1440, 60 par seconde, 12 Mb/s | 1280×720, 30 par seconde, 2,5 Mb/s |
 
-Pour Discord, la taille est celle que son aide donne à tout le monde (« [all users can stream up to 720p/30fps](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share) »), et ce que sa documentation pour développeurs appelle la pleine qualité d'une caméra. Nous n'y avons trouvé aucun débit : 2,5 Mb/s est notre choix, suffisant pour cette taille. Au-delà, c'est ce que Discord vend, avec un abonnement ou un serveur boosté. Nous ne savons pas avec certitude qui a droit à quoi : personne ne se voit donc proposer plus, pas même ceux qui ont payé. La permission est `STREAM`, pour les écrans comme pour les caméras ; les appels privés n'en ont pas.
+Pour Discord, la taille est celle que son aide donne à tout le monde (« [all users can stream up to 720p/30fps](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share) »), et ce que sa documentation pour développeurs appelle la pleine qualité d'une caméra. Nous n'y avons trouvé aucun débit : ceux d'ici sont notre choix, suffisants pour chaque taille. Au-delà, c'est ce que Discord vend, et cela ne vient qu'avec ce qui a été payé pour le compte (`premium_type`) ou pour le serveur de l'appel (`premium_tier`), le meilleur des deux :
+
+| | Écran |
+|---|---|
+| Rien, ou Nitro Basic | 720p, 30 par seconde |
+| Serveur de niveau 1 | 720p, 60 par seconde |
+| Serveur de niveau 2 ou 3, Nitro Classic | 1080p, 60 par seconde |
+| Nitro | 1440p, 60 par seconde |
+
+Seule la première ligne vient de l'aide de Discord. Les boosts sont tels que les citent des membres de son forum, et Nitro parle de « HD video streaming » sans nombre : 1440p est une estimation prudente. La permission est `STREAM`, pour les écrans comme pour les caméras ; les appels privés n'en ont pas.
 
 ### Les partages
 
