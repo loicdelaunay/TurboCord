@@ -24,7 +24,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | Translations | On this computer, off by default: Mozilla's models for Firefox, downloaded one language at a time, run by a WebAssembly module. See the `translate` crate. |
 | Languages | French and English, detected from the system. |
 | Developer mode | Performance overlay, network inspector, raw data, plugin console. |
-| Out of scope for now | Android, stage channels. Never: buying Nitro, Quests; these and Activities link to discord.com. |
+| Out of scope for now | Android. Never: buying Nitro, Quests; these and Activities link to discord.com. |
 | Licence | GPL-3.0-only; the plugin SDK, its WIT files and the example plugins are MIT. |
 
 ## Rules

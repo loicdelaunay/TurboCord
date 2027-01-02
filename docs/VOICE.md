@@ -344,7 +344,7 @@ Tests run on loopback, with the real server, two or more `Core`, a synthetic mic
 6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane. **Built**: `crates/server/tests/server/video.rs` has our client and server carry a clip, cameras and screens, with losses, narrow lines, tunnels and late viewers; `crates/video/tests/video` damages what a real decoder reads; `crates/core/tests/calls/shows.rs` hides a stream, shows it again, and restarts the server under it.
 7. **Sending the screen**, then its sound. *Done when* a virtual screen arrives and the rate follows the simulated link. **Built**, and tried by hand between two windows: a screen, then a window of X11; its sound, played by one PulseAudio and heard from another one; the server restarted meanwhile; the window closed, and sharing stopped from the icon next to the clock; a line of 0.5 Mb/s, then of 0.2. At 0.2, voices included, the picture of the viewer stood still for as long as that lasted, and the one who shared was told that the connection was slow; the viewer was told nothing.
 8. **Camera.** Two qualities, a grid. *Done when* each viewer receives only the quality asked for. **Built**: a small tile takes the small quality, and the best one is then not even encoded. Tried with invented cameras and with a window taken for one, never with a real camera.
-9. **Later.** Stage channels, AV1, YUV texture in GPUI, telling a viewer that the network is too slow, answering a call with the camera on.
+9. **Later.** AV1, YUV texture in GPUI, telling a viewer that the network is too slow, answering a call with the camera on.
 
 ## To be tried by the owner
 
