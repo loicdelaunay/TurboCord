@@ -88,6 +88,10 @@ impl Cdn {
         Some(self.image(&format!("role-icons/{}/{hash}", role.id), hash, size, false))
     }
 
+    pub fn application_icon(&self, application: Snowflake, hash: &str, size: u32) -> String {
+        self.image(&format!("app-icons/{application}/{hash}"), hash, size, false)
+    }
+
     /// The picture of a scheduled event.
     pub fn event_image(&self, event: &ScheduledEvent, size: u32) -> Option<String> {
         let hash = event.image.as_ref()?;

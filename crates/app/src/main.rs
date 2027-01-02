@@ -15,6 +15,7 @@
 //! - `menus`, `dialogs`, `popups`, `settings`, `pages`, `accounts`: one file for each.
 
 mod accounts;
+mod arrival;
 mod assets;
 mod background;
 mod bridge;

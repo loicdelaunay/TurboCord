@@ -4,6 +4,7 @@
 //! compatible servers omit some, so everything that is not an identifier has a
 //! default and unknown fields are ignored.
 
+pub mod admin;
 pub mod component;
 pub mod entity;
 pub mod gateway;
@@ -13,6 +14,7 @@ mod secret;
 pub mod text;
 pub mod voice;
 
+pub use admin::*;
 pub use component::Component;
 pub use entity::*;
 pub use gateway::{Event, Opcode};

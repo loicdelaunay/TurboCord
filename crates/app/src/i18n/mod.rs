@@ -12,6 +12,8 @@
 
 pub mod account;
 pub mod accounts;
+pub mod admin;
+pub mod arrival;
 pub mod audit;
 pub mod background;
 pub mod bots;
@@ -155,6 +157,8 @@ mod tests {
         ("bots", bots::TEXTS),
         ("calls", calls::TEXTS),
         ("background", background::TEXTS),
+        ("admin", admin::TEXTS),
+        ("arrival", arrival::TEXTS),
         ("audit", audit::TEXTS),
         ("chat", chat::TEXTS),
         ("compose", compose::TEXTS),

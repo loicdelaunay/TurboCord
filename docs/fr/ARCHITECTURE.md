@@ -285,7 +285,7 @@ impl Core {
 /// n'est pas un canal : tout ce qui se passe s'accumule dans un seul lot jusqu'à ce qu'il soit pris.
 pub struct ChangeReceiver;
 /// Une partie de l'état à regarder de nouveau ; envoyé seulement pour ce qui est affiché, sauf les pastilles.
-pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), Presence, Relationships, Settings, Tabs, Call, Secrets }
+pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), AutoMod(Key), Integrations(Key), Presence, Relationships, Settings, Tabs, Call, Secrets }
 /// Ce qui n'arrive qu'une fois : une notification, une connexion expirée, un formulaire à remplir...
 pub enum Notice { Notify(Notification), LoginExpired(InstanceId), Form(Box<Form>), CallEnded { channel: Key, why: CallEnd }, .. }
 

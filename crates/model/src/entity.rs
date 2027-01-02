@@ -57,6 +57,7 @@ macro_rules! wire_flags {
     };
 }
 
+pub(crate) use int_enum;
 pub(crate) use wire_flags;
 
 // ---- Users ----------------------------------------------------------------
@@ -174,9 +175,20 @@ pub struct Member {
     pub avatar_decoration_data: Option<Box<AvatarDecoration>>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
     pub collectibles: Option<Box<Collectibles>>,
+    /// Whether the rules are still to be accepted. Absent where the server does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<bool>,
+    /// See [`Member::COMPLETED_ONBOARDING`]. Absent where the server does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flags: Option<u32>,
 }
 
 impl Member {
+    /// Answered the questions asked on arrival.
+    pub const COMPLETED_ONBOARDING: u32 = 1 << 1;
+    /// Began to, or only has to.
+    pub const STARTED_ONBOARDING: u32 = 1 << 3;
+
     pub fn id(&self) -> Option<Snowflake> {
         self.user.as_ref().map(|u| u.id).or(self.user_id)
     }
@@ -1136,6 +1148,19 @@ pub struct Webhook {
     /// Whoever knows it can write in the channel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// What a followed channel is, and where.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_guild: Option<WebhookSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_channel: Option<WebhookSource>,
+}
+
+/// A guild or a channel that is not one of ours.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebhookSource {
+    pub id: Snowflake,
+    pub name: String,
 }
 
 /// What the entries of an audit log are about, see [`AuditEntry::action_type`].

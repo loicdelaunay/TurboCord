@@ -29,6 +29,8 @@ pub enum ChannelIcon {
     Events,
     /// Strangers who wrote, below the friends.
     Requests,
+    /// Our answers to the questions of a guild, there too.
+    Answers,
 }
 
 impl ChannelIcon {
@@ -44,6 +46,7 @@ impl ChannelIcon {
             Self::Friends => Glyph::Friends,
             Self::Events => Glyph::Event,
             Self::Requests => Glyph::Mail,
+            Self::Answers => Glyph::Tune,
         }
     }
 }

@@ -80,7 +80,8 @@ pub(super) fn route_key(method: &Method, path: &str) -> String {
     let mut previous = "";
     for (i, part) in path.split('/').skip(1).enumerate() {
         let major = i == 1 && matches!(previous, "channels" | "guilds" | "webhooks");
-        let variable = matches!(previous, "reactions" | "invites") || part.bytes().all(|b| b.is_ascii_digit());
+        let variable =
+            matches!(previous, "reactions" | "invites" | "templates") || part.bytes().all(|b| b.is_ascii_digit());
         key.push('/');
         key.push_str(if variable && !major { ":" } else { part });
         previous = part;

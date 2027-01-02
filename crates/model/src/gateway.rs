@@ -200,6 +200,9 @@ pub struct Ready {
     /// Ours only, on `turbocord-server`: what its owner lets people show in calls.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
     pub video_limits: Option<VideoLimits>,
+    /// Our answers to the rules of guilds, as long as they matter (U).
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "readable")]
+    pub guild_join_requests: Vec<JoinRequest>,
 }
 
 /// The best video that may be sent, by a screen or a camera. The server also counts what passes.
@@ -576,6 +579,11 @@ payload! {
         #[serde(deserialize_with = "null_default")] unavailable: bool,
     }
     AuditLogEntry { guild_id: Snowflake, #[serde(flatten)] entry: AuditEntry }
+    /** The applications and accounts linked to a guild have to be read again. */
+    IntegrationsChanged { guild_id: Snowflake }
+    /** Ours, or someone else's for who decides of them (U). */
+    JoinRequestEvent { guild_id: Snowflake, status: Option<JoinStatus>, #[serde(deserialize_with = "null_default")] request: JoinRequest }
+    JoinRequestGone { guild_id: Snowflake, user_id: Snowflake }
 }
 
 macro_rules! events {
@@ -702,6 +710,14 @@ events! {
     ScheduledEventUserRemove(EventUser) = "GUILD_SCHEDULED_EVENT_USER_REMOVE",
     WebhooksUpdate(WebhooksUpdate) = "WEBHOOKS_UPDATE",
     AuditLogEntryCreate(Box<AuditLogEntry>) = "GUILD_AUDIT_LOG_ENTRY_CREATE",
+    /// Official Discord only tells bots of these three.
+    AutoModRuleCreate(Box<AutoModRule>) = "AUTO_MODERATION_RULE_CREATE",
+    AutoModRuleUpdate(Box<AutoModRule>) = "AUTO_MODERATION_RULE_UPDATE",
+    AutoModRuleDelete(Box<AutoModRule>) = "AUTO_MODERATION_RULE_DELETE",
+    IntegrationsUpdate(IntegrationsChanged) = "GUILD_INTEGRATIONS_UPDATE",
+    JoinRequestCreate(Box<JoinRequestEvent>) = "GUILD_JOIN_REQUEST_CREATE",
+    JoinRequestUpdate(Box<JoinRequestEvent>) = "GUILD_JOIN_REQUEST_UPDATE",
+    JoinRequestDelete(JoinRequestGone) = "GUILD_JOIN_REQUEST_DELETE",
 }
 
 #[cfg(test)]

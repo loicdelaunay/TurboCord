@@ -1,5 +1,6 @@
 //! The REST API of one instance.
 
+mod admin;
 mod channels;
 mod guilds;
 mod instance;
@@ -12,6 +13,7 @@ mod security;
 mod upload;
 mod users;
 
+pub use admin::{AutoModRuleEdit, GuildFigures, OnboardingAnswers, OnboardingEdit, TemplateEdit, VerificationEdit};
 pub use channels::{ArchivedThreads, ChannelEdit, ChannelPosition, ForumPost, NewThread, ThreadList, ThreadQuery};
 pub use guilds::{
     AuditQuery, Directory, EmojiEdit, GuildEdit, ListedGuild, NewInvite, RoleEdit, ScheduledEventEdit, StickerEdit,

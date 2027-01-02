@@ -1,4 +1,5 @@
 //! A small instance running inside the tests, on this computer only.
+#![allow(dead_code, reason = "each test file uses a part of it")]
 
 use axum::{
     Router,
@@ -235,6 +236,9 @@ async fn handle(State(shared): State<Arc<Shared>>, request: Request) -> Response
             answer(200, sent)
         }
         ("PUT", ["channels", channel, "recipients", "@me"]) => answer(200, json!({ "id": channel, "type": 1 })),
+        ("PUT", ["guilds", guild, "requests", "@me"]) => {
+            answer(200, json!({ "guild_id": guild, "application_status": "APPROVED" }))
+        }
         // An archived thread, which no event mentions.
         ("GET", ["channels", "77"]) => {
             let (guild, parent) = (GUILD.to_string(), GENERAL.to_string());
