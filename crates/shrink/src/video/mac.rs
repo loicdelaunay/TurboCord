@@ -29,22 +29,19 @@ pub fn encode(path: &Path, to: &Path, about: &About, plan: &Plan, control: &Cont
     if ffmpeg::is_available() {
         return ffmpeg::encode(path, to, about, plan, control);
     }
-    let preset = match plan.side {
-        ..=360 => "PresetLowQuality",
-        ..=480 => "Preset640x480",
-        ..=540 => "Preset960x540",
-        ..=720 => "Preset1280x720",
-        _ => "Preset1920x1080",
-    };
-    // It does not replace a file unless told to.
+    const PRESETS: [(u32, &str); 4] =
+        [(360, "PresetLowQuality"), (480, "Preset640x480"), (540, "Preset960x540"), (720, "Preset1280x720")];
+    let preset = PRESETS.iter().find(|(side, _)| plan.side <= *side).map_or("Preset1920x1080", |(_, name)| name);
+    // It does not replace a file.
+    std::fs::remove_file(to)?;
     let mut running = Command::new(TOOL)
-        .args(["--replace", "--preset", preset, "--source"])
+        .args(["--preset", preset, "--source"])
         .arg(path)
         .arg("--output")
         .arg(to)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
     let expected = f64::from(plan.bitrate) * about.seconds / 8.0;
     let status = loop {
@@ -61,7 +58,9 @@ pub fn encode(path: &Path, to: &Path, about: &About, plan: &Plan, control: &Cont
         thread::sleep(Duration::from_millis(50));
     };
     if !status.success() {
-        return Err(Failure::Broken(format!("avconvert: {status}")));
+        let mut said = String::new();
+        let _ = running.stderr.take().map(|errors| errors.take(2000).read_to_string(&mut said));
+        return Err(Failure::Broken(format!("avconvert: {status} {}", said.trim())));
     }
     control.reached(1.0)
 }
@@ -70,7 +69,8 @@ pub fn encode(path: &Path, to: &Path, about: &About, plan: &Plan, control: &Cont
 fn read(file: &mut (impl Read + Seek)) -> Option<About> {
     let end = file.seek(SeekFrom::End(0)).ok()?;
     let moov = find(file, (0, end), b"moov")?;
-    let mvhd = bytes(file, find(file, moov, b"mvhd")?, 40)?;
+    let place = find(file, moov, b"mvhd")?;
+    let mvhd = bytes(file, place, 40)?;
     let number = |at: usize, long: bool| -> Option<f64> {
         let all = mvhd.get(at..at + if long { 8 } else { 4 })?;
         Some(all.iter().fold(0u64, |sum, byte| sum << 8 | u64::from(*byte)) as f64)
@@ -81,7 +81,8 @@ fn read(file: &mut (impl Read + Seek)) -> Option<About> {
     let (mut from, mut size) = (moov.0, None);
     while let Some(trak) = find(file, (from, moov.1), b"trak") {
         from = trak.1;
-        let tkhd = bytes(file, find(file, trak, b"tkhd")?, 104)?;
+        let place = find(file, trak, b"tkhd")?;
+        let tkhd = bytes(file, place, 104)?;
         let start = if *tkhd.first()? == 1 { 52 } else { 40 };
         let part = |at: usize| Some(i32::from_be_bytes(tkhd.get(start + at..start + at + 4)?.try_into().ok()?));
         // In sixteenths of sixteen bits. A matrix that swaps the axes turns it.

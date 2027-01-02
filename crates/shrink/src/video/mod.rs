@@ -3,7 +3,9 @@
 
 #[cfg(not(windows))]
 mod ffmpeg;
-#[cfg(target_os = "macos")]
+// In the tests of Linux as well, where what does not need macOS is tried.
+#[cfg(any(target_os = "macos", all(test, not(windows))))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod mac;
 #[cfg(windows)]
 mod windows;
