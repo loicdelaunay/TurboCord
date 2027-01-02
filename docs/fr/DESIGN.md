@@ -171,6 +171,13 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   n'apparaître qu'au survol.
 - **Toutes les conversations peuvent se traduire au fur et à mesure**, sur cet ordinateur, sauf certaines si on
   le veut. Seul ce qui est à l'écran l'est.
+- **Les messages vocaux peuvent être écrits**, sur cet ordinateur : un mot à presser sous chacun, ou tout seuls. La
+  langue est trouvée toute seule, et peut être corrigée. La traduction va dessous.
+- **On peut prendre des notes en vocal**, d'une personne depuis son menu, ou du salon depuis son bouton. Les
+  personnes prises en note ont un signe partout où elles apparaissent, et le panneau d'appel dit depuis quand et
+  combien cela prend, avec de quoi arrêter ; c'est redit toutes les demi-heures. Nous seuls le voyons, donc un
+  bouton prévient le salon dans ses messages. Les notes se relisent comme un échange, à plusieurs si on veut, dans
+  l'ordre où les choses ont été dites.
 - **Tout se cherche depuis un seul champ**, ouvert en appuyant deux fois sur Maj (ou Ctrl, ou Alt, ou jamais :
   c'est un réglage) et par Ctrl+K : lieux et personnes de tous les serveurs, messages, pages des paramètres et
   actions. Tab passe d'une catégorie à la suivante, et les résultats se trient par pertinence, par date ou par

@@ -37,6 +37,7 @@ pub mod manage;
 pub mod media;
 pub mod menus;
 pub mod moderation;
+pub mod notes;
 pub mod pages;
 pub mod people;
 pub mod permissions;
@@ -46,6 +47,7 @@ pub mod settings;
 pub mod shell;
 pub mod social;
 pub mod sound;
+pub mod speech;
 pub mod system;
 pub mod themes;
 pub mod translate;
@@ -189,6 +191,8 @@ mod tests {
         ("system", system::TEXTS),
         ("languages", languages::TEXTS),
         ("live", live::TEXTS),
+        ("notes", notes::TEXTS),
+        ("speech", speech::TEXTS),
         ("themes", themes::TEXTS),
         ("translate", translate::TEXTS),
         ("updates", updates::TEXTS),

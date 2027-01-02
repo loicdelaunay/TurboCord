@@ -152,6 +152,20 @@ pub fn note(channel: Key, message: &Message, names: &Rc<dyn TextResolver>, cx: &
     )
 }
 
+/// What a translation waits for, for something that is not a message: each pack with the way to get it. Nothing
+/// once they came.
+pub fn waits_for(failure: &Failure, cx: &App) -> Vec<(SharedString, AnyElement)> {
+    let (Failure::Missing(_, needed), Some(translations)) = (failure, shared(cx)) else { return Vec::new() };
+    let this = translations.read(cx);
+    let absent = needed.iter().filter(|language| !this.has(**language));
+    let offer = |language: &Language| {
+        let (state, action) = missing(this, *language, cx);
+        let alone = || t::missing(cx.lang(), languages::title(cx.lang(), *language));
+        (state.unwrap_or_else(alone).into(), action)
+    };
+    absent.map(offer).collect()
+}
+
 /// How the download of a pack goes, if there is one, and what to press.
 fn missing(this: &Translations, language: Language, cx: &App) -> (Option<String>, AnyElement) {
     let lang = cx.lang();

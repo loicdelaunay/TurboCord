@@ -37,6 +37,8 @@ Your Discord guilds and your own server, in the same window.**
 <img src="docs/images/translator.webp" alt="Messages in German, French and Spanish with their English translation below, and the media controls above the name">
 
 - **Local translator**, 21 languages: messages and what you write, translated on your computer. You only download the languages you want, and everything can be translated as it comes
+- **Voice messages in words**, in about 70 languages, recognised on your computer and translated if you want
+- **Notes of a call**: what one person says, or a whole channel with who comes and goes, read again as a conversation. Only text is kept, and a sign reminds you that it is running
 - **Gallery** of all the pictures of a conversation, with sharp zoom, download and reverse image search in your browser
 - **Long texts** cut cleanly into several messages, code blocks included
 - **Hidden typing**, and **everything read** in one click, on all your servers at once

@@ -93,7 +93,7 @@ impl App<'_> {
         self.settle();
     }
 
-    fn said(&mut self) -> String {
+    pub(super) fn said(&mut self) -> String {
         self.settle();
         self.cx.update(|_, cx| overlay::said(cx)).unwrap_or_default().to_string()
     }
@@ -104,7 +104,15 @@ impl App<'_> {
 }
 
 impl Guest {
-    fn join(&self, channel: Key) {
+    pub(super) fn speaks(&self) {
+        self.ear.hush(false);
+    }
+
+    pub(super) fn hushes(&self) {
+        self.ear.hush(true);
+    }
+
+    pub(super) fn join(&self, channel: Key) {
         let channel = Key::new(self.id, channel.id);
         until(|| self.core.read(|s| s.channel(channel).is_some()));
         self.core.join_call(channel).unwrap();

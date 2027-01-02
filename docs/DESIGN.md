@@ -157,6 +157,12 @@ shapes, state layers, type scale and motion come from Material 3.
   highlighted, or under the pointer. The time of a deletion can be under the pointer only as well.
 - **Every conversation can be translated as it comes**, on this computer, with an exception for some of them. Only
   what is on screen is.
+- **Voice messages can be written**, on this computer: a word to press under each of them, or by themselves. The
+  language is found alone, and can be corrected. The translation goes below.
+- **Notes can be taken in a call**, of one person from their menu, or of the channel from its button. People who
+  are noted have a sign wherever they are shown, and the call panel says for how long and how much it takes, with
+  the way to stop; it is said again every half-hour. Only we see it, so a button tells the channel in its
+  messages. Notes are read as an exchange, several together if wanted, in the order in which things were said.
 - **Everything is searched from one field**, opened by pressing Shift twice (or Ctrl, or Alt, or not at all: it
   is a setting) and by Ctrl+K: places and people of every server, messages, pages of the settings and actions.
   Tab goes from a kind to the next, and results are sorted by likeness, by date or by name. Messages already in

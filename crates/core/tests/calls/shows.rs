@@ -162,7 +162,7 @@ impl View {
                     }
                 }
             };
-            self.last = Some(while_drawing(drawing, next).await);
+            self.last = Some(while_drawing(drawing, &format!("a picture after {before:?}"), next).await);
         }
     }
 
@@ -177,7 +177,7 @@ impl View {
 }
 
 /// Everybody's screens and cameras give thirty pictures a second, until something happens.
-async fn while_drawing<T>(people: &[&Person], until: impl Future<Output = T>) -> T {
+async fn while_drawing<T>(people: &[&Person], what: &str, until: impl Future<Output = T>) -> T {
     let hands: Vec<_> = people.iter().map(|person| person.eyes.hand()).collect();
     let draw = async {
         // Half a minute: a slow machine draws fewer, not less long.
@@ -189,7 +189,10 @@ async fn while_drawing<T>(people: &[&Person], until: impl Future<Output = T>) ->
     };
     tokio::select! {
         done = until => done,
-        () = draw => panic!("it never happened"),
+        () = draw => {
+            let seen: Vec<_> = people.iter().map(|person| person.core.read(|s| s.videos.clone())).collect();
+            panic!("it never happened: {what}, {seen:?}")
+        }
     }
 }
 
@@ -209,7 +212,7 @@ impl Person {
 
     /// Waits while everybody draws.
     async fn sees(&self, drawing: &[&Person], what: &str, check: impl Fn(&State) -> bool) {
-        while_drawing(drawing, self.until(what, check)).await;
+        while_drawing(drawing, what, self.until(what, check)).await;
     }
 
     async fn shares(&self) {
@@ -412,7 +415,7 @@ async fn cameras_of_a_private_call_with_a_screen_beside() {
     // In a small tile, the small quality is enough: the best one is not even encoded.
     face.feed.resize(Some((160, 90)));
     let small = |eyes: &Eyes| eyes.controls(true).wanted == [false, true];
-    while_drawing(&[&alice], alice.eventually("the small one", small)).await;
+    while_drawing(&[&alice], "the small one", alice.eventually("the small one", small)).await;
     face.goes_on(&[&alice], 10).await;
 
     bob.turn_camera(true);
@@ -430,7 +433,7 @@ async fn cameras_of_a_private_call_with_a_screen_beside() {
 
     // Trying a camera shows it to nobody.
     let mut test = bob.core.try_camera(None, (320, 180)).unwrap();
-    let image = while_drawing(&[&bob], test.next()).await.unwrap();
+    let image = while_drawing(&[&bob], "the test of the camera", test.next()).await.unwrap();
     assert_eq!((image.width, bob.eyes.captures()), (320, 3));
     drop(test);
     assert_eq!(bob.eyes.captures(), 2);
@@ -496,7 +499,7 @@ async fn what_the_server_refuses_is_said() {
     alice.share(false);
     alice.shares().await;
     bob.share(false);
-    while_drawing(&[&bob], bob.loses_video(VideoEnd::Full)).await;
+    while_drawing(&[&bob], "the end", bob.loses_video(VideoEnd::Full)).await;
     assert!(bob.eyes.captures() == 0 && bob.call().is_some());
     alice.core.stop_sharing();
     alice.until("nothing", |s| s.videos.screen.is_none()).await;

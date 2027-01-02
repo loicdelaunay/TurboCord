@@ -140,6 +140,12 @@ settings! {
         call_timer: bool = true,
         /// What people put around their picture and behind their name.
         decorations: bool = true,
+        /// What is said in voice messages can be written, on this computer.
+        transcribe: bool = false,
+        /// By itself, for those on screen.
+        transcribe_all: bool = false,
+        /// Notes of what people say in a call.
+        take_notes: bool = false,
         /// Translations made on this computer.
         translator: bool = false,
         /// What messages are translated into, `None` for the language of the application.

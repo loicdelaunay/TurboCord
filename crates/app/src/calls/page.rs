@@ -8,7 +8,8 @@ use super::{
 };
 use crate::{
     bridge::{Batch, follow},
-    i18n::{Translate, calls as t, live, video as video_text},
+    i18n::{Translate, calls as t, live, notes as nt, video as video_text},
+    notes,
     popups::soundboard,
     shared::{AppExt, act},
 };
@@ -356,8 +357,8 @@ impl VoicePage {
     /// Mute, deafen, leave: at the bottom, whatever the room.
     fn bar(&self, status: CallStatus, m: &Metrics, cx: &Context<Self>) -> Div {
         let controls = &self.controls;
-        // Eight at most, with what is on both sides: smaller in a narrow pane.
-        let most = (f32::from(self.room.width) - m.padding * 2.0) / 8.0 - m.gap;
+        // Nine at most, with what is on both sides: smaller in a narrow pane.
+        let most = (f32::from(self.room.width) - m.padding * 2.0) / 9.0 - m.gap;
         let side = (m.touch_target * 1.25).min(most.max(28.0)).round();
         let round = |id, glyph, label, on: bool| {
             let tone = if on { Tone::Danger } else { Tone::Tonal };
@@ -428,6 +429,14 @@ impl VoicePage {
                 round("microphone", mic, mic_label, controls.muted).on_click(|_, _, cx| toggle_microphone(cx))
             }))
             .children(stage.and_then(|stage| stages::hand(channel, stage, side, cx)))
+            .children(notes::is_on(cx).then(|| {
+                let on = notes::going(channel, None, cx).is_some();
+                let label = if on { nt::STOP_CHANNEL } else { nt::NOTE_CHANNEL };
+                let button = IconBtn::new("notes", Glyph::Note, cx.t(label)).size(side).toggle(on);
+                let button = button.tone(if on { Tone::Go } else { Tone::Tonal });
+                let place = div().debug_selector(|| "note-channel".into());
+                place.child(button.on_click(move |_, _, cx| notes::toggle(channel, None, cx)))
+            }))
             .child(round("sound", sound, sound_label, controls.deafened).on_click(|_, _, cx| toggle_sound(cx)))
             .child(
                 IconBtn::new("leave", Glyph::CallEnd, cx.t(t::LEAVE))

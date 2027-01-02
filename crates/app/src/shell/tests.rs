@@ -33,6 +33,7 @@ mod panels;
 mod people;
 #[path = "../../../core/tests/calls/pretend.rs"]
 mod pretend;
+mod words;
 
 const PASSWORD: &str = "correct horse battery";
 
@@ -111,6 +112,8 @@ impl<'a> App<'a> {
             turbocord_ui::Media::init(Arc::new(downloads.clone()), 1 << 20, look::animate(cx), cx);
             files::init(downloads, cx);
             translate::init(cx);
+            crate::speech::init(cx);
+            crate::notes::init(cx);
             crate::dialogs::switcher::twice::init(cx);
             bridge::pump(changes, cx);
             window::show(cx, |_| ());

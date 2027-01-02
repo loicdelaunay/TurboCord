@@ -19,6 +19,8 @@ struct Talker {
     /// What they show, once they are in the call.
     studio: Studio,
     shows: (bool, bool),
+    /// Says something, and makes their own pauses.
+    says: bool,
 }
 
 /// `zoe:screen`, `zoe:camera` or `zoe:screen:camera`: who, and what they show.
@@ -27,6 +29,15 @@ fn who(person: &str) -> (&str, (bool, bool)) {
     let name = parts.next().unwrap_or_default();
     let shows: Vec<_> = parts.collect();
     (name, (shows.contains(&"screen"), shows.contains(&"camera")))
+}
+
+/// `omar:say=words.wav`: what they say, in one channel of 16 bits at 16 kHz.
+fn words(person: &str) -> Result<Option<Vec<f32>>> {
+    let Some(file) = person.split(':').find_map(|part| part.strip_prefix("say=")) else { return Ok(None) };
+    let file = std::fs::read(file)?;
+    let start = file.windows(4).position(|name| name == b"data").context("not a sound")? + 8;
+    let (samples, _) = file[start..].as_chunks::<2>();
+    Ok(Some(samples.iter().map(|s| f32::from(i16::from_le_bytes(*s)) / 32768.0).collect()))
 }
 
 /// Until Ctrl+C.
@@ -121,6 +132,8 @@ impl Talker {
 
 /// An application without a window, whose microphone hears an invented voice.
 async fn open(folder: &Path, port: &str, person: &str, pitch: f32) -> Result<(Talker, InstanceId)> {
+    let words = words(person)?;
+    let says = words.is_some();
     let (person, shows) = who(person);
     let studio = Studio::new(person.len(), shows);
     let heard = Arc::<parking_lot::Mutex<Option<Ear>>>::default();
@@ -130,7 +143,7 @@ async fn open(folder: &Path, port: &str, person: &str, pitch: f32) -> Result<(Ta
     config.video = Arc::new(studio.backend());
     let last = heard.clone();
     config.backends = Arc::new(move || {
-        let (devices, ear) = Synthetic::voice(pitch);
+        let (devices, ear) = words.clone().map_or_else(|| Synthetic::voice(pitch), Synthetic::saying);
         ear.hush(true);
         *last.lock() = Some(ear);
         Box::new(devices)
@@ -141,7 +154,7 @@ async fn open(folder: &Path, port: &str, person: &str, pitch: f32) -> Result<(Ta
     let id = log_in(&core, port, person).await?;
     let online = |s: &State| s.instance(id).is_some_and(|i| i.connection == Connection::Online);
     until(|| core.read(online)).await.context("the server does not answer")?;
-    Ok((Talker { name: person.to_owned(), core, ear: heard, studio, shows }, id))
+    Ok((Talker { name: person.to_owned(), core, ear: heard, studio, shows, says }, id))
 }
 
 async fn log_in(core: &Core, port: &str, person: &str) -> Result<InstanceId> {
@@ -177,10 +190,10 @@ async fn take_turns(talkers: &[Talker]) {
             }
         };
         for (i, talker) in talkers.iter().enumerate() {
-            hush(talker, !speaks(i));
+            hush(talker, !speaks(i) && !talker.says);
         }
         sleep(Duration::from_millis(2500 + 700 * (turn as u64 % 3))).await;
-        talkers.iter().for_each(|talker| hush(talker, true));
+        talkers.iter().filter(|talker| !talker.says).for_each(|talker| hush(talker, true));
         sleep(Duration::from_millis(600)).await;
         turn = turn.wrapping_add(1);
     }

@@ -21,7 +21,7 @@ impl App<'_> {
         self.cx.debug_bounds(String::leak(what.to_owned())).is_some()
     }
 
-    fn press_on(&mut self, what: &str) {
+    pub(super) fn press_on(&mut self, what: &str) {
         self.settle();
         let place = self.cx.debug_bounds(String::leak(what.to_owned()));
         let at = place.unwrap_or_else(|| panic!("{what} is not drawn")).center();
@@ -29,7 +29,7 @@ impl App<'_> {
         self.settle();
     }
 
-    fn record(&mut self) {
+    pub(super) fn record(&mut self) {
         let (shell, pane) = (self.shell.clone(), self.pane());
         self.cx.update(|window, cx| {
             let composer = shell.read(cx).pane(pane).unwrap().read(cx).composer().clone();
@@ -46,14 +46,14 @@ impl App<'_> {
         });
     }
 
-    fn voice_channel(&mut self, guild: Key, name: &str) -> Key {
+    pub(super) fn voice_channel(&mut self, guild: Key, name: &str) -> Key {
         let edit = ChannelEdit { name: Some(name.into()), kind: Some(ChannelKind::Voice), ..Default::default() };
         let made = guild.with(self._runtime.block_on(self.core.create_channel(guild, edit)).unwrap().id);
         self.until(|s| s.channel(made).is_some());
         made
     }
 
-    fn joins(&mut self, channel: Key) {
+    pub(super) fn joins(&mut self, channel: Key) {
         self.core.go(Location::Channel(channel));
         self.core.join_call(channel).unwrap();
         self.until(|s| s.call.as_ref().is_some_and(|c| c.channel == channel && c.status == CallStatus::Connected));

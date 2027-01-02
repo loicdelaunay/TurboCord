@@ -7,6 +7,7 @@ use crate::{
     i18n::{Text, Translate, calls, features as t, people},
     player,
     shared::AppExt,
+    speech::SpeechSettings,
 };
 use gpui_kit::{prelude::*, *};
 use turbocord_core::{Change, EditsShown};
@@ -19,6 +20,7 @@ use turbocord_ui::{
 
 pub struct Features {
     translator: Entity<TranslatorSettings>,
+    speech: Entity<SpeechSettings>,
     games: Option<Entity<Games>>,
     _games: Option<Subscription>,
     /// As it was last drawn everywhere.
@@ -41,7 +43,14 @@ impl Features {
         let games = crate::games::entity(cx);
         let told = games.as_ref().map(|games| cx.observe(games, |_, _, cx| cx.notify()));
         let decorations = cx.core().read(|s| s.settings.features.decorations);
-        Self { decorations, translator: cx.new(TranslatorSettings::new), games, _games: told, _follow: follow }
+        Self {
+            decorations,
+            translator: cx.new(TranslatorSettings::new),
+            speech: cx.new(SpeechSettings::new),
+            games,
+            _games: told,
+            _follow: follow,
+        }
     }
 }
 
@@ -105,6 +114,16 @@ impl Render for Features {
         ];
         if on.translator {
             reading.push(feature!(translate_all, TRANSLATE_ALL, TRANSLATE_ALL_DETAIL));
+        }
+        let mut voices = vec![feature!(transcribe, TRANSCRIBE, TRANSCRIBE_DETAIL)];
+        if on.transcribe {
+            voices.push(feature!(transcribe_all, TRANSCRIBE_ALL, TRANSCRIBE_ALL_DETAIL));
+        }
+        voices.push(feature!(take_notes, NOTES, NOTES_DETAIL));
+        if on.take_notes {
+            let open = button("notes", cx.t(t::OPEN_NOTES), Emphasis::Tonal, cx)
+                .on_click(|_, window, cx| crate::notes::open(None, window, cx));
+            voices.push(SettingRow::new(cx.t(crate::i18n::notes::TITLE)).control(open).into_any_element());
         }
         let mut past = vec![feature!(keep_deleted, KEEP_DELETED, KEEP_DELETED_DETAIL)];
         if on.keep_deleted {
@@ -170,6 +189,8 @@ impl Render for Features {
             .child(setting_group(Some(cx.t(t::WRITING)), writing, cx))
             .child(setting_group(Some(cx.t(t::READING)), reading, cx))
             .children(on.translator.then(|| self.translator.clone()))
+            .child(setting_group(Some(cx.t(t::VOICES)), voices, cx))
+            .children((on.transcribe || on.take_notes).then(|| self.speech.clone()))
             .child(setting_group(Some(cx.t(t::PAST)), past, cx))
             .child(setting_group(Some(cx.t(t::MEDIA)), media, cx))
             .child(setting_group(Some(cx.t(calls::CALLS)), [timer], cx))

@@ -6,7 +6,7 @@
 mod note;
 mod packs;
 
-pub use note::{note, reason};
+pub use note::{note, reason, waits_for};
 pub use packs::Progress;
 
 use crate::{
@@ -177,6 +177,43 @@ pub fn toggle(channel: Key, id: Snowflake, cx: &mut App) {
             cx.core().read(|s| s.message(channel, id).is_some_and(|i| this.visible(channel, &i.message).is_some()));
         if shown { this.hide(channel, id, cx) } else { this.translate(channel, id, None, cx) }
     });
+}
+
+/// The languages that the user understands, their own first.
+pub fn understood(cx: &App) -> Vec<Language> {
+    let mut all = vec![own_language(cx)];
+    if let Some(translations) = shared(cx) {
+        let wanted = &translations.read(cx).wanted;
+        all.push(wanted.to);
+        all.extend(wanted.read.iter().copied());
+    }
+    all
+}
+
+/// Whether what was said or written in a language is worth translating: it is not one that the user reads.
+pub fn is_foreign(code: &str, cx: &App) -> bool {
+    let Some((translations, language)) = shared(cx).zip(Language::from_code(code)) else { return false };
+    let this = translations.read(cx);
+    this.translator.is_some() && language != this.wanted.to && !this.wanted.read.contains(&language)
+}
+
+/// Translates something that was said, whose language is known, into that of the user.
+pub fn spoken(
+    text: String,
+    code: &str,
+    automatic: bool,
+    cx: &App,
+) -> Option<impl Future<Output = Result<String, Failure>> + use<>> {
+    let from = Language::from_code(code)?;
+    let this = shared(cx).filter(|_| is_foreign(code, cx))?;
+    let this = this.read(cx);
+    let ask =
+        Ask { texts: vec![text], from: Some(from), guess: None, to: this.wanted.to, known: Vec::new(), automatic };
+    let answer = this.translator.as_ref()?.ask(ask);
+    Some(async move {
+        let done = answer.await.unwrap_or(Err(Failure::Broken))?;
+        Ok(done.texts.into_iter().next().unwrap_or_default())
+    })
 }
 
 impl Translations {

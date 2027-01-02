@@ -1,0 +1,23 @@
+[package]
+name = "turbocord-speech"
+description = "Voices turned into text on this computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+# A copy: see its README.
+tinyasr = { path = "../../vendor/tinyasr" }
+tracing.workspace = true
+turbocord-packs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

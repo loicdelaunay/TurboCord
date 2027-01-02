@@ -847,7 +847,8 @@ impl Calls {
             stream.cut();
         }
         let access = Access { user, session: Secret::new(session.expose()), token: update.token, endpoint };
-        let ears = Arc::new(Ears { playback, closed: AtomicBool::new(false), pictures: Mutex::default() });
+        let ears =
+            Arc::new(Ears { playback, scribe: None, closed: AtomicBool::new(false), pictures: Mutex::default() });
         let options = Options {
             video: if which == Which::Screen { VideoUse::Screen } else { VideoUse::Watch },
             inspector: Some(Arc::new(Probe { tools: inner.tools.clone(), instance })),

@@ -114,6 +114,7 @@ pub struct Messages {
     measured: Option<(Metrics, crate::i18n::Lang, f32)>,
     _subscriptions: [Subscription; 4],
     _translated: Option<Subscription>,
+    _transcribed: Option<Subscription>,
 }
 
 fn past(state: &State) -> (EditsShown, bool) {
@@ -167,6 +168,7 @@ impl Messages {
             measured: None,
             _subscriptions: subscriptions,
             _translated: translate::shared(cx).map(|t| cx.subscribe(&t, Self::translated)),
+            _transcribed: crate::speech::shared(cx).map(|s| cx.subscribe(&s, Self::transcribed)),
         };
         this.refresh(cx);
         this
@@ -234,10 +236,27 @@ impl Messages {
 
     /// The translation of a message came, or went away.
     fn translated(&mut self, _: Entity<translate::Translations>, changed: &translate::Changed, cx: &mut Context<Self>) {
-        if let translate::Changed::Message(channel, message) = changed {
-            let Some(index) = self.position(*message).filter(|_| self.channel == Some(*channel)) else { return };
-            self.rows.list.remeasure_items(index..index + 1);
+        match changed {
+            translate::Changed::Message(channel, message) => self.redraw(*channel, *message, cx),
+            translate::Changed::Packs => cx.notify(),
         }
+    }
+
+    fn transcribed(
+        &mut self,
+        _: Entity<crate::speech::Speech>,
+        changed: &crate::speech::Changed,
+        cx: &mut Context<Self>,
+    ) {
+        if let crate::speech::Changed::Message(channel, message) = changed {
+            self.redraw(*channel, *message, cx);
+        }
+    }
+
+    /// What is below a message changed, and its height with it.
+    fn redraw(&mut self, channel: Key, message: Snowflake, cx: &mut Context<Self>) {
+        let Some(index) = self.position(message).filter(|_| self.channel == Some(channel)) else { return };
+        self.rows.list.remeasure_items(index..index + 1);
         cx.notify();
     }
 
@@ -572,6 +591,10 @@ impl Messages {
         let shows = |p: &&turbocord_core::Pane| p.active().location.channel() == Some(channel);
         let there: Vec<_> = core.read(|s| s.laid_out().filter(shows).map(|p| p.id).collect());
         let mine = self.desk.leads(pane, &there);
+        if crate::speech::is_automatic(cx) {
+            let messages = self.in_view.clone();
+            window.defer(cx, move |_, cx| crate::speech::on_screen(channel, &messages, cx));
+        }
         if let Some(translations) = translate::shared(cx)
             && translations.read(cx).follows(pane, channel)
         {
@@ -645,7 +668,9 @@ impl Messages {
         };
         let last = index + 1 == self.rows.len();
         // Only what is in view gets a place.
-        let watched = translate::shared(cx).is_some_and(|t| t.read(cx).is_automatic(channel)).then(|| {
+        let wanted =
+            crate::speech::is_automatic(cx) || translate::shared(cx).is_some_and(|t| t.read(cx).is_automatic(channel));
+        let watched = wanted.then(|| {
             let this = cx.entity();
             let seen = move |_, _: &mut Window, cx: &mut App| this.update(cx, |this, _| this.in_view.push(id));
             canvas(seen, |_, (), _, _| ()).absolute().size_0()

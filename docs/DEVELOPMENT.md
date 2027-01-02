@@ -321,6 +321,14 @@ model once to take its hash. To see what the translator says and costs:
 echo "Salut, ça va ?" | cargo run --release -p turbocord-translate --example measure -- /tmp/packs fr en
 ```
 
+**Transcription.** `vendor/tinyasr` is a copy of the sources at the commit that its README names; `packs.tsv` lists
+the models of that same commit. To hear a file, then somebody who says it in a call of the demo:
+
+```sh
+cargo run --release -p turbocord-speech --example hear -- /tmp/models words.wav fr en
+cargo run -p turbocord --example demo -- talk 3080 lounge omar:say=words.wav   # 16 kHz, one channel
+```
+
 **Emoji.** `crates/ui/assets/emoji.tsv` holds names, keywords and shortcodes in
 English and French, from the npm package `emojibase-data` (MIT):
 

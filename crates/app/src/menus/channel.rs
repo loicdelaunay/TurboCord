@@ -2,8 +2,8 @@ use super::{copy_id, copy_link, notifications, open_beside, open_in_tab};
 use crate::{
     calls,
     dialogs::{self, form::Form},
-    i18n::{Translate, calls as c, dialogs as d, live as l, menus as t},
-    manage,
+    i18n::{Translate, calls as c, dialogs as d, live as l, menus as t, notes as nt},
+    manage, notes,
     overlay::{self, Confirm},
     shared::{AppExt, act},
 };
@@ -84,6 +84,13 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
         }
     }
     super::add_group(&mut entries, calls::stage::entries(channel, cx));
+    if notes::is_on(cx) && calls::is_in(channel, cx) {
+        let on = notes::going(channel, None, cx).is_some();
+        let label = if on { nt::STOP_CHANNEL } else { nt::NOTE_CHANNEL };
+        let note = MenuEntry::new(cx.t(label), move |_, cx| notes::toggle(channel, None, cx)).icon(Glyph::Note);
+        entries.push(note.separated());
+        entries.push(MenuEntry::new(cx.t(nt::TITLE), |window, cx| notes::open(None, window, cx)).icon(Glyph::Inbox));
+    }
     entries.extend(copy_link(channel, cx));
     entries.push(notifications::mute(channel, k.muted, cx).separated());
     let mut levels = notifications::levels(channel, cx);

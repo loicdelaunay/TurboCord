@@ -5,8 +5,8 @@ use crate::{
         group,
         moderate::{self, Action, Moderated},
     },
-    i18n::{Translate, calls as c, dialogs as d, features, menus as t, moderation as mt, social, video},
-    manage,
+    i18n::{Translate, calls as c, dialogs as d, features, menus as t, moderation as mt, notes as nt, social, video},
+    manage, notes,
     overlay::{self, Confirm},
     popups,
     shared::{AppExt, act, act_then},
@@ -147,6 +147,7 @@ fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, c
     }
     let (hearing, silencing) = voice(place, user, me, cx);
     super::add_group(&mut entries, hearing);
+    super::add_group(&mut entries, noting(place, user, cx));
     entries.extend(super::apps::entry(place, super::apps::USER, user, cx));
     if !me && !bot {
         let ask = move |_: &mut Window, cx: &mut App| act(cx, |core| async move { core.add_friend(person).await });
@@ -183,6 +184,20 @@ fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, c
     entries.extend(copy_id(t::COPY_USER_ID, user, cx));
     entries.extend(crate::dev::raw::entry(crate::dev::raw::Object::User { channel: place, id: user }, cx));
     entries
+}
+
+/// Writing down what someone of our call says, ourselves included.
+fn noting(place: Key, user: Snowflake, cx: &App) -> Vec<MenuEntry> {
+    let channel = cx.core().read(|s| {
+        let channel = s.call.as_ref()?.channel;
+        // The same person, seen from another account or server, is not the one of the call.
+        let there = channel.instance == place.instance && calls::names_of(s, channel).contains(&user);
+        there.then_some(channel)
+    });
+    let Some(channel) = channel.filter(|_| notes::is_on(cx)) else { return Vec::new() };
+    let on = notes::going(channel, Some(user), cx).is_some();
+    let label = if on { nt::STOP_PERSON } else { nt::NOTE_PERSON };
+    vec![MenuEntry::new(cx.t(label), move |_, cx| notes::toggle(channel, Some(user), cx)).icon(Glyph::Note)]
 }
 
 /// How we hear someone.

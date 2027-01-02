@@ -61,6 +61,36 @@ impl Clip {
         time(self.length)
     }
 
+    /// All of it in one channel at [`crate::WORDS_RATE`], for what is said to be written.
+    pub fn words(&self) -> Vec<f32> {
+        const RATIO: usize = (SAMPLE_RATE / crate::WORDS_RATE) as usize;
+        let (packets, skip, gain) = match &self.content {
+            Content::Opus { packets, skip, gain, .. } => (packets, skip / RATIO, *gain),
+            Content::Samples(samples) => {
+                let sum = |part: &[[i16; 2]; RATIO]| part.iter().flatten().map(|s| f32::from(*s)).sum::<f32>();
+                let (parts, _) = samples.as_chunks::<RATIO>();
+                return parts.iter().map(|part| sum(part) / (RATIO * 2) as f32 / 32768.0).collect();
+            }
+        };
+        let length = self.length / RATIO;
+        let mut sound = Vec::with_capacity(skip + length);
+        let Ok(mut decoder) = opus::Decoder::new(crate::WORDS_RATE, Channels::Mono) else { return sound };
+        let mut samples = vec![0.0; LARGEST / RATIO];
+        for data in packets {
+            if sound.len() >= skip + length {
+                break;
+            }
+            let wanted = packet::get_nb_samples(data, crate::WORDS_RATE).unwrap_or(0);
+            let read = decoder.decode_float(data, &mut samples, false).unwrap_or(0);
+            // One that is damaged is a silence.
+            sound.extend(samples[..read].iter().map(|s| s * gain));
+            sound.resize(sound.len() + wanted.saturating_sub(read), 0.0);
+        }
+        sound.drain(..skip.min(sound.len()));
+        sound.truncate(length);
+        sound
+    }
+
     /// How loud each part is, from 0 to 255, for its shape to be drawn.
     pub fn shape(self: &Arc<Self>, parts: usize) -> Vec<u8> {
         let mut player = Player::new(self.clone(), 0);
@@ -491,6 +521,21 @@ mod tests {
         assert_eq!(drawn(&[0.1, 1.0, 0.0, 0.0], 2), [255, 0], "the loudest of each part");
         assert_eq!(drawn(&[0.0; 1000], 256), [0; 256], "silence stays flat");
         assert!(drawn(&[], 256).is_empty());
+    }
+
+    #[test]
+    fn words_are_read_in_one_channel() {
+        let recorded = tone(440.0, 2.0);
+        for clip in [
+            Clip::read(&recorded.file, LONG).unwrap(),
+            Clip::read(include_bytes!("../tests/data/tone.mp3"), LONG).unwrap(),
+        ] {
+            let words = clip.words();
+            let seconds = words.len() as f32 / crate::WORDS_RATE as f32;
+            assert!((seconds - clip.duration().as_secs_f32()).abs() < 0.01, "{seconds}");
+            let loud = words[words.len() / 2..].iter().fold(0f32, |most, s| most.max(s.abs()));
+            assert!((0.05..1.0).contains(&loud), "{loud}");
+        }
     }
 
     #[test]

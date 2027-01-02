@@ -5,7 +5,8 @@ use super::{code, mini, own_trouble, video};
 use crate::{
     bridge::follow,
     format,
-    i18n::{Lang, Text, Translate, calls as t, live, video as video_text},
+    i18n::{Lang, Text, Translate, calls as t, live, notes as nt, video as video_text},
+    notes,
     popups::soundboard,
     shared::AppExt,
     shell,
@@ -99,6 +100,7 @@ fn connection(cx: &App) -> String {
 pub struct CallPanel {
     shown: Option<Shown>,
     timer: Entity<Timer>,
+    _notes: Option<Subscription>,
     _follow: Subscription,
 }
 
@@ -120,7 +122,8 @@ impl CallPanel {
                 this.refresh(cx);
             }
         });
-        let mut this = Self { shown: None, timer: cx.new(|cx| Timer::new(window, cx)), _follow: follow };
+        let notes = notes::shared(cx).map(|notes| cx.observe(&notes, |_, _, cx| cx.notify()));
+        let mut this = Self { shown: None, timer: cx.new(|cx| Timer::new(window, cx)), _notes: notes, _follow: follow };
         this.refresh(cx);
         this
     }
@@ -269,6 +272,7 @@ impl Render for CallPanel {
             .child(place)
             .children(shown.origin.map(|origin| line(origin).px(px(2.0))))
             .children(sharing)
+            .children(noting(shown.channel, cx))
             .children((shown.shows || shown.sounds).then(|| {
                 let show = shown.shows.then_some((shown.camera, shown.sharing.is_some()));
                 buttons(show, shown.sounds, cx)
@@ -276,6 +280,46 @@ impl Render for CallPanel {
             .children(trouble);
         div().flex_none().w_full().px(px(m.gap)).pt(px(m.gap)).bg(color(ColorRole::SURFACE_CONTAINER_LOW)).child(card)
     }
+}
+
+/// That notes are taken, for how long and what they take, and the way to stop.
+fn noting(channel: Key, cx: &App) -> Option<impl IntoElement + use<>> {
+    let m = *cx.ui().metrics();
+    let (count, began, size) = notes::summary(channel, cx)?;
+    let lang = cx.lang();
+    let what = if count > 1 { nt::going(lang, count).into() } else { cx.t(nt::ONE_GOING) };
+    let minutes = clock::now_ms().saturating_sub(began) / 60_000;
+    let size = if size > 0 { format!(" · {}", format::bytes(lang, size)) } else { String::new() };
+    let said = SharedString::from(format!("{what} · {minutes} min{size}"));
+    let side = m.touch_target.min(32.0);
+    let stop = IconBtn::new("stop-notes", Glyph::Close, cx.t(nt::STOP)).size(side).icon_size(m.icon_small);
+    let read = div()
+        .id("read-notes")
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .type_scale(Type::Small)
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .tooltip(tip(said.clone()))
+        .child(said)
+        .on_click(|_, window, cx| notes::open(None, window, cx));
+    let line = div()
+        .debug_selector(|| "noting".into())
+        .flex()
+        .items_center()
+        .w_full()
+        .gap(px(m.gap * 0.75))
+        .mt(px(m.gap * 0.5))
+        .pl(px(m.gap))
+        .pr(px(2.0))
+        .rounded(cx.ui().radius(8.0))
+        .bg(color(ColorRole::PRIMARY_CONTAINER))
+        .text_color(color(ColorRole::ON_PRIMARY_CONTAINER))
+        .child(icon(Glyph::Note, px(m.icon_small)))
+        .child(read)
+        .child(stop.on_click(move |_, _, cx| notes::stop_in(channel, cx)));
+    Some(line)
 }
 
 /// Showing our camera, and our screen: the whole width, for them to be found at once. Then the sounds,

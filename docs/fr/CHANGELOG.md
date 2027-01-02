@@ -14,6 +14,7 @@ La première version à télécharger. Le programme est jeune : lisez ce qui n'a
 - Discord et vos propres serveurs côte à côte dans une fenêtre, chaque action partant vers le bon
 - Salons vocaux, appels privés, partage d'écran et caméras, chiffrés de bout en bout
 - Onglets, vue partagée, quatre tailles d'affichage, dix thèmes et un éditeur de thème
+- Messages vocaux et appels mis par écrit sur votre ordinateur, si on le demande
 - Traduction locale, galerie d'images, commandes du lecteur, longs textes coupés en plusieurs
   messages
 - Extensions isolées, dont deux pour commencer : Saisie partout et Messages supprimés

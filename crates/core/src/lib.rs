@@ -31,7 +31,7 @@ pub use config::{
 };
 pub use core::{
     Backends, CODECS, CallMeasures, CameraTest, Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep,
-    SharedSounds, Unfinished, VideoFeed, WeakCore,
+    SharedSounds, Unfinished, VideoFeed, Wanted, WeakCore,
 };
 pub use error::{Error, Result};
 pub use fuzzy::Matcher;

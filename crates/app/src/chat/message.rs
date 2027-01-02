@@ -254,6 +254,7 @@ impl Row {
             let place = if around.content.has_text() { 1 } else { parts.len() };
             parts.insert(place, translation);
         }
+        parts.extend(crate::speech::note(channel, message, cx));
         if let Some(poll) = &message.poll {
             parts.push(self.poll(poll, around, cx));
         }

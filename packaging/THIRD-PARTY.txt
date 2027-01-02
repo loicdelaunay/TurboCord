@@ -371,6 +371,18 @@ SOFTWARE.
 
 
 ================================================================================
+Transcription: tinyasr
+================================================================================
+
+What is said is written by tinyasr, © its authors (https://github.com/dkaraush/tinyasr), under the
+Apache License 2.0, whose text is below.
+
+Its models do not come with TurboCord: the user downloads them from that repository. Most were
+trained on YODAS v3 (ESPnet, CC BY 3.0). The one that finds voices is Silero VAD
+(https://github.com/snakers4/silero-vad), © Silero Team, under the MIT licence.
+
+
+================================================================================
 Translator: fxtranslate, whatlang, whichlang
 ================================================================================
 

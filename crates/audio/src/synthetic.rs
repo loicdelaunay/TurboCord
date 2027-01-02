@@ -26,6 +26,8 @@ const MEMORY: usize = SAMPLE_RATE as usize * 60;
 pub(crate) enum Sound {
     Tone(f32),
     Voice(f32),
+    /// At [`crate::WORDS_RATE`].
+    Said(&'static [f32]),
 }
 
 /// A microphone that hears one tone, and a speaker that a test can listen to.
@@ -65,6 +67,12 @@ impl Synthetic {
     /// with pauses, rich in harmonics. An [`Ear`] cannot recognise it.
     pub fn voice(pitch: f32) -> (Self, Ear) {
         Self::hearing(Some(Sound::Voice(pitch)))
+    }
+
+    /// Someone who says the same again and again, with a pause between: samples in one channel at
+    /// [`crate::WORDS_RATE`], which are never given back.
+    pub fn saying(words: Vec<f32>) -> (Self, Ear) {
+        Self::hearing(Some(Sound::Said(words.leak())))
     }
 
     fn hearing(sound: Option<Sound>) -> (Self, Ear) {
@@ -174,6 +182,12 @@ impl Sound {
         let wave = |frequency: f64| ((frequency * seconds).fract() as f32 * TAU).sin();
         match self {
             Self::Tone(tone) => wave(tone.into()),
+            Self::Said(words) => {
+                let pause = crate::WORDS_RATE as usize * 3;
+                let at = (sample / u64::from(SAMPLE_RATE / crate::WORDS_RATE)) as usize % (words.len() + pause);
+                // As loud as it was, once the microphone made it softer.
+                words.get(at).map_or(0.0, |word| word / LOUDNESS)
+            }
             Self::Voice(pitch) => {
                 // Four syllables, then a breath; each one is another vowel.
                 let syllable = (seconds / 0.22) as u64;

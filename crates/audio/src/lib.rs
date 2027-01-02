@@ -21,6 +21,7 @@ mod run;
 pub mod share;
 pub mod synthetic;
 mod system;
+mod words;
 
 pub use clip::{Clip, ClipError, Track};
 pub use device::{Backend, Device, DeviceId, Devices, Format, Input, OpenDevice, Output, system};
@@ -29,6 +30,7 @@ pub use engine::{
     Ring, Settings, Source,
 };
 pub use record::{Progress, RecordState, Recorded, Recorder};
+pub use words::{Said, Sentences, WORDS_RATE};
 
 /// Samples per second, everywhere past the devices.
 pub const SAMPLE_RATE: u32 = 48_000;

@@ -240,7 +240,11 @@ impl PersonView {
             Look::Line(_) => (cx.ui().metrics().avatar_list, false),
             Look::Tile(_) => (112.0, true),
         };
-        cx.core().read(|s| shown(s, self.channel, self.place, self.user, look, cx.lang()))
+        let mut shown = cx.core().read(|s| shown(s, self.channel, self.place, self.user, look, cx.lang()));
+        if crate::notes::is_noted(self.channel, self.user, cx) {
+            shown.marks.insert(0, mark(Glyph::Note, crate::i18n::notes::NOTED, ColorRole::PRIMARY, cx.lang()));
+        }
+        shown
     }
 
     /// Draws again only when something it shows has changed.

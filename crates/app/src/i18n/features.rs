@@ -10,6 +10,14 @@ texts! {
     SPLIT = "Split long texts" | "Découper les textes trop longs";
     SPLIT_DETAIL = "A text over the limit can leave as several messages, in order. How many is shown first." | "Un texte trop long peut partir en plusieurs messages, dans l’ordre. Leur nombre est affiché avant.";
     LOCKED_EMOJIS = "Hide the emoji you cannot use" | "Masquer les émojis inutilisables";
+    VOICES = "Voices in words" | "Les voix en texte";
+    TRANSCRIBE = "Transcribe voice messages" | "Transcrire les messages vocaux";
+    TRANSCRIBE_DETAIL = "A button under each of them writes what is said, in about 70 languages. On this computer: no voice leaves it. With the translator on, what is said in another language can be translated too." | "Un bouton sous chacun écrit ce qui est dit, dans environ 70 langues. Sur cet ordinateur : aucune voix n’en sort. Avec le traducteur allumé, ce qui est dit dans une autre langue peut aussi être traduit.";
+    TRANSCRIBE_ALL = "Without pressing the button" | "Sans appuyer sur le bouton";
+    TRANSCRIBE_ALL_DETAIL = "Those on screen are transcribed as they come, in the languages that are downloaded already." | "Ceux à l’écran sont transcrits au fur et à mesure, dans les langues déjà téléchargées.";
+    NOTES = "Take notes in calls" | "Prendre des notes en vocal";
+    NOTES_DETAIL = "Right-click someone to write down what they say, or use the button of the channel for the whole discussion, with those who come and go. Only the text is kept, on this computer. Tell the people you take notes of." | "Clic droit sur quelqu’un pour écrire ce qui est dit, ou le bouton du salon pour toute la discussion, avec les arrivées et les départs. Seul le texte est gardé, sur cet ordinateur. Prévenez les personnes que vous prenez en note.";
+    OPEN_NOTES = "Read the notes" | "Lire les notes";
     PAST = "Deleted and edited messages" | "Messages supprimés et modifiés";
     KEEP_DELETED = "Keep deleted messages on screen" | "Garder à l’écran les messages supprimés";
     KEEP_DELETED_DETAIL = "In red, with the time of the deletion. Only those received while TurboCord was running, in memory: nothing is written on the disk, and all of them go when it quits." | "En rouge, avec l’heure de suppression. Seulement ceux reçus pendant que TurboCord tournait, en mémoire : rien n’est écrit sur le disque, et tout part quand il se ferme.";

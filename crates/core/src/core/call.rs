@@ -461,6 +461,8 @@ pub(super) struct Running {
 /// Gives the engine and the decoders what the network receives.
 pub(super) struct Ears {
     pub playback: audio::Playback,
+    /// Writes down what is said. Only for the call itself, not for what goes with a screen.
+    pub scribe: Option<super::scribe::Shared>,
     /// Some frames may still come from a connection that was replaced.
     pub closed: AtomicBool,
     /// Who decodes the videos on screen.
@@ -470,6 +472,9 @@ pub(super) struct Ears {
 impl Receive for Ears {
     fn sound(&self, frame: SoundFrame<'_>) {
         if !self.closed.load(Ordering::Relaxed) {
+            if let Some(scribe) = self.scribe.as_ref().filter(|_| !frame.screen) {
+                scribe.hear(frame.user, frame.timestamp, frame.data);
+            }
             self.playback.push(Received {
                 source: Source { person: frame.user.0, screen: frame.screen },
                 ssrc: frame.ssrc,
@@ -495,10 +500,16 @@ struct Mouth {
     sender: Arc<Mutex<Option<Sender>>>,
     /// Weak: the engine must not keep the application open.
     orders: mpsc::WeakUnboundedSender<Order>,
+    scribe: super::scribe::Shared,
+    /// Who we are in that call.
+    me: Option<Snowflake>,
 }
 
 impl Host for Mouth {
     fn encoded(&mut self, frame: Encoded<'_>) {
+        if let Some(me) = self.me {
+            self.scribe.hear(me, frame.timestamp, frame.data);
+        }
         if let Some(sender) = &*self.sender.lock() {
             sender.sound(frame.timestamp, frame.data);
         }
@@ -900,6 +911,7 @@ impl Calls {
         here.call.code = None;
         let ears = Arc::new(Ears {
             playback: sound.engine.playback(),
+            scribe: Some(inner.scribe.clone()),
             closed: AtomicBool::new(false),
             pictures: Mutex::default(),
         });
@@ -1154,7 +1166,9 @@ impl Calls {
     ) -> bool {
         self.numbers += 1;
         let (number, mouth) = (self.numbers, Arc::<Mutex<Option<Sender>>>::default());
-        let host = Mouth { number, sender: mouth.clone(), orders: inner.calls.downgrade() };
+        let me = instance.and_then(|id| inner.state.read().instance(id).map(|i| i.me.id));
+        let (sender, orders) = (mouth.clone(), inner.calls.downgrade());
+        let host = Mouth { number, sender, orders, scribe: inner.scribe.clone(), me };
         match Engine::start((inner.backends)(), settings.clone(), controls, Box::new(host)) {
             Ok(engine) => {
                 engine.listen(self.listening.clone());

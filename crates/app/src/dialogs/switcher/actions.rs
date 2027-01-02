@@ -2,7 +2,7 @@
 
 use super::{Hit, Leading, Line};
 use crate::{
-    i18n::{Text, Translate, background, calls, find as t, preferences as p, shell as names},
+    i18n::{Text, Translate, background, calls, find as t, notes, preferences as p, shell as names},
     keys, settings,
     shared::AppExt,
     shell::rail::read_everything,
@@ -20,6 +20,7 @@ pub enum Action {
     /// As its shortcut does.
     Key(fn() -> Box<dyn gpui_kit::Action>),
     Run(fn(&mut App)),
+    Notes,
 }
 
 const DOES: &[(Text, Glyph, Action)] = &[
@@ -35,6 +36,7 @@ const DOES: &[(Text, Glyph, Action)] = &[
     (p::REOPEN_TAB, Glyph::Tab, Action::Key(|| Box::new(keys::ReopenTab))),
     (p::SPLIT_RIGHT, Glyph::SplitRight, Action::Key(|| Box::new(keys::SplitRight))),
     (p::SPLIT_DOWN, Glyph::SplitDown, Action::Key(|| Box::new(keys::SplitDown))),
+    (notes::TITLE, Glyph::Note, Action::Notes),
     (p::GIFS, Glyph::Gif, Action::Key(|| Box::new(keys::OpenGifs))),
     (p::EMOJI, Glyph::Emoji, Action::Key(|| Box::new(keys::OpenEmoji))),
     (p::HELP, Glyph::Keyboard, Action::Key(|| Box::new(keys::ShowShortcuts))),
@@ -47,6 +49,7 @@ impl Action {
             Self::Page(page) => settings::open(page, window, cx),
             Self::Key(action) => window.dispatch_action(action(), cx),
             Self::Run(run) => run(cx),
+            Self::Notes => crate::notes::open(None, window, cx),
         }
     }
 }

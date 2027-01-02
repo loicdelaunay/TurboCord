@@ -27,7 +27,7 @@ use tokio::{
 };
 use turbocord_core::{
     ChangeReceiver, Core, CoreConfig, Error, InstanceId, Key, LoginStep, MemoryStore, NoHooks, Notice, PersonSound,
-    State,
+    State, Wanted,
     audio::{
         DeviceState,
         synthetic::{Ear, Synthetic},
@@ -456,6 +456,44 @@ async fn everybody_hears_the_others_and_not_themselves() {
     alice.core.disconnect(alice.id);
     alice.closes_devices().await;
     assert_eq!((alice.call(), alice.ended()), (None, None));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_said_is_given_to_be_written() {
+    let world = World::start().await;
+    let [a, b, c, _] = TONES;
+    let (alice, bob, carol) = (world.owner(a).await, world.guest("bob", b).await, world.guest("carol", c).await);
+    let lounge = alice.new_voice_channel(world.guild, "Lounge").await;
+    for person in [&alice, &bob, &carol] {
+        person.join(person.key(lounge)).await;
+    }
+    alice.keeps_hearing(&[b, c]).await;
+    // However low we set them: only someone we muted is not written, as their sound does not even come.
+    let now = alice.core.read(|s| s.settings.voice.heard(alice.key(bob.me())));
+    let volume = PersonSound { volume: 0.0, ..now };
+    alice.core.hear_person(volume);
+    let start = turbocord_core::clock::now_ms();
+    let mut said = alice.core.write_down(Wanted::Some([bob.me()].into()));
+    sleep(Duration::from_secs(1)).await;
+    bob.ear().hush(true);
+    let sentence = tokio::time::timeout(Duration::from_secs(10), said.recv()).await;
+    let sentence = sentence.unwrap_or_else(|_| panic!("nothing: {:?}", alice.call())).unwrap();
+    assert_eq!(sentence.person, bob.me().0);
+    assert!((start..start + 3000).contains(&sentence.from), "{} after {start}", sentence.from);
+    assert!(sentence.sound.len() > 12_000, "{}", sentence.sound.len());
+    let loud = sentence.sound.iter().fold(0f32, |most, s| most.max(s.abs()));
+    assert!(loud > 0.05, "{loud}");
+
+    // Everybody, ourselves included. What was being said when it stops is given too.
+    let mut everybody = alice.core.write_down(Wanted::Everybody);
+    assert!(said.recv().await.is_none(), "the former one is over");
+    sleep(Duration::from_secs(1)).await;
+    drop(alice.core.write_down(Wanted::Nobody));
+    let mut heard = std::collections::BTreeSet::new();
+    while let Some(sentence) = everybody.recv().await {
+        heard.insert(Snowflake(sentence.person));
+    }
+    assert_eq!(heard, [alice.me(), carol.me()].into());
 }
 
 #[tokio::test(flavor = "multi_thread")]

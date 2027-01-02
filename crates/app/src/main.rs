@@ -41,6 +41,7 @@ mod lookup;
 mod manage;
 mod menus;
 mod net;
+mod notes;
 mod notices;
 mod overlay;
 mod pages;
@@ -52,6 +53,7 @@ mod settings;
 mod shared;
 mod shell;
 mod signals;
+mod speech;
 mod start;
 #[cfg(test)]
 mod testing;
@@ -232,6 +234,8 @@ fn run(
     background::init(hidden, cx);
     voice::init(cx);
     games::init(cx);
+    speech::init(cx);
+    notes::init(cx);
     dialogs::switcher::twice::init(cx);
     calls::init_previews(cx);
     // The new version draws its window, or runs without one: it works.

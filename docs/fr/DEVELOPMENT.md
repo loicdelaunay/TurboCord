@@ -337,6 +337,14 @@ fois pour en prendre l'empreinte. Pour voir ce que dit et ce que coûte le tradu
 echo "Salut, ça va ?" | cargo run --release -p turbocord-translate --example measure -- /tmp/packs fr en
 ```
 
+**Transcription.** `vendor/tinyasr` est une copie des sources au commit que nomme son README ; `packs.tsv` liste les
+modèles de ce même commit. Pour entendre un fichier, puis quelqu'un qui le dit dans un appel de la démo :
+
+```sh
+cargo run --release -p turbocord-speech --example hear -- /tmp/models mots.wav fr en
+cargo run -p turbocord --example demo -- talk 3080 lounge omar:say=mots.wav   # 16 kHz, un seul canal
+```
+
 **Emojis.** `crates/ui/assets/emoji.tsv` contient les noms, les mots-clés et les codes courts en
 anglais et en français, tirés du paquet npm `emojibase-data` (MIT) :
 
