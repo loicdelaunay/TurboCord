@@ -67,6 +67,8 @@ pub const RING: Rule = rule(25, 15, 300);
 pub const RING_ONE: Rule = rule(26, 4, 120);
 /// Sharing a screen, watching one, stopping, pausing.
 pub const STREAM: Rule = rule(27, 30, 60);
+/// Showing what it looks like.
+pub const PREVIEW: Rule = rule(28, 5, 60);
 
 /// Past this many tracked keys, forget the expired ones, then any.
 const MAX_KEYS: usize = 50_000;

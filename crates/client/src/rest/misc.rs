@@ -3,6 +3,7 @@ use crate::{Error, Result};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use turbocord_model::gateway::StreamKey;
 
 /// An image sent within a request: avatar, icon, banner or emoji.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -44,6 +45,25 @@ pub struct Executable {
 }
 
 impl Rest {
+    /// Where a recent picture of a shared screen is, for whoever may join its channel. `None` when its
+    /// author sent none, or on a server without them.
+    pub async fn stream_preview(&self, stream: StreamKey) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Answer {
+            url: Option<String>,
+        }
+        match self.get(format!("/streams/{stream}/preview")).receive::<Answer>("preview").await {
+            Ok(answer) => Ok(answer.url),
+            Err(Error::Api { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Shows the others what our own shared screen looks like, before they watch it.
+    pub async fn set_stream_preview(&self, stream: StreamKey, picture: &ImageData) -> Result<()> {
+        self.post(format!("/streams/{stream}/preview")).json(&json!({ "thumbnail": picture })).done().await
+    }
+
     /// Every game known by official Discord: 3 MB, asked without an account.
     pub async fn detectable_games(&self) -> Result<Vec<DetectableGame>> {
         self.get("/applications/detectable").anonymous().receive("games").await

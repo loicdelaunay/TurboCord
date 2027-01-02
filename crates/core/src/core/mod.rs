@@ -29,6 +29,7 @@ use crate::{
 use instances::Link;
 use parking_lot::{Mutex, RwLock};
 use std::{
+    collections::BTreeSet,
     collections::HashMap,
     future::Future,
     path::PathBuf,
@@ -248,6 +249,16 @@ impl Core {
             let before = state.settings.clone();
             f(&mut state.settings);
             inner.tools.enable(state.settings.developer_mode);
+            // What is not wanted any more is not kept either.
+            let (was, now) = (&before.features, state.settings.features.clone());
+            let mut places = BTreeSet::new();
+            if was.keep_deleted && !now.keep_deleted {
+                places.extend(state.forget_ghosts());
+            }
+            if was.keep_edits && !now.keep_edits {
+                places.extend(state.forget_edits());
+            }
+            inner.changes.send(places.into_iter().map(Change::Messages), []);
             let ringing = before.notifications != state.settings.notifications;
             (before != state.settings, ringing || before.voice != state.settings.voice)
         };

@@ -17,6 +17,7 @@ use std::{
 };
 use tokio::sync::{Notify, oneshot};
 use turbocord_audio::share::{Heard, Listener, Sharing, Why};
+use turbocord_model::{Snowflake, gateway::StreamKey};
 use turbocord_video::{
     self as video, Backend, Codecs, Content, Controls, Encoded, Event, Host, Image, Offers, OpenH264, Recording,
     Settings, Source, SourceId, System, openh264::InstallError,
@@ -163,7 +164,9 @@ impl Core {
     /// until what is returned is dropped. `size` is how large it is drawn, in real pixels.
     pub fn try_camera(&self, camera: Option<SourceId>, size: (u32, u32)) -> Result<CameraTest> {
         let (feed, failed) = (Arc::<Feed>::default(), Arc::<Mutex<Option<video::Error>>>::default());
-        let settings = Settings { width: size.0, height: size.1, content: Content::Motion, ..Settings::default() };
+        let blur = self.read(|s| s.settings.video.camera_blur);
+        let settings =
+            Settings { width: size.0, height: size.1, content: Content::Motion, blur, ..Settings::default() };
         let controls = Controls { wanted: [false; video::MAX_LAYERS], preview: Some(size), ..Controls::default() };
         let mirror = Box::new(Mirror { feed: feed.clone(), failed: failed.clone() });
         let recording = self.0.video.record(Source::Camera(camera), settings, controls, mirror);
@@ -185,6 +188,29 @@ impl Core {
 
     pub fn stop_watching(&self, person: Key) {
         self.show(Ask::StopWatching(person));
+    }
+
+    fn stream(&self, channel: Key, user: Snowflake) -> StreamKey {
+        StreamKey { guild: self.read(|s| s.guild_of(channel)).map(|guild| guild.id), channel: channel.id, user }
+    }
+
+    /// The address of a recent picture of someone's shared screen, without watching it. `None` when
+    /// there is none.
+    pub async fn stream_preview(&self, channel: Key, user: Snowflake) -> Result<Option<String>> {
+        let stream = self.stream(channel, user);
+        self.request(channel.instance, move |rest| async move { rest.stream_preview(stream).await }).await
+    }
+
+    /// The same of ours, for the others: a PNG or a JPEG.
+    pub async fn set_stream_preview(&self, picture: Vec<u8>) -> Result<()> {
+        let here = self.read(|s| {
+            let call = s.call.as_ref().filter(|_| s.videos.screen.is_some())?;
+            Some((call.channel, s.instance(call.channel.instance)?.me.id))
+        });
+        let Some((channel, me)) = here else { return Err(Error::Video(VideoEnd::NothingShared)) };
+        let picture = turbocord_client::ImageData::new(&picture)?;
+        let stream = self.stream(channel, me);
+        self.request(channel.instance, move |rest| async move { rest.set_stream_preview(stream, &picture).await }).await
     }
 
     /// The pictures of a video, ours included, for as long as the feed is kept: without one, nothing

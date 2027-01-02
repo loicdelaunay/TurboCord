@@ -1108,11 +1108,12 @@ fn deleted_messages_can_stay() {
     assert!(world.state.forget_ghost(key(GENERAL), nth(2)));
     assert_eq!((world.ids(GENERAL), world.state.ghosts()), (vec![nth(3), nth(4)], 0));
 
-    for n in 0..MAX_GHOSTS as u64 + 5 {
+    let most = world.state.settings.features.keep_most as usize;
+    for n in 0..most as u64 + 5 {
         world.receive("MESSAGE_CREATE", plain(1000 + n));
         delete(&mut world, 1000 + n, DeleteDecision::Keep);
     }
-    assert_eq!(world.state.ghosts(), MAX_GHOSTS);
+    assert_eq!(world.state.ghosts(), most);
     assert!(world.window(GENERAL).get(nth(1000)).is_none(), "the oldest left the screen too");
 }
 
@@ -1131,6 +1132,50 @@ fn recent_messages_make_deletions_elsewhere_visible() {
     assert_eq!(world.ids(GENERAL), [nth(4), nth(5), nth(6)]);
     let ghost = world.window(GENERAL).get(nth(5)).unwrap();
     assert_eq!((ghost.message.content.as_str(), ghost.edits[0].content.as_str()), ("new", "message 5"));
+}
+
+#[test]
+fn the_past_is_kept_as_the_settings_say() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![plain(2), plain(1)]);
+    let mut message = world.window(GENERAL).get(nth(1)).unwrap().message.clone();
+    let asks = |world: &World, message: &Message| world.state.remembers(key(GENERAL), message);
+    assert_eq!((asks(&world, &message), world.state.looks_back()), ((false, false), false), "nothing unless asked");
+    let features =
+        |world: &mut World, change: fn(&mut crate::FeatureSettings)| change(&mut world.state.settings.features);
+    features(&mut world, |f| (f.keep_deleted, f.keep_edits) = (true, true));
+    assert_eq!((asks(&world, &message), world.state.looks_back()), ((true, true), true));
+    message.author.bot = true;
+    assert_eq!(asks(&world, &message), (false, false));
+    features(&mut world, |f| f.keep_bots = true);
+    assert_eq!(asks(&world, &message), (true, true));
+    message.author.id = world.state.instance(ONE).unwrap().me.id;
+    assert_eq!(asks(&world, &message), (false, false), "ours");
+    features(&mut world, |f| f.keep_own = true);
+    assert_eq!(asks(&world, &message), (true, true));
+
+    let edit = MessagePatch { id: nth(2), content: Some("new".into()), ..Default::default() };
+    world.state.edit_message(key(GENERAL), edit, true, &mut Fx::default());
+    world.state.delete_message(key(GENERAL), nth(1), DeleteDecision::Keep, &mut Fx::default());
+    assert_eq!((world.ids(GENERAL).len(), world.window(GENERAL).get(nth(2)).unwrap().edits.len()), (2, 1));
+    assert_eq!(world.state.forget_edits().into_iter().collect::<Vec<_>>(), [key(GENERAL)]);
+    assert!(world.window(GENERAL).get(nth(2)).unwrap().edits.is_empty());
+    assert_eq!(world.state.forget_ghosts().into_iter().collect::<Vec<_>>(), [key(GENERAL)]);
+    assert_eq!((world.ids(GENERAL), world.state.ghosts()), (vec![nth(2)], 0));
+}
+
+#[test]
+fn messages_in_memory_are_found_by_their_words() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![plain(3), plain(2), plain(1)]);
+    let found = |world: &World, words: &str| {
+        world.state.known_messages(words, 2).into_iter().map(|(_, item)| item.message.id).collect::<Vec<_>>()
+    };
+    assert_eq!(found(&world, "MESS"), [nth(3), nth(2)], "the last ones first, and no more than asked");
+    assert_eq!(found(&world, "message 1"), [nth(1)], "every word");
+    assert!(found(&world, "nothing").is_empty() && found(&world, "  ").is_empty());
+    world.state.delete_message(key(GENERAL), nth(3), DeleteDecision::Keep, &mut Fx::default());
+    assert_eq!(found(&world, "message"), [nth(2), nth(1)], "a deleted one is not for searching");
 }
 
 #[test]
@@ -1492,6 +1537,18 @@ fn quick_switcher_and_completions() {
     assert_eq!(names(&world, "!lou"), ["Lounge"]);
     assert!(names(&world, "secret").is_empty(), "hidden channels stay hidden");
     assert_eq!(names(&world, ""), ["Ana"]);
+    let sought = |world: &World, query: &str, sought, order| {
+        world.state.find(query, sought, order, 10).into_iter().map(|f| f.name).collect::<Vec<_>>()
+    };
+    assert_eq!(sought(&world, "", Sought::Guilds, Order::Best), ["Rust FR"]);
+    assert_eq!(sought(&world, "rust", Sought::Guilds, Order::Name), ["Rust FR"]);
+    assert!(sought(&world, "rust", Sought::People, Order::Best).is_empty());
+    let names_of = |order| sought(&world, "", Sought::Channels, order);
+    let (named, recent) = (names_of(Order::Name), names_of(Order::Recent));
+    let mut sorted = named.clone();
+    sorted.sort_by_key(|name| name.to_lowercase());
+    assert!(named.len() > 1 && named == sorted && recent.len() == named.len());
+    assert_eq!(sought(&world, "@ana", Sought::Channels, Order::Best), ["Ana"], "a first character decides");
     let found = world.state.quick_switch("rust", 1).remove(0);
     assert_eq!(found.location(&world.state), Some(Location::Channel(key(GENERAL))));
 

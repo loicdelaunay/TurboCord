@@ -119,6 +119,11 @@ pub fn tip_rich(draw: impl Fn(&App) -> AnyElement + 'static) -> impl Fn(&mut Win
     move |_, cx| cx.new(|_| RichTip(draw.clone())).into()
 }
 
+/// The ground of a bubble, for a view that changes while it is shown.
+pub fn tip_view(content: impl IntoElement, cx: &App) -> Div {
+    bubble(cx).p(px(12.0)).child(content)
+}
+
 /// Builder for GPUI's `tooltip`.
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     tip_with(text, None)

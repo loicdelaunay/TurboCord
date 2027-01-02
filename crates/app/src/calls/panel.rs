@@ -1,7 +1,7 @@
 //! "Voice connected", above our name: where we talk, for how long, and the way out. It is there
 //! whatever the window shows, as long as the call lasts.
 
-use super::{code, own_trouble, video};
+use super::{code, mini, own_trouble, video};
 use crate::{
     bridge::follow,
     format,
@@ -171,6 +171,14 @@ impl Render for CallPanel {
                     .child(div().min_w_0().truncate().type_scale(Type::Label).child(cx.t(label))),
             )
             .children(lock)
+            .child(
+                div().debug_selector(|| "panel-small".into()).child(
+                    IconBtn::new("small", Glyph::OpenNew, cx.t(video_text::SMALL_CALL))
+                        .size(side)
+                        .icon_size(m.icon_small)
+                        .on_click(|_, _, cx| mini::open(None, cx)),
+                ),
+            )
             .child(
                 IconBtn::new("leave", Glyph::CallEnd, cx.t(t::LEAVE))
                     .size(side)

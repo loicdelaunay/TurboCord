@@ -132,6 +132,23 @@ shapes, state layers, type scale and motion come from Material 3.
   is and what they do), or a button against the edge to have them back.
 - **The servers where people talk have a sign**, green where we are. The pointer over it says who is in
   which channel, among the channels we can see.
+- **Deleted messages can stay on screen**, in red with the time, and edited ones can show their former texts:
+  two switches of **Settings › Features**, off until asked for. In memory only, and never more than chosen.
+- **Every conversation can be translated as it comes**, on this computer, with an exception for some of them. Only
+  what is on screen is.
+- **Everything is searched from one field**, opened by pressing Shift twice (or Ctrl, or Alt, or not at all: it
+  is a setting) and by Ctrl+K: places and people of every server, messages, pages of the settings and actions.
+  Tab goes from a kind to the next, and results are sorted by likeness, by date or by name. Messages already in
+  memory answer at once; those of the server of the open channel are only asked for under **Messages**, once
+  nothing more is typed.
+- **A call fits in a small window** above the other programs: the video that was chosen, else a screen that is
+  watched, else the camera of whoever speaks, else the people. It can be moved from anywhere, keeps its place,
+  ends with the call, and stays when the large window is closed. On Wayland, only the menu of the window can
+  keep it above.
+- **A shared screen is seen before it is watched**, in a bubble over its author: a small picture that their
+  application sends every few minutes. Ours is sent too, to those who may join the channel.
+- **What is behind us can be blurred**, on this computer, before anything is sent. Without the model that finds
+  people, the camera does not start rather than show the room.
 - **Eleven fonts come with the application**, each written with itself in **Settings › Appearance**, with a
   sample of the one under the pointer. A font of the computer can be named too.
 - **The game being played is found here**, only when asked to: what runs is compared with the list of games of

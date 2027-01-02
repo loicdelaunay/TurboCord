@@ -47,8 +47,8 @@ contiennent ni `turbocord.json`, ni les premières extensions.
    releases »). Le workflow envoie les fichiers dans un brouillon, puis le publie : c'est
    exactement ce qu'elles demandent.
 
-Les premières extensions (`typing-everywhere`, `deleted-messages`) sont signées avec la même
-clé. Ajoutez-la à leurs entrées dans `registry/index.json`, sous la forme
+La première extension (`typing-everywhere`) est signée avec la même
+clé. Ajoutez-la à son entrée dans `registry/index.json`, sous la forme
 `"key": "<seconde ligne de app.pub>"`, pour qu'une première installation n'ait pas à faire
 confiance à la seule publication.
 

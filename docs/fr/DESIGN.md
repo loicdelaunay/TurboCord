@@ -144,6 +144,25 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   et ce qu'ils font), ou un bouton contre le bord pour les retrouver.
 - **Les serveurs où l'on parle ont un signe**, vert là où nous sommes. Le pointeur dessus dit qui est dans
   quel salon, parmi ceux que l'on voit.
+- **Les messages supprimés peuvent rester à l'écran**, en rouge avec l'heure, et les messages modifiés montrer
+  leurs anciens textes : deux interrupteurs de **Paramètres › Fonctionnalités**, éteints au départ. En mémoire
+  seulement, et jamais plus que le nombre choisi.
+- **Toutes les conversations peuvent se traduire au fur et à mesure**, sur cet ordinateur, sauf certaines si on
+  le veut. Seul ce qui est à l'écran l'est.
+- **Tout se cherche depuis un seul champ**, ouvert en appuyant deux fois sur Maj (ou Ctrl, ou Alt, ou jamais :
+  c'est un réglage) et par Ctrl+K : lieux et personnes de tous les serveurs, messages, pages des paramètres et
+  actions. Tab passe d'une catégorie à la suivante, et les résultats se trient par pertinence, par date ou par
+  nom. Les messages déjà en mémoire répondent tout de suite ; ceux du serveur du salon ouvert ne sont demandés
+  que dans **Messages**, une fois la frappe finie.
+- **Un appel tient dans une petite fenêtre** au-dessus des autres programmes : la vidéo choisie, sinon un écran
+  que l'on regarde, sinon la caméra de qui parle, sinon les personnes. Elle se déplace de partout, garde sa
+  place, finit avec l'appel, et reste quand la grande fenêtre est fermée. Sous Wayland, seul le menu de la
+  fenêtre peut la garder au-dessus.
+- **Un écran partagé se voit avant d'être regardé**, dans une bulle sur son auteur : une petite image que son
+  application envoie toutes les quelques minutes. La nôtre est envoyée aussi, à ceux qui peuvent rejoindre le
+  salon.
+- **Ce qui est derrière nous peut être flouté**, sur cet ordinateur, avant tout envoi. Sans le modèle qui trouve
+  les personnes, la caméra ne démarre pas plutôt que de montrer la pièce.
 - **Onze polices viennent avec l'application**, chacune écrite avec elle-même dans **Paramètres › Apparence**,
   avec un exemple de celle sous le pointeur. Une police de l'ordinateur peut aussi être nommée.
 - **Le jeu en cours est trouvé ici**, seulement si on le demande : ce qui tourne est comparé à la liste de jeux

@@ -433,7 +433,8 @@ SOFTWARE.
 
 
 ================================================================================
-Under the Apache License 2.0: cpal 0.18.2 (Windows and macOS), hound 3.5.1, Material Symbols (Google)
+Under the Apache License 2.0: cpal 0.18.2 (Windows and macOS), hound 3.5.1, rten 0.28.0 (Robert Knight), the
+model of MediaPipe Selfie Segmentation that finds people before a camera (Google), Material Symbols (Google)
 ================================================================================
 
 Apache License

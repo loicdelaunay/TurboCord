@@ -517,10 +517,14 @@ impl RenderOnce for Speaker {
                 .speaking(self.speaking.is_some())
                 .on(on)
         };
-        let name = div().id("name").min_w_0().truncate().tip(self.name.clone()).child(self.name.clone());
+        // Whoever shares their screen has a bubble of their own, with what it looks like.
+        let bubble = self.live.is_none() || self.tile.is_some();
+        let name = div().id("name").min_w_0().truncate().child(self.name.clone());
+        let name = if bubble { name.tip(self.name.clone()) } else { name };
         let spoken = self.live.as_ref().map(|live| live.label.clone());
         let live = self.live.map(|Live { word, label, on_click }| {
-            let badge = live_tag(word).id("live").tip(label.clone());
+            let badge = live_tag(word).id("live").aria_label(label.clone());
+            let badge = if bubble { badge.tip(label.clone()) } else { badge };
             match on_click {
                 Some(f) => badge
                     .role(Role::Button)

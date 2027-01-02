@@ -29,13 +29,14 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - Guildes, salons, fils, forums, annonces, messages privés et groupes
 - Réponses, modifications, réactions, sondages, fichiers, messages épinglés, transferts et recherche
 - Mise en forme complète : code coloré, spoilers, citations, listes, mentions
-- Commandes slash, boutons et menus des bots, accès rapide avec <kbd>Ctrl</kbd> <kbd>K</kbd>
+- Commandes slash, boutons et menus des bots
+- **Tout rechercher** avec <kbd>Maj</kbd> <kbd>Maj</kbd> : lieux, personnes, messages, réglages et actions
 - GIF de plusieurs sources : Discord, KLIPY et GIPHY (avec votre propre clé gratuite), vos favoris et un dossier de votre ordinateur
 
 ### 🎁 Intégré, chaque fonction avec son interrupteur
 <img src="images/translator.webp" alt="Des messages en allemand, en anglais et en espagnol avec leur traduction française dessous, et le contrôle des médias au-dessus du nom">
 
-- **Traducteur local**, 21 langues : les messages et ce que vous écrivez, traduits sur votre ordinateur. Vous ne téléchargez que les langues voulues
+- **Traducteur local**, 21 langues : les messages et ce que vous écrivez, traduits sur votre ordinateur. Vous ne téléchargez que les langues voulues, et tout peut se traduire au fur et à mesure
 - **Galerie** de toutes les images d'une conversation, avec zoom net, téléchargement et recherche inversée dans votre navigateur
 - **Textes longs** découpés proprement en plusieurs messages, blocs de code compris
 - **Saisie invisible**, et **tout marquer comme lu** en un clic, sur tous vos serveurs à la fois
@@ -96,7 +97,7 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 ### 🧩 Extensible
 - Des extensions en Rust, rapides et isolées, qui annoncent les permissions qu'elles demandent
 - Plusieurs listes d'extensions : ajoutez celles de la communauté, désactivez-les ou publiez la vôtre sur GitHub
-- Deux déjà écrites : **Saisie partout** (qui est en train d'écrire, dans tous les salons) et **Messages supprimés**
+- Une déjà écrite : **Saisie partout** (qui est en train d'écrire, dans tous les salons)
 - Installation, réglages et activation depuis l'application, ou depuis un dossier pour créer la vôtre
 - 🚧 Catalogue intégré, et installation depuis n'importe quel dépôt GitHub
 

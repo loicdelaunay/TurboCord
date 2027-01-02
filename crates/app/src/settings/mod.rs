@@ -91,6 +91,15 @@ const SECTIONS: &[(Text, &[Page])] = &[
     ),
 ];
 
+/// Every page that can be opened, with its name.
+pub fn pages(cx: &App) -> impl Iterator<Item = (Page, Text, Glyph)> {
+    let pages = SECTIONS.iter().flat_map(|(_, pages)| pages.iter().copied());
+    pages.filter(|page| page.applies(cx)).map(|page| {
+        let (label, glyph) = page.label();
+        (page, label, glyph)
+    })
+}
+
 impl Page {
     /// Its name in the interface's own identifiers.
     const fn key(self) -> &'static str {
@@ -159,7 +168,7 @@ impl Page {
             Self::Gifs => cx.new(gifs::Gifs::new).into(),
             Self::Notifications => cx.new(|cx| notifications::Notifications::new(window, cx)).into(),
             Self::Voice => cx.new(voice::Voice::new).into(),
-            Self::Shortcuts => cx.new(|_| shortcuts::Shortcuts).into(),
+            Self::Shortcuts => cx.new(shortcuts::Shortcuts::new).into(),
             Self::Background => cx.new(background::Background::new).into(),
             Self::Features => cx.new(features::Features::new).into(),
             Self::Extensions => cx.new(|cx| extensions::Extensions::new(window, cx)).into(),

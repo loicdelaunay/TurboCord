@@ -250,7 +250,7 @@ impl Core {
                 Ok(message) => {
                     inner.unsent.lock().remove(&(channel, nonce.clone()));
                     let id = message.id;
-                    let remember = inner.hooks.wants_recent_messages();
+                    let remember = inner.hooks.wants_recent_messages() || inner.state.read().looks_back();
                     inner.update(|state, fx| {
                         state.drop_pending(channel, &nonce, fx);
                         state.message_received(channel.instance, message, remember, fx);
@@ -386,6 +386,16 @@ impl Core {
             } else if state.forget_ghost(channel, message) {
                 fx.changes.insert(Change::Messages(channel));
             }
+        });
+    }
+}
+
+impl Core {
+    /// Forgets every deleted message that was kept.
+    pub fn forget_deleted(&self) {
+        self.0.update(|state, fx| {
+            let places = state.forget_ghosts();
+            fx.changes.extend(places.into_iter().map(Change::Messages));
         });
     }
 }

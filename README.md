@@ -29,13 +29,14 @@ Your Discord guilds and your own server, in the same window.**
 - Guilds, channels, threads, forums, announcements, private messages and groups
 - Replies, edits, reactions, polls, files, pinned messages, forwarding and search
 - Full formatting: highlighted code, spoilers, quotes, lists, mentions
-- Slash commands, bot buttons and menus, quick switcher with <kbd>Ctrl</kbd> <kbd>K</kbd>
+- Slash commands, bot buttons and menus
+- **Search everything** with <kbd>Shift</kbd> <kbd>Shift</kbd>: places, people, messages, settings and actions
 - GIFs from several sources: Discord, KLIPY and GIPHY (with your own free key), your favourites and a folder on your computer
 
 ### 🎁 Built in, each with its own switch
 <img src="docs/images/translator.webp" alt="Messages in German, French and Spanish with their English translation below, and the media controls above the name">
 
-- **Local translator**, 21 languages: messages and what you write, translated on your computer. You only download the languages you want
+- **Local translator**, 21 languages: messages and what you write, translated on your computer. You only download the languages you want, and everything can be translated as it comes
 - **Gallery** of all the pictures of a conversation, with sharp zoom, download and reverse image search in your browser
 - **Long texts** cut cleanly into several messages, code blocks included
 - **Hidden typing**, and **everything read** in one click, on all your servers at once
@@ -96,7 +97,7 @@ Your Discord guilds and your own server, in the same window.**
 ### 🧩 Extensible
 - Extensions in Rust, fast and isolated, that announce the permissions they ask for
 - Several lists of extensions: add those of the community, turn them off, or publish yours on GitHub
-- Two already written: **Typing everywhere** (who is typing, in every channel) and **Deleted messages**
+- One already written: **Typing everywhere** (who is typing, in every channel)
 - Installed, set up and turned on from the application, or from a folder to create yours
 - 🚧 Built-in catalogue, and installation from any GitHub repository
 

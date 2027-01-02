@@ -1,10 +1,16 @@
 //! Every shortcut, as a page of the settings and as what Ctrl+/ opens.
 
-use crate::i18n::{Lang, Text, Translate, calls, preferences as t};
+use crate::{
+    bridge::follow,
+    i18n::{Lang, Text, Translate, calls, preferences as t},
+    shared::AppExt,
+};
 use gpui_kit::{prelude::*, *};
+use turbocord_core::{Change, TwiceKey};
 use turbocord_ui::{
     UiExt,
-    page::setting_group,
+    controls::segmented,
+    page::{SettingRow, setting_group},
     theme::{ColorRole, Type, TypeExt, color},
 };
 
@@ -183,10 +189,41 @@ pub fn list(cx: &App) -> Div {
     div().flex().flex_col().gap(px(m.padding)).type_scale(Type::Body).children(groups.collect::<Vec<_>>())
 }
 
-pub struct Shortcuts;
+pub struct Shortcuts {
+    _follow: Subscription,
+}
+
+const TWICE: [(&str, Text, TwiceKey); 4] = [
+    ("shift", t::TWICE_SHIFT, TwiceKey::Shift),
+    ("control", t::TWICE_CONTROL, TwiceKey::Control),
+    ("alt", t::TWICE_ALT, TwiceKey::Alt),
+    ("off", t::TWICE_OFF, TwiceKey::Off),
+];
+
+impl Shortcuts {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let follow = follow(cx, |_, batch, cx| {
+            if batch.has(Change::Settings) {
+                cx.notify();
+            }
+        });
+        Self { _follow: follow }
+    }
+}
 
 impl Render for Shortcuts {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        list(cx)
+        let chosen = cx.core().read(|s| s.settings.search_key);
+        let selected = TWICE.iter().find(|(.., key)| *key == chosen).map_or("off", |(name, ..)| *name);
+        let options: Vec<_> = TWICE.iter().map(|(name, label, _)| (SharedString::from(*name), cx.t(*label))).collect();
+        let set = |name: &SharedString, _: &mut Window, cx: &mut App| {
+            if let Some((.., key)) = TWICE.iter().find(|(known, ..)| *known == name.as_ref()) {
+                cx.core().update_settings(|s| s.search_key = *key);
+            }
+        };
+        let choice = segmented("search-key", cx.t(t::SEARCH_ALL), options, selected, set, cx);
+        let row = SettingRow::new(cx.t(t::SEARCH_ALL)).detail(cx.t(t::SEARCH_ALL_D)).below().control(choice);
+        let gap = px(cx.ui().metrics().padding);
+        div().flex().flex_col().gap(gap).child(setting_group(None, [row.into_any_element()], cx)).child(list(cx))
     }
 }

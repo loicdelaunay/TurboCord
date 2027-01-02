@@ -24,6 +24,8 @@ choice! {
     Density { SuperCompact, Compact, #[default] Normal, Large }
     /// When animated images move.
     Animations { Always, #[default] OnHover, Never }
+    /// The key pressed twice to search everywhere.
+    TwiceKey { #[default] Shift, Control, Alt, Off }
 }
 
 /// Groups of settings: a missing one takes its default.
@@ -60,6 +62,8 @@ settings! {
         /// Tells the others when we are typing.
         send_typing: bool = true,
         show_member_list: bool = true,
+        /// Opens the search of everything. Ctrl+K always does too.
+        search_key: TwiceKey = TwiceKey::default(),
         /// Keeps the bar of the system above the window, where we can do without.
         system_title_bar: bool = false,
         /// Closing the window keeps receiving messages.
@@ -138,6 +142,16 @@ settings! {
         translate_to: Option<String> = None,
         /// Languages that are not translated by themselves either, since the user reads them.
         languages_read: BTreeSet<String> = BTreeSet::new(),
+        /// Every message on screen in another language is translated, in every conversation.
+        translate_all: bool = false,
+        /// Deleted messages stay on screen, and former texts of the edited ones. In memory only.
+        keep_deleted: bool = false,
+        keep_edits: bool = false,
+        /// Ours and those of bots too.
+        keep_own: bool = false,
+        keep_bots: bool = false,
+        /// The oldest deleted messages go first.
+        keep_most: u32 = 500,
     }
 
     /// Of every call, whatever the server.
@@ -170,6 +184,8 @@ settings! {
         screen_sound: bool = false,
         /// `None` for the default one of the system.
         camera: Option<turbocord_video::SourceId> = None,
+        /// Blurs what is behind us.
+        camera_blur: bool = false,
     }
 
     ExtensionSettings {
@@ -226,6 +242,7 @@ impl VideoSettings {
             content: if self.screen_motion { Content::Motion } else { Content::Detail },
             layers: 1,
             cursor: self.screen_cursor,
+            blur: false,
         }
     }
 
@@ -238,6 +255,7 @@ impl VideoSettings {
             content: Content::Motion,
             layers: turbocord_video::MAX_LAYERS as u8,
             cursor: false,
+            blur: self.camera_blur,
         }
     }
 }

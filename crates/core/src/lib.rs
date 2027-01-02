@@ -27,13 +27,14 @@ pub use changes::{Change, ChangeReceiver, Changes, Form, Notice};
 pub use config::{
     Animations, Appearance, ChatSettings, Density, ExtensionList, ExtensionSettings, FeatureSettings, GifSettings,
     InstanceConfig, Language, NotificationSettings, PersonSound, RailEntry, RailFolder, RailSection, Saved, Settings,
-    UpdateSettings, VideoSettings, VoiceSettings,
+    TwiceKey, UpdateSettings, VideoSettings, VoiceSettings,
 };
 pub use core::{
     Backends, CODECS, CallMeasures, CameraTest, Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep,
     SharedSounds, Unfinished, VideoFeed, WeakCore,
 };
 pub use error::{Error, Result};
+pub use fuzzy::Matcher;
 pub use hooks::{DeleteDecision, Hooks, NoHooks};
 pub use panes::{Axis, Layout, MAX_PANES, PaneId, Part, Side, Split};
 pub use secrets::{MemoryStore, SecretStore, SystemKeyring};

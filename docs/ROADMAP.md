@@ -59,11 +59,12 @@ Looked for in the code on 1 January 2027. The most useful first.
 - [ ] Recording a voice message (received ones are played)
 - [ ] The status of a voice channel: reading it, and setting it
 - [ ] The soundboard
-- [ ] A call or a shared screen in a small window that stays above the others
+- [x] A call or a shared screen in a small window that stays above the others
 - [ ] The tag of a server beside names, role colours in gradients, decorations of avatars and profiles
 - [ ] Message requests from strangers, and ignoring someone without blocking them
 - [ ] Super reactions
-- [ ] A blurred or replaced background for the camera
+- [x] A blurred background for the camera
+- [ ] A picture instead of the background
 - [ ] Streamer mode, which hides what is private
 
 **For those who run a server**

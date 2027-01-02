@@ -406,7 +406,8 @@ fn unseen(cx: &App) {
 
 /// The window is gone, and the display with it.
 fn left(cx: &mut App) {
-    if cx.shared().window.is_some() {
+    // The small window of a call still needs the display: this comes again once it is closed.
+    if cx.shared().window.is_some() || calls::mini::is_open(cx) {
         return;
     }
     Media::clear(cx);

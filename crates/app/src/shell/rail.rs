@@ -289,7 +289,7 @@ impl Rail {
 
 /// Shows it at once. Servers learn it when nobody can undo it any more, which is a
 /// little longer than the message stays: the pointer over it keeps it there.
-fn read_everything(cx: &mut App) {
+pub fn read_everything(cx: &mut App) {
     const HOLD: Duration = Duration::from_secs(15);
     act(cx, |core| async move { core.read_everything(HOLD).await });
     overlay::toast_with(cx.t(t::ALL_READ), cx.t(common::UNDO), cx, |_, cx| {

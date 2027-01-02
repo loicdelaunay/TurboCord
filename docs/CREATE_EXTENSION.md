@@ -193,4 +193,5 @@ turned off or removed; the one of TurboCord can only be turned off.
 - [Every permission, every setting and the limits](PLUGINS.md)
 - [Every event and every function](../wit/turbocord-plugin.wit)
 - Two real extensions to read: [`typing-everywhere`](../extensions/typing-everywhere/src/lib.rs)
-  and [`deleted-messages`](../extensions/deleted-messages/src/lib.rs)
+  and [`deleted-messages`](../extensions/deleted-messages/src/lib.rs), kept as an example: TurboCord now does
+  this by itself

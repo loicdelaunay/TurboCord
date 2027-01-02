@@ -783,7 +783,7 @@ impl Composer {
                 .collect();
             let translations = translations.clone();
             let arrives = MenuEntry::new(cx.t(tr::AUTOMATIC), move |_, cx| {
-                translations.update(cx, |t, cx| t.choose(channel, |c| c.automatic = !automatic, cx));
+                translations.update(cx, |t, cx| t.set_automatic(channel, !automatic, cx));
             });
             entries.push(arrives.checked(automatic).separated());
             let packs = MenuEntry::new(cx.t(tr::PACKS), |window, cx| {

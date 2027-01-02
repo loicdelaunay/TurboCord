@@ -82,6 +82,13 @@ panic = "abort"
 # docs/VOICE.md. The crates of the Fourier transform count as much as the others.
 [profile.release.package]
 opusic-sys.opt-level = 2
+# Thirty pictures a second, when what is behind us is blurred.
+rten.opt-level = 3
+rten-base.opt-level = 3
+rten-gemm.opt-level = 3
+rten-simd.opt-level = 3
+rten-tensor.opt-level = 3
+rten-vecmath.opt-level = 3
 neteq.opt-level = 2
 sonora.opt-level = 2
 sonora-aec3.opt-level = 2
@@ -99,5 +106,5 @@ turbocord-audio.opt-level = 2
 # And its pictures: making them smaller takes three times less.
 fast_image_resize.opt-level = 2
 moq-video.opt-level = 2
-turbocord-video.opt-level = 2
+turbocord-video.opt-level = 3
 yuv.opt-level = 2

@@ -257,6 +257,11 @@ impl Row {
         let state = state_of(&self.item, lang);
         let note = shown::note(channel.with(id), state == MessageState::Deleted, cx);
         let (deleted_note, lines) = note.map(|n| (n.badge, n.lines)).unwrap_or_default();
+        // What we remember by ourselves, without any plugin.
+        let when_deleted = self.item.deleted_at.filter(|_| deleted_note.is_none());
+        let when_deleted = when_deleted.map(|at| t::deleted_at(lang, format::clock(lang, &format::local(at))).into());
+        let deleted_note = deleted_note.or(when_deleted);
+        parts.extend(self.item.edits.iter().map(|edit| shown::former(&edit.content, Some(edit.until), lang)));
         parts.extend(lines);
         let live = sent && !ephemeral && state == MessageState::Normal;
         let mut row = MessageRow::new(number(&self.key), known.author.name, when, full_time)

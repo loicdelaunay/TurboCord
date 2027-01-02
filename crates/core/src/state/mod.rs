@@ -22,12 +22,11 @@ pub use expressions::{ExpressionRules, Locked};
 pub use members::{MemberList, MemberRow};
 pub(crate) use reading::Reading;
 pub use ringing::{Incoming, PrivateCall};
-pub use switcher::{Completion, Found, FoundKind};
+pub use switcher::{Completion, Found, FoundKind, Order, Sought};
 pub use tree::{ChannelRow, Conversation, Friend, FriendList, PostOrder, RailItem, RailView, RowKind, SlowMode};
 pub use video::{Sent, Share, ShareSound, VideoEnd, VideoId, VideoStatus, Videos, Watched};
 pub use window::{
-    Delivery, Edit, Item, LoadFailure, Loading, MAX_GHOSTS, MAX_MESSAGES, MAX_RECENT, PAGE, SendFailure, Transfer,
-    Window,
+    Delivery, Edit, Item, LoadFailure, Loading, MAX_MESSAGES, MAX_RECENT, PAGE, SendFailure, Transfer, Window,
 };
 
 pub(crate) use apply::{Fx, History, Prepared, Work};
@@ -648,6 +647,48 @@ impl State {
         if found && let Some(window) = self.instance_mut(channel.instance).and_then(|i| i.window_mut(channel.id)) {
             window.remove(id);
         }
+        found
+    }
+
+    /// What the settings say of the past of a message: whether it stays once deleted, and its former
+    /// texts once edited.
+    pub(crate) fn remembers(&self, channel: Key, message: &turbocord_model::Message) -> (bool, bool) {
+        let features = &self.settings.features;
+        let ours = self.instance(channel.instance).is_some_and(|i| i.me.id == message.author.id);
+        let wanted = (features.keep_own || !ours) && (features.keep_bots || !message.author.bot);
+        (wanted && features.keep_deleted, wanted && features.keep_edits)
+    }
+
+    /// Whether messages of channels that are not open have to be remembered for that.
+    pub(crate) fn looks_back(&self) -> bool {
+        self.settings.features.keep_deleted || self.settings.features.keep_edits
+    }
+
+    /// Forgets every deleted message that was kept. Returns where there were some.
+    pub(crate) fn forget_ghosts(&mut self) -> BTreeSet<Key> {
+        let all: Vec<_> = self.ghosts.all().collect();
+        for (channel, id) in &all {
+            self.forget_ghost(*channel, *id);
+        }
+        all.into_iter().map(|(channel, _)| channel).collect()
+    }
+
+    /// Forgets the former texts of every message. Returns where there were some.
+    pub(crate) fn forget_edits(&mut self) -> BTreeSet<Key> {
+        let mut found = BTreeSet::new();
+        for instance in &mut self.instances {
+            let id = instance.config.id;
+            for (channel, window) in &mut instance.windows {
+                let edited: Vec<_> = window.iter().filter(|i| !i.edits.is_empty()).map(|i| i.message.id).collect();
+                for message in edited {
+                    if let Some(item) = window.get_mut(message) {
+                        item.edits.clear();
+                        found.insert(Key::new(id, *channel));
+                    }
+                }
+            }
+        }
+        self.recent.forget_edits();
         found
     }
 

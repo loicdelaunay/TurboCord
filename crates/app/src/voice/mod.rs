@@ -20,8 +20,8 @@ use awake::Awake;
 use everywhere::{Told, Trouble, Watcher};
 use futures::StreamExt;
 use gpui_kit::{prelude::*, *};
-use talk::{Talk, TalkKey};
-use turbocord_core::{Change, audio::Activation};
+use talk::{Modifier, Talk, TalkKey};
+use turbocord_core::{Change, TwiceKey, audio::Activation};
 
 /// The key to talk, for the whole application.
 pub struct Keys {
@@ -162,6 +162,17 @@ impl Keys {
     #[cfg(test)]
     pub fn waits(&self) -> bool {
         self.talk.key().is_some()
+    }
+
+    /// Whether this key is the one held to talk, which is pressed all the time.
+    pub fn takes(&self, key: TwiceKey) -> bool {
+        let modifier = match key {
+            TwiceKey::Shift => Modifier::Shift,
+            TwiceKey::Control => Modifier::Control,
+            TwiceKey::Alt => Modifier::Alt,
+            TwiceKey::Off => return false,
+        };
+        self.talk.key() == Some(&TalkKey::Modifier(modifier))
     }
 
     pub fn is_choosing(&self) -> bool {

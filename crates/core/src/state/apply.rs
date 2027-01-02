@@ -993,7 +993,7 @@ impl State {
             && let Some(item) = known
         {
             let ghost = Arc::new(Item { deleted_at: Some(clock::now_ms()), ..(*item).clone() });
-            let evicted = self.ghosts.add(channel, ghost.clone());
+            let evicted = self.ghosts.add(channel, ghost.clone(), self.settings.features.keep_most as usize);
             if let Some(window) = self.instance_mut(channel.instance).and_then(|i| i.window_mut(channel.id)) {
                 window.restore(std::iter::once(ghost));
             }

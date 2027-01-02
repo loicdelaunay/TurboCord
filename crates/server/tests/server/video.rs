@@ -662,6 +662,29 @@ async fn a_stream_follows_the_place_and_the_rights_of_its_people() {
 
 /// The permission is taken back, or the author leaves, while the pictures pass.
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stream_is_seen_before_it_is_watched() {
+    let (mut p, _) = party(2, |_| ()).await;
+    gather(&mut p).await;
+    let path = format!("/streams/{}/preview", key(&p, 0));
+    // One white point.
+    let picture = json!({"thumbnail": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="});
+    assert_eq!(p.people[0].post(&path, picture.clone()).await.status, 404, "nothing is shared");
+    create(&mut p, 0).await;
+    assert_eq!(p.people[1].get(&path).await.status, 404, "none was sent");
+    assert_eq!(p.people[1].post(&path, picture.clone()).await.status, 403, "only by its author");
+    assert_eq!(p.people[0].post(&path, picture).await.status, 204);
+    let answer = p.people[1].get(&path).await;
+    let url = answer.body["url"].as_str().unwrap().to_owned();
+    let seen = reqwest::get(&url).await.unwrap();
+    assert!(seen.status().is_success() && seen.headers()["content-type"].to_str().unwrap().starts_with("image/"));
+    // It goes with the stream.
+    let stream = key(&p, 0);
+    p.gateways[0].send(19, json!({"stream_key": stream})).await;
+    p.gateways[0].expect("STREAM_DELETE").await;
+    assert_eq!(reqwest::get(&url).await.unwrap().status(), 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_stream_that_ends_closes_its_connections() {
     let (mut p, port) = party(3, |_| {}).await;
     let (_lines, screens) = show(&mut p, port, SIZE).await;

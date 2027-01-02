@@ -19,7 +19,7 @@ use turbocord_core::{
 };
 use turbocord_ui::{
     UiExt,
-    controls::{Emphasis, button},
+    controls::{Emphasis, button, switch},
     overlay::MenuEntry,
     page::{SettingRow, setting_group},
     video::{frame, mirrored, picture},
@@ -191,6 +191,25 @@ impl Video {
         if nothing {
             return rows;
         }
+        let blurred = cx.core().read(|s| s.settings.video.camera_blur);
+        let blur = switch(
+            "blur",
+            cx.t(t::BLUR),
+            blurred,
+            cx.listener(move |this, on: &bool, window, cx| {
+                let on = *on;
+                cx.core().update_settings(|s| s.video.camera_blur = on);
+                // Both begin again, for nothing to be shown in between.
+                if cx.core().read(|s| s.videos.camera.is_some()) {
+                    words::turn_on(cx);
+                }
+                if this.trying.is_some() {
+                    this.stop(cx);
+                    this.start(window, cx);
+                }
+            }),
+        );
+        rows.push(SettingRow::new(cx.t(t::BLUR)).detail(cx.t(t::BLUR_D)).control(blur).into_any_element());
         let on = self.trying.is_some();
         let (label, emphasis) = if on { (t::STOP_CAMERA, Emphasis::Filled) } else { (t::TRY_CAMERA, Emphasis::Tonal) };
         let start = button("try", cx.t(label), emphasis, cx).disabled(busy).on_click(cx.listener(

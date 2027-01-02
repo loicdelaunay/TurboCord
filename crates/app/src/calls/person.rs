@@ -1,7 +1,7 @@
 //! Someone in a call, below their channel or on its page. Each one is a view of its own: people
 //! start and stop talking all the time, and only what shows them is drawn again.
 
-use super::{move_to, show::Screen};
+use super::{move_to, peek, show::Screen};
 use crate::{
     i18n::{Lang, Text, Translate, calls as t, video as video_text},
     images, menus, popups,
@@ -315,11 +315,15 @@ impl Render for PersonView {
             guild: place,
             user,
             from: channel.id,
-            name: shown.name,
-            avatar: shown.avatar,
+            name: shown.name.clone(),
+            avatar: shown.avatar.clone(),
             grip: Point::default(),
         };
         let whole = div().id("place").debug_selector(move || format!("person-{user}")).size_full().child(person);
+        let whole = match shown.live {
+            Some(_) => whole.hoverable_tooltip(peek::bubble(channel, user, shown.name, shown.avatar)),
+            None => whole,
+        };
         // The first picture has to be asked for, by a place that is painted.
         let whole =
             whole.relative().children(waiting.map(|screen| div().absolute().inset_0().opacity(0.0).child(screen)));

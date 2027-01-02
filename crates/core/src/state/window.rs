@@ -549,16 +549,14 @@ pub(super) struct Ghosts {
     order: VecDeque<(Key, Snowflake)>,
 }
 
-pub const MAX_GHOSTS: usize = 500;
-
 impl Ghosts {
-    /// Returns the one that had to leave to make room.
-    pub fn add(&mut self, channel: Key, item: Arc<Item>) -> Option<(Key, Snowflake)> {
+    /// Returns the one that had to leave to make room, when there were `most` already.
+    pub fn add(&mut self, channel: Key, item: Arc<Item>, most: usize) -> Option<(Key, Snowflake)> {
         let id = item.message.id;
         if self.channels.entry(channel).or_default().insert(id, item).is_none() {
             self.order.push_back((channel, id));
         }
-        let evicted = (self.order.len() > MAX_GHOSTS).then(|| self.order.front().copied()).flatten()?;
+        let evicted = (self.order.len() > most.max(1)).then(|| self.order.front().copied()).flatten()?;
         self.remove(evicted.0, evicted.1);
         Some(evicted)
     }
@@ -573,6 +571,10 @@ impl Ghosts {
             self.order.retain(|o| *o != (channel, id));
         }
         found
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = (Key, Snowflake)> {
+        self.order.iter().copied()
     }
 
     pub fn of(&self, channel: Key) -> impl Iterator<Item = Arc<Item>> {
@@ -604,6 +606,16 @@ impl Recent {
             self.order.pop_front();
         }
         self.order.push_back((channel, item));
+    }
+
+    pub fn forget_edits(&mut self) {
+        for (_, item) in self.order.iter_mut().filter(|(_, item)| !item.edits.is_empty()) {
+            Arc::make_mut(item).edits.clear();
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (Key, &Arc<Item>)> {
+        self.order.iter().map(|(channel, item)| (*channel, item))
     }
 
     fn index(&self, channel: Key, id: Snowflake) -> Option<usize> {

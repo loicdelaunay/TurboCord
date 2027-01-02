@@ -71,6 +71,20 @@ impl Studio {
                 sound: None,
             };
             core.start_sharing(share)?;
+            // As the application does for its own.
+            let core = core.clone();
+            let still = dashboard(3.0);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let pixels = still.pixels.chunks(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+                let whole = image::RgbImage::from_raw(still.width, still.height, pixels).unwrap();
+                let small = image::imageops::thumbnail(&whole, 480, 270);
+                let mut file = std::io::Cursor::new(Vec::new());
+                small.write_to(&mut file, image::ImageFormat::Png).unwrap();
+                if let Err(e) = core.set_stream_preview(file.into_inner()).await {
+                    println!("no preview: {e}");
+                }
+            });
         }
         if camera {
             core.turn_camera(Some((Painter::source(true), core.read(|s| s.settings.video.camera()))))?;

@@ -230,6 +230,8 @@ fn run(
     background::init(hidden, cx);
     voice::init(cx);
     games::init(cx);
+    dialogs::switcher::twice::init(cx);
+    calls::init_previews(cx);
     // The new version draws its window, or runs without one: it works.
     let confirm = move |_: &mut App| {
         if let Err(e) = installation.confirm() {

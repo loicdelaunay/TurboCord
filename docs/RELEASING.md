@@ -44,8 +44,8 @@ updates are disabled, makes no request for them, and releases contain neither
 5. In **Settings › General › Releases**, enable immutable releases. The workflow
    uploads to a draft and then publishes it, which is what they need.
 
-The first plugins (`typing-everywhere`, `deleted-messages`) are signed with the same
-key. Add it to their entries in `registry/index.json` as `"key": "<second line of
+The first plugin (`typing-everywhere`) is signed with the same
+key. Add it to its entry in `registry/index.json` as `"key": "<second line of
 app.pub>"`, so that a first install does not have to trust the release alone.
 
 Never commit the `.key` file, and never paste it in an issue or a chat.

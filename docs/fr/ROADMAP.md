@@ -59,12 +59,13 @@ Cherché dans le code le 1er janvier 2027. Le plus utile d'abord.
 - [ ] Enregistrer un message vocal (ceux qu'on reçoit se lisent)
 - [ ] Le statut d'un salon vocal : le lire, et le choisir
 - [ ] La table de mixage, pour jouer des sons dans un salon
-- [ ] Un appel ou un partage dans une petite fenêtre qui reste au-dessus des autres
+- [x] Un appel ou un partage dans une petite fenêtre qui reste au-dessus des autres
 - [ ] Le tag d'un serveur à côté des noms, les couleurs de rôle en dégradé, les décorations d'avatar et
       de profil
 - [ ] Les demandes de message d'inconnus, et ignorer quelqu'un sans le bloquer
 - [ ] Les super réactions
-- [ ] Un arrière-plan flouté ou remplacé pour la caméra
+- [x] Un arrière-plan flouté pour la caméra
+- [ ] Une image à la place de l'arrière-plan
 - [ ] Le mode streamer, qui cache ce qui est privé
 
 **Pour qui gère un serveur**

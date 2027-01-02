@@ -6,8 +6,10 @@ pub mod cinema;
 mod code;
 pub mod codec;
 mod incoming;
+pub mod mini;
 mod page;
 mod panel;
+mod peek;
 mod person;
 mod picker;
 pub mod show;
@@ -18,6 +20,7 @@ pub mod video;
 pub use incoming::{IncomingCalls, first as first_incoming};
 pub use page::VoicePage;
 pub use panel::CallPanel;
+pub use peek::init as init_previews;
 #[cfg(test)]
 pub use person::is_movable;
 pub use person::{Look, PersonView, accept, names_of};

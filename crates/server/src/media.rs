@@ -64,6 +64,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/guilds/{guild}/users/{owner}/avatars/{file}", get(member_avatar))
         .route("/emojis/{file}", get(emoji))
         .route("/stickers/{file}", get(sticker))
+        .route("/stream-previews/{file}", get(stream_preview))
         .route("/uploads/{blob}", put(upload).layer(DefaultBodyLimit::disable()))
 }
 
@@ -267,6 +268,10 @@ impl Picture {
     pub fn size(&self) -> usize {
         self.data.len()
     }
+
+    pub fn into_data(self) -> Vec<u8> {
+        self.data
+    }
 }
 
 impl App {
@@ -381,6 +386,14 @@ async fn emoji(State(app): State<Arc<App>>, Path(file): Path<String>, Query(size
     let (id, extension) = file.rsplit_once('.').unwrap_or((&file, "png"));
     let id = id.parse().map_err(|_| Error::NOT_FOUND)?;
     serve_picture(&app, id, String::new(), extension == "gif", sizes.size).await
+}
+
+/// Of a screen being shared, for as long as it is.
+async fn stream_preview(State(app): State<Arc<App>>, Path(file): Path<String>) -> Result<Response> {
+    let name = file.split('.').next().unwrap_or_default();
+    let data = crate::voice::streams::preview(&app, name).ok_or(Error::NOT_FOUND)?;
+    let mime = image::guess_format(&data).map_or("application/octet-stream", |f| f.to_mime_type());
+    Ok(file_response(mime, data.to_vec()))
 }
 
 /// As it was sent, for the animated ones to stay so.

@@ -717,6 +717,51 @@ fn a_shared_screen_is_only_received_while_it_is_seen(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_small_window_follows_the_call(cx: &mut TestAppContext) {
+    use calls::mini::{self, Mini};
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let small = |app: &mut App| app.cx.update(|_, cx| (mini::is_open(cx), Mini::video(cx)));
+    let open = |app: &mut App, video| {
+        app.cx.update(|_, cx| mini::open(video, cx));
+        app.settle();
+    };
+    open(&mut app, None);
+    assert!(!small(&mut app).0, "there is no call");
+
+    let lounge = app.make("Lounge", Default::default());
+    let guest = app.guest("bob");
+    guest.join(lounge);
+    guest.shares();
+    app.cx.update(|_, cx| calls::join(lounge, cx));
+    app.connected(lounge);
+    app.click("panel-small", Modifiers::none());
+    assert_eq!(small(&mut app), (true, None), "people: nothing is watched yet");
+    assert_eq!(app.cx.windows().len(), 2);
+    open(&mut app, None);
+    assert_eq!(app.cx.windows().len(), 2, "only one");
+
+    let video = VideoId { person: lounge.with(guest.user), screen: true };
+    let shares = |s: &State| s.voice_state(lounge, guest.user).is_some_and(|v| v.self_stream);
+    app.drawing(&[&guest], |app| app.core.read(shares));
+    app.cx.update(|_, cx| calls::video::watch(video.person, cx));
+    app.drawing(&[&guest], |app| app.core.read(|s| s.videos.watched.contains_key(&video.person)));
+    app.settle();
+    assert_eq!(small(&mut app).1, Some(video), "a screen comes first");
+    guest.core.stop_sharing();
+    app.until(|s| s.videos.watched.is_empty());
+    app.settle();
+    assert_eq!(small(&mut app), (true, None));
+
+    app.core.leave_call();
+    app.until(|s| s.call.is_none());
+    app.settle();
+    assert!(!small(&mut app).0 && app.cx.windows().len() == 1, "it ends with the call");
+    let kept = app.cx.update(|_, cx| crate::interface::read(cx.core()).mini);
+    assert!(kept.is_some(), "where it was");
+}
+
+#[gpui_kit::test]
 fn sharing_is_chosen_and_never_forgotten(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.core.go(Location::Channel(app.channels[0]));

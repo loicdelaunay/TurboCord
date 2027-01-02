@@ -11,7 +11,7 @@ mod header;
 mod members;
 pub mod navigate;
 mod pane;
-mod rail;
+pub mod rail;
 mod rail_order;
 mod rows;
 mod sidebar;
@@ -613,7 +613,7 @@ impl Render for Shell {
             .child(self.overlays.clone())
             .child(self.incoming.clone())
             .children(chrome::buttons(height, cx));
-        let content = crate::voice::listen(content, window, cx);
+        let content = dialogs::switcher::twice::listen(crate::voice::listen(content, window, cx));
         turbocord_ui::root(self.shortcuts(content, cx), cx)
     }
 }

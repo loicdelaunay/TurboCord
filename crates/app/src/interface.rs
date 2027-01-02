@@ -10,6 +10,8 @@ use turbocord_core::Core;
 #[serde(default)]
 pub struct Interface {
     pub window: Option<SavedWindow>,
+    /// The small one of a call.
+    pub mini: Option<SavedWindow>,
     /// Tone of the emoji of people, from 0 (yellow) to 5.
     pub skin_tone: u8,
     /// Where GIFs were last searched.
@@ -108,6 +110,15 @@ impl SavedWindow {
         } else {
             WindowBounds::Windowed(bounds)
         })
+    }
+}
+
+impl SavedWindow {
+    /// The same for a small window, which has no title bar: inside of a screen, or nowhere.
+    pub fn restore_small(self, screens: &[Bounds<Pixels>], least: Size<Pixels>) -> Option<Bounds<Pixels>> {
+        let (origin, size) = (point(px(self.x), px(self.y)), size(px(self.width), px(self.height)));
+        let bounds = Bounds::new(origin, size.max(&least));
+        screens.iter().any(|s| s.contains(&bounds.center())).then_some(bounds)
     }
 }
 

@@ -570,12 +570,12 @@ impl Inner {
                     let mut after = item.message.clone();
                     (*patch).clone().apply(&mut after);
                     self.hooks.on_edited(&item.message, &after, channel);
-                    self.hooks.on_edit(&item.message, channel)
+                    self.hooks.on_edit(&item.message, channel) || self.state.read().remembers(channel, &item.message).1
                 });
                 self.update(|state, fx| state.edit_message(channel, *patch, keep, fx));
             }
             Event::MessageCreate(message) => {
-                let remember = self.hooks.wants_recent_messages();
+                let remember = self.hooks.wants_recent_messages() || self.state.read().looks_back();
                 self.update(|state, fx| state.message_received(id, *message, remember, fx));
             }
             Event::MessageAck(ack) if self.is_echo(id, &ack) => {}
@@ -623,7 +623,11 @@ impl Inner {
     pub(super) fn deleted(self: &Arc<Self>, channel: Key, ids: &[Snowflake]) {
         for id in ids {
             let known = self.state.read().known_message(channel, *id);
-            let decision = known.map_or(DeleteDecision::Remove, |i| self.hooks.on_delete(&i.message, channel));
+            // Plugins are told in any case.
+            let decision = known.map_or(DeleteDecision::Remove, |i| {
+                let asked = self.hooks.on_delete(&i.message, channel);
+                if self.state.read().remembers(channel, &i.message).0 { DeleteDecision::Keep } else { asked }
+            });
             self.update(|state, fx| state.delete_message(channel, *id, decision, fx));
         }
     }

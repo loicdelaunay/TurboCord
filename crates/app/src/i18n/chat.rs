@@ -1,6 +1,7 @@
 use super::{Lang, Text, plural, texts};
 
 texts! {
+    deleted_at(time) = "Deleted at {time}" | "Supprimé à {time}";
     EDITED = "(edited)" | "(modifié)";
     ATTACHMENT_ONLY = "Click to see the attachment" | "Cliquez pour voir la pièce jointe";
     STICKER_ONLY = "Sticker" | "Autocollant";
