@@ -60,6 +60,7 @@ pub enum Label {
     Gif,
     Sticker,
     Emoji,
+    RecordVoice,
     Send,
     RemoveAttachment,
     EditAttachment,

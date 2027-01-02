@@ -78,7 +78,7 @@ pub struct NewMessage {
     /// See [`crate::nonce`]. The server is always asked to enforce it.
     #[serde(flatten, serialize_with = "enforced")]
     pub nonce: Option<String>,
-    /// Only `SUPPRESS_EMBEDS` and `SUPPRESS_NOTIFICATIONS` are accepted.
+    /// Only `SUPPRESS_EMBEDS`, `SUPPRESS_NOTIFICATIONS` and `IS_VOICE_MESSAGE` are accepted.
     #[serde(skip_serializing_if = "is_empty")]
     pub flags: MessageFlags,
     #[serde(skip_serializing_if = "Option::is_none")]

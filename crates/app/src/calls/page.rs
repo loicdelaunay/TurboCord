@@ -2,18 +2,22 @@
 //! and our own controls once we are too.
 
 use super::{
-    Look, PersonView, code, join, key_to_hold, obstacle, panel, person,
+    Look, PersonView, code, join, key_to_hold, obstacle, panel, person, stage as stages, status,
     stream::{self, StreamView},
     toggle_microphone, toggle_sound, video,
 };
 use crate::{
     bridge::{Batch, follow},
-    i18n::{Translate, calls as t, video as video_text},
+    i18n::{Translate, calls as t, live, video as video_text},
+    popups::soundboard,
     shared::{AppExt, act},
 };
 use gpui_kit::{prelude::*, *};
 use std::collections::HashMap;
-use turbocord_core::{Change, Key, Snowflake, state::CallStatus};
+use turbocord_core::{
+    Change, Key, Snowflake,
+    state::{CallStatus, NoSoundboard, Part, Stage as Speakers},
+};
 use turbocord_ui::{
     Metrics, UiExt,
     base::{IconBtn, Tone},
@@ -59,6 +63,12 @@ struct Controls {
     sharing: bool,
     /// Whether we may show anything here.
     shows: bool,
+    /// Whether there is a soundboard here, usable or not.
+    sounds: bool,
+    /// Who does what, on a stage.
+    stage: Option<Speakers>,
+    /// What the channel says of itself, and whether we may change it.
+    words: (Option<String>, bool),
 }
 
 /// How people share a page.
@@ -208,12 +218,20 @@ impl VoicePage {
                 camera: call.is_some() && s.videos.camera.is_some(),
                 sharing: call.is_some() && s.videos.screen.is_some(),
                 shows: call.is_some() && s.sharing_refused().is_none(),
+                sounds: call.is_some() && s.soundboard_refused() != Some(NoSoundboard::Absent),
+                stage: s.stage(channel),
+                words: (status::words(s, channel), s.may_set_status(channel)),
+            };
+            // The audience is apart: a stage is about who speaks.
+            let people = match &controls.stage {
+                Some(stage) => stage.speakers.clone(),
+                None => person::everybody(s, channel),
             };
             let streams = stream::everybody(s, channel);
             let watched =
                 streams.iter().copied().filter(|user| call.is_some() && stream::is_watched(s, channel.with(*user)));
             let watched: Vec<_> = watched.collect();
-            (person::place(s, channel), person::everybody(s, channel), controls, streams, watched)
+            (person::place(s, channel), people, controls, streams, watched)
         });
         for view in self.views.values() {
             view.update(cx, |view, cx| view.refresh(cx));
@@ -338,8 +356,8 @@ impl VoicePage {
     /// Mute, deafen, leave: at the bottom, whatever the room.
     fn bar(&self, status: CallStatus, m: &Metrics, cx: &Context<Self>) -> Div {
         let controls = &self.controls;
-        // Seven at most, with what is on both sides: smaller in a narrow pane.
-        let most = (f32::from(self.room.width) - m.padding * 2.0) / 7.0 - m.gap;
+        // Eight at most, with what is on both sides: smaller in a narrow pane.
+        let most = (f32::from(self.room.width) - m.padding * 2.0) / 8.0 - m.gap;
         let side = (m.touch_target * 1.25).min(most.max(28.0)).round();
         let round = |id, glyph, label, on: bool| {
             let tone = if on { Tone::Danger } else { Tone::Tonal };
@@ -379,6 +397,9 @@ impl VoicePage {
         });
         // On both sides, so that the buttons stay in the middle.
         let edge = || div().flex().flex_1().min_w_0().items_center();
+        let stage = controls.stage.as_ref();
+        // Who is in the audience has no microphone to open.
+        let speaks = stage.is_none_or(|stage| stage.part.is_none_or(|part| part == Part::Speaker));
         let buttons = div()
             .flex()
             .w_full()
@@ -399,7 +420,14 @@ impl VoicePage {
                 };
                 shown("share", glyph, label, controls.sharing).on_click(|_, _, cx| video::toggle_sharing(cx))
             }))
-            .child(round("microphone", mic, mic_label, controls.muted).on_click(|_, _, cx| toggle_microphone(cx)))
+            .children(controls.sounds.then(|| {
+                round("soundboard", Glyph::Soundboard, live::SOUNDBOARD, false)
+                    .on_click(|e, window, cx| soundboard::open(e.position(), window, cx))
+            }))
+            .children(speaks.then(|| {
+                round("microphone", mic, mic_label, controls.muted).on_click(|_, _, cx| toggle_microphone(cx))
+            }))
+            .children(stage.and_then(|stage| stages::hand(channel, stage, side, cx)))
             .child(round("sound", sound, sound_label, controls.deafened).on_click(|_, _, cx| toggle_sound(cx)))
             .child(
                 IconBtn::new("leave", Glyph::CallEnd, cx.t(t::LEAVE))
@@ -409,7 +437,11 @@ impl VoicePage {
             )
             .child(edge().children(again));
         let bar = div().flex().flex_none().flex_col().w_full().items_center().gap(px(m.gap * 0.5));
-        bar.px(px(m.padding)).py(px(m.gap)).children(said).child(buttons)
+        bar.px(px(m.padding))
+            .py(px(m.gap))
+            .children(stage.and_then(|stage| stages::own_place(channel, stage, cx)))
+            .children(said.filter(|_| speaks))
+            .child(buttons)
     }
 
     /// The way in, or what is in the way.
@@ -434,13 +466,22 @@ impl Render for VoicePage {
             // Not measured yet.
             div().into_any_element()
         } else if self.people.is_empty() && self.streams.is_empty() {
-            EmptyState::new(Glyph::Voice, cx.t(t::EMPTY)).into_any_element()
+            match &self.controls.stage {
+                Some(_) => EmptyState::new(Glyph::Stage, cx.t(live::NO_SPEAKER)),
+                None => EmptyState::new(Glyph::Voice, cx.t(t::EMPTY)),
+            }
+            .into_any_element()
         } else {
             self.everybody(&m, cx).into_any_element()
         };
         let below = match self.controls.status {
             Some(status) => self.bar(status, &m, cx),
             None => self.door(&m, cx),
+        };
+        let channel = self.channel;
+        let (above, apart) = match &self.controls.stage {
+            Some(stage) => (Some(stages::head(channel, stage, cx)), stages::audience(channel, stage, cx)),
+            None => (status::banner(channel, cx), None),
         };
         div()
             .id("voice")
@@ -449,6 +490,7 @@ impl Render for VoicePage {
             .flex_col()
             .size_full()
             .type_scale(Type::Body)
+            .children(above)
             .child(
                 div().relative().flex_1().min_h_0().w_full().p(px(m.padding)).pb_0().child(
                     div()
@@ -460,6 +502,7 @@ impl Render for VoicePage {
                         .child(div().flex().w_full().min_h_full().items_center().justify_center().child(people)),
                 ),
             )
+            .children(apart)
             .child(below)
     }
 }

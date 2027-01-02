@@ -20,6 +20,7 @@ mod security;
 mod settings;
 mod stickers;
 mod threads;
+mod voice_messages;
 mod webhooks;
 
 pub use events::current as current_events;
@@ -81,6 +82,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(stickers::router())
         .merge(threads::router())
         .merge(webhooks::router())
+        .merge(voice::status::router())
         .fallback(async || Error::NOT_FOUND)
         .method_not_allowed_fallback(async || Error::Known(405, 0, "405: Method Not Allowed"))
         .layer(middleware::from_fn_with_state(app.clone(), limit_address));

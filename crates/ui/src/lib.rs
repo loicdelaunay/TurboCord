@@ -32,6 +32,7 @@ mod strings;
 pub mod tabs;
 pub mod theme;
 pub mod video;
+pub mod wave;
 
 pub use media::Media;
 pub use strings::{Label, Strings};

@@ -51,6 +51,8 @@ glyphs! {
     Forum = "forum" 0 "forum",
     Media = "photo_library" 0 "photo_library",
     Stage = "podium" 0 "podium",
+    Soundboard = "library_music" 1 "library_music-fill",
+    RaiseHand = "back_hand" 1 "back_hand-fill",
     // Calls.
     Mic = "mic" 1 "mic-fill",
     MicOff = "mic_off" 1 "mic_off-fill",
@@ -160,6 +162,7 @@ glyphs! {
     Code = "code" 0 "code",
     Play = "play_arrow" 1 "play_arrow-fill",
     Pause = "pause" 1 "pause-fill",
+    Stop = "stop" 1 "stop-fill",
     Previous = "skip_previous" 1 "skip_previous-fill",
     Next = "skip_next" 1 "skip_next-fill",
     Switch = "swap_horiz" 0 "swap_horiz",

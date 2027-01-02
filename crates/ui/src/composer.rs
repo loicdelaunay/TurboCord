@@ -44,6 +44,8 @@ pub enum ComposerButton {
     /// What is written, into another language.
     Translate,
     Emoji,
+    /// Records a voice message.
+    Voice,
 }
 
 /// The rounded field, what is attached to it and its buttons. The application
@@ -226,6 +228,7 @@ impl RenderOnce for Composer {
                 ComposerButton::Sticker => (Glyph::Sticker, Label::Sticker),
                 ComposerButton::Translate => (Glyph::Translate, Label::Translate),
                 ComposerButton::Emoji => (Glyph::Emoji, Label::Emoji),
+                ComposerButton::Voice => (Glyph::Mic, Label::RecordVoice),
             };
             let on_button = on_button.clone();
             IconBtn::new(("composer", kind as usize), glyph, cx.tr(label))

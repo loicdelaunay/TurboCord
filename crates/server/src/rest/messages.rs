@@ -1,6 +1,6 @@
 //! Messages, the files sent with them, and what was read.
 
-use super::{In, P, Q, read_json};
+use super::{In, P, Q, read_json, voice_messages};
 use crate::{
     app::{Access, App, Ctx, Tx},
     auth::Login,
@@ -137,7 +137,7 @@ impl NewMessage {
             Some(MessageReference { kind: 1, message_id: Some(_), channel_id: Some(_), .. }) => MessageKind::Default,
             Some(_) => return Err(Error::field("message_reference", "MESSAGE_REFERENCE_INVALID", "Not a message.")),
         };
-        Ok(Draft {
+        let mut draft = Draft {
             kind,
             content: self.content.unwrap_or_default(),
             nonce,
@@ -148,7 +148,9 @@ impl NewMessage {
             poll: self.poll,
             stickers: self.sticker_ids.unwrap_or_default(),
             ..Default::default()
-        })
+        };
+        voice_messages::check(&mut draft)?;
+        Ok(draft)
     }
 }
 
@@ -160,6 +162,9 @@ pub fn send(tx: &mut Tx, me: Snowflake, access: &Access, draft: Draft) -> Result
     access.require(Permissions::SEND_MESSAGES)?;
     if !draft.attachments.is_empty() {
         access.require(Permissions::ATTACH_FILES)?;
+    }
+    if draft.flags.contains(MessageFlags::IS_VOICE_MESSAGE) && !access.can(Permissions::SEND_VOICE_MESSAGES) {
+        return Err(Error::NO_VOICE_MESSAGES);
     }
     if draft.poll.is_some() {
         access.require(Permissions::SEND_POLLS)?;
@@ -320,6 +325,9 @@ async fn edit(
         }
         if !matches!(old.kind, MessageKind::Default | MessageKind::Reply) || !old.message_snapshots.is_empty() {
             return Err(Error::SYSTEM_MESSAGE);
+        }
+        if old.flags.contains(MessageFlags::IS_VOICE_MESSAGE) && (e.content.is_some() || e.attachments.is_some()) {
+            return Err(Error::VOICE_MESSAGE_EDITED);
         }
         if let Some(flags) = e.flags {
             let suppressed = flags & MessageFlags::SUPPRESS_EMBEDS.bits();

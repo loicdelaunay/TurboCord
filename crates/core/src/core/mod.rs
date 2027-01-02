@@ -4,6 +4,7 @@ mod actions;
 mod admin;
 mod call;
 mod instances;
+mod live;
 mod messages;
 mod people;
 mod places;
@@ -126,6 +127,7 @@ pub(crate) struct Inner {
     /// To the task that holds the call.
     calls: mpsc::UnboundedSender<call::Order>,
     live: Mutex<call::Live>,
+    clips: live::Clips,
 }
 
 impl Drop for Inner {
@@ -192,6 +194,7 @@ impl Core {
             asking_devices: Arc::default(),
             calls,
             live: Mutex::default(),
+            clips: live::Clips::default(),
         }));
         core.0.rt.spawn(call::run(Arc::downgrade(&core.0), orders));
         core.0.start_tasks();

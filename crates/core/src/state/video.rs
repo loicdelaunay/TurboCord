@@ -1,6 +1,6 @@
 //! Screens and cameras of the call, as they are shown. What makes them go on is in `core::video`.
 
-use super::{Instance, State};
+use super::{Instance, Part, State};
 use crate::Key;
 use std::collections::{BTreeMap, BTreeSet};
 use turbocord_audio::share::{Heard, Why};
@@ -208,7 +208,9 @@ impl State {
     /// What prevents us from sharing a screen or turning our camera on, as far as we know.
     pub fn sharing_refused(&self) -> Option<VideoEnd> {
         let Some(call) = &self.call else { return Some(VideoEnd::NoCall) };
-        let allowed = self.permissions(call.channel).contains(Permissions::STREAM);
+        // On a stage, only who speaks shows something.
+        let listens = self.stage(call.channel).is_some_and(|stage| stage.part != Some(Part::Speaker));
+        let allowed = !listens && self.permissions(call.channel).contains(Permissions::STREAM);
         (!allowed).then_some(VideoEnd::Forbidden)
     }
 

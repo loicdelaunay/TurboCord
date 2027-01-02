@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use turbocord_client::*;
-use turbocord_model::{Emoji, Overwrite, Permissions, RoleColors, Snowflake};
+use turbocord_model::{Emoji, MessageFlags, Overwrite, Permissions, RoleColors, Snowflake};
 
 const C: Snowflake = Snowflake(1);
 const M: Snowflake = Snowflake(2);
@@ -277,6 +277,7 @@ async fn files_go_to_the_storage_without_the_token() {
         source: UploadSource::Memory(bytes::Bytes::from_static(b"abc")),
         filename: "p.png".into(),
         description: None,
+        voice: None,
     };
     mock.rest().send_files(C, &NewMessage::text("files"), &[upload(&dir), pasted], Some(progress)).await.unwrap();
 
@@ -294,6 +295,90 @@ async fn files_go_to_the_storage_without_the_token() {
     let steps = steps.lock();
     assert_eq!(steps.last(), Some(&(300_003, 300_003)));
     assert!(steps.len() > 6);
+}
+
+#[tokio::test]
+async fn a_voice_message_says_its_length_and_its_shape() {
+    let mock =
+        Mock::new(
+            |seen, _| {
+                if seen.path.ends_with("/attachments") { answer(404, "") } else { answer(200, message(3, "")) }
+            },
+        )
+        .await;
+    let voice = VoiceInfo { duration_secs: 2.5, waveform: "AP8Q".into() };
+    let recorded = Upload {
+        source: UploadSource::Memory(bytes::Bytes::from_static(b"OggS")),
+        filename: "voice-message.ogg".into(),
+        description: None,
+        voice: Some(voice),
+    };
+    let mut sent = NewMessage::text("");
+    sent.flags = MessageFlags::IS_VOICE_MESSAGE;
+    mock.rest().send_files(C, &sent, &[recorded], None).await.unwrap();
+    let body = mock.seen()[1].body.clone();
+    let body = String::from_utf8_lossy(&body);
+    let announced = r#"{"id":"0","filename":"voice-message.ogg","duration_secs":2.5,"waveform":"AP8Q"}"#;
+    assert!(body.contains(announced) && body.contains(r#""flags":8192"#), "{body}");
+    assert!(body.contains("audio/ogg"), "what it is read for depends on it: {body}");
+}
+
+#[tokio::test]
+async fn the_soundboard_and_the_statuses() {
+    let mock = Mock::new(|seen, _| match seen.path.rsplit('/').next() {
+        Some("soundboard-sounds") if seen.method == "GET" => {
+            answer(200, json!({ "items": [{ "sound_id": "5", "name": "Yay" }] }))
+        }
+        Some("soundboard-sounds") => answer(200, json!({ "sound_id": "6", "name": "New" })),
+        Some("5") => answer(200, "ID3"),
+        _ => answer(204, ""),
+    })
+    .await;
+    let (rest, guild) = (mock.rest(), Snowflake(8));
+    assert_eq!(rest.sounds(guild).await.unwrap()[0].name, "Yay");
+    rest.play_sound(C, Snowflake(5), Some(guild)).await.unwrap();
+    rest.play_sound(C, Snowflake(1), None).await.unwrap();
+    let edit = SoundEdit { name: Some("New".into()), emoji_name: Some(Some("🦆".into())), ..Default::default() };
+    rest.create_sound(guild, &SoundData::new(b"OggS").unwrap(), &edit).await.unwrap();
+    rest.set_voice_status(C, None).await.unwrap();
+    assert_eq!(rest.sound_file(Snowflake(5)).await.unwrap(), b"ID3");
+    let seen = mock.seen();
+    assert_eq!(seen[1].path, format!("/api/v9/channels/{C}/send-soundboard-sound"));
+    assert_eq!(seen[1].json(), json!({ "sound_id": "5", "source_guild_id": "8" }));
+    assert_eq!(seen[2].json(), json!({ "sound_id": "1" }));
+    let made = json!({ "name": "New", "emoji_name": "🦆", "sound": "data:audio/ogg;base64,T2dnUw==" });
+    assert_eq!(seen[3].json(), made);
+    assert_eq!((seen[4].method.as_str(), seen[4].json()), ("PUT", json!({ "status": null })));
+    assert!(seen[5].header("authorization").is_none(), "the CDN never gets it");
+}
+
+#[tokio::test]
+async fn places_on_a_stage() {
+    let mock = Mock::new(|seen, _| {
+        if seen.path.contains("stage-instances") { answer(200, json!({ "id": "1" })) } else { answer(204, "") }
+    })
+    .await;
+    let (rest, guild, user) = (mock.rest(), Snowflake(8), Snowflake(9));
+    rest.ask_to_speak(guild, C, Some("2027-01-01T00:00:00Z")).await.unwrap();
+    rest.ask_to_speak(guild, C, None).await.unwrap();
+    rest.speak_on_stage(guild, C, true).await.unwrap();
+    rest.let_speak(guild, C, user, false).await.unwrap();
+    rest.start_stage(C, "News", true).await.unwrap();
+    rest.rename_stage(C, "Old news").await.unwrap();
+    rest.end_stage(C).await.unwrap();
+    let seen = mock.seen();
+    let channel = C.to_string();
+    let raised = json!({ "channel_id": channel, "request_to_speak_timestamp": "2027-01-01T00:00:00Z" });
+    assert_eq!((seen[0].method.as_str(), seen[0].json()), ("PATCH", raised));
+    assert_eq!(seen[1].json(), json!({ "channel_id": channel, "request_to_speak_timestamp": null }));
+    let speaks = json!({ "channel_id": channel, "suppress": false, "request_to_speak_timestamp": null });
+    assert_eq!(seen[2].json(), speaks);
+    assert_eq!(seen[3].path, "/api/v9/guilds/8/voice-states/9");
+    assert_eq!(seen[3].json(), json!({ "channel_id": channel, "suppress": true }));
+    let start = json!({ "channel_id": channel, "topic": "News", "privacy_level": 2, "send_start_notification": true });
+    assert_eq!(seen[4].json(), start);
+    let lines: Vec<_> = seen[5..].iter().map(|s| format!("{} {}", s.method, s.path)).collect();
+    assert_eq!(lines, [5, 6].map(|i| format!("{} /api/v9/stage-instances/{C}", ["PATCH", "DELETE"][i - 5])));
 }
 
 #[tokio::test]

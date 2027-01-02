@@ -1,11 +1,13 @@
 //! What a message can hold besides text.
 
 use crate::base::{IconBtn, OnClick, OnIndex, StatesExt, Tone, emoji_glyph, focus_ring, tag};
+use crate::controls::OnValue;
 use crate::icons::{Glyph, icon};
 use crate::markdown::{Document, Inline, RichText, TextResolver, render};
 use crate::media::{Picture, Source};
 use crate::strings::Label;
 use crate::theme::{ColorRole, Type, TypeExt, UiExt, color, tint};
+use crate::wave::{Wave, bars};
 use gpui_kit::{prelude::*, *};
 use std::rc::Rc;
 
@@ -345,7 +347,8 @@ impl RenderOnce for FileCard {
     }
 }
 
-/// A sound: it is listened to outside, with the shape of a voice message when known.
+/// A sound, with the shape of a voice message when known. It plays where it is when the application
+/// knows how, or is listened to outside.
 #[derive(IntoElement)]
 pub struct AudioCard {
     id: ElementId,
@@ -354,7 +357,11 @@ pub struct AudioCard {
     /// Loudness over time, from 0 to 255.
     wave: Vec<u8>,
     hint: SharedString,
+    glyph: Glyph,
+    /// How far it was heard, from 0 to 1.
+    heard: Option<f32>,
     on_open: Option<OnClick>,
+    on_seek: Option<OnValue>,
     on_download: Option<OnClick>,
 }
 
@@ -372,9 +379,30 @@ impl AudioCard {
             detail: detail.into(),
             wave: Vec::new(),
             hint: hint.into(),
+            glyph: Glyph::Play,
+            heard: None,
             on_open: None,
+            on_seek: None,
             on_download: None,
         }
+    }
+
+    /// What the button shows, such as a pause.
+    pub fn glyph(mut self, glyph: Glyph) -> Self {
+        self.glyph = glyph;
+        self
+    }
+
+    /// Being listened to, or paused: how far, from 0 to 1.
+    pub fn heard(mut self, heard: Option<f32>) -> Self {
+        self.heard = heard;
+        self
+    }
+
+    /// Lets a press on the shape go elsewhere.
+    pub fn on_seek(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        self.on_seek = Some(Rc::new(f));
+        self
     }
 
     pub fn wave(mut self, wave: Vec<u8>) -> Self {
@@ -393,26 +421,18 @@ impl AudioCard {
     }
 }
 
-/// The loudest value of each of `count` equal parts.
-fn bars(wave: &[u8], count: usize) -> Vec<u8> {
-    let part = |i: usize| {
-        let (from, to) = (i * wave.len() / count, ((i + 1) * wave.len()).div_ceil(count));
-        wave[from..to.max(from + 1).min(wave.len())].iter().copied().max().unwrap_or(0)
-    };
-    if wave.is_empty() { Vec::new() } else { (0..count).map(part).collect() }
-}
-
 impl RenderOnce for AudioCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         const BARS: usize = 48;
         let m = *cx.ui().metrics();
         let height = m.touch_target * 0.7;
-        let bars = bars(&self.wave, BARS).into_iter().map(|v| {
-            let bar = (height * f32::from(v) / 255.0).max(3.0);
-            div().flex_1().max_w(px(3.0)).h(px(bar)).rounded_full().bg(color(ColorRole::PRIMARY))
+        let bars = bars(&self.wave, BARS);
+        let wave = (!bars.is_empty()).then(|| {
+            Wave::new("wave", self.name.clone(), bars, height)
+                .when_some(self.heard, |wave, heard| wave.heard(heard, self.detail.clone()))
+                .when_some(self.on_seek, |wave, f| wave.on_seek(move |at, window, cx| f(at, window, cx)))
         });
-        let bars: Vec<_> = bars.collect();
-        let mut play = IconBtn::new("open", Glyph::Play, self.hint).tone(crate::base::Tone::Filled);
+        let mut play = IconBtn::new("open", self.glyph, self.hint).tone(crate::base::Tone::Filled);
         if let Some(f) = self.on_open {
             play = play.on_click(f);
         }
@@ -434,12 +454,9 @@ impl RenderOnce for AudioCard {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .map(|d| {
-                        if bars.is_empty() {
-                            d.child(div().truncate().type_scale(Type::Label).child(self.name))
-                        } else {
-                            d.child(div().flex().items_center().gap(px(2.0)).h(px(height)).children(bars))
-                        }
+                    .map(|d| match wave {
+                        None => d.child(div().truncate().type_scale(Type::Label).child(self.name)),
+                        Some(wave) => d.child(div().flex().w_full().h(px(height)).child(wave)),
                     })
                     .child(
                         div()
@@ -811,15 +828,8 @@ impl RenderOnce for Poll {
 
 #[cfg(test)]
 mod tests {
-    use super::{Glyph, bars, fitted, glyph_for, grid_rows};
+    use super::{Glyph, fitted, glyph_for, grid_rows};
     use gpui_kit::{px, size};
-
-    #[test]
-    fn waves_have_as_many_bars_as_asked() {
-        assert_eq!(bars(&[1, 9, 2, 3], 2), [9, 3]);
-        assert_eq!(bars(&[1, 2], 4), [1, 1, 2, 2]);
-        assert!(bars(&[], 4).is_empty());
-    }
 
     #[test]
     fn grids_hold_every_image() {

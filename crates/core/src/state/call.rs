@@ -115,7 +115,7 @@ impl State {
             return blocked.then_some(CallEnd::CannotCall);
         }
         let Some(guild) = instance.guild_of(channel.id) else { return Some(CallEnd::Gone) };
-        let info = guild.channels.get(&channel.id).filter(|c| c.kind == ChannelKind::Voice);
+        let info = guild.channels.get(&channel.id).filter(|c| c.kind.is_voice());
         let Some(info) = info else { return Some(CallEnd::Gone) };
         let allowed = instance.permissions(channel.id);
         if !allowed.contains(Permissions::VIEW_CHANNEL | Permissions::CONNECT) {

@@ -28,8 +28,11 @@ use turbocord_translate::{Failure, Language, State as Pack};
 
 mod accounts;
 mod calls;
+mod live;
 mod panels;
 mod people;
+#[path = "../../../core/tests/calls/pretend.rs"]
+mod pretend;
 
 const PASSWORD: &str = "correct horse battery";
 
@@ -554,7 +557,7 @@ fn picture(name: &str) -> Upload {
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::new(300, 200).write_to(&mut png, image::ImageFormat::Png).unwrap();
     let source = UploadSource::Memory(png.into_inner().into());
-    Upload { filename: name.into(), description: None, source }
+    Upload { filename: name.into(), description: None, voice: None, source }
 }
 
 #[gpui_kit::test]

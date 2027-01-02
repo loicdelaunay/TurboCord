@@ -8,7 +8,10 @@ use super::{
 };
 use crate::{
     bridge::{Batch, follow},
-    calls::{self, Look, PersonView, names_of},
+    calls::{
+        self, Look, PersonView,
+        status::{self, Note},
+    },
     dialogs, flair,
     i18n::{Translate, shell as t},
     images,
@@ -48,6 +51,7 @@ enum RowId {
     Channel(Snowflake),
     /// Someone in a voice channel.
     Voice(Snowflake, Snowflake),
+    Note(Snowflake, Note),
 }
 
 /// The channels of a guild, or the conversations when there is none.
@@ -67,7 +71,15 @@ pub struct Sidebar {
 #[derive(Clone)]
 enum Line {
     Channel(Row),
-    Voice { channel: Snowflake, user: Snowflake },
+    Voice {
+        channel: Snowflake,
+        user: Snowflake,
+    },
+    /// What a voice channel says of itself.
+    Note {
+        channel: Snowflake,
+        note: Note,
+    },
 }
 
 impl Line {
@@ -75,6 +87,7 @@ impl Line {
         match self {
             Self::Channel(row) => RowId::Channel(row.key.id),
             Self::Voice { channel, user } => RowId::Voice(*channel, *user),
+            Self::Note { channel, note } => RowId::Note(*channel, *note),
         }
     }
 }
@@ -164,12 +177,19 @@ fn dropped(moved: Key, on: Key, on_category: bool, after: bool, cx: &mut App) {
     }
 }
 
-/// Who is in a voice channel comes right below it.
+/// What goes on in a voice channel, and who is there, come right below it.
 fn lines(state: &State, guild: Key) -> Vec<Line> {
     let people = |channel: Key| {
         let voice = state.channel(channel).is_some_and(|c| c.kind.is_voice());
-        let here = if voice { names_of(state, channel) } else { Vec::new() };
-        here.into_iter().map(move |user| Line::Voice { channel: channel.id, user })
+        let (before, here, after) = if voice {
+            let (before, after) = status::notes(state, channel);
+            (before, status::people(state, channel), after)
+        } else {
+            (None, Vec::new(), None)
+        };
+        let note = move |note| Line::Note { channel: channel.id, note };
+        let here = here.into_iter().map(move |user| Line::Voice { channel: channel.id, user });
+        before.map(note).into_iter().chain(here).chain(after.map(note))
     };
     let rows = state.channel_rows(guild, false).into_iter();
     rows.flat_map(|row| std::iter::once(Line::Channel(row)).chain(people(row.key))).collect()
@@ -317,6 +337,7 @@ impl Sidebar {
                         self.people.insert((*channel, *user), view);
                     }
                 }
+                Line::Note { .. } => {}
             }
         }
         cx.notify();
@@ -350,6 +371,10 @@ impl Sidebar {
                 view.update(cx, |view, cx| view.set_look(Look::Line(m.icon), cx));
                 PersonView::cached(&view, cx).into_any_element()
             }
+            Line::Note { channel, note } => match self.guild {
+                Some(guild) => status::line(guild.with(channel), note, m.icon, cx),
+                None => div().into_any_element(),
+            },
         };
         div().w_full().px(px(cx.ui().metrics().gap)).pb(px(1.0)).child(line).into_any_element()
     }

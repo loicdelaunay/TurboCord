@@ -3,8 +3,9 @@
 use super::chat::toggle;
 use crate::{
     bridge::follow,
-    i18n::{Lang, Text, Translate, features, sound as t},
+    i18n::{Lang, Text, Translate, features, live, sound as t},
     overlay,
+    popups::soundboard,
     shared::{AppExt, sleep},
     voice::{
         self, Outside,
@@ -468,6 +469,10 @@ impl Render for Voice {
         let cues = [
             toggle("ring", t::RING, Some(t::RING_DETAIL), settings.ring, |s, on| s.voice.ring = on, cx),
             toggle("cues", t::CUES, Some(t::CUES_DETAIL), settings.cues, |s, on| s.voice.cues = on, cx),
+            SettingRow::new(cx.t(live::SOUNDBOARD_VOLUME))
+                .detail(cx.t(live::SOUNDBOARD_VOLUME_DETAIL))
+                .control(div().flex().w(px(160.0)).child(soundboard::volume(cx)))
+                .into_any_element(),
         ];
         let talking = self.talking(sound, narrow, cx);
         div()

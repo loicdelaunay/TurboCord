@@ -5,6 +5,7 @@ mod arrival;
 mod badge;
 mod call;
 mod expressions;
+mod live;
 mod members;
 mod names;
 mod people;
@@ -22,6 +23,7 @@ pub use arrival::Waiting;
 pub use badge::{Badge, ChannelSettings, Notification, NotificationKind};
 pub use call::{Call, CallEnd, CallStatus, InCall, Sound};
 pub use expressions::{ExpressionRules, Locked};
+pub use live::{MAX_STAGE_TOPIC, MAX_STATUS, NoSoundboard, Part, Stage};
 pub use members::{MemberList, MemberRow};
 pub use people::GuildTag;
 pub(crate) use reading::Reading;
@@ -49,7 +51,7 @@ use std::{
 use turbocord_client::{CloseReason, DropReason, UserSettings};
 use turbocord_model::{
     Channel, ChannelKind, ForumTag, Guild, GuildNotificationSettings, InstanceId, JoinRequest, Key, Member,
-    Permissions, Presence, ReadState, Relationship, RelationshipKind, Snowflake, User, VoiceState,
+    Permissions, Presence, ReadState, Relationship, RelationshipKind, Snowflake, SoundboardSound, User, VoiceState,
     gateway::{Session, VideoLimits},
 };
 use window::{Ghosts, Recent};
@@ -103,6 +105,8 @@ pub struct Instance {
     pub sessions: Vec<Session>,
     /// What the server lets people show, when it says so: see [`Self::video_limits`].
     pub(crate) video_limits: Option<VideoLimits>,
+    /// The sounds of the soundboard that everybody has. `None` until asked, empty without a soundboard.
+    pub sounds: Option<Vec<SoundboardSound>>,
     pub(crate) windows: HashMap<Snowflake, Window>,
     pub(crate) typing: HashMap<Snowflake, Vec<Typist>>,
     /// Guilds as `READY` listed them, until its supplement refers to them.
@@ -157,6 +161,7 @@ impl Instance {
             account: UserSettings::default(),
             sessions: Vec::new(),
             video_limits: None,
+            sounds: None,
             windows: HashMap::new(),
             typing: HashMap::new(),
             order: Vec::new(),
@@ -722,6 +727,7 @@ impl State {
         saved.hide_muted.retain(|k| k.instance != id);
         saved.last_channels.retain(|(k, _)| k.instance != id);
         saved.drafts.retain(|(k, _)| k.instance != id);
+        saved.favourite_sounds.retain(|k| k.instance != id);
         self.settings.notifications.muted_instances.remove(&id);
         self.settings.voice.people.retain(|p| p.person.instance != id);
     }

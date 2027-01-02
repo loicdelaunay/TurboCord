@@ -51,6 +51,7 @@ target/debug/examples/demo call 3180 amelie                   # appelle loic, ju
 target/debug/examples/demo answer 3180 amelie                 # répond à qui l'appelle, après quatre secondes
 target/debug/examples/demo talk 3180 lounge amelie:screen zoe:camera # quelqu'un partage un écran, une autre a une caméra
 target/debug/examples/demo bots 3200                          # des applications, voir plus bas
+target/debug/examples/demo live 3210 3180 table                # le soundboard et une conférence, voir plus bas
 ```
 
 TurboCord Server n'a pas de bots : `demo bots` se fait donc passer pour un serveur qui en a,
@@ -59,6 +60,10 @@ autocollants, chacun répondant par ce qu'il a reçu. Il garde tout en mémoire 
 les routes nécessaires à cet usage : modifier un message y échoue, par exemple. Il remplace
 aussi KLIPY et GIPHY quand `TURBOCORD_DEV_GIFS=http://127.0.0.1:3200` est défini, avec
 n'importe quel texte comme clé.
+
+`demo live` se place devant le serveur d'un autre port et ajoute ce que seul Discord a : un soundboard, et des
+conférences, qui sont les salons vocaux nommés à la fin. Les appels sont réels ; connectez-vous là et donnez
+son port à `talk`. Les tests des appels utilisent le même fichier, `crates/core/tests/calls/pretend.rs`.
 
 `demo talk` met des personnes dans un salon vocal (`lounge`, `table`, qui en accepte trois, ou
 `closed`), chacune avec une voix inventée : les anneaux, la page et le chiffrement se voient sans

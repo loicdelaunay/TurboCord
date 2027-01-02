@@ -6,6 +6,7 @@ use turbocord_client::{Endpoints, Page};
 use turbocord_model::{Event, Message, MessageFlags, MessagePatch, NotificationLevel, Status, gateway::Ready};
 
 mod arrival;
+mod live;
 mod random;
 
 const ONE: InstanceId = InstanceId(1);

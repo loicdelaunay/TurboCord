@@ -1,4 +1,4 @@
-use crate::{Component, Permissions, Snowflake};
+use crate::{Component, Permissions, Snowflake, SoundboardSound, StageInstance};
 use bitflags::bitflags;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -414,6 +414,12 @@ pub struct Guild {
     pub voice_states: Vec<VoiceState>,
     #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
     pub guild_scheduled_events: Vec<ScheduledEvent>,
+    /// The stages that are live.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub stage_instances: Vec<StageInstance>,
+    /// Few servers give them here: see [`crate::Opcode::RequestSoundboardSounds`].
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub soundboard_sounds: Vec<SoundboardSound>,
     /// The tag that its members may show, if it has one.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
     pub profile: Option<GuildIdentity>,
@@ -610,6 +616,9 @@ pub struct Channel {
     pub member_count: u32,
     pub bitrate: Option<u32>,
     pub user_limit: Option<u32>,
+    /// Of a voice channel: a few words below its name. Not every event says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
     /// A conversation started by a stranger, until we accept it.
     #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
     pub is_message_request: bool,
@@ -1205,6 +1214,11 @@ pub mod audit {
     pub const THREAD_CREATE: u32 = 110;
     pub const THREAD_UPDATE: u32 = 111;
     pub const THREAD_DELETE: u32 = 112;
+    pub const SOUND_CREATE: u32 = 130;
+    pub const SOUND_UPDATE: u32 = 131;
+    pub const SOUND_DELETE: u32 = 132;
+    pub const VOICE_STATUS_UPDATE: u32 = 192;
+    pub const VOICE_STATUS_DELETE: u32 = 193;
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]

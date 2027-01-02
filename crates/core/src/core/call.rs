@@ -29,14 +29,14 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 use turbocord_audio::{
-    self as audio, Backend, Controls, Cue, Devices, Encoded, Engine, Host, Levels, Received, Source,
+    self as audio, Backend, Clip, Controls, Cue, Devices, Encoded, Engine, Host, Levels, Received, Source, Track,
 };
 use turbocord_client::voice::{
     self, Access, Options, Reason, Receive, Sender, SoundFrame, SpeakingFlags, Status, Target, VideoFormat, VideoFrame,
     VideoUse, VoiceEvent, VoiceHandle, Want,
 };
 use turbocord_model::{
-    Event, Secret, Snowflake, VoiceState,
+    ChannelKind, Event, Secret, Snowflake, VoiceState,
     gateway::{StreamKey, UpdateVoiceState, VoiceServerUpdate},
     voice::close,
 };
@@ -87,6 +87,10 @@ pub(super) enum Order {
     Engine(u64, audio::Event),
     /// About videos.
     Show(Ask),
+    /// Something to listen to for ourselves, or nothing any more.
+    Listen(Option<Arc<Track>>),
+    /// A sound that someone plays in the call of an instance, and how loud.
+    Effect(InstanceId, Arc<Clip>, f32),
 }
 
 /// What the main gateway of an instance says that matters to a call.
@@ -309,6 +313,7 @@ pub(super) async fn run(inner: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<
         heard: BTreeSet::new(),
         talking: false,
         testing: false,
+        listening: None,
         ringing_until: None,
         shows: Shows::default(),
     };
@@ -376,6 +381,8 @@ pub(super) struct Calls {
     heard: BTreeSet<Snowflake>,
     talking: bool,
     testing: bool,
+    /// What we listen to, apart from the call.
+    listening: Option<Arc<Track>>,
     /// When what rings here has rung for too long.
     ringing_until: Option<Instant>,
     pub(super) shows: Shows,
@@ -611,6 +618,13 @@ impl Calls {
                 }
             }
             Order::Show(ask) => self.show_order(inner, ask),
+            Order::Listen(track) => self.listen(track),
+            Order::Effect(instance, clip, volume) => {
+                let here = self.here.as_ref().is_some_and(|here| here.call.channel.instance == instance);
+                if let Some(sound) = self.sound.as_ref().filter(|_| here) {
+                    sound.engine.effect(clip, volume);
+                }
+            }
         }
     }
 
@@ -622,6 +636,15 @@ impl Calls {
             audio::Event::Speaking { source: None, on } => {
                 if let Some(call) = call {
                     call.speaking = on;
+                }
+            }
+            // Another one may have taken its place since.
+            audio::Event::Listened => {
+                if self.listening.take_if(|track| track.is_over()).is_some()
+                    && let Some(sound) = self.sound.as_mut().filter(|_| self.here.is_none())
+                {
+                    // The speakers still have its last moment.
+                    sound.until = Some(Instant::now() + FAREWELL);
                 }
             }
             // The sound of a screen is not someone who speaks.
@@ -637,6 +660,18 @@ impl Calls {
                     person.speaking = on;
                 }
             }
+        }
+    }
+
+    fn listen(&mut self, track: Option<Arc<Track>>) {
+        let same = |former: &Arc<Track>| track.as_ref().is_some_and(|track| Arc::ptr_eq(former, track));
+        if let Some(former) = self.listening.as_ref().filter(|former| !same(former)) {
+            former.stop();
+        }
+        self.listening = track.filter(|track| !track.is_over());
+        // Without an engine, it is given once there is one.
+        if let Some(sound) = &self.sound {
+            sound.engine.listen(self.listening.clone());
         }
     }
 
@@ -869,8 +904,9 @@ impl Calls {
             pictures: Mutex::default(),
         });
         let (channel, access) = (here.call.channel.id, Access { user, session, token, endpoint });
+        let stage = inner.state.read().channel(here.call.channel).is_some_and(|c| c.kind == ChannelKind::Stage);
         let target = match here.call.guild {
-            Some(guild) => Target::guild(guild.id, channel, access),
+            Some(guild) => Target { stage, ..Target::guild(guild.id, channel, access) },
             None => Target::call(channel, access),
         };
         let options = Options {
@@ -1032,7 +1068,7 @@ impl Calls {
             }
         }
         self.devices.testing = self.testing;
-        if self.here.is_none() && !self.testing && ring.is_none() {
+        if self.here.is_none() && !self.testing && ring.is_none() && self.listening.is_none() {
             // Kept for its last sound, if any.
             if self.sound.as_ref().is_some_and(|sound| sound.until.is_none()) {
                 self.silence(inner);
@@ -1121,6 +1157,7 @@ impl Calls {
         let host = Mouth { number, sender: mouth.clone(), orders: inner.calls.downgrade() };
         match Engine::start((inner.backends)(), settings.clone(), controls, Box::new(host)) {
             Ok(engine) => {
+                engine.listen(self.listening.clone());
                 self.sound = Some(Running {
                     number,
                     engine: Arc::new(engine),
@@ -1136,6 +1173,7 @@ impl Calls {
             Err(error) => {
                 tracing::error!(%error, "no sound engine");
                 self.testing = false;
+                self.listen(None);
                 self.end(inner, Some(CallEnd::NoSound(error)), true);
                 false
             }
@@ -1217,7 +1255,8 @@ fn switches(state: &State, shows: &Shows) -> (bool, bool, bool) {
 
 /// Whether the server lets nobody hear us, and us hear nobody.
 fn silenced(state: &VoiceState) -> (bool, bool) {
-    (state.mute || state.suppress, state.deaf)
+    // On a stage, someone invited to speak has not accepted yet: nobody opens our microphone for us.
+    (state.mute || state.suppress || state.request_to_speak_timestamp.is_some(), state.deaf)
 }
 
 /// Long enough after connecting for those who were there to have been named.

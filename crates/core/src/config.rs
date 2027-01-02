@@ -168,6 +168,8 @@ settings! {
         cues: bool = true,
         /// Rings when someone calls us.
         ring: bool = true,
+        /// How loud the sounds that people play in a call are, from 0 to 2, 1 being as they were made.
+        soundboard: f32 = 1.0,
         /// The people heard otherwise than as they are. Change it with [`Self::hear`].
         people: Vec<PersonSound> = Vec::new(),
     }
@@ -377,6 +379,8 @@ pub struct Saved {
     pub gif_favourites: Vec<GifItem>,
     /// Most recent first.
     pub recent_emojis: Vec<String>,
+    /// Sounds of the soundboard, the last one chosen being the last.
+    pub favourite_sounds: Vec<Key>,
     /// Our microphone and the others, in calls: kept from one to the next. Being deafened mutes too.
     pub muted: bool,
     pub deafened: bool,

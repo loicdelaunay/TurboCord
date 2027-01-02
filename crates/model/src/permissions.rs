@@ -83,6 +83,8 @@ impl Permissions {
         .union(Self::USE_APPLICATION_COMMANDS)
         .union(Self::CREATE_PUBLIC_THREADS)
         .union(Self::SEND_MESSAGES_IN_THREADS)
+        .union(Self::SEND_VOICE_MESSAGES)
+        .union(Self::SET_VOICE_CHANNEL_STATUS)
         .union(Self::SEND_POLLS);
 
     /// Guild-wide permissions of a member, before any channel overwrite.

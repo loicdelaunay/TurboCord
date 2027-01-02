@@ -3,6 +3,7 @@
 use super::{Drawer, members, sidebar::channel_icon, with_shell};
 use crate::{
     bridge::follow,
+    calls::status,
     dialogs,
     i18n::{Translate, calls, shell as t},
     images, menus, overlay,
@@ -217,7 +218,10 @@ fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown 
         ChannelKind::GroupDm => Leading::Person(images::conversation(instance, channel, side), None),
         kind => Leading::Icon(channel_icon(kind).glyph()),
     };
-    let topic = channel.topic.as_deref().map(|t| markup::plain(state, key, t)).filter(|t| !t.is_empty());
+    // What goes on in a voice channel now says more than what it is for.
+    let words = status::words(state, key);
+    let topic =
+        words.as_deref().or(channel.topic.as_deref()).map(|t| markup::plain(state, key, t)).filter(|t| !t.is_empty());
     Shown {
         channel: Some(key),
         leading,

@@ -4,7 +4,9 @@
 //! These tests take the time that the sound takes. Their limits are wide: the narrow ones are in
 //! `turbocord-audio`, with a simulated clock.
 
+mod live;
 mod network;
+mod pretend;
 mod private;
 mod shows;
 

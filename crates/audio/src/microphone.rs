@@ -245,6 +245,16 @@ impl Microphone {
         self.waiting = waiting;
     }
 
+    /// Only cleans what is ready, for a recording: silences are part of it.
+    pub fn only_clean(&mut self, give: &mut dyn FnMut(&[f32; BLOCK])) {
+        let waiting = std::mem::take(&mut self.waiting);
+        let (blocks, rest) = waiting.as_chunks::<BLOCK>();
+        for block in blocks {
+            give(&self.clean(*block));
+        }
+        self.waiting.extend(rest);
+    }
+
     fn clean(&mut self, mut block: [f32; BLOCK]) -> [f32; BLOCK] {
         if let Some(echo) = &mut self.echo {
             let source = block;

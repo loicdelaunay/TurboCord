@@ -313,7 +313,9 @@ impl Row {
             _ => row = row.on_menu(move |at, window, cx| menus::message::open(channel, id, at, window, cx)),
         }
         if live {
-            let (mine, can_send) = (known.mine, known.permissions.contains(Permissions::SEND_MESSAGES));
+            // The first button edits ours, and answers what cannot be edited.
+            let mine = known.mine && !message.flags.contains(MessageFlags::IS_VOICE_MESSAGE);
+            let can_send = known.permissions.contains(Permissions::SEND_MESSAGES);
             let translated = translate::offered(channel, message, cx);
             row = row.toolbar(move |cx| toolbar(channel, id, mine, can_react, can_send, translated, cx));
         }

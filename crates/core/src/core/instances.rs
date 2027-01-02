@@ -37,6 +37,9 @@ pub(super) struct Link {
     asked: HashSet<(Snowflake, Snowflake)>,
     /// Commands by guild or private conversation.
     pub commands: HashMap<Snowflake, Arc<AppCommandIndex>>,
+    /// What was asked in this session: the sounds, and the statuses of the channels of some guilds.
+    pub sounds_asked: bool,
+    pub statuses_asked: HashSet<Snowflake>,
 }
 
 /// A login under way, on one server.
@@ -409,6 +412,8 @@ impl Inner {
             subscribed: HashSet::new(),
             asked: HashSet::new(),
             commands: HashMap::new(),
+            sounds_asked: false,
+            statuses_asked: HashSet::new(),
         };
         links.insert(id, link);
         drop(links);
@@ -457,6 +462,7 @@ impl Inner {
 
     /// Replaces the subscriptions of an instance by these.
     pub(super) fn subscribe(&self, id: InstanceId, wanted: HashMap<Snowflake, GuildSubscription>) {
+        self.ask_statuses(id, wanted.keys().copied());
         let mut links = self.links.lock();
         let Some(link) = links.get_mut(&id) else { return };
         link.subscribed.retain(|guild| {
@@ -552,6 +558,10 @@ impl Inner {
         };
         match event {
             Event::Ready(ready) => {
+                let sounds = self.links.lock().get_mut(&id).is_some_and(|link| {
+                    link.statuses_asked.clear();
+                    std::mem::take(&mut link.sounds_asked)
+                });
                 let official = self.state.read().instance(id).is_some_and(|i| i.config.endpoints.quirks.official);
                 // The long part, done while the interface can still read.
                 let ready = Prepared::new(*ready, official);
@@ -559,7 +569,12 @@ impl Inner {
                 self.read_again(id);
                 self.show_status(id);
                 self.disk.changed(File::Config);
+                // They may have changed meanwhile.
+                if sounds {
+                    Core(self.clone()).load_sounds(id);
+                }
             }
+            Event::VoiceEffect(effect) => self.hear_effect(id, &effect),
             Event::MessageDelete(m) => self.deleted(Key::new(id, m.channel_id), &[m.id]),
             Event::MessageDeleteBulk(m) => self.deleted(Key::new(id, m.channel_id), &m.ids),
             Event::MessageUpdate(patch) => {

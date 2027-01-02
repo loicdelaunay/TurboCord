@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use turbocord_audio::synthetic::{Ear, Synthetic};
 use turbocord_audio::{
-    Activation, Backend, Controls, Cue, DeviceState, Encoded, Engine, Error, Event, Host, Playback, Received, Ring,
-    Settings, Source,
+    Activation, Backend, Clip, Controls, Cue, DeviceState, Encoded, Engine, Error, Event, Host, Playback, Received,
+    Recorder, Ring, Settings, Source, Track,
 };
 
 /// The tone of each person, far enough from the others and their multiples.
@@ -542,4 +542,71 @@ fn only_the_key_opens_the_microphone() {
 
 fn keyed_off() -> Settings {
     Synthetic::settings()
+}
+
+/// Two seconds of a tone, as a voice message.
+fn recorded(tone: f32) -> Arc<Clip> {
+    let (devices, _ear) = Synthetic::new(Some(tone));
+    let recorder = Recorder::start(Box::new(devices), &Synthetic::settings(), Duration::from_secs(2)).unwrap();
+    wait("the end", Duration::from_secs(20), || recorder.progress(0).duration >= Duration::from_secs(2));
+    Clip::read(&recorder.finish().unwrap().file, Duration::from_secs(60)).unwrap()
+}
+
+#[test]
+fn sounds_of_the_soundboard_follow_deafening_and_what_one_listens_to_does_not() {
+    let _turn = turn();
+    let (clip, short) = (recorded(1000.0), Duration::from_millis(300));
+    let person = Person::new(0, None, None, Synthetic::settings());
+    wait("the speakers", Duration::from_secs(3), || person.ear.open().1);
+    person.engine.effect(clip.clone(), 0.5);
+    wait("the sound", Duration::from_secs(3), || person.ear.level(1000.0, short) > LEVEL - 8.0);
+    listen(&person, Duration::from_millis(300));
+    let level = person.ear.level(1000.0, short);
+    assert!((level - LEVEL + 6.02).abs() < 1.5, "half as strong: {level}");
+
+    // Deafened, it stops at once, and another one is not even kept for later.
+    let deaf = Controls { muted: true, deafened: true, ..Default::default() };
+    person.engine.control(deaf);
+    wait("silence", Duration::from_secs(3), || !person.ear.open().1);
+    person.engine.effect(clip.clone(), 1.0);
+    thread::sleep(short);
+    assert!(!person.ear.open().1);
+
+    // What we want to listen to is heard all the same, and only opens the speakers meanwhile.
+    let track = Track::new(clip.clone());
+    person.engine.listen(Some(track.clone()));
+    wait("the message", Duration::from_secs(3), || person.ear.level(1000.0, short) > LEVEL - 1.0);
+    track.pause(true);
+    person.engine.listen(Some(track.clone()));
+    wait("a pause", Duration::from_secs(3), || !person.ear.open().1);
+    assert!(!track.is_over() && !person.events().contains(&Event::Listened));
+    track.go_to(Duration::from_millis(1700));
+    track.pause(false);
+    person.engine.listen(Some(track.clone()));
+    wait("the end", Duration::from_secs(5), || person.events().contains(&Event::Listened));
+    assert!(track.is_over());
+    assert_eq!(track.position(), clip.duration());
+    wait("the speakers", Duration::from_secs(3), || !person.ear.open().1);
+
+    // Another one takes its place, and giving nothing stops it.
+    let (first, second) = (Track::new(clip.clone()), Track::new(clip));
+    person.engine.listen(Some(first.clone()));
+    person.engine.listen(Some(second.clone()));
+    wait("another one", Duration::from_secs(3), || first.is_over());
+    assert!(!second.is_over());
+    person.engine.listen(None);
+    wait("nothing", Duration::from_secs(3), || second.is_over());
+}
+
+#[test]
+fn what_nobody_can_play_is_over_soon() {
+    let _turn = turn();
+    let clip = recorded(1000.0);
+    let person = Person::new(0, None, None, Synthetic::settings());
+    person.engine.control(Controls { deafened: true, ..Default::default() });
+    person.ear.unplug(true);
+    let track = Track::new(clip);
+    person.engine.listen(Some(track.clone()));
+    wait("the end", Duration::from_secs(10), || track.is_over());
+    assert_eq!(track.problem(), Some(Error::NoDevice));
 }

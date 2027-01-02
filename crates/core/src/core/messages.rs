@@ -72,6 +72,7 @@ impl Outgoing {
         message.poll.clone_from(&self.poll);
         message.flags.set(MessageFlags::SUPPRESS_NOTIFICATIONS, self.silent);
         message.flags.set(MessageFlags::SUPPRESS_EMBEDS, self.no_embeds);
+        message.flags |= self.flags();
         message
     }
 
@@ -85,6 +86,8 @@ impl Outgoing {
                 UploadSource::Memory(bytes) => bytes.len() as u64,
                 UploadSource::File(_) => 0,
             },
+            duration_secs: upload.voice.as_ref().map(|voice| voice.duration_secs),
+            waveform: upload.voice.as_ref().map(|voice| voice.waveform.clone()),
             ..Default::default()
         };
         Message {
@@ -100,6 +103,7 @@ impl Outgoing {
             }),
             referenced_message: replied.map(Box::new),
             nonce: Some(nonce.to_owned()),
+            flags: self.flags(),
             ..Default::default()
         }
     }

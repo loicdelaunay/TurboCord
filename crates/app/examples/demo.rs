@@ -10,6 +10,7 @@
 //! cargo run -p turbocord --example demo -- answer 3080 amelie       # answers whoever calls her
 //! cargo run -p turbocord --example demo -- talk 3080 lounge amelie:screen zoe:camera   # with something to see
 //! cargo run -p turbocord --example demo -- bots 3090      # pretends to have applications
+//! cargo run -p turbocord --example demo -- live 3085 3080 table   # the server of 3080, with a soundboard, and a stage
 //! ```
 //!
 //! Every account has the password `turbocord`. The server slows down whoever logs
@@ -22,6 +23,8 @@ mod bots;
 mod manage;
 #[path = "demo/people.rs"]
 mod people;
+#[path = "../../core/tests/calls/pretend.rs"]
+mod pretend;
 #[path = "demo/show.rs"]
 mod show;
 #[path = "demo/talk.rs"]
@@ -29,6 +32,7 @@ mod talk;
 
 use anyhow::{Context, Result, bail};
 use image::{ImageFormat, Rgb, RgbImage};
+use serde_json::json;
 use std::{
     collections::HashMap,
     io::Cursor,
@@ -67,6 +71,7 @@ async fn main() -> Result<()> {
             leave(&left(port, "tokens"), std::iter::once(format!("loic {}", bots::TOKEN)))?;
             bots::serve(port.parse()?).await
         }
+        ["live", port, server, ref stages @ ..] => live(port, server, stages).await,
         ["say", port, person, channel, ref words @ ..] => {
             let rest = known(port, person).await?;
             let channel = find(&rest, channel).await?;
@@ -81,7 +86,7 @@ async fn main() -> Result<()> {
         ["call", port, person, ref channel @ ..] => talk::call(port, person, channel.first().copied()).await,
         ["answer", port, person] => talk::answer(port, person).await,
         _ => bail!(
-            "usage: demo serve PORT NAME [FOLDER] | bots PORT | say PORT PERSON CHANNEL TEXT | type PORT PERSON CHANNEL \
+            "usage: demo serve PORT NAME [FOLDER] | bots PORT | live PORT SERVER [STAGE…] | say PORT PERSON CHANNEL TEXT | type PORT PERSON CHANNEL \
              | talk PORT CHANNEL PERSON… | call PORT PERSON [GROUP] | answer PORT PERSON, where a person may show \
              something: zoe:screen, zoe:camera, zoe:screen:camera"
         ),
@@ -154,6 +159,35 @@ async fn serve(port: u16, name: &str, folder: Option<PathBuf>) -> Result<()> {
     running.await?
 }
 
+/// Stands in front of the server of another port, with what only Discord has: the soundboard, and
+/// stages, which are voice channels there. Log in there as on the other one.
+async fn live(port: &str, server: &str, stages: &[&str]) -> Result<()> {
+    std::fs::copy(left(server, "tokens"), left(port, "tokens")).context("is the demo server running?")?;
+    std::fs::copy(left(server, "channels"), left(port, "channels"))?;
+    let pretend = pretend::Pretend::start(server.parse()?, port.parse()?).await;
+    let rest = known(server, "loic").await?;
+    for stage in stages {
+        pretend.stage(&find(&rest, stage).await?.to_string());
+    }
+    let named = |(i, (name, emoji)): (usize, (&str, &str))| json!({ "sound_id": (500 + i).to_string(), "name": name, "emoji_name": emoji, "volume": 1.0, "available": true });
+    let here = [
+        ("Horn of victory", "📯"),
+        ("Coffee is ready", "☕"),
+        ("Applause", "👏"),
+        ("It works on my machine", "💻"),
+        ("Bruh", "😐"),
+    ];
+    let sounds = here.into_iter().enumerate().map(named).collect();
+    let theirs = json!([{ "sound_id": "600", "name": "From elsewhere", "emoji_name": "🛸", "volume": 1.0 }]);
+    for (channel, sounds) in [("lounge", sounds), ("elsewhere", theirs)] {
+        let guild = rest.channel(find(&rest, channel).await?).await?.guild_id.context("not a server")?;
+        pretend.sounds(&guild.to_string(), sounds);
+    }
+    println!("ready on http://127.0.0.1:{}", pretend.port);
+    tokio::signal::ctrl_c().await?;
+    Ok(())
+}
+
 /// A landscape, different for each seed.
 fn picture(seed: u32, width: u32, height: u32) -> Vec<u8> {
     let hue = |h: f32, l: f32| {
@@ -179,7 +213,7 @@ fn picture(seed: u32, width: u32, height: u32) -> Vec<u8> {
 }
 
 fn file(name: &str, bytes: Vec<u8>) -> Upload {
-    Upload { source: UploadSource::Memory(bytes.into()), filename: name.to_owned(), description: None }
+    Upload { source: UploadSource::Memory(bytes.into()), filename: name.to_owned(), description: None, voice: None }
 }
 
 fn unicode(emoji: &str) -> Emoji {
@@ -383,6 +417,7 @@ async fn seed(port: &str, server: &str) -> Result<HashMap<String, Snowflake>> {
         let first = other.system_channel_id.context("a guild starts with a channel")?;
         let code = people["amelie"].create_invite(first, &NewInvite::default()).await?.code;
         loic.accept_invite(&code, None).await?;
+        channels.insert("elsewhere".into(), first);
         say("amelie", first, &format!("Welcome to {name}, on {server}!")).await?;
     }
     for person in ["amelie", "omar", "kenji"] {

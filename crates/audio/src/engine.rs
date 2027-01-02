@@ -1,5 +1,5 @@
 use crate::run::{self, Shared};
-use crate::{Backend, DeviceId, Error, Result};
+use crate::{Backend, Clip, DeviceId, Error, Result, Track};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Weak};
 
@@ -122,6 +122,8 @@ pub enum Event {
         source: Option<Source>,
         on: bool,
     },
+    /// What was given to [`Engine::listen`] is over, by itself or not.
+    Listened,
 }
 
 /// The engine opens a device again by itself after a failure, and says when it works.
@@ -228,6 +230,25 @@ impl Engine {
 
     pub fn play(&self, cue: Cue) {
         self.shared.order(|orders| orders.cues.push(cue));
+    }
+
+    /// Plays a sound of someone in the call, from 0 to [`crate::MAX_VOLUME`]. Not while deafened.
+    pub fn effect(&self, clip: Arc<Clip>, volume: f32) {
+        self.shared.order(|orders| orders.effects.push((clip, volume)));
+    }
+
+    /// Lets us listen to something, deafened or not, instead of the former one. To be called again
+    /// when the track was paused, moved or stopped.
+    pub fn listen(&self, track: Option<Arc<Track>>) {
+        self.shared.order(|orders| {
+            // One that the engine has not even heard of.
+            let former = orders.listen.take().flatten();
+            let same = |former: &Arc<Track>| track.as_ref().is_some_and(|track| Arc::ptr_eq(track, former));
+            if let Some(former) = former.filter(|former| !same(former)) {
+                former.stop();
+            }
+            orders.listen = Some(track);
+        });
     }
 }
 

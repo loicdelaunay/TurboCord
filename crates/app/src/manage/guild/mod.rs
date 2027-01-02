@@ -20,6 +20,7 @@ mod rules;
 mod rules_question;
 mod safety;
 pub mod served;
+mod sounds;
 mod stickers;
 mod templates;
 
@@ -30,7 +31,7 @@ pub use safety::option;
 
 use super::{draft, invites, screen, screen::Source, webhooks};
 use crate::{
-    i18n::{Text, Translate, admin as at, manage as t},
+    i18n::{Text, Translate, admin as at, live, manage as t},
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
@@ -45,6 +46,7 @@ pub enum Page {
     Overview,
     Emojis,
     Stickers,
+    Sounds,
     Members,
     Roles,
     Invites,
@@ -67,6 +69,7 @@ impl screen::Page for Page {
             Self::Overview => "overview",
             Self::Emojis => "emojis",
             Self::Stickers => "stickers",
+            Self::Sounds => "sounds",
             Self::Members => "members",
             Self::Roles => "roles",
             Self::Invites => "invites",
@@ -89,6 +92,7 @@ impl screen::Page for Page {
             Self::Overview => (t::OVERVIEW, Glyph::Info),
             Self::Emojis => (t::EMOJIS, Glyph::Emoji),
             Self::Stickers => (t::STICKERS, Glyph::Sticker),
+            Self::Sounds => (live::SOUNDS, Glyph::Soundboard),
             Self::Members => (t::MEMBERS, Glyph::Members),
             Self::Roles => (t::ROLES, Glyph::Badge),
             Self::Invites => (t::INVITES, Glyph::PersonAdd),
@@ -139,13 +143,20 @@ pub fn is_official(guild: Key, cx: &App) -> bool {
 }
 
 /// The pages someone with these permissions has something to do in.
-fn pages(permissions: P, owns: bool, offers: Offers) -> Vec<(Option<Text>, Vec<Page>)> {
+fn pages(permissions: P, owns: bool, sounds: bool, offers: Offers) -> Vec<(Option<Text>, Vec<Page>)> {
     let can = |p| permissions.contains(p);
     let page = |shown: bool, page| shown.then_some(page);
     let expressions = permissions.intersects(P::MANAGE_EXPRESSIONS | P::CREATE_EXPRESSIONS);
     let sections = [
         (None, vec![page(can(P::MANAGE_GUILD), Page::Overview)]),
-        (Some(t::EXPRESSIONS), vec![page(expressions, Page::Emojis), page(expressions, Page::Stickers)]),
+        (
+            Some(t::EXPRESSIONS),
+            vec![
+                page(expressions, Page::Emojis),
+                page(expressions, Page::Stickers),
+                page(expressions && sounds, Page::Sounds),
+            ],
+        ),
         (
             Some(t::PEOPLE),
             vec![
@@ -186,7 +197,7 @@ fn pages(permissions: P, owns: bool, offers: Offers) -> Vec<(Option<Text>, Vec<P
 }
 
 fn shown(guild: Key, cx: &App) -> Vec<(Option<Text>, Vec<Page>)> {
-    pages(permissions(guild, cx), owns(guild, cx), served::offers(guild, cx))
+    pages(permissions(guild, cx), owns(guild, cx), sounds::applies(guild, cx), served::offers(guild, cx))
 }
 
 /// Whether there is anything to manage, for the entry of the menu.
@@ -241,6 +252,7 @@ fn view(guild: Key, page: Page, window: &mut Window, cx: &mut App) -> Option<Any
         Page::Overview => cx.new(|cx| overview::Overview::new(guild, window, cx)).into(),
         Page::Emojis => cx.new(|cx| emojis::Emojis::new(guild, cx)).into(),
         Page::Stickers => cx.new(|cx| stickers::Stickers::new(guild, cx)).into(),
+        Page::Sounds => cx.new(|cx| sounds::Sounds::new(guild, cx)).into(),
         Page::Members => cx.new(|cx| members::Members::new(guild, window, cx)).into(),
         Page::Roles => cx.new(|cx| roles::Roles::new(guild, window, cx)).into(),
         Page::Invites => cx.new(|cx| invites::Invites::new(guild, None, window, cx)).into(),
@@ -268,7 +280,7 @@ mod tests {
     #[test]
     fn only_what_is_allowed_is_shown() {
         let all = |permissions, owns| -> Vec<Page> {
-            pages(permissions, owns, Offers::default()).into_iter().flat_map(|(_, pages)| pages).collect()
+            pages(permissions, owns, false, Offers::default()).into_iter().flat_map(|(_, pages)| pages).collect()
         };
         assert!(all(P::SEND_MESSAGES | P::VIEW_CHANNEL, false).is_empty());
         assert_eq!(all(P::BAN_MEMBERS, false), [Page::Members, Page::Bans]);
@@ -276,6 +288,10 @@ mod tests {
         assert_eq!(all(P::VIEW_AUDIT_LOG, false), [Page::Audit]);
         assert_eq!(all(P::all(), true).len(), 12);
         assert!(!all(P::all(), false).contains(&Page::Delete));
+        let sounds = |allowed| {
+            pages(allowed, false, true, Offers::default()).into_iter().any(|(_, all)| all.contains(&Page::Sounds))
+        };
+        assert!(sounds(P::CREATE_EXPRESSIONS) && !sounds(P::MANAGE_GUILD));
     }
 
     #[test]
@@ -285,7 +301,7 @@ mod tests {
                 let theirs = [Page::AutoMod, Page::Onboarding, Page::Rules, Page::Integrations, Page::Template];
                 theirs.contains(p)
             };
-            pages(permissions, true, offers).into_iter().flat_map(|(_, pages)| pages).filter(own).collect()
+            pages(permissions, true, false, offers).into_iter().flat_map(|(_, pages)| pages).filter(own).collect()
         };
         assert!(with(P::all(), Offers::default()).is_empty());
         assert_eq!(with(P::all(), Offers::ALL).len(), 5);

@@ -42,6 +42,7 @@ async fn list(State(app): State<Arc<App>>, me: Login, P(id): P<Snowflake>) -> Re
         let guild = cx.guild_of(me.user, id)?;
         let mut channels = store::guild_channels(cx, id)?;
         channels.retain(|c| guild.can_see(me.user, c.id));
+        cx.app.hub.write_statuses(&mut channels);
         Ok(Json(channels))
     })
     .await
