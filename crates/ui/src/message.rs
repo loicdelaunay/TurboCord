@@ -62,6 +62,7 @@ pub struct MessageRow {
     focused: bool,
     state: MessageState,
     deleted_note: Option<SharedString>,
+    deleted_quietly: bool,
     reply: Option<ReplyPreview>,
     children: Vec<AnyElement>,
     toolbar: Option<Buttons>,
@@ -98,6 +99,7 @@ impl MessageRow {
             focused: false,
             state: MessageState::Normal,
             deleted_note: None,
+            deleted_quietly: false,
             reply: None,
             children: Vec::new(),
             toolbar: None,
@@ -172,6 +174,12 @@ impl MessageRow {
     /// What to say under a deleted message, instead of just that.
     pub fn deleted_note(mut self, note: Option<SharedString>) -> Self {
         self.deleted_note = note;
+        self
+    }
+
+    /// Only its colour tells that it was deleted: when is said elsewhere.
+    pub fn deleted_quietly(mut self, quietly: bool) -> Self {
+        self.deleted_quietly = quietly;
         self
     }
 
@@ -305,6 +313,7 @@ impl RenderOnce for MessageRow {
                     ),
                 ),
             ),
+            MessageState::Deleted if self.deleted_quietly => None,
             MessageState::Deleted => {
                 let text = self.deleted_note.unwrap_or_else(|| cx.tr(Label::Deleted));
                 Some(status_line(Glyph::Delete, text, color(ColorRole::ERROR).into(), None))

@@ -2,6 +2,7 @@
 
 use super::{
     content::Content,
+    past,
     rows::{Row, RowKey},
     system,
 };
@@ -20,7 +21,7 @@ use std::{
     rc::Rc,
 };
 use turbocord_core::{
-    Key, Snowflake, State, clock, markup,
+    EditsShown, Key, Snowflake, State, clock, markup,
     state::{Delivery, Item, SendFailure},
 };
 use turbocord_model::{Channel, Message, MessageFlags, MessageKind, Permissions, Poll as KnownPoll};
@@ -270,10 +271,30 @@ impl Row {
         let note = shown::note(channel.with(id), state == MessageState::Deleted, cx);
         let (deleted_note, lines) = note.map(|n| (n.badge, n.lines)).unwrap_or_default();
         // What we remember by ourselves, without any plugin.
-        let when_deleted = self.item.deleted_at.filter(|_| deleted_note.is_none());
-        let when_deleted = when_deleted.map(|at| t::deleted_at(lang, format::clock(lang, &format::local(at))).into());
+        let (edits, on_hover) =
+            cx.core().read(|s| (s.settings.features.edits_shown, s.settings.features.deletion_on_hover));
+        let when_deleted = self.item.deleted_at.filter(|_| deleted_note.is_none()).map(|at| past::deleted(at, lang));
+        // Without anything to put the pointer on, it is said all the same.
+        let on_hover = on_hover && !parts.is_empty();
+        let below = edits == EditsShown::Below || parts.is_empty();
+        let inline = (edits == EditsShown::Inline && around.content.has_text())
+            .then(|| cx.core().read(|s| past::inline(s, channel, &self.item, cx.t(t::EDITED))))
+            .flatten();
+        // Too long to be compared.
+        let below = below || edits == EditsShown::Inline && inline.is_none();
+        if let Some(text) = inline {
+            parts[0] = text;
+        }
+        if !parts.is_empty() {
+            let first = parts.remove(0);
+            let when = when_deleted.clone().filter(|_| on_hover);
+            parts.insert(0, past::hover(first, when, &self.item, edits == EditsShown::Hover, lang));
+        }
+        if below {
+            parts.extend(self.item.edits.iter().map(|edit| shown::former(&edit.content, Some(edit.until), lang)));
+        }
+        let quiet = on_hover && deleted_note.is_none();
         let deleted_note = deleted_note.or(when_deleted);
-        parts.extend(self.item.edits.iter().map(|edit| shown::former(&edit.content, Some(edit.until), lang)));
         parts.extend(lines);
         let live = sent && !ephemeral && state == MessageState::Normal;
         let mut row = MessageRow::new(number(&self.key), known.author.name, when, full_time)
@@ -289,6 +310,7 @@ impl Row {
             .focused(around.focused)
             .state(state)
             .deleted_note(deleted_note)
+            .deleted_quietly(quiet)
             .reply(known.reply)
             .children(parts);
         if is_person {

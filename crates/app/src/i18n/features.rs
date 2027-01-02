@@ -15,6 +15,13 @@ texts! {
     KEEP_DELETED_DETAIL = "In red, with the time of the deletion. Only those received while TurboCord was running, in memory: nothing is written on the disk, and all of them go when it quits." | "En rouge, avec l’heure de suppression. Seulement ceux reçus pendant que TurboCord tournait, en mémoire : rien n’est écrit sur le disque, et tout part quand il se ferme.";
     KEEP_EDITS = "Show former versions of edited messages" | "Afficher les anciennes versions des messages modifiés";
     KEEP_EDITS_DETAIL = "Under the message, with the time of each change." | "Sous le message, avec l’heure de chaque changement.";
+    EDITS_SHOWN = "Where to see former versions" | "Où voir les anciennes versions";
+    EDITS_SHOWN_DETAIL = "In the text: what was removed is struck out, what was added is highlighted." | "Dans le texte : ce qui a été retiré est barré, ce qui a été ajouté est surligné.";
+    EDITS_BELOW = "Below the message" | "Sous le message";
+    EDITS_INLINE = "In the text" | "Dans le texte";
+    EDITS_HOVER = "Under the pointer" | "Au survol";
+    DELETION_HOVER = "Time of deletion under the pointer only" | "Heure de suppression seulement au survol";
+    DELETION_HOVER_DETAIL = "The message stays red. Otherwise, the time is always written below it." | "Le message reste en rouge. Sinon, l’heure est toujours écrite dessous.";
     KEEP_OWN = "My messages too" | "Mes messages aussi";
     KEEP_OWN_DETAIL = "Only you see them: for the others, they are deleted." | "Vous seul les voyez : pour les autres, ils sont supprimés.";
     KEEP_BOTS = "Those of bots too" | "Ceux des bots aussi";

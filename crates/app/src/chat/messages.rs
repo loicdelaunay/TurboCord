@@ -24,7 +24,7 @@ use std::{
     time::Duration,
 };
 use turbocord_core::{
-    Change, ChatSettings, Key, PaneId, Snowflake,
+    Change, ChatSettings, EditsShown, Key, PaneId, Snowflake, State,
     state::{Item, LoadFailure},
 };
 use turbocord_model::{ChannelKind, MessageFlags, MessageKind};
@@ -108,10 +108,16 @@ pub struct Messages {
     /// Messages of blocked people the user wanted to see.
     unfolded: HashSet<Snowflake>,
     wanted_chat: ChatSettings,
+    /// How the past of messages is shown, which changes their height.
+    past: (EditsShown, bool),
     /// What the heights were measured with.
     measured: Option<(Metrics, crate::i18n::Lang, f32)>,
     _subscriptions: [Subscription; 4],
     _translated: Option<Subscription>,
+}
+
+fn past(state: &State) -> (EditsShown, bool) {
+    (state.settings.features.edits_shown, state.settings.features.deletion_on_hover)
 }
 
 impl Messages {
@@ -157,6 +163,7 @@ impl Messages {
             focus,
             unfolded: HashSet::new(),
             wanted_chat: cx.core().read(|s| s.settings.chat.clone()),
+            past: cx.core().read(past),
             measured: None,
             _subscriptions: subscriptions,
             _translated: translate::shared(cx).map(|t| cx.subscribe(&t, Self::translated)),
@@ -174,6 +181,11 @@ impl Messages {
             self.parsed.clear();
             self.rows.list.remeasure();
             return self.refresh(cx);
+        }
+        let now = cx.core().read(past);
+        if std::mem::replace(&mut self.past, now) != now {
+            self.rows.list.remeasure();
+            cx.notify();
         }
         if messages || batch.has(Change::Relationships) {
             self.refresh(cx);

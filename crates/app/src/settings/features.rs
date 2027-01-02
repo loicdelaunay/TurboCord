@@ -4,12 +4,12 @@ use super::{chat::toggle, translator::TranslatorSettings};
 use crate::{
     bridge::follow,
     games::Games,
-    i18n::{Translate, calls, features as t, people},
+    i18n::{Text, Translate, calls, features as t, people},
     player,
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
-use turbocord_core::Change;
+use turbocord_core::{Change, EditsShown};
 use turbocord_ui::{
     UiExt,
     controls::{Emphasis, button, segmented, switch},
@@ -43,6 +43,25 @@ impl Features {
         let decorations = cx.core().read(|s| s.settings.features.decorations);
         Self { decorations, translator: cx.new(TranslatorSettings::new), games, _games: told, _follow: follow }
     }
+}
+
+const EDITS: [(&str, Text, EditsShown); 3] = [
+    ("below", t::EDITS_BELOW, EditsShown::Below),
+    ("inline", t::EDITS_INLINE, EditsShown::Inline),
+    ("hover", t::EDITS_HOVER, EditsShown::Hover),
+];
+
+fn edits_shown(chosen: EditsShown, cx: &App) -> AnyElement {
+    let selected = EDITS.iter().find(|(.., look)| *look == chosen).map_or("below", |(name, ..)| *name);
+    let options = EDITS.iter().map(|(name, label, _)| (SharedString::from(*name), cx.t(*label))).collect::<Vec<_>>();
+    let set = |name: &SharedString, _: &mut Window, cx: &mut App| {
+        if let Some((.., look)) = EDITS.iter().find(|(known, ..)| *known == name.as_ref()) {
+            cx.core().update_settings(|s| s.features.edits_shown = *look);
+        }
+    };
+    let choice = segmented("edits-shown", cx.t(t::EDITS_SHOWN), options, selected, set, cx);
+    let row = SettingRow::new(cx.t(t::EDITS_SHOWN)).detail(cx.t(t::EDITS_SHOWN_DETAIL)).below();
+    row.control(choice).into_any_element()
 }
 
 /// How many deleted messages to keep.
@@ -87,10 +106,14 @@ impl Render for Features {
         if on.translator {
             reading.push(feature!(translate_all, TRANSLATE_ALL, TRANSLATE_ALL_DETAIL));
         }
-        let mut past = vec![
-            feature!(keep_deleted, KEEP_DELETED, KEEP_DELETED_DETAIL),
-            feature!(keep_edits, KEEP_EDITS, KEEP_EDITS_DETAIL),
-        ];
+        let mut past = vec![feature!(keep_deleted, KEEP_DELETED, KEEP_DELETED_DETAIL)];
+        if on.keep_deleted {
+            past.push(feature!(deletion_on_hover, DELETION_HOVER, DELETION_HOVER_DETAIL));
+        }
+        past.push(feature!(keep_edits, KEEP_EDITS, KEEP_EDITS_DETAIL));
+        if on.keep_edits {
+            past.push(edits_shown(on.edits_shown, cx));
+        }
         if on.keep_deleted || on.keep_edits {
             past.push(feature!(keep_own, KEEP_OWN, KEEP_OWN_DETAIL));
             past.push(feature!(keep_bots, KEEP_BOTS, KEEP_BOTS_DETAIL));

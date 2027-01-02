@@ -153,6 +153,8 @@ shapes, state layers, type scale and motion come from Material 3.
   which channel, among the channels we can see.
 - **Deleted messages can stay on screen**, in red with the time, and edited ones can show their former texts:
   two switches of **Settings › Features**, off until asked for. In memory only, and never more than chosen.
+  Former texts are below the message, or in its text with what was removed struck out and what was added
+  highlighted, or under the pointer. The time of a deletion can be under the pointer only as well.
 - **Every conversation can be translated as it comes**, on this computer, with an exception for some of them. Only
   what is on screen is.
 - **Everything is searched from one field**, opened by pressing Shift twice (or Ctrl, or Alt, or not at all: it

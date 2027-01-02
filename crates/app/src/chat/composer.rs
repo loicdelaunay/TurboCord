@@ -712,6 +712,12 @@ impl Composer {
         cx.notify();
     }
 
+    /// How long what is being recorded is.
+    #[cfg(test)]
+    pub fn recorded(&self, cx: &App) -> Duration {
+        self.recording.as_ref().map_or(Duration::ZERO, |(recording, _)| recording.read(cx).duration())
+    }
+
     fn show_recording(&mut self, recording: Entity<Recording>, window: &mut Window, cx: &mut Context<Self>) {
         let wishes = cx.subscribe_in(&recording, window, |this, _, wish: &Wish, window, cx| match wish {
             Wish::Send => this.send(window, cx),

@@ -166,7 +166,9 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
   quel salon, parmi ceux que l'on voit.
 - **Les messages supprimés peuvent rester à l'écran**, en rouge avec l'heure, et les messages modifiés montrer
   leurs anciens textes : deux interrupteurs de **Paramètres › Fonctionnalités**, éteints au départ. En mémoire
-  seulement, et jamais plus que le nombre choisi.
+  seulement, et jamais plus que le nombre choisi. Les anciens textes sont sous le message, ou dans son texte avec
+  ce qui a été retiré barré et ce qui a été ajouté surligné, ou au survol. L'heure d'une suppression peut aussi
+  n'apparaître qu'au survol.
 - **Toutes les conversations peuvent se traduire au fur et à mesure**, sur cet ordinateur, sauf certaines si on
   le veut. Seul ce qui est à l'écran l'est.
 - **Tout se cherche depuis un seul champ**, ouvert en appuyant deux fois sur Maj (ou Ctrl, ou Alt, ou jamais :

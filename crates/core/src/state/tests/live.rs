@@ -10,7 +10,9 @@ const ELSEWHERE: u64 = 61;
 fn world(official: bool, allowed: Permissions, plan: u8) -> World {
     let mut ready = ready();
     ready["user"]["premium_type"] = json!(plan);
-    let everyone = (Permissions::DEFAULT_EVERYONE | allowed).bits().to_string();
+    // Everybody may write statuses unless told otherwise: here, only when `allowed` says so.
+    let usual = Permissions::DEFAULT_EVERYONE - Permissions::SET_VOICE_CHANNEL_STATUS;
+    let everyone = (usual | allowed).bits().to_string();
     let guild = &mut ready["guilds"][0];
     guild["roles"][0]["permissions"] = json!(everyone);
     guild["channels"].as_array_mut().unwrap().push(json!({ "id": STAGE.to_string(), "type": 13, "name": "Town hall" }));

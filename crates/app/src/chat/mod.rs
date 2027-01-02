@@ -11,6 +11,7 @@ mod listen;
 mod message;
 mod messages;
 mod names;
+mod past;
 mod recorder;
 mod rows;
 mod slash;

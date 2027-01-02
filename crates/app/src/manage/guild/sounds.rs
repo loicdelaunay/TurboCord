@@ -427,7 +427,8 @@ mod tests {
         };
         let tone = include_bytes!("../../../../audio/tests/data/tone.mp3");
         let new = read("  A tone .mp3", tone).unwrap();
-        assert_eq!((new.name.as_str(), new.shape.len()), ("A tone", 64));
+        // Of one second, in parts of a fiftieth: fewer than what there is room for.
+        assert_eq!((new.name.as_str(), new.shape.len()), ("A tone", 50));
         assert_eq!(read("a.mp3", b"ID3").err(), Some(l::NOT_A_SOUND));
         assert_eq!(read("a.wav", b"RIFF").err(), Some(l::NOT_A_SOUND));
         assert_eq!(read("large.mp3", &vec![0; 600 << 10]).err(), Some(l::SOUND_TOO_LARGE));

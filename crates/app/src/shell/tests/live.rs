@@ -35,10 +35,15 @@ impl App<'_> {
             let composer = shell.read(cx).pane(pane).unwrap().read(cx).composer().clone();
             composer.update(cx, |composer, cx| composer.record(window, cx));
         });
-        // Long enough to be sent.
-        std::thread::sleep(Duration::from_millis(1300));
-        self.cx.executor().advance_clock(Duration::from_secs(1));
-        self.settle();
+        // Long enough to be sent, however slow the computer is.
+        until(|| {
+            self.cx.executor().advance_clock(Duration::from_millis(100));
+            self.settle();
+            self.cx.update(|_, cx| {
+                let composer = shell.read(cx).pane(pane).unwrap().read(cx).composer().clone();
+                composer.read(cx).recorded(cx) > Duration::from_millis(1100)
+            })
+        });
     }
 
     fn voice_channel(&mut self, guild: Key, name: &str) -> Key {

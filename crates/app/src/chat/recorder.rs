@@ -145,6 +145,14 @@ impl Recording {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub fn duration(&self) -> std::time::Duration {
+        match &self.stage {
+            Stage::Live(_, progress) => progress.duration,
+            _ => Default::default(),
+        }
+    }
+
     pub fn can_send(&self) -> bool {
         match &self.stage {
             Stage::Live(_, progress) => progress.duration >= SHORTEST,

@@ -24,6 +24,8 @@ choice! {
     Density { SuperCompact, Compact, #[default] Normal, Large }
     /// When animated images move.
     Animations { Always, #[default] OnHover, Never }
+    /// Where the former texts of an edited message are.
+    EditsShown { #[default] Below, Inline, Hover }
     /// The key pressed twice to search everywhere.
     TwiceKey { #[default] Shift, Control, Alt, Off }
 }
@@ -149,6 +151,9 @@ settings! {
         /// Deleted messages stay on screen, and former texts of the edited ones. In memory only.
         keep_deleted: bool = false,
         keep_edits: bool = false,
+        edits_shown: EditsShown = EditsShown::default(),
+        /// When a message was deleted is only said under the pointer.
+        deletion_on_hover: bool = false,
         /// Ours and those of bots too.
         keep_own: bool = false,
         keep_bots: bool = false,
