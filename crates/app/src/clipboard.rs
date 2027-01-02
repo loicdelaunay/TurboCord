@@ -95,6 +95,31 @@ fn prepare(bytes: Vec<u8>) -> Result<Ready> {
     })
 }
 
+/// What is in the clipboard. Another program may hold it for an instant, such as the history of Windows when a
+/// picture of the screen was just taken: it is asked again, for a twentieth of a second at most.
+pub fn read(cx: &App) -> Option<ClipboardItem> {
+    let mut tries = if cfg!(windows) { 6 } else { 1 };
+    loop {
+        let item = cx.read_from_clipboard();
+        tries -= 1;
+        if item.is_some() || tries == 0 {
+            return item;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// A picture as another program gave it, in a format that everybody can see in a message. Pictures of the screen
+/// come as bitmaps on Windows.
+pub fn readable(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut picture = turbocord_ui::media::whole(bytes)?;
+    // Some programs leave a transparency that they do not use, and nothing would be seen.
+    if picture.pixels().all(|pixel| pixel.0[3] == 0) {
+        picture.pixels_mut().for_each(|pixel| pixel.0[3] = 255);
+    }
+    png(&picture)
+}
+
 fn png(picture: &RgbaImage) -> Result<Vec<u8>> {
     let mut png = Vec::new();
     let encoder = PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive);
@@ -162,7 +187,7 @@ fn bitmap(picture: &RgbaImage) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RgbaImage, bitmap, png, prepare};
+    use super::{RgbaImage, bitmap, png, prepare, readable};
     use image::Rgba;
 
     fn picture() -> RgbaImage {
@@ -184,6 +209,35 @@ mod tests {
         assert_eq!(bitmap[..16], [40, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 32, 0]);
         assert_eq!(bitmap[40..44], [255, 127, 127, 0], "the last line first, over white");
         assert_eq!(bitmap[52..56], [0, 0, 255, 0]);
+    }
+
+    #[test]
+    fn a_picture_of_the_screen_can_be_sent() {
+        // As Windows gives it, once GPUI put the header of a file before it.
+        let plain = bitmap(&picture());
+        // The key for that says besides where each colour is.
+        let mut masks = plain.clone();
+        masks[16] = 3;
+        let places = [0x00ff_0000_u32, 0xff00, 0xff].map(u32::to_le_bytes).concat();
+        masks.splice(40..40, places);
+        for (bitmap, pixels) in [(plain, 54), (masks, 66)] {
+            let mut file = b"BM".to_vec();
+            for part in [14 + bitmap.len() as u32, 0, pixels] {
+                file.extend(part.to_le_bytes());
+            }
+            file.extend(&bitmap);
+            let png = readable(&file).unwrap();
+            assert_eq!(image::guess_format(&png).unwrap(), image::ImageFormat::Png);
+            let sent = turbocord_ui::media::whole(&png).unwrap();
+            assert_eq!((sent.dimensions(), sent.get_pixel(0, 0).0), ((3, 2), [255, 0, 0, 255]), "{pixels}");
+            assert_eq!(sent.get_pixel(0, 1).0, [127, 127, 255, 255], "the lines are in order");
+        }
+
+        // Nothing of it would be seen.
+        let clear = RgbaImage::from_pixel(2, 2, Rgba([10, 20, 30, 0]));
+        let sent = readable(&super::png(&clear).unwrap()).unwrap();
+        assert_eq!(turbocord_ui::media::whole(&sent).unwrap().get_pixel(0, 0).0, [10, 20, 30, 255]);
+        assert!(readable(b"no picture").is_err());
     }
 
     /// With the clipboard of the computer, which it replaces: only when asked to.

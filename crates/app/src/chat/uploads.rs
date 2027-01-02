@@ -38,21 +38,27 @@ impl Pending {
         Some(Self { upload, size: info.len(), preview, _file: None })
     }
 
-    pub fn pasted(image: Image) -> Option<Self> {
+    /// Gives the picture back when it first has to become one that everybody can see.
+    pub fn pasted(image: Image) -> Result<Self, Image> {
         let extension = match image.format {
             ImageFormat::Png => "png",
             ImageFormat::Jpeg => "jpg",
             ImageFormat::Webp => "webp",
             ImageFormat::Gif => "gif",
-            _ => return None,
+            _ => return Err(image),
         };
+        Ok(Self::picture(image.bytes, extension))
+    }
+
+    /// `extension` without its dot.
+    pub fn picture(bytes: Vec<u8>, extension: &str) -> Self {
         let file = tempfile::Builder::new().suffix(&format!(".{extension}")).tempfile().ok();
-        let file = file.and_then(|mut f| f.write_all(&image.bytes).ok().map(|()| f));
-        let mut upload = Upload::file(format!("image.{extension}"))?;
-        let size = image.bytes.len() as u64;
-        upload.source = turbocord_core::client::UploadSource::Memory(image.bytes.into());
+        let file = file.and_then(|mut f| f.write_all(&bytes).ok().map(|()| f));
+        let size = bytes.len() as u64;
+        let source = turbocord_core::client::UploadSource::Memory(bytes.into());
+        let upload = Upload { source, filename: format!("image.{extension}"), description: None, voice: None };
         let preview = file.as_ref().map(|f| Source::File(Arc::from(f.path())));
-        Some(Self { upload, size, preview, _file: file })
+        Self { upload, size, preview, _file: file }
     }
 
     /// A message too long to be one.
@@ -119,7 +125,7 @@ mod tests {
         assert_eq!(file.card(Some(10), Lang::English).detail, t::TOO_BIG.en);
         assert_eq!(file.card(None, Lang::English).detail, "2 KB");
 
-        let pasted = Pending::pasted(Image { format: ImageFormat::Png, bytes: vec![1, 2, 3], id: 1 }).unwrap();
+        let pasted = Pending::pasted(Image { format: ImageFormat::Png, bytes: vec![1, 2, 3], id: 1 }).ok().unwrap();
         assert_eq!((pasted.upload.filename.as_str(), pasted.size), ("image.png", 3));
         let Some(Source::File(preview)) = pasted.preview.clone() else { panic!("no preview") };
         assert!(preview.exists());

@@ -10,6 +10,10 @@ texts! {
     HERE = "Notifies those who are online and can see this channel" | "Notifie ceux qui sont en ligne et voient ce salon";
     RENAMED = "Nickname changed" | "Pseudo modifié";
 
+    NOT_PASTED = "This picture could not be read." | "Cette image n’a pas pu être lue.";
+    FILES_FORBIDDEN = "You are not allowed to send files here." | "Vous n’avez pas le droit d’envoyer des fichiers ici.";
+    FILES_IN_EDIT = "A message being edited cannot be given files." | "On ne peut pas ajouter de fichier à un message qu’on modifie.";
+    FILES_FULL = "This message has as many files as it can." | "Ce message a déjà le maximum de fichiers.";
     UPLOAD = "Upload files" | "Envoyer des fichiers";
     THREAD = "Create thread" | "Créer un fil";
     POLL = "Create poll" | "Créer un sondage";

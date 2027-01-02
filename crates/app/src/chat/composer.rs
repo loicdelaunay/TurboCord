@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     bridge::{Batch, follow},
-    dialogs, errors, format,
+    clipboard, dialogs, errors, format,
     i18n::{Lang, Translate, chat as t, compose, languages, translate as tr},
     images,
     keys::{self, CancelMode, Complete, EditLast, FocusMessages, MoveDown, PasteFiles},
@@ -639,25 +639,29 @@ impl Composer {
         let desk = self.desk.clone();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let take = |this: &mut Self, cx: &mut Context<Self>| {
-                let here = this.channel == Some(channel);
-                if here {
-                    this.attach(&paths, cx);
-                }
-                here
-            };
-            if this.update(cx, take).is_ok_and(|taken| taken) {
-                return;
-            }
-            let mut taken = false;
-            let elsewhere = cx.update(|window, cx| {
-                with_composer_of(channel, window, cx, |other, _, cx| taken = take(other, cx));
-            });
-            if elsewhere.is_ok() && !taken {
-                desk.park(channel, None, paths.iter().filter_map(|p| Pending::file(p)).take(MAX_FILES).collect());
-            }
+            let files = paths.iter().filter_map(|p| Pending::file(p)).collect();
+            Self::deliver(&this, channel, files, &desk, cx);
         })
         .detach();
+    }
+
+    /// Files that took a while, to the channel they were meant for, wherever it is now.
+    fn deliver(this: &WeakEntity<Self>, channel: Key, files: Vec<Pending>, desk: &Desk, cx: &mut AsyncWindowContext) {
+        let mut files = Some(files);
+        let mut take = |this: &mut Self, cx: &mut Context<Self>| {
+            if this.channel == Some(channel)
+                && let Some(files) = files.take()
+            {
+                this.add(files.into_iter(), cx);
+            }
+        };
+        let _ = this.update(cx, &mut take);
+        let elsewhere = cx.update(|window, cx| {
+            with_composer_of(channel, window, cx, |other, _, cx| take(other, cx));
+        });
+        if let Some(files) = files.filter(|_| elsewhere.is_ok()) {
+            desk.park(channel, None, files.into_iter().take(MAX_FILES).collect());
+        }
     }
 
     pub fn attach(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
@@ -670,26 +674,46 @@ impl Composer {
         }
         let allowed =
             self.channel.is_some_and(|c| cx.core().read(|s| s.permissions(c).contains(Permissions::ATTACH_FILES)));
-        if allowed && !matches!(self.mode, Mode::Edit(_)) {
-            let room = MAX_FILES.saturating_sub(self.files.len());
-            self.files.extend(files.take(room));
-            cx.notify();
+        let refused = match self.mode {
+            _ if !allowed => Some(compose::FILES_FORBIDDEN),
+            Mode::Edit(_) => Some(compose::FILES_IN_EDIT),
+            _ if self.files.len() >= MAX_FILES => Some(compose::FILES_FULL),
+            _ => None,
+        };
+        // Nothing would happen, and nobody would know why.
+        if let Some(why) = refused {
+            return overlay::toast(cx.t(why), cx);
         }
+        let room = MAX_FILES.saturating_sub(self.files.len());
+        self.files.extend(files.take(room));
+        cx.notify();
     }
 
     /// Files and pictures of the clipboard. Text is left to the field.
-    fn paste(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(clipboard) = cx.read_from_clipboard() else { return false };
-        let mut files = Vec::new();
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(clipboard) = clipboard::read(cx) else { return false };
         let has_text = clipboard.text().is_some_and(|t| !t.trim().is_empty());
+        let (mut files, mut pictures) = (Vec::new(), Vec::new());
         for entry in clipboard.into_entries() {
             match entry {
                 ClipboardEntry::ExternalPaths(paths) => {
                     files.extend(paths.paths().iter().filter_map(|p| Pending::file(p)));
                 }
                 // Office suites copy a picture of their text along with it.
-                ClipboardEntry::Image(image) if !has_text => files.extend(Pending::pasted(image)),
+                ClipboardEntry::Image(image) if !has_text => pictures.push(image),
                 _ => {}
+            }
+        }
+        // A picture that comes with a file is the same one.
+        if files.is_empty() {
+            for picture in pictures {
+                match Pending::pasted(picture) {
+                    Ok(file) => files.push(file),
+                    Err(picture) => {
+                        self.paste_other(picture, window, cx);
+                        return true;
+                    }
+                }
             }
         }
         let found = !files.is_empty();
@@ -697,6 +721,21 @@ impl Composer {
             self.add(files.into_iter(), cx);
         }
         found
+    }
+
+    /// A picture that messages cannot show as it is. Those of several screens take a while.
+    fn paste_other(&mut self, picture: Image, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel) = self.channel else { return };
+        let (format, desk) = (picture.format, self.desk.clone());
+        let work = cx.background_spawn(async move { clipboard::readable(&picture.bytes) });
+        cx.spawn_in(window, async move |this, cx| match work.await {
+            Ok(png) => Self::deliver(&this, channel, vec![Pending::picture(png, "png")], &desk, cx),
+            Err(e) => {
+                tracing::warn!("a pasted picture cannot be read, {format:?}: {e:#}");
+                let _ = cx.update(|_, cx| overlay::toast(cx.t(compose::NOT_PASTED), cx));
+            }
+        })
+        .detach();
     }
 
     // ---- Voice messages ----
@@ -1593,8 +1632,8 @@ impl Render for Composer {
                     Some((command, _)) => command.clone().update(cx, |c, cx| c.next(-1, window, cx)),
                     None => this.messages.update(cx, |m, cx| m.take_keyboard(window, cx)),
                 }))
-                .on_action(cx.listener(|this, _: &PasteFiles, _, cx| {
-                    if !this.paste(cx) {
+                .on_action(cx.listener(|this, _: &PasteFiles, window, cx| {
+                    if !this.paste(window, cx) {
                         cx.propagate();
                     }
                 }))

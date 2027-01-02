@@ -297,6 +297,47 @@ fn a_long_text_leaves_in_order_and_comes_back_when_stopped(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_picture_of_the_screen_is_pasted(cx: &mut TestAppContext) {
+    use gpui_kit::{ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths, Image, ImageFormat};
+    let (mut app, [left, right]) = App::side_by_side(cx);
+    let [first, _] = app.channels;
+    let paste = |app: &mut App, format, entries: &[ClipboardEntry]| {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(30, 20).write_to(&mut bytes, format).unwrap();
+        let of = if format == image::ImageFormat::Bmp { ImageFormat::Bmp } else { ImageFormat::Png };
+        let picture = ClipboardEntry::Image(Image::from_bytes(of, bytes.into_inner()));
+        let entries = entries.iter().cloned().chain([picture]).collect();
+        app.cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem { entries }));
+        app.press("ctrl-v");
+        app.settle();
+    };
+    paste(&mut app, image::ImageFormat::Png, &[]);
+    assert_eq!(app.field(right).1, 1);
+    // As Windows gives it, which has to be changed first.
+    paste(&mut app, image::ImageFormat::Bmp, &[]);
+    assert_eq!(app.field(right).1, 2);
+    app.press("enter");
+    let sent = |s: &State| {
+        let messages = s.messages(app.channels[1]);
+        messages.is_some_and(|w| w.iter().any(|i| !i.is_pending() && i.message.attachments.len() == 2))
+    };
+    until(|| {
+        app.cx.run_until_parked();
+        app.core.read(sent)
+    });
+    // A file with its picture is one thing, and a text is not a picture.
+    let file = app.dir.path().join("photo.png");
+    std::fs::write(&file, "photo").unwrap();
+    let file = ClipboardEntry::ExternalPaths(ExternalPaths(vec![file].into()));
+    paste(&mut app, image::ImageFormat::Bmp, &[file]);
+    assert_eq!(app.field(right).1, 1);
+    app.press("alt-shift-left");
+    paste(&mut app, image::ImageFormat::Bmp, &[ClipboardEntry::String(ClipboardString::new("words".into()))]);
+    assert_eq!(app.field(left), ("words".into(), 0));
+    assert_eq!(app.core.read(|s| s.shown_channel()), Some(first));
+}
+
+#[gpui_kit::test]
 fn files_go_where_they_were_asked_for(cx: &mut TestAppContext) {
     let (mut app, [left, right]) = App::side_by_side(cx);
     let [first, second] = app.channels;
