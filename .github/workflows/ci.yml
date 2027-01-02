@@ -52,11 +52,17 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-packages
+      # What makes videos lighter there. The other systems have their own.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends ffmpeg
       # The tests of the plugin host compile real plugins.
       - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
       - run: rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --locked --no-fail-fast
+        env:
+          # A computer that encodes no video makes its test fail, rather than say nothing.
+          TURBOCORD_TEST_VIDEOS: 1
       # It takes the clipboard of the computer: never with the other tests.
       - if: runner.os == 'Windows'
         run: cargo test -p turbocord --bin turbocord --locked -- --ignored windows_has_both

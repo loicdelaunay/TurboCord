@@ -211,6 +211,11 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
 - **Autour d’un avatar, derrière un membre** : selon le réglage des images animées, mais fixe dans
   les listes sauf si elles bougent toujours. La version animée n’est lue que lorsqu’elle doit bouger. Ce qui est derrière un nom s’efface
   avant de l’atteindre. Un seul interrupteur des fonctionnalités désactive les deux.
+- **Les pièces jointes trop lourdes peuvent être optimisées**, quelle que soit la façon dont elles arrivent : une
+  fenêtre propose la qualité, le format des images, la taille maximale et de tenir dans ce que permet le salon. Le
+  travail avance dans la carte de chaque fichier, et le message l'attend. La carte dit ce qui a été gagné, et son
+  bouton propose d'autres choix ou l'original. Les réglages demandent, le font aussitôt ou jamais, pour les gros
+  fichiers ou pour tous ; le (+) a une entrée pour choisir des fichiers à optimiser.
 - **Une image se copie** sans l'enregistrer, depuis son menu, dans la visionneuse, ou là avec Ctrl+C : l'image
   elle-même, en taille réelle, sans ce que son fichier dit du lieu où elle a été prise.
 - **Les emojis et les autocollants se trouvent depuis une colonne à gauche** : les derniers utilisés, la guilde à

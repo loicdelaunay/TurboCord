@@ -37,6 +37,7 @@ mod images;
 mod interactions;
 mod interface;
 mod keys;
+mod lighten;
 mod look;
 mod lookup;
 mod manage;
@@ -236,6 +237,7 @@ fn run(
     voice::init(cx);
     games::init(cx);
     speech::init(cx);
+    lighten::init(cx);
     notes::init(cx);
     dialogs::switcher::twice::init(cx);
     calls::init_previews(cx);

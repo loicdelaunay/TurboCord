@@ -40,6 +40,7 @@ Vos guildes Discord et votre propre serveur, dans la même fenêtre.**
 - **Messages vocaux en texte**, dans environ 70 langues, reconnues sur votre ordinateur et traduites si vous voulez
 - **Notes de vocal** : ce que dit une personne, ou tout un salon avec les arrivées et les départs, à relire comme une conversation. Seul le texte est gardé, et un signe rappelle que c'est en cours
 - **Galerie** de toutes les images d'une conversation, avec zoom net, copie, téléchargement et recherche inversée dans votre navigateur
+- **Fichiers trop lourds** optimisés avant l'envoi : images, sons et vidéos, sur votre ordinateur
 - **Textes longs** découpés proprement en plusieurs messages, blocs de code compris
 - **Saisie invisible**, et **tout marquer comme lu** en un clic, sur tous vos serveurs à la fois
 - **Contrôle des médias** au-dessus de votre nom, pour ce qui est en lecture sur votre ordinateur (Linux et Windows)

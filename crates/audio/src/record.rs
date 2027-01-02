@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 /// In bits per second, as the official application does.
 const BITRATE: i32 = 32_000;
 /// How many frames a page of the file holds: a second.
-const PAGE: usize = 50;
+pub(crate) const PAGE: usize = 50;
 /// How often the shape is measured, in blocks: ten times a second.
 const MOMENT: usize = 10;
 /// Of the shape, as Discord takes it.
@@ -213,7 +213,25 @@ struct Take {
 }
 
 /// The file has one stream, whose number means nothing.
-const SERIAL: u32 = 1;
+pub(crate) const SERIAL: u32 = 1;
+
+/// What a file of Opus starts with. `ahead` is what the encoder puts before the first sound.
+pub(crate) fn begin<W: std::io::Write>(writer: &mut PacketWriter<W>, channels: u8, ahead: u64) -> std::io::Result<()> {
+    // RFC 7845: the channels, what to skip, and the rate it was heard at, which is only said.
+    let mut head = b"OpusHead\x01".to_vec();
+    head.push(channels);
+    head.extend((ahead as u16).to_le_bytes());
+    head.extend(SAMPLE_RATE.to_le_bytes());
+    head.extend([0, 0, 0]);
+    writer.write_packet(head, SERIAL, PacketWriteEndInfo::EndPage, 0)?;
+    // Nothing of the computer nor of its owner.
+    let name = b"TurboCord";
+    let mut tags = b"OpusTags".to_vec();
+    tags.extend((name.len() as u32).to_le_bytes());
+    tags.extend(name);
+    tags.extend(0u32.to_le_bytes());
+    writer.write_packet(tags, SERIAL, PacketWriteEndInfo::EndPage, 0)
+}
 
 impl Take {
     fn new(most: u64) -> std::result::Result<Self, Box<dyn std::error::Error>> {
@@ -222,19 +240,7 @@ impl Take {
         encoder.set_complexity(9)?;
         let ahead = encoder.get_lookahead()?.clamp(0, 5000) as u64;
         let mut writer = PacketWriter::new(Vec::new());
-        // RFC 7845: one channel, what to skip, and the rate it was heard at, which is only said.
-        let mut head = b"OpusHead\x01\x01".to_vec();
-        head.extend((ahead as u16).to_le_bytes());
-        head.extend(SAMPLE_RATE.to_le_bytes());
-        head.extend([0, 0, 0]);
-        writer.write_packet(head, SERIAL, PacketWriteEndInfo::EndPage, 0)?;
-        // Nothing of the computer nor of its owner.
-        let name = b"TurboCord";
-        let mut tags = b"OpusTags".to_vec();
-        tags.extend((name.len() as u32).to_le_bytes());
-        tags.extend(name);
-        tags.extend(0u32.to_le_bytes());
-        writer.write_packet(tags, SERIAL, PacketWriteEndInfo::EndPage, 0)?;
+        begin(&mut writer, 1, ahead)?;
         Ok(Self {
             writer,
             encoder,

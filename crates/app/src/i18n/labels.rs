@@ -60,6 +60,7 @@ pub fn text(lang: Lang, label: Label) -> String {
         Label::RecordVoice => t("Record a voice message", "Enregistrer un message vocal"),
         Label::Send => t("Send", "Envoyer"),
         Label::RemoveAttachment => t("Remove", "Retirer"),
+        Label::LightenAttachment => t("Make it lighter", "Optimiser"),
         Label::EditAttachment => t("Name and description", "Nom et description"),
         Label::ReplyPing(true) => {
             t("Notifies the person. Click to stop.", "Notifie la personne. Cliquez pour ne plus le faire.")

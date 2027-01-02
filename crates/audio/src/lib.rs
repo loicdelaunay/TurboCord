@@ -3,6 +3,7 @@
 //! those of the others through a [`Playback`].
 
 mod clip;
+pub mod convert;
 mod cue;
 mod decoder;
 mod device;

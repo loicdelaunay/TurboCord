@@ -1,0 +1,33 @@
+[package]
+name = "turbocord-shrink"
+description = "Makes pictures, sounds and videos lighter, on this computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+turbocord-audio.workspace = true
+# The encoder of Google, in C and built with the program: that of `image` only writes WebP without any loss.
+webp = { version = "0.3", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# The version GPUI uses.
+windows = { version = "0.62", default-features = false, features = [
+    "std",
+    "Foundation",
+    "Media_MediaProperties",
+    "Media_Transcoding",
+    "Storage",
+    "Storage_FileProperties",
+    "Storage_Streams",
+] }
+windows-future = "0.3"

@@ -2,20 +2,56 @@
 
 use crate::{
     format,
-    i18n::{Lang, chat as t},
+    i18n::{Lang, lighten as l},
 };
 use gpui_kit::{Image, ImageFormat};
-use std::{io::Write, path::Path, sync::Arc};
-use tempfile::NamedTempFile;
-use turbocord_core::client::Upload;
+use std::{
+    io::Write,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+use tempfile::{NamedTempFile, TempPath};
+use turbocord_core::client::{Upload, UploadSource};
+use turbocord_shrink::{self as shrink, Control, Done, Kind};
 use turbocord_ui::{composer::Upload as Card, media::Source};
 
 pub struct Pending {
+    /// It keeps it wherever it goes.
+    pub id: u64,
     pub upload: Upload,
     size: u64,
     preview: Option<Source>,
-    /// A pasted picture, on the disk for its preview only.
-    _file: Option<NamedTempFile>,
+    /// A pasted picture, on the disk for its preview only, or a lighter file.
+    file: Option<TempPath>,
+    work: Option<Work>,
+    /// What it was before it was made lighter.
+    original: Option<Original>,
+}
+
+struct Original {
+    source: UploadSource,
+    extension: String,
+    size: u64,
+    preview: Option<Source>,
+    _file: Option<TempPath>,
+}
+
+/// Being made lighter, until this goes away.
+struct Work(Control);
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+/// A new one each time.
+fn number() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 /// How servers know that a file is hidden until asked for.
@@ -35,7 +71,7 @@ impl Pending {
         let info = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
         let upload = Upload::file(path)?;
         let preview = is_picture(&upload.filename).then(|| Source::File(Arc::from(path)));
-        Some(Self { upload, size: info.len(), preview, _file: None })
+        Some(Self::new(upload, info.len(), preview, None))
     }
 
     /// Gives the picture back when it first has to become one that everybody can see.
@@ -55,19 +91,117 @@ impl Pending {
         let file = tempfile::Builder::new().suffix(&format!(".{extension}")).tempfile().ok();
         let file = file.and_then(|mut f| f.write_all(&bytes).ok().map(|()| f));
         let size = bytes.len() as u64;
-        let source = turbocord_core::client::UploadSource::Memory(bytes.into());
+        let source = UploadSource::Memory(bytes.into());
         let upload = Upload { source, filename: format!("image.{extension}"), description: None, voice: None };
-        let preview = file.as_ref().map(|f| Source::File(Arc::from(f.path())));
-        Self { upload, size, preview, _file: file }
+        let file = file.map(NamedTempFile::into_temp_path);
+        let preview = file.as_ref().map(|f| Source::File(Arc::from(f.as_ref())));
+        Self::new(upload, size, preview, file)
     }
 
     /// A message too long to be one.
     pub fn text(text: &str) -> Self {
         let bytes = text.as_bytes().to_vec();
         let size = bytes.len() as u64;
-        let source = turbocord_core::client::UploadSource::Memory(bytes.into());
+        let source = UploadSource::Memory(bytes.into());
         let upload = Upload { source, filename: "message.txt".into(), description: None, voice: None };
-        Self { upload, size, preview: None, _file: None }
+        Self::new(upload, size, None, None)
+    }
+
+    fn new(upload: Upload, size: u64, preview: Option<Source>, file: Option<TempPath>) -> Self {
+        Self { id: number(), upload, size, preview, file, work: None, original: None }
+    }
+
+    // ---- Made lighter ----
+
+    /// What it is, for those that can be made lighter.
+    pub fn kind(&self) -> Option<Kind> {
+        let kind = turbocord_shrink::kind(&self.upload.filename)?;
+        // Only pictures are read from the memory.
+        (kind == Kind::Picture || matches!(self.source(), UploadSource::File(_))).then_some(kind)
+    }
+
+    /// As it was given, whatever was done to it since.
+    fn source(&self) -> &UploadSource {
+        self.original.as_ref().map_or(&self.upload.source, |original| &original.source)
+    }
+
+    #[cfg(test)]
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// What it weighed when it was given.
+    pub fn whole_size(&self) -> u64 {
+        self.original.as_ref().map_or(self.size, |original| original.size)
+    }
+
+    pub fn is_lighter(&self) -> bool {
+        self.original.is_some()
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.work.is_some()
+    }
+
+    /// Something begins to make it lighter, from what it was at first. What was going on stops.
+    pub fn begin(&mut self) -> Option<(shrink::Source, Kind, Control)> {
+        let kind = self.kind()?;
+        let source = match self.source() {
+            UploadSource::File(path) => shrink::Source::File(path.clone()),
+            UploadSource::Memory(bytes) => shrink::Source::Memory(Arc::from(&bytes[..])),
+        };
+        let control = Control::default();
+        self.work = Some(Work(control.clone()));
+        Some((source, kind, control))
+    }
+
+    /// Whether that work is still the one it waits for.
+    pub fn waits_for(&self, control: &Control) -> bool {
+        self.work.as_ref().is_some_and(|work| work.0.is(control))
+    }
+
+    pub fn give_up(&mut self) {
+        self.work = None;
+    }
+
+    pub fn become_lighter(&mut self, done: Done) {
+        self.work = None;
+        self.restore();
+        let (stem, extension) = match self.upload.filename.rsplit_once('.') {
+            Some((stem, extension)) => (stem.to_owned(), extension.to_owned()),
+            None => (self.upload.filename.clone(), String::new()),
+        };
+        self.upload.filename = format!("{stem}.{}", done.extension);
+        let picture = is_picture(&self.upload.filename);
+        let path: &Path = &done.file;
+        let preview = picture.then(|| Source::File(Arc::from(path)));
+        let source = std::mem::replace(&mut self.upload.source, UploadSource::File(path.to_owned()));
+        self.original = Some(Original {
+            source,
+            extension,
+            size: std::mem::replace(&mut self.size, done.size),
+            preview: std::mem::replace(&mut self.preview, preview),
+            _file: self.file.replace(done.file),
+        });
+    }
+
+    /// As it was given.
+    pub fn restore(&mut self) {
+        let Some(original) = self.original.take() else { return };
+        let stem = self.upload.filename.rsplit_once('.').map_or(self.upload.filename.as_str(), |(stem, _)| stem);
+        self.upload.filename = format!("{stem}.{}", original.extension);
+        (self.upload.source, self.size) = (original.source, original.size);
+        (self.preview, self.file) = (original.preview, original._file);
+    }
+
+    /// It leaves. A lighter file stays on the disk until it has: the next start of the application removes it.
+    pub fn into_upload(self) -> Upload {
+        if self.original.is_some()
+            && let Some(Err(e)) = self.file.map(TempPath::keep)
+        {
+            tracing::warn!("a lighter file may go away too early: {e}");
+        }
+        self.upload
     }
 
     pub fn is_spoiler(&self) -> bool {
@@ -99,11 +233,19 @@ impl Pending {
         let failed = self.is_too_big(limit);
         Card {
             name: self.name().to_owned().into(),
-            detail: if failed { t::TOO_BIG.get(lang).into() } else { format::bytes(lang, self.size).into() },
+            detail: match &self.work {
+                Some(work) => l::working(lang, (work.0.progress() * 100.0) as u32).into(),
+                None if failed => l::too_big(lang, format::bytes(lang, self.size)).into(),
+                None if self.is_lighter() => {
+                    l::lighter(lang, format::bytes(lang, self.size), format::bytes(lang, self.whole_size())).into()
+                }
+                None => format::bytes(lang, self.size).into(),
+            },
             preview: self.preview.clone(),
-            progress: None,
-            failed,
+            progress: self.work.as_ref().map(|work| work.0.progress()),
+            failed: failed && self.work.is_none(),
             spoiler: self.is_spoiler(),
+            heavy: self.kind().is_some() && self.work.is_none(),
         }
     }
 }
@@ -122,7 +264,7 @@ mod tests {
         let file = Pending::file(&path).unwrap();
         assert!(file.preview.is_some());
         assert!(file.is_too_big(Some(2047)) && !file.is_too_big(Some(2048)) && !file.is_too_big(None));
-        assert_eq!(file.card(Some(10), Lang::English).detail, t::TOO_BIG.en);
+        assert_eq!(file.card(Some(10), Lang::English).detail, "Too large, 2 KB");
         assert_eq!(file.card(None, Lang::English).detail, "2 KB");
 
         let pasted = Pending::pasted(Image { format: ImageFormat::Png, bytes: vec![1, 2, 3], id: 1 }).ok().unwrap();

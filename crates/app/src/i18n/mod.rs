@@ -32,6 +32,7 @@ pub mod host;
 pub mod invites;
 pub mod labels;
 pub mod languages;
+pub mod lighten;
 pub mod live;
 pub mod manage;
 pub mod media;
@@ -190,6 +191,7 @@ mod tests {
         ("shell", shell::TEXTS),
         ("system", system::TEXTS),
         ("languages", languages::TEXTS),
+        ("lighten", lighten::TEXTS),
         ("live", live::TEXTS),
         ("notes", notes::TEXTS),
         ("speech", speech::TEXTS),

@@ -11,10 +11,10 @@ use super::{
 use crate::{
     bridge::{Batch, follow},
     clipboard, dialogs, errors, format,
-    i18n::{Lang, Translate, chat as t, compose, languages, translate as tr},
+    i18n::{Lang, Translate, chat as t, compose, languages, lighten as l, translate as tr},
     images,
     keys::{self, CancelMode, Complete, EditLast, FocusMessages, MoveDown, PasteFiles},
-    menus, overlay,
+    lighten, menus, overlay,
     popups::expressions,
     settings,
     shared::{AppExt, act_and_say, with_window},
@@ -303,7 +303,6 @@ impl Composer {
         (self.input.read(cx).value().to_string(), self.files.len())
     }
 
-    #[cfg(test)]
     pub fn desk(&self) -> &Desk {
         &self.desk
     }
@@ -632,7 +631,8 @@ impl Composer {
 
     /// Asks which files to attach. The system shows that in a window of its own: this
     /// one can go elsewhere meanwhile, and the files are still for the same channel.
-    pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// With `light`, they are to be made lighter, whatever they weigh.
+    pub fn browse(&mut self, light: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(channel) = self.channel else { return };
         let options = PathPromptOptions { files: true, directories: false, multiple: true, prompt: None };
         let chosen = cx.prompt_for_paths(options);
@@ -640,19 +640,26 @@ impl Composer {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else { return };
             let files = paths.iter().filter_map(|p| Pending::file(p)).collect();
-            Self::deliver(&this, channel, files, &desk, cx);
+            Self::deliver(&this, channel, files, light, &desk, cx);
         })
         .detach();
     }
 
     /// Files that took a while, to the channel they were meant for, wherever it is now.
-    fn deliver(this: &WeakEntity<Self>, channel: Key, files: Vec<Pending>, desk: &Desk, cx: &mut AsyncWindowContext) {
+    fn deliver(
+        this: &WeakEntity<Self>,
+        channel: Key,
+        files: Vec<Pending>,
+        light: bool,
+        desk: &Desk,
+        cx: &mut AsyncWindowContext,
+    ) {
         let mut files = Some(files);
         let mut take = |this: &mut Self, cx: &mut Context<Self>| {
             if this.channel == Some(channel)
                 && let Some(files) = files.take()
             {
-                this.add(files.into_iter(), cx);
+                this.add(files.into_iter(), light, cx);
             }
         };
         let _ = this.update(cx, &mut take);
@@ -665,10 +672,10 @@ impl Composer {
     }
 
     pub fn attach(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        self.add(paths.iter().filter_map(|p| Pending::file(p)), cx);
+        self.add(paths.iter().filter_map(|p| Pending::file(p)), false, cx);
     }
 
-    fn add(&mut self, mut files: impl Iterator<Item = Pending>, cx: &mut Context<Self>) {
+    fn add(&mut self, mut files: impl Iterator<Item = Pending>, light: bool, cx: &mut Context<Self>) {
         if let Some((command, _)) = &self.command {
             return command.update(cx, |command, cx| command.attach(None, files.next(), cx));
         }
@@ -685,12 +692,33 @@ impl Composer {
             return overlay::toast(cx.t(why), cx);
         }
         let room = MAX_FILES.saturating_sub(self.files.len());
+        let former = self.files.len();
         self.files.extend(files.take(room));
         cx.notify();
+        if let Some(channel) = self.channel {
+            let new = &self.files[former..];
+            lighten::consider(channel, new, light, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn forget_files(&mut self) {
+        self.files.clear();
+    }
+
+    /// Those of the message being written, for who wants to change them.
+    pub fn files(&mut self) -> &mut [Pending] {
+        &mut self.files
     }
 
     /// Files and pictures of the clipboard. Text is left to the field.
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Where nothing can be dropped, such as on a screen without anybody: see `docs/DEVELOPMENT.md`.
+        #[cfg(all(debug_assertions, not(test)))]
+        if let Some(paths) = std::env::var_os("TURBOCORD_DEV_PASTE") {
+            self.attach(&std::env::split_paths(&paths).collect::<Vec<_>>(), cx);
+            return true;
+        }
         let Some(clipboard) = clipboard::read(cx) else { return false };
         let has_text = clipboard.text().is_some_and(|t| !t.trim().is_empty());
         let (mut files, mut pictures) = (Vec::new(), Vec::new());
@@ -718,7 +746,7 @@ impl Composer {
         }
         let found = !files.is_empty();
         if found {
-            self.add(files.into_iter(), cx);
+            self.add(files.into_iter(), false, cx);
         }
         found
     }
@@ -729,7 +757,7 @@ impl Composer {
         let (format, desk) = (picture.format, self.desk.clone());
         let work = cx.background_spawn(async move { clipboard::readable(&picture.bytes) });
         cx.spawn_in(window, async move |this, cx| match work.await {
-            Ok(png) => Self::deliver(&this, channel, vec![Pending::picture(png, "png")], &desk, cx),
+            Ok(png) => Self::deliver(&this, channel, vec![Pending::picture(png, "png")], false, &desk, cx),
             Err(e) => {
                 tracing::warn!("a pasted picture cannot be read, {format:?}: {e:#}");
                 let _ = cx.update(|_, cx| overlay::toast(cx.t(compose::NOT_PASTED), cx));
@@ -1000,6 +1028,9 @@ impl Composer {
             self.rename(channel, name.trim().to_owned(), window, cx);
             return;
         }
+        if self.files.iter().any(Pending::is_working) {
+            return overlay::toast(cx.t(l::WAIT), cx);
+        }
         if !self.can_send(&now, &text) {
             return;
         }
@@ -1017,7 +1048,7 @@ impl Composer {
         let (content, silent) = as_sent(&text, cx.core().read(|s| s.settings.chat.emoticons));
         let outgoing = Outgoing {
             content,
-            files: std::mem::take(&mut self.files).into_iter().map(|f| f.upload).collect(),
+            files: std::mem::take(&mut self.files).into_iter().map(Pending::into_upload).collect(),
             silent,
             ..Default::default()
         };
@@ -1063,7 +1094,7 @@ impl Composer {
             ..Default::default()
         };
         let mut messages: Vec<_> = cut.parts.iter().map(message).collect();
-        messages[0].files = std::mem::take(&mut self.files).into_iter().map(|f| f.upload).collect();
+        messages[0].files = std::mem::take(&mut self.files).into_iter().map(Pending::into_upload).collect();
         messages[0].reply_to = self.take_reply();
         self.empty(window, cx);
         self.messages.update(cx, |m, cx| m.show_present(cx));
@@ -1161,7 +1192,7 @@ impl Composer {
     /// Turns a text that is too long for a message into a file.
     fn text_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value();
-        self.add(std::iter::once(Pending::text(&text)), cx);
+        self.add(std::iter::once(Pending::text(&text)), false, cx);
         self.names.clear();
         self.set_text(String::new(), window, cx);
         self.written(cx);
@@ -1221,10 +1252,15 @@ impl Composer {
             let mut entries = Vec::new();
             if can.contains(Permissions::ATTACH_FILES) {
                 let this = this.clone();
+                let light = this.clone();
                 let files = MenuEntry::new(cx.t(compose::UPLOAD), move |window, cx| {
-                    let _ = this.update(cx, |this, cx| this.browse(window, cx));
+                    let _ = this.update(cx, |this, cx| this.browse(false, window, cx));
                 });
                 entries.push(files.icon(Glyph::Upload));
+                let files = MenuEntry::new(cx.t(l::ADD), move |window, cx| {
+                    let _ = light.update(cx, |this, cx| this.browse(true, window, cx));
+                });
+                entries.push(files.icon(Glyph::Compress));
             }
             if threads && can.contains(Permissions::CREATE_PUBLIC_THREADS) {
                 let thread = MenuEntry::new(cx.t(compose::THREAD), move |window, cx| {
@@ -1466,6 +1502,15 @@ impl Composer {
                     let _ = this.update(cx, |this, cx| this.change_file(channel, i, Pending::toggle_spoiler, cx));
                 }
             })
+            .on_lighten_upload({
+                let this = cx.weak_entity();
+                move |i, window, cx| {
+                    let file = this.upgrade().and_then(|t| lighten::Heavy::new(t.read(cx).files.get(i)?));
+                    if let Some(file) = file {
+                        lighten::open(channel, vec![file], window, cx);
+                    }
+                }
+            })
             .on_edit_upload({
                 let this = cx.weak_entity();
                 move |i, window, cx| {
@@ -1486,7 +1531,7 @@ impl Composer {
                         // Twice is the quick way to the files, as in Discord.
                         ComposerButton::Attach if e.click_count() > 1 => {
                             overlay::close(window, cx);
-                            this.browse(window, cx);
+                            this.browse(false, window, cx);
                         }
                         ComposerButton::Attach => this.open_menu(at, window, cx),
                         ComposerButton::Voice => this.record(window, cx),

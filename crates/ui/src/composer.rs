@@ -26,6 +26,8 @@ pub struct Upload {
     pub failed: bool,
     /// Hidden until the reader asks for it.
     pub spoiler: bool,
+    /// It can be made lighter.
+    pub heavy: bool,
 }
 
 /// What the composer is doing besides writing a new message.
@@ -70,6 +72,7 @@ pub struct Composer {
     on_cancel: Option<OnClick>,
     on_remove_upload: Option<OnIndex>,
     on_edit_upload: Option<OnIndex>,
+    on_lighten_upload: Option<OnIndex>,
     on_spoiler: Option<OnIndex>,
     ping: Option<(bool, OnClick)>,
     shows_typing: Option<(bool, OnClick)>,
@@ -97,6 +100,7 @@ impl Composer {
             on_cancel: None,
             on_remove_upload: None,
             on_edit_upload: None,
+            on_lighten_upload: None,
             on_spoiler: None,
             ping: None,
             shows_typing: None,
@@ -172,6 +176,11 @@ impl Composer {
     }
 
     /// The pencil of a file: its name and description.
+    pub fn on_lighten_upload(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_lighten_upload = Some(Rc::new(f));
+        self
+    }
+
     pub fn on_edit_upload(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_edit_upload = Some(Rc::new(f));
         self
@@ -305,7 +314,9 @@ impl RenderOnce for Composer {
                 .into_iter()
                 .enumerate()
                 .map(|(i, upload)| {
+                    let lighten = self.on_lighten_upload.clone().filter(|_| upload.heavy);
                     let actions = [
+                        (Glyph::Compress, Label::LightenAttachment, lighten),
                         (Glyph::Visibility, Label::SpoilerTag, self.on_spoiler.clone()),
                         (Glyph::Edit, Label::EditAttachment, self.on_edit_upload.clone()),
                         (Glyph::Delete, Label::RemoveAttachment, self.on_remove_upload.clone()),
@@ -411,7 +422,7 @@ impl RenderOnce for Composer {
 
 type Action = (Glyph, Label, Option<OnIndex>);
 
-fn upload_card(index: usize, upload: Upload, actions: [Action; 3], cx: &App) -> impl IntoElement {
+fn upload_card(index: usize, upload: Upload, actions: [Action; 4], cx: &App) -> impl IntoElement {
     const WIDTH: f32 = 148.0;
     const PREVIEW: f32 = 84.0;
     let radius = cx.ui().radius(10.0);
@@ -462,7 +473,7 @@ fn upload_card(index: usize, upload: Upload, actions: [Action; 3], cx: &App) -> 
     });
     let actions = actions.into_iter().enumerate().filter_map(|(i, (glyph, label, f))| {
         let f = f?;
-        let glyph = if i == 0 && upload.spoiler { Glyph::VisibilityOff } else { glyph };
+        let glyph = if i == 1 && upload.spoiler { Glyph::VisibilityOff } else { glyph };
         let button = IconBtn::new(("action", i), glyph, cx.tr(label)).size(26.0).icon_size(16.0);
         Some(button.on_click(move |_, window, cx| f(index, window, cx)))
     });

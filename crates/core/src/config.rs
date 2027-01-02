@@ -26,6 +26,10 @@ choice! {
     Animations { Always, #[default] OnHover, Never }
     /// Where the former texts of an edited message are.
     EditsShown { #[default] Below, Inline, Hover }
+    /// What happens to the attachments that are too large.
+    Lighten { #[default] Ask, Automatic, Never }
+    LightLevel { Light, #[default] Balanced, High }
+    LightPicture { #[default] WebP, Jpeg, Png }
     /// The key pressed twice to search everywhere.
     TwiceKey { #[default] Shift, Control, Alt, Off }
 }
@@ -112,6 +116,12 @@ settings! {
         reply_ping: bool = true,
         /// Pictures kept on the disk, in megabytes. 0 keeps none.
         cache_size: u32 = 256,
+        /// Attachments made lighter on this computer before they are sent.
+        lighten: Lighten = Lighten::Ask,
+        /// Those that could be sent as they are, too.
+        lighten_all: bool = false,
+        light_level: LightLevel = LightLevel::Balanced,
+        light_picture: LightPicture = LightPicture::WebP,
     }
 
     /// What Discord does not have, each with its own switch. One that is off costs nothing.

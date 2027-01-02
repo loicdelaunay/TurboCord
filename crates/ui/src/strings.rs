@@ -64,6 +64,7 @@ pub enum Label {
     Send,
     RemoveAttachment,
     EditAttachment,
+    LightenAttachment,
     /// Whether the person answered is notified.
     ReplyPing(bool),
     Switch(bool),

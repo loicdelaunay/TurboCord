@@ -25,7 +25,18 @@ neteq = { version = "=1.0.4", default-features = false }
 nnnoiseless = { version = "=0.5.2", default-features = false }
 opus = "=0.4.0"
 sonora = "=0.3.0"
-symphonia = { version = "=0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis"] }
+symphonia = { version = "=0.6.1", default-features = false, features = [
+    "aac",
+    "aiff",
+    "alac",
+    "flac",
+    "isomp4",
+    "mp3",
+    "ogg",
+    "pcm",
+    "vorbis",
+    "wav",
+] }
 
 # Without any library of the system at build time, nor any that must be there at start.
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -63,6 +63,12 @@ impl Desk {
         }
     }
 
+    /// Changes a file that waits there, if it does.
+    pub fn with_file<R>(&self, id: u64, f: impl FnOnce(&mut Pending) -> R) -> Option<R> {
+        let parked = &mut self.0.borrow_mut().parked;
+        parked.iter_mut().flat_map(|p| &mut p.files).find(|file| file.id == id).map(f)
+    }
+
     pub fn unpark(&self, channel: Key) -> Option<Parked> {
         let parked = &mut self.0.borrow_mut().parked;
         parked.iter().position(|p| p.channel == channel).map(|i| parked.remove(i))

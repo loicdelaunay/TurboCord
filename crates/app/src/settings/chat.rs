@@ -3,11 +3,11 @@ use crate::{
     cache::Cache,
     files::Downloader,
     format,
-    i18n::{Text, Translate, preferences as p, settings as t},
+    i18n::{Text, Translate, lighten as l, preferences as p, settings as t},
     shared::AppExt,
 };
 use gpui_kit::{prelude::*, *};
-use turbocord_core::{Change, Settings};
+use turbocord_core::{Change, Lighten, Settings};
 use turbocord_ui::{
     UiExt,
     controls::{Emphasis, button, segmented, switch},
@@ -145,11 +145,39 @@ impl Render for Chat {
             .control(div().flex().flex_wrap().items_center().gap(px(cx.ui().metrics().gap)).child(choose).child(clear))
             .below()
             .into_any_element()];
+        const WHEN: [(Lighten, Text); 3] =
+            [(Lighten::Ask, l::ASK), (Lighten::Automatic, l::AUTOMATIC), (Lighten::Never, l::NEVER)];
+        let when = WHEN.iter().position(|(when, _)| *when == chat.lighten).unwrap_or(0);
+        let when = segmented(
+            "lighten",
+            cx.t(l::LARGE),
+            WHEN.iter().enumerate().map(|(i, (_, name))| (i.to_string().into(), cx.t(*name))),
+            when.to_string(),
+            |when, _, cx| {
+                if let Some((when, _)) = when.parse().ok().and_then(|i: usize| WHEN.get(i)) {
+                    cx.core().update_settings(|s| s.chat.lighten = *when);
+                }
+            },
+            cx,
+        );
+        let large = SettingRow::new(cx.t(l::LARGE)).detail(cx.t(l::LARGE_DETAIL)).control(when).below();
+        let mut attachments = vec![large.into_any_element()];
+        if chat.lighten != Lighten::Never {
+            attachments.push(toggle(
+                "lighten-all",
+                l::ALL,
+                Some(l::ALL_DETAIL),
+                chat.lighten_all,
+                |s, on| s.chat.lighten_all = on,
+                cx,
+            ));
+        }
         div()
             .flex()
             .flex_col()
             .gap(px(cx.ui().metrics().padding))
             .child(setting_group(Some(cx.t(p::WRITING)), writing, cx))
+            .child(setting_group(Some(cx.t(l::FILES)), attachments, cx))
             .child(setting_group(Some(cx.t(p::READING)), reading, cx))
             .child(setting_group(Some(cx.t(p::STORAGE)), storage, cx))
     }

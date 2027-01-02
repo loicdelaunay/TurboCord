@@ -26,8 +26,8 @@ mod tabs;
 pub use changes::{Change, ChangeReceiver, Changes, Form, Notice};
 pub use config::{
     Animations, Appearance, ChatSettings, Density, EditsShown, ExtensionList, ExtensionSettings, FeatureSettings,
-    GifSettings, InstanceConfig, Language, NotificationSettings, PersonSound, RailEntry, RailFolder, RailSection,
-    Saved, Settings, TwiceKey, UpdateSettings, VideoSettings, VoiceSettings,
+    GifSettings, InstanceConfig, Language, LightLevel, LightPicture, Lighten, NotificationSettings, PersonSound,
+    RailEntry, RailFolder, RailSection, Saved, Settings, TwiceKey, UpdateSettings, VideoSettings, VoiceSettings,
 };
 pub use core::{
     Backends, CODECS, CallMeasures, CameraTest, Core, CoreConfig, Forum, LoginSession, LoginStep, Outgoing, QrStep,

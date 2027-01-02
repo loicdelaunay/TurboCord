@@ -195,6 +195,10 @@ shapes, state layers, type scale and motion come from Material 3.
 - **Around an avatar, behind a member**: they follow the setting of the animated pictures,
   but are still in lists unless these always move. The moving version is only read once it has to move. What is behind a name fades before
   reaching it. One switch of the features turns both off.
+- **Attachments that are too large can be made lighter**, however they came: a dialog offers the quality, the format
+  of pictures, the largest size and to fit what the channel allows. The work goes on in the card of each file, and
+  the message waits for it. The card says what was gained, and its button offers other choices or the original. The
+  settings ask, do it at once or never, for large files or for all; the (+) has an entry to choose lighter files.
 - **A picture can be copied** without being saved, from its menu, in the viewer, or there with Ctrl+C: the picture
   itself, as large as it is, without what its file says of where it was taken.
 - **Emoji and stickers are found from a column on the left**: what was used last, the guild on screen, the others as

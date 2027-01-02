@@ -131,6 +131,7 @@ glyphs! {
     Star = "star" 0 "star",
     StarFill = "star" 1 "star-fill",
     Tune = "tune" 0 "tune",
+    Compress = "compress" 0 "compress",
     Folder = "folder" 1 "folder-fill",
     Bookmark = "bookmark" 0 "bookmark",
     ZoomIn = "zoom_in" 0 "zoom_in",

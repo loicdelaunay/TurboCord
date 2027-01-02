@@ -67,11 +67,12 @@ audio ───── core             │
 video ───── core             │
 translate ── packs ──────────┤
 speech ───── packs ──────────┤
+shrink ───── audio ──────────┤
 theme ───── ui ──────────────┤
 update ──────────────────────┘      plugin-sdk ── extensions/*
 ```
 
-`model`, `rtp`, `client`, `audio`, `video`, `core`, `theme`, `plugin-host`, `packs`, `translate`, `speech`, `update` and
+`model`, `rtp`, `client`, `audio`, `video`, `core`, `theme`, `plugin-host`, `packs`, `translate`, `speech`, `shrink`, `update` and
 `server` do not depend on GPUI and are tested headless. `core` is also tested against the real
 `server` (`crates/core/tests/interop.rs`). `plugin-host` only takes `Key` from `model`.
 
@@ -439,6 +440,15 @@ a wrong guess would download a model for nothing. Licences are credited in `crat
 What people say in a call comes from `Core::write_down(wanted)`: `audio::Sentences` decodes each person apart, at
 16 kHz, and cuts at the pauses. It is neither copied nor decoded unless it was asked for, and does not depend on
 what is played; those we muted are not heard, as the server does not send them.
+
+### shrink
+
+`shrink(source, kind, wish, folder, control)` blocks, on a thread of its own, and gives a lighter file or says why
+not. Pictures become WebP with libwebp, in C and built with the program, as `image` only writes it without a loss;
+JPEG and PNG can be asked for. Sounds become Opus (`audio::convert`). Videos become H.264 in MP4 with what the system
+has, since encoders are large and its own use the graphics card: Media Foundation on Windows, `avconvert` on macOS,
+`ffmpeg` where it is installed, which Linux needs. When a limit is given, the quality goes down first, then the size.
+Nothing of the metadata follows. The application keeps the results in `lighter/`, emptied at each start.
 
 ### translate
 

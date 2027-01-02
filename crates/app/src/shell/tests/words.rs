@@ -142,9 +142,10 @@ fn a_voice_message_is_written_when_asked(cx: &mut TestAppContext) {
     app.core.update_settings(|s| s.features.transcribe_all = true);
     until(|| {
         app.settle();
-        app.cx.update(|_, cx| speech::shared(cx).unwrap().read(cx).asked()) == 1
+        // Meanwhile, it says that it is being written.
+        app.cx.update(|_, cx| speech::shared(cx).unwrap().read(cx).asked()) == 1 && app.bounds("transcribe").is_some()
     });
-    assert!(app.bounds("transcribe").is_some() && app.bounds("transcript").is_none());
+    assert!(app.bounds("transcript").is_none());
     app.hears(|_| heard("Salut", "fr"));
     app.press_on("transcribe");
     until(|| app.bounds("transcript").is_some());

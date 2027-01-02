@@ -101,7 +101,8 @@ scripts/try-app.sh stop
 
 It relies on `TURBOCORD_DEV_LOGIN`, which only exists in debug builds and refuses
 official Discord; `TURBOCORD_DEV_GIFS` only exists there too, and so do `TURBOCORD_DEV_MICROPHONE`
-and `TURBOCORD_DEV_PICTURE`, the picture chosen when the system has no file chooser. `TURBOCORD_DATA_DIR`
+`TURBOCORD_DEV_PICTURE`, the picture chosen when the system has no file chooser, and `TURBOCORD_DEV_PASTE`, the files
+that Ctrl+V attaches. `TURBOCORD_DATA_DIR`
 moves the data folder, and `TURBOCORD_LOG` (`info`, `turbocord_core=debug`) says more
 in the terminal; the network libraries stay quiet whatever it says, since they would
 write tokens.

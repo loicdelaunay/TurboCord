@@ -15,6 +15,7 @@ The first version to download. It is a young program: please read what has not b
 - Voice channels, private calls, screen sharing and cameras, encrypted from end to end
 - Tabs, a split view, four display sizes, ten themes and a theme editor
 - Voice messages and calls written down on your computer, when asked
+- Attachments that are too large made lighter on your computer: pictures, sounds and videos
 - Local translation, picture gallery, media controls, long texts cut into several messages
 - Isolated extensions, with two to begin with: Typing everywhere and Deleted messages
 - `turbocord-server`, a server of your own in a single file or a Docker image

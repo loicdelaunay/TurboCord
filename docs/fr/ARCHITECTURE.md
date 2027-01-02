@@ -74,11 +74,12 @@ audio ───── core             │
 video ───── core             │
 translate ── packs ──────────┤
 speech ───── packs ──────────┤
+shrink ───── audio ──────────┤
 theme ───── ui ──────────────┤
 update ──────────────────────┘      plugin-sdk ── extensions/*
 ```
 
-`model`, `rtp`, `client`, `audio`, `video`, `core`, `theme`, `plugin-host`, `packs`, `translate`, `speech`, `update` et
+`model`, `rtp`, `client`, `audio`, `video`, `core`, `theme`, `plugin-host`, `packs`, `translate`, `speech`, `shrink`, `update` et
 `server` ne dépendent pas de GPUI et se testent sans affichage. `core` est aussi testé face au vrai `server`
 (`crates/core/tests/interop.rs`). `plugin-host` ne prend que `Key` dans `model`.
 
@@ -476,6 +477,16 @@ d'habitude ici doit être évidente : une erreur téléchargerait un modèle pou
 Ce que les gens disent dans un appel vient de `Core::write_down(wanted)` : `audio::Sentences` décode chaque personne à
 part, à 16 kHz, et coupe aux pauses. Rien n'est copié ni décodé sans avoir été demandé, et cela ne dépend pas de ce
 qui est joué ; ceux qu'on a rendus muets ne sont pas entendus, puisque le serveur ne les envoie pas.
+
+### shrink
+
+`shrink(source, kind, wish, folder, control)` bloque, sur un thread à elle, et donne un fichier plus léger ou dit
+pourquoi non. Les images deviennent du WebP avec libwebp, en C et compilée avec le programme, car `image` ne l'écrit
+que sans perte ; JPEG et PNG peuvent être demandés. Les sons deviennent de l'Opus (`audio::convert`). Les vidéos
+deviennent du H.264 en MP4 avec ce qu'a le système, car les encodeurs sont gros et les siens utilisent la carte
+graphique : Media Foundation sous Windows, `avconvert` sous macOS, `ffmpeg` là où il est installé, ce qu'il faut sous
+Linux. Avec une limite, la qualité baisse d'abord, puis la taille. Aucune métadonnée ne suit. L'application garde les
+résultats dans `lighter/`, vidé à chaque démarrage.
 
 ### translate
 

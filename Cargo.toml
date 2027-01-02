@@ -22,6 +22,7 @@ turbocord-core = { path = "crates/core" }
 turbocord-server = { path = "crates/server" }
 turbocord-packs = { path = "crates/packs" }
 turbocord-speech = { path = "crates/speech" }
+turbocord-shrink = { path = "crates/shrink" }
 turbocord-plugin-host = { path = "crates/plugin-host" }
 turbocord-translate = { path = "crates/translate" }
 turbocord-update = { path = "crates/update" }
@@ -93,6 +94,8 @@ rten-tensor.opt-level = 3
 rten-vecmath.opt-level = 3
 # What is said has to be written faster than it is said.
 tinyasr.opt-level = 3
+# Pictures made lighter, while one waits.
+libwebp-sys.opt-level = 3
 neteq.opt-level = 2
 sonora.opt-level = 2
 sonora-aec3.opt-level = 2

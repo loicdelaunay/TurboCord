@@ -660,7 +660,7 @@ impl Shell {
             .on_action(self.here(cx, |this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
             .on_action(self.here(cx, |this, _: &ScrollUp, _, cx| this.scroll(-0.9, cx)))
             .on_action(self.here(cx, |this, _: &ScrollDown, _, cx| this.scroll(0.9, cx)))
-            .on_action(self.in_field(cx, |c, _: &AttachFiles, window, cx| c.browse(window, cx)))
+            .on_action(self.in_field(cx, |c, _: &AttachFiles, window, cx| c.browse(false, window, cx)))
             .on_action(self.in_field(cx, |c, _: &OpenEmoji, window, cx| c.pick_emoji(window, cx)))
             .on_action(self.in_field(cx, |c, _: &OpenGifs, window, cx| {
                 c.express(popups::expressions::Page::Gifs, None, window, cx);

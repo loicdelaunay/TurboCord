@@ -490,6 +490,7 @@ impl Gallery {
             preview: None,
             progress: None,
             failed: false,
+            heavy: true,
             spoiler: false,
         };
         let suggestion =

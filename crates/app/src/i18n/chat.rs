@@ -39,7 +39,6 @@ texts! {
     typing_two(a, b) = "{a} and {b} are typing…" | "{a} et {b} écrivent…";
     typing_three(a, b, c) = "{a}, {b} and {c} are typing…" | "{a}, {b} et {c} écrivent…";
     TYPING_MANY = "Several people are typing…" | "Plusieurs personnes écrivent…";
-    TOO_BIG = "Too big for this server" | "Trop gros pour ce serveur";
 
     FAILED_NETWORK = "the server cannot be reached" | "le serveur est injoignable";
     FAILED_FORBIDDEN = "you are not allowed to write or send files here" | "vous n’avez pas le droit d’écrire ou d’envoyer des fichiers ici";
