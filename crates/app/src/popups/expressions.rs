@@ -15,17 +15,20 @@ use std::{rc::Rc, sync::Arc, time::Duration};
 use turbocord_core::{
     Key, Snowflake, State,
     gif::{GifError, GifItem, GifSource},
+    state::GuildState,
 };
 use turbocord_ui::{
     UiExt,
-    avatar::Avatar,
     base::tip,
     controls::{Emphasis, SearchBox, button, chip},
     icons::Glyph,
     media::{Fit, Source},
     page::{EmptyState, skeleton},
-    picker::{EmojiPicker, EmojiPickerEvent, PickerFrame, TileGrid, TileItem, emoji_picker_size},
-    theme::{ColorRole, Type, TypeExt, color, tint},
+    picker::{
+        EmojiPicker, EmojiPickerEvent, PickerFrame, PickerRail, RailEntry, RailFace, TileGrid, TileItem,
+        emoji_picker_size,
+    },
+    theme::{ColorRole, Type, TypeExt, color},
 };
 
 /// In the order of Discord.
@@ -137,7 +140,7 @@ impl Render for Expressions {
             Page::Stickers => self.stickers.clone().map(AnyView::from),
             Page::Emoji => self.emoji.as_ref().map(|(e, _)| e.clone().into()),
         };
-        let mut size = emoji_picker_size(cx);
+        let mut size = emoji_picker_size(window, cx);
         // The tabs take a line of their own.
         let tabs = px(cx.ui().metrics().touch_target + cx.ui().metrics().gap);
         size.height = (size.height + tabs).min(window.bounds().size.height - px(80.0));
@@ -153,8 +156,8 @@ impl Render for Expressions {
 }
 
 /// Room inside the frame.
-fn width(cx: &App) -> f32 {
-    f32::from(emoji_picker_size(cx).width) - cx.ui().metrics().gap * 2.5
+fn width(window: &Window, cx: &App) -> f32 {
+    f32::from(emoji_picker_size(window, cx).width) - cx.ui().metrics().gap * 2.5
 }
 
 // ---- GIFs ----
@@ -370,8 +373,8 @@ impl Gifs {
 const GAP: f32 = 6.0;
 
 impl Render for Gifs {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = width(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let room = width(window, cx);
         let page = div().flex().flex_col().w(px(room)).h_full().gap(px(6.0));
         let Some(source) = self.source else {
             return page.child(EmptyState::new(Glyph::Gif, cx.t(t::NO_SOURCE)).action(
@@ -461,6 +464,8 @@ struct Stickers {
     packs: Vec<Pack>,
     selected: usize,
     scroll: UniformListScrollHandle,
+    /// Of the column of guilds.
+    guilds: ScrollHandle,
     _typed: Subscription,
 }
 
@@ -469,11 +474,8 @@ fn packs(state: &State, channel: Key, lang: Lang) -> Vec<Pack> {
     let Some((instance, rules)) = state.instance(channel.instance).zip(state.expression_rules(channel)) else {
         return Vec::new();
     };
-    let here = state.guild_of(channel).map(|g| g.id);
     let hide = state.settings.features.hide_locked_emojis;
-    let mut guilds: Vec<_> = instance.guilds.values().collect();
-    guilds.sort_by_key(|g| (Some(g.info.id) != here, g.info.name.to_lowercase()));
-    let pack = |g: &turbocord_core::state::GuildState| {
+    let pack = |g: &GuildState| {
         // Lottie animations cannot be drawn: nobody could tell them apart.
         let drawn = g.info.stickers.iter().filter_map(|s| {
             let image = images::sticker(instance, s)?;
@@ -487,7 +489,7 @@ fn packs(state: &State, channel: Key, lang: Lang) -> Vec<Pack> {
             stickers: drawn.collect(),
         }
     };
-    guilds.into_iter().map(pack).filter(|p| !p.stickers.is_empty()).collect()
+    emoji::guilds(state, channel).into_iter().map(pack).filter(|p| !p.stickers.is_empty()).collect()
 }
 
 impl Stickers {
@@ -501,14 +503,21 @@ impl Stickers {
         });
         let lang = cx.lang();
         let packs = cx.core().read(|s| packs(s, channel, lang));
-        Self { chosen, query, packs, selected: 0, scroll: UniformListScrollHandle::new(), _typed: typed }
+        Self {
+            chosen,
+            query,
+            packs,
+            selected: 0,
+            scroll: UniformListScrollHandle::new(),
+            guilds: ScrollHandle::new(),
+            _typed: typed,
+        }
     }
 }
 
 impl Render for Stickers {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = width(cx);
-        let m = *cx.ui().metrics();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let room = width(window, cx);
         let page = div().flex().flex_col().w(px(room)).h_full().gap(px(6.0));
         if self.packs.is_empty() {
             return page.child(EmptyState::new(Glyph::Sticker, cx.t(t::NO_STICKER)).detail(cx.t(t::NO_STICKER_DETAIL)));
@@ -520,33 +529,22 @@ impl Render for Stickers {
             let all = self.packs.iter().flat_map(|p| &p.stickers);
             all.filter(|(_, tile)| tile.label.to_lowercase().contains(&wanted)).cloned().collect()
         };
-        let side = m.touch_target.clamp(28.0, 40.0);
         let tabs = self.packs.iter().enumerate().map(|(i, pack)| {
             let on = i == self.selected && wanted.is_empty();
-            div()
-                .id(("pack", i))
-                .role(Role::Tab)
-                .aria_label(pack.name.clone())
-                .aria_selected(on)
-                .tab_index(0)
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(side))
-                .rounded(cx.ui().radius(side * 0.3))
-                .cursor_pointer()
-                .when(on, |d| d.bg(color(ColorRole::SECONDARY_CONTAINER)))
-                .hover(|s| s.bg(tint(ColorRole::ON_SURFACE, 0.12)))
-                .tooltip(tip(pack.name.clone()))
-                .child(Avatar::new("icon", pack.name.clone(), side - 8.0).image(pack.icon.clone()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected = i;
-                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
-                    cx.notify();
-                }))
+            let select = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.selected = i;
+                // What was searched is not in a single guild.
+                this.query.update(cx, |query, cx| {
+                    query.replace_all("", window, cx);
+                    query.focus(window, cx);
+                });
+                this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                cx.notify();
+            });
+            RailEntry::new(RailFace::Guild(pack.icon.clone()), pack.name.clone(), on, select)
         });
-        let tabs: Vec<_> = tabs.collect();
+        let rail = PickerRail::new(tabs.collect(), &self.guilds);
+        let room = room - PickerRail::room(cx);
         let columns = 4;
         let tile = (room - GAP * (columns - 1) as f32) / columns as f32;
         let ids: Vec<_> = shown.iter().map(|(id, _)| *id).collect();
@@ -571,9 +569,9 @@ impl Render for Stickers {
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .child(p.name.clone())
         });
-        page.child(SearchBox::new("query", &self.query))
-            .child(div().id("packs").flex().flex_none().gap(px(4.0)).overflow_x_scroll().children(tabs))
-            .children(title)
-            .child(div().flex_1().min_h_0().overflow_hidden().child(grid))
+        let content = div().flex().flex_col().flex_1().min_w_0().h_full().gap(px(6.0)).children(title);
+        let content = content.child(div().flex_1().min_h_0().overflow_hidden().child(grid));
+        let row = div().flex().flex_1().min_h_0().gap(px(PickerRail::GAP)).child(rail).child(content);
+        page.child(SearchBox::new("query", &self.query)).child(row)
     }
 }

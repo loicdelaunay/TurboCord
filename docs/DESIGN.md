@@ -195,6 +195,9 @@ shapes, state layers, type scale and motion come from Material 3.
 - **Around an avatar, behind a member**: they follow the setting of the animated pictures,
   but are still in lists unless these always move. The moving version is only read once it has to move. What is behind a name fades before
   reaching it. One switch of the features turns both off.
+- **Emoji and stickers are found from a column on the left**: what was used last, the guild on screen, the others as
+  in the bar, then the kinds of emoji. It follows the grid, and a button for the kinds stays in sight below many
+  guilds. In a narrow window, there are fewer emoji on a line.
 - **Super reactions** have a chip of their own before the plain one, in the colours of the emoji. Sparks leave it
   once, when one more comes while it is on screen, and never with the animations off. Without Nitro, the
   entry of the menu says so and stays grey.

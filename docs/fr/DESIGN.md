@@ -211,6 +211,9 @@ formes, couches d'état, échelle typographique et animations viennent de Materi
 - **Autour d’un avatar, derrière un membre** : selon le réglage des images animées, mais fixe dans
   les listes sauf si elles bougent toujours. La version animée n’est lue que lorsqu’elle doit bouger. Ce qui est derrière un nom s’efface
   avant de l’atteindre. Un seul interrupteur des fonctionnalités désactive les deux.
+- **Les emojis et les autocollants se trouvent depuis une colonne à gauche** : les derniers utilisés, la guilde à
+  l'écran, les autres dans l'ordre de la barre, puis les types d'emojis. Elle suit la grille, et un bouton vers les
+  types reste visible sous de nombreuses guildes. Dans une fenêtre étroite, il y a moins d'emojis par ligne.
 - **Les super réactions** ont leur propre pastille avant la normale, aux couleurs de l’émoji. Des étincelles en
   partent une fois, quand il en arrive une de plus à l’écran, et jamais sans les animations. Sans Nitro,
   l’entrée du menu le dit et reste grise.

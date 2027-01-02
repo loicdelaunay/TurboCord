@@ -1,6 +1,6 @@
 //! Pickers of emoji, GIFs and stickers. Only the visible rows exist.
 
-use crate::base::{IconBtn, OnIndex, emoji_glyph, floating};
+use crate::base::{OnClick, OnIndex, emoji_glyph, floating};
 use crate::composer::LOCKED;
 use crate::controls::SearchBox;
 use crate::emoji::{self, Group};
@@ -16,7 +16,9 @@ use std::rc::Rc;
 
 /// Results shown for a search; nobody reads further.
 const MAX_RESULTS: usize = 240;
-/// Emoji per row, as in Discord.
+/// Guilds that leave room for the kinds of emoji in the column on the left.
+const MANY: usize = 4;
+/// Emoji per row, as in Discord, when there is room for them.
 const COLUMNS: usize = 9;
 
 /// An emoji uploaded to a guild.
@@ -86,6 +88,11 @@ pub struct EmojiPicker {
     rows: Vec<Row>,
     selected: usize,
     scroll: UniformListScrollHandle,
+    columns: usize,
+    /// The section on top of the grid, which the column on the left shows.
+    reached: Option<Section>,
+    /// Of that column.
+    sections: ScrollHandle,
     choosing_tone: bool,
     _query_changed: Subscription,
 }
@@ -124,6 +131,9 @@ impl EmojiPicker {
             rows: Vec::new(),
             selected: 0,
             scroll: UniformListScrollHandle::new(),
+            columns: columns(window, cx),
+            reached: None,
+            sections: ScrollHandle::new(),
             choosing_tone: false,
             _query_changed: changed,
         };
@@ -180,8 +190,39 @@ impl EmojiPicker {
             let start = self.cells.len();
             self.cells.extend(cells);
             let end = self.cells.len();
-            self.rows.extend((start..end).step_by(COLUMNS).map(|i| Row::Cells(i..(i + COLUMNS).min(end))));
+            let columns = self.columns;
+            self.rows.extend((start..end).step_by(columns).map(|i| Row::Cells(i..(i + columns).min(end))));
         }
+        self.reached = self.section_at(0);
+    }
+
+    /// The section that a row belongs to.
+    fn section_at(&self, row: usize) -> Option<Section> {
+        let before = self.rows.get(..=row)?.iter().rev();
+        before.into_iter().find_map(|row| if let Row::Title(section) = row { Some(*section) } else { None })
+    }
+
+    /// Once the grid is laid out: the column on the left follows it.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let above = -f32::from(self.scroll.0.borrow().base_handle.offset().y);
+        // Half of a row is enough to be there.
+        let reached = self.section_at((above / Self::cell(cx)).max(0.0).round() as usize);
+        if reached.is_none() || reached == self.reached {
+            return;
+        }
+        cx.defer_in(window, move |this, _, cx| {
+            this.reached = reached;
+            if let Some(at) = this.places().position(|(_, section)| Some(section) == reached) {
+                this.sections.scroll_to_item(at);
+            }
+            cx.notify();
+        });
+    }
+
+    /// The first row of each section.
+    fn places(&self) -> impl Iterator<Item = (usize, Section)> {
+        let title = |(row, r): (usize, &Row)| if let Row::Title(section) = r { Some((row, *section)) } else { None };
+        self.rows.iter().enumerate().filter_map(title)
     }
 
     fn find(&self, choice: &EmojiChoice) -> Option<Cell> {
@@ -322,58 +363,46 @@ impl EmojiPicker {
         div().flex().h(px(side)).children(cells).into_any_element()
     }
 
-    /// Jumps to each section.
-    fn shortcuts(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let m = *cx.ui().metrics();
-        let side = m.touch_target.min(36.0);
-        let buttons: Vec<_> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(row, r)| if let Row::Title(section) = r { Some((row, *section)) } else { None })
-            .map(|(row, section)| {
+    /// Brings a section to the top of the grid.
+    fn jump(row: usize, cx: &mut Context<Self>) -> OnClick {
+        Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
+            // What is typed next is still searched.
+            this.query.update(cx, |query, cx| query.focus(window, cx));
+            cx.notify();
+        }))
+    }
+
+    /// The column on the left: what was used, each guild, then each kind of emoji.
+    fn shortcuts(&self, cx: &mut Context<Self>) -> PickerRail {
+        let mut former = None;
+        let entries = self.places().map(|(row, section)| {
+            let face = match section {
+                Section::Recent => RailFace::Glyph(Glyph::Schedule),
+                Section::Results => RailFace::Glyph(Glyph::Search),
+                Section::Group(group) => RailFace::Glyph(group_glyph(group)),
+                Section::Custom(i) => RailFace::Guild(self.custom[i].icon.clone()),
+            };
+            // Between guilds and the rest.
+            let kind = std::mem::discriminant(&section);
+            let apart = former.replace(kind).is_some_and(|former| former != kind);
+            RailEntry::new(face, self.title(section, cx), self.reached == Some(section), Self::jump(row, cx))
+                .apart(apart)
+        });
+        let entries: Vec<_> = entries.collect();
+        let rail = PickerRail::new(entries, &self.sections);
+        // Below that many guilds, the kinds are out of sight.
+        let kinds = self.places().find(|(_, section)| matches!(section, Section::Group(_)));
+        let guilds = self.places().filter(|(_, section)| matches!(section, Section::Custom(_))).count();
+        match kinds.filter(|_| guilds > MANY && !matches!(self.reached, Some(Section::Group(_)))) {
+            Some((row, section)) => {
                 let title = self.title(section, cx);
-                let jump = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.scroll.scroll_to_item(row, ScrollStrategy::Top);
-                    cx.notify();
-                });
-                let glyph = match section {
-                    Section::Recent => Glyph::Schedule,
-                    Section::Results => Glyph::Search,
-                    Section::Group(group) => group_glyph(group),
-                    Section::Custom(i) => {
-                        let face = match &self.custom[i].icon {
-                            Some(source) => Picture::square("icon", source.clone(), side - 10.0)
-                                .radius(cx.ui().radius((side - 10.0) * 0.3))
-                                .into_any_element(),
-                            None => crate::avatar::Avatar::new("icon", title.clone(), side - 10.0)
-                                .letters(1)
-                                .into_any_element(),
-                        };
-                        return div()
-                            .id(("section", row))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(px(side))
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(tint(ColorRole::ON_SURFACE, state::HOVER)))
-                            .tooltip(crate::base::tip(title))
-                            .child(face)
-                            .on_click(jump)
-                            .into_any_element();
-                    }
-                };
-                IconBtn::new(("section", row), glyph, title)
-                    .size(side)
-                    .icon_size(m.icon_small)
-                    .on_click(jump)
-                    .into_any_element()
-            })
-            .collect();
-        div().id("sections").flex().flex_none().w_full().overflow_x_scroll().children(buttons)
+                rail.foot(
+                    RailEntry::new(RailFace::Glyph(Glyph::Smileys), title, false, Self::jump(row, cx)).apart(true),
+                )
+            }
+            None => rail,
+        }
     }
 
     /// Name of the selected emoji, and the skin tone.
@@ -450,7 +479,12 @@ impl Focusable for EmojiPicker {
 }
 
 impl Render for EmojiPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let columns = columns(window, cx);
+        if columns != self.columns {
+            self.columns = columns;
+            self.rebuild(cx);
+        }
         let side = Self::cell(cx);
         let count = self.rows.len();
         let grid = uniform_list(
@@ -460,18 +494,168 @@ impl Render for EmojiPicker {
         )
         .track_scroll(&self.scroll)
         .size_full();
+        let this = cx.entity();
+        // After the grid, which has moved by then.
+        let follow = canvas(move |_, window, cx| this.update(cx, |this, cx| this.follow(window, cx)), |_, (), _, _| ());
+        let content = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(side * columns as f32))
+            .h_full()
+            .gap(px(6.0))
+            .child(div().flex_1().min_h_0().map(|d| if count == 0 { d.child(no_results(cx)) } else { d.child(grid) }))
+            .child(follow.absolute().size_0())
+            .child(self.footer(cx));
         div()
             .flex()
             .flex_col()
-            .w(px(side * COLUMNS as f32))
             .h_full()
-            .gap(px(6.0))
+            .gap(px(8.0))
             .capture_key_down(cx.listener(Self::on_key))
             .child(SearchBox::new("query", &self.query))
-            .child(self.shortcuts(cx))
-            .child(div().flex_1().min_h_0().map(|d| if count == 0 { d.child(no_results(cx)) } else { d.child(grid) }))
-            .child(self.footer(cx))
+            .child(div().flex().flex_1().min_h_0().gap(px(PickerRail::GAP)).child(self.shortcuts(cx)).child(content))
     }
+}
+
+/// What a button of the column shows.
+pub enum RailFace {
+    Glyph(Glyph),
+    /// The picture of a guild, or its first letter.
+    Guild(Option<Source>),
+}
+
+/// A button of a [`PickerRail`].
+pub struct RailEntry {
+    face: RailFace,
+    title: SharedString,
+    selected: bool,
+    apart: bool,
+    on_click: OnClick,
+}
+
+impl RailEntry {
+    pub fn new(
+        face: RailFace,
+        title: impl Into<SharedString>,
+        selected: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { face, title: title.into(), selected, apart: false, on_click: Box::new(on_click) }
+    }
+
+    /// With a line above it.
+    pub fn apart(mut self, apart: bool) -> Self {
+        self.apart = apart;
+        self
+    }
+}
+
+/// The column of guilds and kinds on the left of a picker, as in Discord.
+#[derive(IntoElement)]
+pub struct PickerRail {
+    entries: Vec<RailEntry>,
+    foot: Option<RailEntry>,
+    scroll: ScrollHandle,
+}
+
+impl PickerRail {
+    /// Between the column and what it is about.
+    pub const GAP: f32 = 8.0;
+
+    /// `scroll` must be kept by the caller from one frame to the next.
+    pub fn new(entries: Vec<RailEntry>, scroll: &ScrollHandle) -> Self {
+        Self { entries, foot: None, scroll: scroll.clone() }
+    }
+
+    /// Always in sight, below the others.
+    pub fn foot(mut self, entry: RailEntry) -> Self {
+        self.foot = Some(entry);
+        self
+    }
+
+    fn side(cx: &App) -> f32 {
+        cx.ui().metrics().touch_target.clamp(28.0, 40.0)
+    }
+
+    /// What it takes from the picker, with the space beside it.
+    pub fn room(cx: &App) -> f32 {
+        Self::side(cx) + Self::GAP
+    }
+}
+
+impl RenderOnce for PickerRail {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let side = Self::side(cx);
+        let radius = cx.ui().radius(side * 0.3);
+        let small = cx.ui().metrics().icon_small * 1.15;
+        let button = |(i, entry): (usize, RailEntry)| {
+            let content =
+                if entry.selected { ColorRole::ON_SECONDARY_CONTAINER } else { ColorRole::ON_SURFACE_VARIANT };
+            let face = match entry.face {
+                RailFace::Glyph(glyph) => icon(glyph, px(small)).into_any_element(),
+                RailFace::Guild(Some(source)) => {
+                    Picture::square("icon", source, side - 10.0).radius(cx.ui().radius(side * 0.22)).into_any_element()
+                }
+                RailFace::Guild(None) => {
+                    crate::avatar::Avatar::new("icon", entry.title.clone(), side - 10.0).letters(1).into_any_element()
+                }
+            };
+            let button = div()
+                .id(("section", i))
+                .debug_selector(move || format!("section-{i}"))
+                .role(Role::Tab)
+                .aria_label(entry.title.clone())
+                .aria_selected(entry.selected)
+                .tab_index(0)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(side))
+                .rounded(radius)
+                .cursor_pointer()
+                .text_color(color(content))
+                .when(entry.selected, |d| d.bg(color(ColorRole::SECONDARY_CONTAINER)))
+                .when(!entry.selected, |d| d.hover(|s| s.bg(tint(ColorRole::ON_SURFACE, state::HOVER))))
+                .focus_visible(|s| s.shadow(crate::base::focus_ring()))
+                .tooltip(crate::base::tip(entry.title))
+                .child(face)
+                .on_click(move |event, window, cx| (entry.on_click)(event, window, cx));
+            let line = entry.apart.then(|| {
+                div().flex_none().w(px(side * 0.6)).h(px(1.0)).my(px(6.0)).bg(color(ColorRole::OUTLINE_VARIANT))
+            });
+            div().flex().flex_col().flex_none().items_center().children(line).child(button)
+        };
+        let foot = self.foot.map(|entry| button((self.entries.len(), entry)));
+        let buttons: Vec<_> = self.entries.into_iter().enumerate().map(button).collect();
+        let list = div()
+            .id("sections")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(2.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(buttons);
+        div()
+            .id("column")
+            .role(Role::TabList)
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(side))
+            .h_full()
+            .child(list)
+            .children(foot)
+    }
+}
+
+/// How many emoji fit beside one another in the window.
+fn columns(window: &Window, cx: &App) -> usize {
+    let room = f32::from(window.bounds().size.width) - PickerRail::room(cx) - cx.ui().metrics().gap * 2.5 - 24.0;
+    ((room / EmojiPicker::cell(cx)) as usize).clamp(4, COLUMNS)
 }
 
 fn no_results(cx: &App) -> impl IntoElement {
@@ -710,18 +894,20 @@ impl RenderOnce for PickerFrame {
 }
 
 /// Size of a [`PickerFrame`] that holds an [`EmojiPicker`].
-pub fn emoji_picker_size(cx: &App) -> Size<Pixels> {
+pub fn emoji_picker_size(window: &Window, cx: &App) -> Size<Pixels> {
     let side = EmojiPicker::cell(cx);
-    size(px(side * COLUMNS as f32 + cx.ui().metrics().gap * 2.5), px(side * 11.0 + 40.0))
+    let width = side * columns(window, cx) as f32 + PickerRail::room(cx) + cx.ui().metrics().gap * 2.5;
+    size(px(width), px(side * 11.0 + 40.0))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CustomEmoji, EmojiChoice, EmojiPicker, EmojiPickerEvent, EmojiSection};
+    use super::{
+        CustomEmoji, EmojiChoice, EmojiPicker, EmojiPickerEvent, EmojiSection, Group, Rc, Section, emoji_picker_size,
+    };
     use crate::{Media, Strings};
-    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::{Entity, Modifiers, ScrollStrategy, TestAppContext, VisualTestContext, px, size};
     use std::cell::RefCell;
-    use std::rc::Rc;
 
     type Picks = Rc<RefCell<Vec<EmojiPickerEvent>>>;
 
@@ -747,6 +933,25 @@ mod tests {
         cx.update(|_, cx| cx.subscribe(&picker, move |_, event, _| kept.borrow_mut().push(event.clone())).detach());
         cx.run_until_parked();
         (picker, picks, cx)
+    }
+
+    #[gpui_kit::test]
+    fn with_many_guilds_the_kinds_stay_within_reach(cx: &mut TestAppContext) {
+        let (picker, _, cx) = open(cx);
+        picker.update(cx, |p, cx| {
+            p.custom = vec![p.custom[0].clone(); 30];
+            p.rebuild(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // Thirty guilds and nine kinds, then the button that stays.
+        let at = cx.debug_bounds("section-39").unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(picker.read_with(cx, |p, _| p.reached), Some(Section::Group(Group::Smileys)));
+        assert!(cx.debug_bounds("section-39").is_none(), "it is there already");
     }
 
     fn pick(choice: EmojiChoice) -> EmojiPickerEvent {
@@ -784,6 +989,44 @@ mod tests {
         for (key, expected) in [("down", 2), ("right", 3), ("down", 12), ("up", 3), ("up", 1), ("left", 0), ("up", 0)] {
             cx.simulate_keystrokes(key);
             assert_eq!(picker.read_with(cx, |p, _| p.selected), expected, "{key}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_column_goes_to_each_kind_and_follows(cx: &mut TestAppContext) {
+        let (picker, _, cx) = open(cx);
+        let reached = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            picker.read_with(cx, |p, _| p.reached)
+        };
+        assert_eq!(reached(cx), Some(Section::Custom(0)), "nothing was used yet");
+        // The guild, then the nine kinds.
+        for (button, group) in [("section-4", Group::Food), ("section-9", Group::Flags), ("section-2", Group::People)] {
+            let at = cx.debug_bounds(button).unwrap().center();
+            cx.simulate_click(at, Modifiers::default());
+            assert_eq!(reached(cx), Some(Section::Group(group)), "{button}");
+        }
+        picker.update(cx, |p, cx| {
+            p.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+            cx.notify();
+        });
+        assert_eq!(reached(cx), Some(Section::Custom(0)), "scrolled by hand");
+        cx.simulate_input("cat");
+        assert_eq!(reached(cx), Some(Section::Results));
+    }
+
+    #[gpui_kit::test]
+    fn there_are_fewer_columns_in_a_narrow_window(cx: &mut TestAppContext) {
+        let (picker, _, cx) = open(cx);
+        for (width, fits) in [(1200.0, 9), (330.0, 6), (1200.0, 9)] {
+            cx.simulate_resize(size(px(width), px(700.0)));
+            cx.run_until_parked();
+            let columns = picker.read_with(cx, |p, _| p.columns);
+            assert!(columns <= fits && (fits < 9 || columns == 9), "{columns} in {width}");
+            let needed = cx.update(|window, cx| emoji_picker_size(window, cx).width);
+            assert!(needed < px(width), "{needed:?} in {width}");
         }
     }
 }

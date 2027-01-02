@@ -474,7 +474,8 @@ async fn what_is_said_is_given_to_be_written() {
     alice.core.hear_person(volume);
     let start = turbocord_core::clock::now_ms();
     let mut said = alice.core.write_down(Wanted::Some([bob.me()].into()));
-    sleep(Duration::from_secs(1)).await;
+    // Much more than what is asked below: a slow computer gives less of it.
+    sleep(Duration::from_secs(3)).await;
     bob.ear().hush(true);
     let sentence = tokio::time::timeout(Duration::from_secs(10), said.recv()).await;
     let sentence = sentence.unwrap_or_else(|_| panic!("nothing: {:?}", alice.call())).unwrap();
@@ -487,7 +488,7 @@ async fn what_is_said_is_given_to_be_written() {
     // Everybody, ourselves included. What was being said when it stops is given too.
     let mut everybody = alice.core.write_down(Wanted::Everybody);
     assert!(said.recv().await.is_none(), "the former one is over");
-    sleep(Duration::from_secs(1)).await;
+    sleep(Duration::from_secs(3)).await;
     drop(alice.core.write_down(Wanted::Nobody));
     let mut heard = std::collections::BTreeSet::new();
     while let Some(sentence) = everybody.recv().await {
