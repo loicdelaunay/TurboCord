@@ -8,10 +8,11 @@
 use super::{Rules, states::Change};
 use crate::{
     app::{App, Ctx},
-    error::Result,
+    error::{Error, Result},
     gateway::session::{Packet, Session},
     limit,
 };
+use axum::body::Bytes;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -34,6 +35,8 @@ pub struct Stream {
     /// Who watches, by the same.
     viewers: BTreeMap<Snowflake, String>,
     paused: bool,
+    /// What it looked like not long ago, and the address nobody can guess. Never written to the disk.
+    preview: Option<(String, Bytes)>,
 }
 
 pub type Streams = BTreeMap<StreamKey, Stream>;
@@ -149,6 +152,7 @@ pub fn apply(cx: &Ctx, session: &Arc<Session>, ask: Ask) -> Result<()> {
                     session: String::new(),
                     viewers: BTreeMap::new(),
                     paused: false,
+                    preview: None,
                 };
                 let stream = streams.entry(key).or_insert_with(new);
                 (stream.session, stream.paused) = (session.id.clone(), false);
@@ -195,6 +199,28 @@ pub fn apply(cx: &Ctx, session: &Arc<Session>, ask: Ask) -> Result<()> {
             tell(app, key, None)
         }
     }
+}
+
+/// Keeps what a stream looks like, as its author sends it.
+pub fn set_preview(app: &App, user: Snowflake, key: StreamKey, picture: Vec<u8>) -> Result<()> {
+    let mut streams = app.voice.streams.lock();
+    let stream = streams.get_mut(&key).filter(|_| key.user == user).ok_or(Error::NOT_FOUND)?;
+    stream.preview = Some((crate::id::hex(&crate::id::random::<16>()), picture.into()));
+    Ok(())
+}
+
+/// The name of that picture, for whoever may join the channel.
+pub fn preview_name(cx: &Ctx, user: Snowflake, key: StreamKey) -> Result<String> {
+    let needed =
+        if key.guild.is_some() { Permissions::VIEW_CHANNEL | Permissions::CONNECT } else { Permissions::empty() };
+    cx.access_with(user, key.channel, needed)?;
+    let streams = cx.app.voice.streams.lock();
+    streams.get(&key).and_then(|s| s.preview.as_ref()).map(|(name, _)| name.clone()).ok_or(Error::NOT_FOUND)
+}
+
+pub fn preview(app: &App, name: &str) -> Option<Bytes> {
+    let streams = app.voice.streams.lock();
+    streams.values().filter_map(|s| s.preview.as_ref()).find(|(known, _)| known == name).map(|(_, data)| data.clone())
 }
 
 /// Tells someone how to connect to a stream, theirs or not.

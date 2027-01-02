@@ -1,5 +1,5 @@
 use crate::{
-    i18n::{Translate, menus as t, shell},
+    i18n::{Translate, menus as t, people, shell},
     overlay,
     shared::AppExt,
 };
@@ -71,12 +71,13 @@ pub fn open(tab: TabId, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
 /// Every tab of a pane, for when they do not all fit.
 pub fn open_list(pane: PaneId, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     overlay::menu(at, window, cx, move |_, cx| {
-        let friends = cx.t(shell::FRIENDS);
+        let (friends, requests) = (cx.t(shell::FRIENDS), cx.t(people::REQUESTS));
         let tabs: Vec<_> = cx.core().read(|s| {
             let Some(pane) = s.tabs().pane(pane) else { return Vec::new() };
             let active = pane.active().id;
             let title = |tab: &turbocord_core::Tab| match &tab.location {
                 Location::Friends => friends.to_string(),
+                page if page.is_requests() => requests.to_string(),
                 _ => tab.title.clone(),
             };
             pane.list().iter().map(|tab| (tab.id, title(tab), tab.id == active)).collect()

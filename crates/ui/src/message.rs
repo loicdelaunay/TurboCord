@@ -5,6 +5,7 @@ use crate::base::{
     Buttons, IconBtn, InputExt, OnClick, OnIndex, OnMenu, SharedClick, SharedMenu, StatesExt, emoji_glyph, floating,
     focus_ring, tag, tip,
 };
+use crate::flair::{self, Burst, Flair, Sparks};
 use crate::icons::{Glyph, icon};
 use crate::media::{Picture, Source};
 use crate::strings::Label;
@@ -35,6 +36,7 @@ pub struct ReplyPreview {
     /// `None` when the original cannot be found.
     pub author: Option<SharedString>,
     pub author_color: Option<u32>,
+    pub gradient: Option<flair::Gradient>,
     pub avatar: Option<Source>,
     /// One line of plain text.
     pub text: SharedString,
@@ -46,6 +48,7 @@ pub struct MessageRow {
     key: u64,
     author: SharedString,
     author_color: Option<u32>,
+    flair: Flair,
     avatar: Option<Source>,
     tag: Option<SharedString>,
     role: Option<RoleBadge>,
@@ -59,6 +62,7 @@ pub struct MessageRow {
     focused: bool,
     state: MessageState,
     deleted_note: Option<SharedString>,
+    deleted_quietly: bool,
     reply: Option<ReplyPreview>,
     children: Vec<AnyElement>,
     toolbar: Option<Buttons>,
@@ -82,6 +86,7 @@ impl MessageRow {
             key,
             author: author.into(),
             author_color: None,
+            flair: Flair::default(),
             avatar: None,
             tag: None,
             role: None,
@@ -94,6 +99,7 @@ impl MessageRow {
             focused: false,
             state: MessageState::Normal,
             deleted_note: None,
+            deleted_quietly: false,
             reply: None,
             children: Vec::new(),
             toolbar: None,
@@ -107,6 +113,12 @@ impl MessageRow {
 
     pub fn author_color(mut self, rgb: Option<u32>) -> Self {
         self.author_color = rgb;
+        self
+    }
+
+    /// What the author shows with their name, whose colours win over the one above.
+    pub fn flair(mut self, flair: Flair) -> Self {
+        self.flair = flair;
         self
     }
 
@@ -162,6 +174,12 @@ impl MessageRow {
     /// What to say under a deleted message, instead of just that.
     pub fn deleted_note(mut self, note: Option<SharedString>) -> Self {
         self.deleted_note = note;
+        self
+    }
+
+    /// Only its colour tells that it was deleted: when is said elsewhere.
+    pub fn deleted_quietly(mut self, quietly: bool) -> Self {
+        self.deleted_quietly = quietly;
         self
     }
 
@@ -277,7 +295,7 @@ impl RenderOnce for MessageRow {
                 .text_color(author_ink)
                 .cursor_pointer()
                 .hover(|s| s.underline())
-                .child(self.author.clone())
+                .child(flair::name(&self.author, self.flair.gradient))
                 .when_some(self.on_author.clone(), |d, f| d.on_click(move |e, window, cx| f(e, window, cx)))
                 .context_menu(author_menu())
         };
@@ -295,6 +313,7 @@ impl RenderOnce for MessageRow {
                     ),
                 ),
             ),
+            MessageState::Deleted if self.deleted_quietly => None,
             MessageState::Deleted => {
                 let text = self.deleted_note.unwrap_or_else(|| cx.tr(Label::Deleted));
                 Some(status_line(Glyph::Delete, text, color(ColorRole::ERROR).into(), None))
@@ -349,7 +368,11 @@ impl RenderOnce for MessageRow {
                         gutter
                             .pt(px(2.0))
                             .cursor_pointer()
-                            .child(Avatar::new("avatar", self.author.clone(), avatar).image(self.avatar))
+                            .child(
+                                Avatar::new("avatar", self.author.clone(), avatar)
+                                    .image(self.avatar)
+                                    .decoration(self.flair.decoration),
+                            )
                             .when_some(self.on_author.clone(), |d, f| d.on_click(move |e, window, cx| f(e, window, cx)))
                             .context_menu(author_menu())
                     }
@@ -362,6 +385,7 @@ impl RenderOnce for MessageRow {
                         .min_w_0()
                         .child(author("author"))
                         .children(self.tag.map(|t| tag(t, ColorRole::PRIMARY, ColorRole::ON_PRIMARY)))
+                        .children(self.flair.tag.map(|t| t.render(self.on_author.clone())))
                         .children(self.role)
                         .child(div().id("time").flex_none().tooltip(tip(self.full_time)).child(time_text(self.time)))
                 });
@@ -502,7 +526,7 @@ fn reply_line(reply: ReplyPreview, on_click: Option<OnClick>, indent: Pixels, cx
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(ink)
-                    .child(author),
+                    .child(flair::name(&author, reply.gradient)),
             )
             .child(div().min_w_0().truncate().child(reply.text))
             .when_some(on_click, |d, f| d.on_click(f)),
@@ -603,6 +627,8 @@ pub struct Reaction {
     pub emoji: ReactionEmoji,
     pub count: u32,
     pub me: bool,
+    /// Of a super reaction, which has a chip of its own.
+    pub burst: Option<Burst>,
 }
 
 /// Reactions below a message; one more button adds another.
@@ -637,7 +663,9 @@ impl RenderOnce for ReactionsBar {
         let radius = cx.ui().radius(height / 2.0);
         let emoji_side = (height * 0.64).round();
         let chips = self.reactions.into_iter().enumerate().map(|(i, reaction)| {
-            let (container, content) = if reaction.me {
+            let (container, content) = if reaction.burst.is_some() {
+                (ColorRole::SURFACE_CONTAINER_HIGH, ColorRole::ON_SURFACE)
+            } else if reaction.me {
                 (ColorRole::PRIMARY_CONTAINER, ColorRole::ON_PRIMARY_CONTAINER)
             } else {
                 (ColorRole::SURFACE_CONTAINER_HIGH, ColorRole::ON_SURFACE_VARIANT)
@@ -653,8 +681,22 @@ impl RenderOnce for ReactionsBar {
                     Picture::square("image", image, emoji_side).fit(crate::media::Fit::Contain).into_any_element()
                 }
             };
+            let count = match reaction.burst {
+                Some(_) => Label::SuperReactionCount(reaction.count),
+                None => Label::ReactionCount(reaction.count),
+            };
+            let ring = match &reaction.burst {
+                Some(burst) => burst.ring(reaction.me),
+                None if reaction.me => color(ColorRole::PRIMARY).into(),
+                None => transparent_black(),
+            };
+            // Under what is written, over the tone of the chip.
+            let ground =
+                reaction.burst.as_ref().map(|burst| div().absolute().inset_0().rounded(radius).bg(burst.ground()));
+            let sparks = reaction.burst.map(|burst| Sparks { burst, count: reaction.count });
             div()
                 .id(("reaction", i))
+                .relative()
                 .role(Role::Button)
                 .aria_label(name.clone())
                 .aria_toggled(reaction.me.into())
@@ -671,11 +713,13 @@ impl RenderOnce for ReactionsBar {
                 .type_scale(Type::Small)
                 .font_weight(FontWeight::MEDIUM)
                 .border_1()
-                .border_color(if reaction.me { color(ColorRole::PRIMARY).into() } else { transparent_black() })
+                .border_color(ring)
                 .states(Some(container), content)
-                .tooltip(crate::base::tip_with(name, Some(cx.tr(Label::ReactionCount(reaction.count)))))
+                .tooltip(crate::base::tip_with(name, Some(cx.tr(count))))
+                .children(ground)
                 .child(emoji)
                 .child(reaction.count.to_string())
+                .children(sparks)
                 .when_some(self.on_toggle.clone(), |d, f| d.on_click(move |_, window, cx| f(i, window, cx)))
         });
         let chips: Vec<_> = chips.collect();

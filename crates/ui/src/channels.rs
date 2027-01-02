@@ -4,6 +4,7 @@ use crate::avatar::{Avatar, Presence, RoleBadge};
 use crate::base::{
     Buttons, IconBtn, InputExt, OnClick, OnMenu, StatesExt, count_badge, focus_ring, ripple, tag, tip, tip_with,
 };
+use crate::flair::{self, Decoration, Flair};
 use crate::icons::{Glyph, icon};
 use crate::media::Source;
 use crate::ornament::Ornament;
@@ -26,6 +27,10 @@ pub enum ChannelIcon {
     Friends,
     /// What is planned, above the channels.
     Events,
+    /// Strangers who wrote, below the friends.
+    Requests,
+    /// Our answers to the questions of a guild, there too.
+    Answers,
 }
 
 impl ChannelIcon {
@@ -40,6 +45,8 @@ impl ChannelIcon {
             Self::Thread => Glyph::Thread,
             Self::Friends => Glyph::Friends,
             Self::Events => Glyph::Event,
+            Self::Requests => Glyph::Mail,
+            Self::Answers => Glyph::Tune,
         }
     }
 }
@@ -85,6 +92,7 @@ pub struct ChannelRow {
     icon: ChannelIcon,
     private: bool,
     person: Option<(Option<Source>, Option<Presence>)>,
+    decoration: Option<Decoration>,
     /// Who the initials are of, when the name says more than that.
     called: Option<SharedString>,
     depth: u8,
@@ -111,6 +119,7 @@ impl ChannelRow {
             icon,
             private: false,
             person: None,
+            decoration: None,
             called: None,
             depth: 0,
             detail: None,
@@ -141,6 +150,12 @@ impl ChannelRow {
     /// Takes the initials that stand for a missing picture from another name.
     pub fn called(mut self, name: impl Into<SharedString>) -> Self {
         self.called = Some(name.into());
+        self
+    }
+
+    /// Around the avatar of a conversation.
+    pub fn decoration(mut self, decoration: Option<Decoration>) -> Self {
+        self.decoration = decoration;
         self
     }
 
@@ -258,6 +273,7 @@ impl RenderOnce for ChannelRow {
         let leading = match self.person {
             Some((avatar, presence)) => Avatar::new("avatar", self.called.unwrap_or(self.name.clone()), m.avatar_list)
                 .image(avatar)
+                .decoration(self.decoration)
                 .presence(presence)
                 .on(container.unwrap_or(surface))
                 .into_any_element(),
@@ -386,6 +402,7 @@ pub struct Speaker {
     id: ElementId,
     name: SharedString,
     avatar: Option<Source>,
+    flair: Flair,
     speaking: Option<SharedString>,
     marks: Vec<VoiceMark>,
     note: Option<(SharedString, ColorRole)>,
@@ -423,6 +440,7 @@ impl Speaker {
             id: id.into(),
             name: name.into(),
             avatar: None,
+            flair: Flair::default(),
             speaking: None,
             marks: Vec::new(),
             note: None,
@@ -450,6 +468,12 @@ impl Speaker {
 
     pub fn avatar(mut self, avatar: Option<Source>) -> Self {
         self.avatar = avatar;
+        self
+    }
+
+    /// The tag is only drawn on a line, and the colours of the name are not.
+    pub fn flair(mut self, flair: Flair) -> Self {
+        self.flair = flair;
         self
     }
 
@@ -514,13 +538,18 @@ impl RenderOnce for Speaker {
         let avatar = |side: f32, on| {
             Avatar::new("avatar", self.name.clone(), side)
                 .image(self.avatar.clone())
+                .decoration(self.flair.decoration.clone())
                 .speaking(self.speaking.is_some())
                 .on(on)
         };
-        let name = div().id("name").min_w_0().truncate().tip(self.name.clone()).child(self.name.clone());
+        // Whoever shares their screen has a bubble of their own, with what it looks like.
+        let bubble = self.live.is_none() || self.tile.is_some();
+        let name = div().id("name").min_w_0().truncate().child(self.name.clone());
+        let name = if bubble { name.tip(self.name.clone()) } else { name };
         let spoken = self.live.as_ref().map(|live| live.label.clone());
         let live = self.live.map(|Live { word, label, on_click }| {
-            let badge = live_tag(word).id("live").tip(label.clone());
+            let badge = live_tag(word).id("live").aria_label(label.clone());
+            let badge = if bubble { badge.tip(label.clone()) } else { badge };
             match on_click {
                 Some(f) => badge
                     .role(Role::Button)
@@ -551,7 +580,16 @@ impl RenderOnce for Speaker {
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                     .when(self.speaking.is_some(), |d| d.text_color(color(ColorRole::ON_SURFACE)))
                     .child(avatar(m.avatar_list * 0.75, ColorRole::SURFACE_CONTAINER_LOW))
-                    .child(name.flex_1())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(name)
+                            .children(self.flair.tag.clone().map(|tag| tag.render(None))),
+                    )
                     .children(live)
                     .child(marks);
                 (radius, row)
@@ -744,11 +782,13 @@ pub struct MemberRow {
     avatar: Option<Source>,
     presence: Presence,
     name_color: Option<u32>,
+    flair: Flair,
     status: Option<SharedString>,
     tag: Option<SharedString>,
     role: Option<RoleBadge>,
     owner: Option<SharedString>,
     typing: bool,
+    compact: bool,
     ornaments: Vec<Ornament>,
     on_click: Option<OnClick>,
     on_menu: Option<OnMenu>,
@@ -762,11 +802,13 @@ impl MemberRow {
             avatar: None,
             presence,
             name_color: None,
+            flair: Flair::default(),
             status: None,
             tag: None,
             role: None,
             owner: None,
             typing: false,
+            compact: false,
             ornaments: Vec::new(),
             on_click: None,
             on_menu: None,
@@ -781,6 +823,12 @@ impl MemberRow {
     /// The colour of the member's highest role; adjusted to stay readable.
     pub fn name_color(mut self, rgb: Option<u32>) -> Self {
         self.name_color = rgb;
+        self
+    }
+
+    /// What they show with their name, whose colours win over the one above.
+    pub fn flair(mut self, flair: Flair) -> Self {
+        self.flair = flair;
         self
     }
 
@@ -813,6 +861,12 @@ impl MemberRow {
         self
     }
 
+    /// The avatar alone; the pointer over it says the rest.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
     /// What plugins add to the row.
     pub fn ornaments(mut self, ornaments: Vec<Ornament>) -> Self {
         self.ornaments = ornaments;
@@ -831,12 +885,75 @@ impl MemberRow {
     }
 }
 
+/// Who it is, and what they do.
+fn person_bubble(
+    name: &SharedString,
+    ink: Hsla,
+    image: Option<Source>,
+    presence: Presence,
+    detail: &SharedString,
+    cx: &App,
+) -> AnyElement {
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .child(div().truncate().type_scale(Type::Title).text_color(ink).child(name.clone()))
+        .child(div().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(detail.clone()));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .max_w(px(280.0 * cx.ui().metrics().text_scale))
+        .child(
+            Avatar::new("bubble", name.clone(), 40.0)
+                .image(image)
+                .presence(presence)
+                .on(ColorRole::SURFACE_CONTAINER_HIGHEST),
+        )
+        .child(words)
+        .into_any_element()
+}
+
 impl RenderOnce for MemberRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let m = *cx.ui().metrics();
         let surface = ColorRole::SURFACE_CONTAINER_LOW;
         let radius = cx.ui().radius(m.member_row / 2.0);
-        let name_color = self.name_color.map_or_else(|| color(ColorRole::ON_SURFACE).into(), crate::theme::readable);
+        let name_color: Hsla =
+            self.name_color.map_or_else(|| color(ColorRole::ON_SURFACE).into(), crate::theme::readable);
+        if self.compact {
+            let detail = self.status.unwrap_or_else(|| cx.tr(self.presence.label()));
+            let face = div()
+                .id(self.id.clone())
+                .role(Role::ListItem)
+                .aria_label(self.name.clone())
+                .aria_description(detail.clone())
+                .tab_index(0)
+                .flex()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .h(px(m.member_row))
+                .rounded(radius)
+                .states(None, ColorRole::ON_SURFACE)
+                .tooltip({
+                    let (name, image, presence) = (self.name.clone(), self.avatar.clone(), self.presence);
+                    crate::base::tip_rich(move |cx| {
+                        person_bubble(&name, name_color, image.clone(), presence, &detail, cx)
+                    })
+                })
+                .when(self.presence == Presence::Offline, |d| d.opacity(0.5))
+                .child(
+                    Avatar::new("avatar", self.name, m.avatar_list)
+                        .image(self.avatar)
+                        .presence(self.presence)
+                        .speaking(self.typing)
+                        .on(surface),
+                )
+                .when_some(self.on_click, |d, f| d.on_click(f))
+                .context_menu(self.on_menu);
+            return ripple(ElementId::from((self.id, "ripple")), radius, ColorRole::ON_SURFACE, face);
+        }
         let title = div()
             .flex()
             .items_center()
@@ -849,9 +966,10 @@ impl RenderOnce for MemberRow {
                     .line_height(relative(1.25))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(name_color)
-                    .child(self.name.clone()),
+                    .child(flair::name(&self.name, self.flair.gradient)),
             )
             .children(self.tag.map(|t| crate::base::tag(t, ColorRole::PRIMARY, ColorRole::ON_PRIMARY)))
+            .children(self.flair.tag.map(|tag| tag.render(None)))
             .children(self.role)
             .children(self.owner.map(|label| {
                 div()
@@ -885,10 +1003,16 @@ impl RenderOnce for MemberRow {
             .px(px(m.gap))
             .gap(px(m.gap * 1.25))
             .rounded(radius)
+            .relative()
             .states(None, ColorRole::ON_SURFACE)
+            .children(self.flair.nameplate.map(|plate| plate.behind(m.member_row, radius, surface)))
             .when(self.presence == Presence::Offline, |d| d.opacity(0.5))
             .child(
-                Avatar::new("avatar", self.name, m.avatar_list).image(self.avatar).presence(self.presence).on(surface),
+                Avatar::new("avatar", self.name, m.avatar_list)
+                    .image(self.avatar)
+                    .decoration(self.flair.decoration)
+                    .presence(self.presence)
+                    .on(surface),
             )
             .child(div().flex().flex_col().flex_1().min_w_0().child(title).children(status))
             .children(ornaments)

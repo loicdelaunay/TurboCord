@@ -1,7 +1,7 @@
 //! The screen that someone shares, on the page of a call: an offer to watch it, then its pictures
 //! with what one can do about them. Ours too, to see what the others see.
 
-use super::{cinema, codec, person, show::Screen, video};
+use super::{cinema, codec, mini, person, show::Screen, video};
 use crate::{
     i18n::{Lang, Translate, calls, features, video as t},
     images, overlay,
@@ -157,9 +157,11 @@ pub fn volume_slider(person: Key, width: f32, cx: &App) -> impl IntoElement + us
 fn entries(video: VideoId, ours: bool, watched: bool, cx: &App) -> Vec<MenuEntry> {
     let person = video.person;
     let large = MenuEntry::new(cx.t(t::LARGE), move |window, cx| cinema::open(video, window, cx)).icon(Glyph::Expand);
+    let small = MenuEntry::new(cx.t(t::SMALL), move |_, cx| mini::open(Some(video), cx)).icon(Glyph::OpenNew);
     if ours {
         return vec![
             large,
+            small,
             MenuEntry::new(cx.t(t::CHANGE_SOURCE), |_, cx| video::choose(cx)).icon(Glyph::ScreenShare),
             MenuEntry::new(cx.t(t::STOP_SHARING), |_, cx| cx.core().stop_sharing()).icon(Glyph::StopSharing).danger(),
         ];
@@ -172,6 +174,7 @@ fn entries(video: VideoId, ours: bool, watched: bool, cx: &App) -> Vec<MenuEntry
     vec![
         volume_entry(person, cx),
         large.separated(),
+        small,
         MenuEntry::new(cx.t(t::LEAVE_STREAM), move |_, cx| cx.core().stop_watching(person)).icon(Glyph::Close),
     ]
 }
@@ -295,6 +298,7 @@ impl StreamView {
             .child(
                 round("large", Glyph::Expand, t::LARGE).on_click(move |_, window, cx| cinema::open(video, window, cx)),
             )
+            .child(round("small", Glyph::OpenNew, t::SMALL).on_click(move |_, _, cx| mini::open(Some(video), cx)))
             .child(if shown.ours {
                 round("stop", Glyph::StopSharing, t::STOP_SHARING).on_click(|_, _, cx| cx.core().stop_sharing())
             } else {

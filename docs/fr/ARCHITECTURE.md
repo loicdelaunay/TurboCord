@@ -13,7 +13,7 @@ corrigez l'un des deux dans la même modification.
 | Sujet | Décision |
 |---|---|
 | Discord officiel | Pris en charge avec le compte de l'utilisateur, après un avertissement affiché une seule fois : les clients tiers ne sont pas autorisés et le compte peut être suspendu. Le client se présente sous son vrai nom (`browser: "TurboCord"`), n'agit qu'à la demande de l'utilisateur, ne résout et ne contourne jamais un CAPTCHA (il renvoie l'utilisateur vers le client officiel) et n'envoie aucune télémétrie. |
-| Connexion | E-mail + mot de passe + MFA, token collé, QR code. La gateway du QR code n'accepte que les connexions dont l'`Origin` est discord.com ; c'est le seul endroit où cet en-tête est envoyé. |
+| Connexion | E-mail + mot de passe + MFA, token collé, QR code. La gateway du QR code n'accepte que les connexions dont l'`Origin` est discord.com ; c'est le seul endroit où cet en-tête est envoyé. L'utilisateur répond à un captcha sur la page de Discord elle-même (`accounts/web.rs`, WebView2 ou WebKit, pas sous Linux), qui nous donne la session qu'elle a ouverte. |
 | Plusieurs serveurs | Une seule barre de guildes, regroupées par instance ; messages privés et amis réunis, avec un filtre ; les onglets peuvent mélanger les instances, tout comme les volets qui se partagent la fenêtre. |
 | Auto-hébergement | `turbocord-server`, conçu pour un VPS : configuration par fichier, HTTPS automatique (ACME), image Docker, inscription sur invitation. Le démarrer localement depuis l'application est secondaire. Les serveurs Spacebar peuvent être ajoutés comme instances distantes. |
 | Extensions | Composants WebAssembly (SDK Rust), permissions explicites, aucun accès aux tokens. Listes d'extensions : la nôtre, et toutes celles que l'utilisateur ajoute (`registry/index.json` d'un dépôt GitHub) ; ou directement n'importe quel `owner/repo`. |
@@ -23,9 +23,10 @@ corrigez l'un des deux dans la même modification.
 | Interface | GPUI Kit + `gpui-kit-material`, couleurs dynamiques tirées d'une graine. Densité : super compact, compact, normal, large ; choisie à la main, ou au besoin automatiquement selon la largeur de la fenêtre. |
 | GIF | La recherche propre à l'instance, Klipy, Giphy (clés fournies par l'utilisateur), les favoris et un dossier local. |
 | Traductions | Sur cet ordinateur, désactivées par défaut : les modèles de Mozilla pour Firefox, téléchargés une langue à la fois, exécutés par un module WebAssembly. Voir le crate `translate`. |
+| Parole | Sur cet ordinateur, désactivée par défaut : `tinyasr`, avec un modèle par groupe de langues, téléchargé la première fois qu'il faut. Les notes de vocal gardent du texte, jamais de son. Voir le crate `speech`. |
 | Langues | Français et anglais, d'après la langue du système. |
 | Mode développeur | Performances en surimpression, inspecteur réseau, données brutes, console des extensions. |
-| Hors périmètre pour l'instant | Android, les conférences. Jamais : l'achat de Nitro, les Quêtes ; pour ceux-ci comme pour les Activités, un lien mène à discord.com. |
+| Hors périmètre pour l'instant | Android. Jamais : l'achat de Nitro, les Quêtes ; pour ceux-ci comme pour les Activités, un lien mène à discord.com. |
 | Licence | GPL-3.0-only ; le SDK des extensions, ses fichiers WIT et les extensions d'exemple sont sous licence MIT. |
 
 ## Règles
@@ -71,12 +72,13 @@ model ──┬── client ── core ──┬── app
 rtp ─────── client, server   │
 audio ───── core             │
 video ───── core             │
-translate ───────────────────┤
+translate ── packs ──────────┤
+speech ───── packs ──────────┤
 theme ───── ui ──────────────┤
 update ──────────────────────┘      plugin-sdk ── extensions/*
 ```
 
-`model`, `rtp`, `client`, `audio`, `video`, `core`, `theme`, `plugin-host`, `translate`, `update` et
+`model`, `rtp`, `client`, `audio`, `video`, `core`, `theme`, `plugin-host`, `packs`, `translate`, `speech`, `update` et
 `server` ne dépendent pas de GPUI et se testent sans affichage. `core` est aussi testé face au vrai `server`
 (`crates/core/tests/interop.rs`). `plugin-host` ne prend que `Key` dans `model`.
 
@@ -285,7 +287,7 @@ impl Core {
 /// n'est pas un canal : tout ce qui se passe s'accumule dans un seul lot jusqu'à ce qu'il soit pris.
 pub struct ChangeReceiver;
 /// Une partie de l'état à regarder de nouveau ; envoyé seulement pour ce qui est affiché, sauf les pastilles.
-pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), Presence, Relationships, Settings, Tabs, Call, Secrets }
+pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), AutoMod(Key), Integrations(Key), Presence, Relationships, Settings, Tabs, Call, Secrets }
 /// Ce qui n'arrive qu'une fois : une notification, une connexion expirée, un formulaire à remplir...
 pub enum Notice { Notify(Notification), LoginExpired(InstanceId), Form(Box<Form>), CallEnded { channel: Key, why: CallEnd }, .. }
 
@@ -445,7 +447,7 @@ pub struct Videos { pub screen: Option<Sent>, pub camera: Option<Sent>, pub watc
 
 Dossier de données : `config.toml` (réglages, instances, aucun secret), `state.json`
 (onglets et volets, derniers salons, brouillons, GIF favoris, micro et son coupés ou non), `plugins/`, `themes/`,
-`translator/` (packs de langue), `codecs/` (le codec H.264 de Cisco, si l'utilisateur l'a téléchargé), `cache/` (images déjà vues, les plus anciennes partent d'abord, dans la limite de taille
+`translator/` (packs de langue), `speech/` (modèles de la transcription), `notes/` (un fichier JSON par note de vocal), `codecs/` (le codec H.264 de Cisco, si l'utilisateur l'a téléchargé), `cache/` (images déjà vues, les plus anciennes partent d'abord, dans la limite de taille
 choisie dans les réglages).
 
 ### plugin-host et plugin-sdk
@@ -458,6 +460,22 @@ couverts par leurs permissions, et répondent par des actions et des décoration
 l'application dessine ; elles ne modifient jamais un message sortant. Pas de WASI, des
 limites de mémoire et de temps par appel, rien ne tourne au repos. La compilation se fait
 dans un processus enfant (`run_compiler()` en tout premier dans `main`).
+
+### packs et speech
+
+`packs::Store` télécharge des fichiers dont la taille et l'empreinte sont écrites dans le programme, reprend là où il
+s'était arrêté et ne garde jamais un fichier qui n'est pas celui attendu. `translate` et `speech` ont chacun leur
+dossier.
+
+`Listener::ask(sound, languages) -> receiver`, comme `Translator` : un thread qui démarre avec le premier son et se
+termine après une minute sans rien à faire, avec deux modèles en mémoire au plus. Le moteur est `vendor/tinyasr`,
+inchangé, et ses modèles viennent de son dépôt, au commit écrit dans `packs.tsv`. Une langue que personne ne parle
+d'habitude ici doit être évidente : une erreur téléchargerait un modèle pour rien. Les licences sont créditées dans
+`crates/speech/NOTICE.md`.
+
+Ce que les gens disent dans un appel vient de `Core::write_down(wanted)` : `audio::Sentences` décode chaque personne à
+part, à 16 kHz, et coupe aux pauses. Rien n'est copié ni décodé sans avoir été demandé, et cela ne dépend pas de ce
+qui est joué ; ceux qu'on a rendus muets ne sont pas entendus, puisque le serveur ne les envoie pas.
 
 ### translate
 
@@ -561,6 +579,8 @@ mesures de chaque densité ; `ui` en fait des composants Material 3.
   chaque conversation. Rien n'est traduit sans un bouton, sauf dans les conversations où
   l'utilisateur l'a demandé, et alors seulement ce qui est à l'écran. Un texte à envoyer est
   remplacé dans le champ : il ne part qu'avec Entrée.
+- `speech` détient le moteur, ses téléchargements et ce que disent les messages vocaux, en mémoire seulement (200).
+  `notes` écoute l'appel tant qu'une note est en cours, l'écrit toutes les quelques secondes, et la termine avec lui.
 - `background` garde core en marche quand la fenêtre est fermée, l'affichage étant rendu au
   système. L'icône et les notifications de Linux lui sont propres (D-Bus) ; ailleurs,
   `tray-icon` et GPUI s'en chargent. Un appel y continue : une notification le dit à chaque

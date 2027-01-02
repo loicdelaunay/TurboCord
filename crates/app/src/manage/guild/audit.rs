@@ -203,6 +203,10 @@ impl Namer<'_> {
             let found = state.and_then(|g| g.info.stickers.iter().find(|s| Some(s.id) == target));
             or_id(changed("name").or(found.map(|s| s.name.clone())))
         };
+        let sound = || {
+            let found = target.and_then(|id| self.state.sound(self.guild.with(id)));
+            or_id(changed("name").or(found.map(|s| s.name.clone())))
+        };
         let event = || {
             let state = self.state.guild(self.guild);
             let events = state.map(|g| &g.info.guild_scheduled_events[..]).unwrap_or_default();
@@ -279,6 +283,11 @@ impl Namer<'_> {
             142 => (a::automod_delete(lang, who, or_id(None)), gone),
             143 => (a::automod_block(lang, person()), Glyph::Shield),
             144 => (a::automod_flag(lang, person()), Glyph::Shield),
+            SOUND_CREATE => (a::sound_create(lang, who, sound()), new),
+            SOUND_UPDATE => (a::sound_update(lang, who, sound()), edit),
+            SOUND_DELETE => (a::sound_delete(lang, who, sound()), gone),
+            VOICE_STATUS_UPDATE => (a::voice_status(lang, who, channel(), text(&option("status"))), edit),
+            VOICE_STATUS_DELETE => (a::voice_status_gone(lang, who, channel()), gone),
             145 => (a::automod_timeout(lang, person()), Glyph::Timer),
             number => (a::other(lang, who, number), Glyph::Info),
         }

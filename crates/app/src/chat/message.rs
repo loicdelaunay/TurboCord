@@ -2,11 +2,12 @@
 
 use super::{
     content::Content,
+    past,
     rows::{Row, RowKey},
     system,
 };
 use crate::{
-    format,
+    flair, format,
     i18n::{Lang, Text, Translate, chat as t, shell},
     images, menus,
     plugins::shown,
@@ -20,7 +21,7 @@ use std::{
     rc::Rc,
 };
 use turbocord_core::{
-    Key, Snowflake, State, clock, markup,
+    EditsShown, Key, Snowflake, State, clock, markup,
     state::{Delivery, Item, SendFailure},
 };
 use turbocord_model::{Channel, Message, MessageFlags, MessageKind, Permissions, Poll as KnownPoll};
@@ -30,6 +31,7 @@ use turbocord_ui::{
     base::IconBtn,
     content::{Poll, PollAnswer},
     controls::{Emphasis, button},
+    flair::Flair,
     icons::{Glyph, icon},
     markdown::{TextResolver, parse_inline},
     media::Source,
@@ -86,6 +88,14 @@ pub fn author(state: &State, channel: Key, message: &Message, side: f32) -> Auth
     }
 }
 
+/// What the author shows with their name. A webhook is nobody.
+fn worn(state: &State, channel: Key, message: &Message, side: f32, lang: Lang) -> Flair {
+    if message.webhook_id.is_some() {
+        return Flair::default();
+    }
+    flair::of(state, channel, &message.author, side, flair::Place::Alone, lang)
+}
+
 /// One line about a message without text.
 fn summary(state: &State, channel: Key, message: &Message, lang: Lang) -> SharedString {
     let text = markup::plain(state, channel, &message.content);
@@ -101,6 +111,7 @@ fn summary(state: &State, channel: Key, message: &Message, lang: Lang) -> Shared
 /// Everything read from the state for a row, so as to read it only once.
 struct Known {
     author: Author,
+    flair: Flair,
     mine: bool,
     mentioned: bool,
     reply: Option<ReplyPreview>,
@@ -133,6 +144,7 @@ fn known(state: &State, channel: Key, message: &Message, side: f32, lang: Lang) 
             ReplyPreview {
                 author: Some(author.name),
                 author_color: author.color,
+                gradient: worn(state, channel, original, 16.0, lang).gradient,
                 avatar: author.avatar,
                 text: summary(state, channel, original, lang),
             }
@@ -151,6 +163,7 @@ fn known(state: &State, channel: Key, message: &Message, side: f32, lang: Lang) 
     });
     Some(Known {
         author: author(state, channel, message, side),
+        flair: worn(state, channel, message, side, lang),
         mine: message.author.id == me && message.webhook_id.is_none(),
         mentioned: message.author.id != me
             && (message.mention_everyone || message.mentions.iter().any(|u| u.id == me) || roles()),
@@ -241,6 +254,7 @@ impl Row {
             let place = if around.content.has_text() { 1 } else { parts.len() };
             parts.insert(place, translation);
         }
+        parts.extend(crate::speech::note(channel, message, cx));
         if let Some(poll) = &message.poll {
             parts.push(self.poll(poll, around, cx));
         }
@@ -257,10 +271,36 @@ impl Row {
         let state = state_of(&self.item, lang);
         let note = shown::note(channel.with(id), state == MessageState::Deleted, cx);
         let (deleted_note, lines) = note.map(|n| (n.badge, n.lines)).unwrap_or_default();
+        // What we remember by ourselves, without any plugin.
+        let (edits, on_hover) =
+            cx.core().read(|s| (s.settings.features.edits_shown, s.settings.features.deletion_on_hover));
+        let when_deleted = self.item.deleted_at.filter(|_| deleted_note.is_none()).map(|at| past::deleted(at, lang));
+        // Without anything to put the pointer on, it is said all the same.
+        let on_hover = on_hover && !parts.is_empty();
+        let below = edits == EditsShown::Below || parts.is_empty();
+        let inline = (edits == EditsShown::Inline && around.content.has_text())
+            .then(|| cx.core().read(|s| past::inline(s, channel, &self.item, cx.t(t::EDITED))))
+            .flatten();
+        // Too long to be compared.
+        let below = below || edits == EditsShown::Inline && inline.is_none();
+        if let Some(text) = inline {
+            parts[0] = text;
+        }
+        if !parts.is_empty() {
+            let first = parts.remove(0);
+            let when = when_deleted.clone().filter(|_| on_hover);
+            parts.insert(0, past::hover(first, when, &self.item, edits == EditsShown::Hover, lang));
+        }
+        if below {
+            parts.extend(self.item.edits.iter().map(|edit| shown::former(&edit.content, Some(edit.until), lang)));
+        }
+        let quiet = on_hover && deleted_note.is_none();
+        let deleted_note = deleted_note.or(when_deleted);
         parts.extend(lines);
         let live = sent && !ephemeral && state == MessageState::Normal;
         let mut row = MessageRow::new(number(&self.key), known.author.name, when, full_time)
             .author_color(known.author.color)
+            .flair(known.flair)
             .role(known.author.role)
             .avatar(known.author.avatar)
             .tag((message.author.bot || message.webhook_id.is_some()).then(|| cx.t(shell::APP_TAG)))
@@ -271,6 +311,7 @@ impl Row {
             .focused(around.focused)
             .state(state)
             .deleted_note(deleted_note)
+            .deleted_quietly(quiet)
             .reply(known.reply)
             .children(parts);
         if is_person {
@@ -295,7 +336,9 @@ impl Row {
             _ => row = row.on_menu(move |at, window, cx| menus::message::open(channel, id, at, window, cx)),
         }
         if live {
-            let (mine, can_send) = (known.mine, known.permissions.contains(Permissions::SEND_MESSAGES));
+            // The first button edits ours, and answers what cannot be edited.
+            let mine = known.mine && !message.flags.contains(MessageFlags::IS_VOICE_MESSAGE);
+            let can_send = known.permissions.contains(Permissions::SEND_MESSAGES);
             let translated = translate::offered(channel, message, cx);
             row = row.toolbar(move |cx| toolbar(channel, id, mine, can_react, can_send, translated, cx));
         }
@@ -441,7 +484,8 @@ fn toolbar(
 fn reactions(channel: Key, message: &Message, can_add: bool, cx: &App) -> ReactionsBar {
     let id = message.id;
     let shown = cx.core().read(|s| {
-        let one = |r: &turbocord_model::Reaction| {
+        // A super reaction has a chip of its own, before the plain one.
+        let chips = |r: &turbocord_model::Reaction| {
             let name: SharedString = r.emoji.name.clone().unwrap_or_default().into();
             let emoji = match r.emoji.id {
                 Some(custom) => ReactionEmoji::Custom {
@@ -450,15 +494,30 @@ fn reactions(channel: Key, message: &Message, can_add: bool, cx: &App) -> Reacti
                 },
                 None => ReactionEmoji::Unicode(name),
             };
-            Reaction { emoji, count: r.count, me: r.me }
+            let counts = r.counts();
+            let (burst, colors) = (counts.burst > 0, flair::burst(r));
+            let burst = burst.then(|| {
+                let chip = Reaction { emoji: emoji.clone(), count: counts.burst, me: r.me_burst, burst: Some(colors) };
+                (chip, r.emoji.clone())
+            });
+            // Nobody gave it: nothing but a server that counts otherwise says so.
+            let plain = (counts.normal > 0 || burst.is_none())
+                .then(|| (Reaction { emoji, count: counts.normal, me: r.me, burst: None }, r.emoji.clone()));
+            [burst, plain].into_iter().flatten()
         };
-        message.reactions.iter().map(one).collect::<Vec<_>>()
+        message.reactions.iter().flat_map(chips).collect::<Vec<_>>()
     });
-    let emojis: Vec<_> = message.reactions.iter().map(|r| r.emoji.clone()).collect();
-    let bar = ReactionsBar::new(shown).on_toggle(move |i, _, cx| {
-        if let Some(emoji) = emojis.get(i).cloned() {
-            act(cx, |core| async move { core.toggle_reaction(channel, id, emoji).await });
-        }
+    let (shown, given): (Vec<_>, Vec<_>) = shown
+        .into_iter()
+        .map(|(r, emoji)| {
+            let burst = r.burst.is_some();
+            (r, (emoji, burst))
+        })
+        .unzip();
+    let bar = ReactionsBar::new(shown).on_toggle(move |i, _, cx| match given.get(i).cloned() {
+        Some((emoji, true)) => crate::popups::super_reaction::toggle(channel, id, emoji, cx),
+        Some((emoji, false)) => act(cx, |core| async move { core.toggle_reaction(channel, id, emoji).await }),
+        None => {}
     });
     if can_add {
         bar.on_add(move |e, window, cx| popups::emoji::react(channel, id, e.position(), window, cx))
@@ -568,11 +627,15 @@ pub fn preview(channel: Key, message: Message, cx: &App) -> Option<Preview> {
 impl Preview {
     pub fn render(&self, cx: &App) -> MessageRow {
         let lang = cx.lang();
-        let author = cx.core().read(|s| author(s, self.channel, &self.message, 40.0));
+        let (author, flair) = cx.core().read(|s| {
+            let message = &self.message;
+            (author(s, self.channel, message, 40.0), worn(s, self.channel, message, 40.0, lang))
+        });
         let time = format::local(super::rows::written_at(&self.message));
         let when = format::message_time(lang, &time, format::now().date());
         MessageRow::new(self.message.id.0, author.name, when, format::full(lang, &time))
             .author_color(author.color)
+            .flair(flair)
             .role(author.role)
             .avatar(author.avatar)
             .tag(self.message.author.bot.then(|| cx.t(shell::APP_TAG)))

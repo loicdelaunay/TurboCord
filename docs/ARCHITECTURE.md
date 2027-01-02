@@ -12,7 +12,7 @@ crates. When code and this document disagree, fix one of them in the same change
 | Topic | Decision |
 |---|---|
 | Official Discord | Supported with the user's own account, after a warning shown once: third-party clients are not sanctioned and the account may be suspended. The client names itself honestly (`browser: "TurboCord"`), only acts on user input, never solves or bypasses a CAPTCHA (it sends the user to the official client), and sends no telemetry. |
-| Login | E-mail + password + MFA, pasted token, QR code. The QR gateway only accepts connections whose `Origin` is discord.com; it is the only place that header is sent. |
+| Login | E-mail + password + MFA, pasted token, QR code. The QR gateway only accepts connections whose `Origin` is discord.com; it is the only place that header is sent. A captcha is answered by the user on Discord's own page (`accounts/web.rs`, WebView2 or WebKit, not on Linux), which gives us the session it opened. |
 | Several servers | One unified guild rail grouped by instance, DMs and friends merged with a filter, tabs may mix instances, and so may the panes that share the window. |
 | Self-hosting | `turbocord-server`, made for a VPS: file configuration, automatic HTTPS (ACME), Docker image, registration by invitation. Starting it locally from the app is secondary. Spacebar servers can be added as remote instances. |
 | Plugins | WebAssembly components (Rust SDK), explicit permissions, no access to tokens. Lists of extensions: ours, and any the user adds (`registry/index.json` of a GitHub repository); also any `owner/repo` directly. |
@@ -22,9 +22,10 @@ crates. When code and this document disagree, fix one of them in the same change
 | UI | GPUI Kit + `gpui-kit-material`, dynamic colour from a seed. Density: super compact, compact, normal, large; chosen by hand, optionally automatic by window width. |
 | GIFs | The instance's own search, Klipy, Giphy (user-supplied keys), favourites and a local folder. |
 | Translations | On this computer, off by default: Mozilla's models for Firefox, downloaded one language at a time, run by a WebAssembly module. See the `translate` crate. |
+| Speech | On this computer, off by default: `tinyasr`, with one model per group of languages, downloaded when it is first needed. Notes of calls keep text, never sound. See the `speech` crate. |
 | Languages | French and English, detected from the system. |
 | Developer mode | Performance overlay, network inspector, raw data, plugin console. |
-| Out of scope for now | Android, stage channels. Never: buying Nitro, Quests; these and Activities link to discord.com. |
+| Out of scope for now | Android. Never: buying Nitro, Quests; these and Activities link to discord.com. |
 | Licence | GPL-3.0-only; the plugin SDK, its WIT files and the example plugins are MIT. |
 
 ## Rules
@@ -64,12 +65,13 @@ model ──┬── client ── core ──┬── app
 rtp ─────── client, server   │
 audio ───── core             │
 video ───── core             │
-translate ───────────────────┤
+translate ── packs ──────────┤
+speech ───── packs ──────────┤
 theme ───── ui ──────────────┤
 update ──────────────────────┘      plugin-sdk ── extensions/*
 ```
 
-`model`, `rtp`, `client`, `audio`, `video`, `core`, `theme`, `plugin-host`, `translate`, `update` and
+`model`, `rtp`, `client`, `audio`, `video`, `core`, `theme`, `plugin-host`, `packs`, `translate`, `speech`, `update` and
 `server` do not depend on GPUI and are tested headless. `core` is also tested against the real
 `server` (`crates/core/tests/interop.rs`). `plugin-host` only takes `Key` from `model`.
 
@@ -264,7 +266,7 @@ impl Core {
 /// channel: whatever happens accumulates into one batch until it is taken.
 pub struct ChangeReceiver;
 /// A part of the state to look at again; only sent for what is displayed, badges excepted.
-pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), Presence, Relationships, Settings, Tabs, Call, Secrets }
+pub enum Change { Instances, Connection(InstanceId), Guilds, Guild(Key), Channels(Key), PrivateChannels, Messages(Key), Unread(Key), Typing(Key), Members(Key), AutoMod(Key), Integrations(Key), Presence, Relationships, Settings, Tabs, Call, Secrets }
 /// Something that happens once: a notification, an expired login, a form to fill...
 pub enum Notice { Notify(Notification), LoginExpired(InstanceId), Form(Box<Form>), CallEnded { channel: Key, why: CallEnd }, .. }
 
@@ -411,7 +413,7 @@ pub struct Videos { pub screen: Option<Sent>, pub camera: Option<Sent>, pub watc
 
 Data directory: `config.toml` (settings, instances, no secrets), `state.json`
 (tabs and panes, last channels, drafts, GIF favourites, whether we are muted), `plugins/`, `themes/`, `translator/`
-(language packs), `codecs/` (Cisco's H.264 codec, if the user downloaded it), `cache/`
+(language packs), `speech/` (models of the transcription), `notes/` (one JSON file for each note of a call), `codecs/` (Cisco's H.264 codec, if the user downloaded it), `cache/`
 (pictures already seen, oldest out first, within the size chosen in the settings).
 
 ### plugin-host and plugin-sdk
@@ -423,6 +425,20 @@ receive only the events their permissions cover and answer with actions and
 decorations that the app draws; they never alter an outgoing message. No WASI,
 memory and time limits per call, nothing runs while idle. Compilation happens in a
 child process (`run_compiler()` first thing in `main`).
+
+### packs and speech
+
+`packs::Store` downloads files whose size and hash are written in the program, goes on where it stopped and never
+keeps one that is not the expected one. `translate` and `speech` each have their own folder of them.
+
+`Listener::ask(sound, languages) -> receiver`, as `Translator`: a thread that starts with the first sound and ends
+after a minute without any, two models in memory at most. The recogniser is `vendor/tinyasr`, unchanged, and its models come from
+its repository at the commit written in `packs.tsv`. A language that nobody usually speaks here has to be obvious:
+a wrong guess would download a model for nothing. Licences are credited in `crates/speech/NOTICE.md`.
+
+What people say in a call comes from `Core::write_down(wanted)`: `audio::Sentences` decodes each person apart, at
+16 kHz, and cuts at the pauses. It is neither copied nor decoded unless it was asked for, and does not depend on
+what is played; those we muted are not heard, as the server does not send them.
 
 ### translate
 
@@ -517,6 +533,8 @@ metrics of each density; `ui` turns it into Material 3 components.
   conversation. Nothing is translated without a button, except in the conversations where the
   user asked for it, and then only what is on screen. A text to send is replaced in the field:
   it only leaves with Enter.
+- `speech` has the recogniser, its downloads and what voice messages say, in memory only (200). `notes` listens to
+  the call while a note goes on, writes it every few seconds, and ends it with the call.
 - `background` keeps the core running when the window is closed, with the display given
   back. The icon and the notifications of Linux are its own (D-Bus); `tray-icon` and GPUI
   do it elsewhere. A call goes on there: a notification says so each time the window closes, the

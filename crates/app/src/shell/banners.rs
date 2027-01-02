@@ -65,6 +65,15 @@ fn shown(state: &State) -> impl Iterator<Item = &Instance> {
 }
 
 impl Banners {
+    /// Whether there is one, as [`Render`] finds them.
+    pub fn is_shown(&self, cx: &App) -> bool {
+        let lang = cx.lang();
+        cx.core().read(|s| {
+            shown(s).any(|i| trouble(i, lang).is_some())
+                || (s.secrets_for_session_only && !s.instances.is_empty() && !cx.has_global::<KeyringSeen>())
+        })
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let follow = follow(cx, |this: &mut Self, batch, cx| {
             let calling = crate::updates::in_call(cx);

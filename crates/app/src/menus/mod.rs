@@ -6,6 +6,7 @@ pub mod category;
 pub mod channel;
 pub mod conversation;
 pub mod guild;
+pub mod ignoring;
 pub mod message;
 pub mod notifications;
 pub mod picture;

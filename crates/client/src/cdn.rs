@@ -1,6 +1,7 @@
-use crate::Endpoints;
+use crate::{Endpoints, rest::encode};
 use turbocord_model::{
-    Attachment, Channel, Emoji, Guild, Member, Role, ScheduledEvent, Snowflake, Sticker, StickerFormat, User,
+    Attachment, AvatarDecoration, Channel, Emoji, Guild, Member, Nameplate, Role, ScheduledEvent, Snowflake, Sticker,
+    StickerFormat, User,
 };
 use url::Url;
 
@@ -44,6 +45,24 @@ impl Cdn {
         format!("{}/embed/avatars/{index}.png", self.base)
     }
 
+    /// The picture around an avatar. Official Discord keeps them moving unless told otherwise.
+    pub fn avatar_decoration(&self, decoration: &AvatarDecoration, size: u32, animate: bool) -> String {
+        let asset = encode(&decoration.asset);
+        format!("{}&passthrough={animate}", self.sized(&format!("avatar-decoration-presets/{asset}.png"), size))
+    }
+
+    /// The still picture of a nameplate, made for a dark or a light ground alike.
+    pub fn nameplate(&self, nameplate: &Nameplate) -> Option<String> {
+        let parts: Vec<_> = nameplate.asset.split('/').filter(|p| !p.is_empty()).map(encode).collect();
+        let sane = !parts.is_empty() && !parts.iter().any(|p| p == "." || p == "..");
+        sane.then(|| format!("{}/assets/collectibles/{}/static.png", self.base, parts.join("/")))
+    }
+
+    /// The little picture of a guild tag.
+    pub fn tag_badge(&self, guild: Snowflake, badge: &str, size: u32) -> String {
+        self.sized(&format!("guild-tag-badges/{guild}/{}.{}", encode(badge), self.still()), size)
+    }
+
     pub fn user_banner(&self, user: Snowflake, hash: &str, size: u32, animate: bool) -> String {
         self.image(&format!("banners/{user}/{hash}"), hash, size, animate)
     }
@@ -69,6 +88,10 @@ impl Cdn {
         Some(self.image(&format!("role-icons/{}/{hash}", role.id), hash, size, false))
     }
 
+    pub fn application_icon(&self, application: Snowflake, hash: &str, size: u32) -> String {
+        self.image(&format!("app-icons/{application}/{hash}"), hash, size, false)
+    }
+
     /// The picture of a scheduled event.
     pub fn event_image(&self, event: &ScheduledEvent, size: u32) -> Option<String> {
         let hash = event.image.as_ref()?;
@@ -80,6 +103,11 @@ impl Cdn {
         let id = emoji.id?;
         let extension = if emoji.animated && animate { "gif" } else { self.still() };
         Some(self.sized(&format!("emojis/{id}.{extension}"), size))
+    }
+
+    /// The file of a sound of the soundboard, MP3 or OGG.
+    pub fn sound(&self, sound: Snowflake) -> String {
+        format!("{}/soundboard-sounds/{sound}", self.base)
     }
 
     /// Lottie stickers are JSON animations, everything else is an image.
@@ -146,6 +174,23 @@ mod tests {
         assert_eq!(cdn.avatar(&user, 40, true), format!("https://cdn.discordapp.com/embed/avatars/{index}.png"));
         user.discriminator = Some("1337".into());
         assert!(cdn.avatar(&user, 40, true).ends_with("/embed/avatars/2.png"));
+    }
+
+    #[test]
+    fn what_people_show_with_their_name() {
+        let cdn = Endpoints::discord().cdn();
+        let base = "https://cdn.discordapp.com";
+        let decoration = AvatarDecoration { asset: "a_fed".into(), ..Default::default() };
+        let still = format!("{base}/avatar-decoration-presets/a_fed.png?size=128&passthrough=false");
+        assert_eq!(cdn.avatar_decoration(&decoration, 96, false), still);
+        assert!(cdn.avatar_decoration(&decoration, 96, true).ends_with("&passthrough=true"));
+        let plate = |asset: &str| cdn.nameplate(&Nameplate { asset: asset.into(), ..Default::default() });
+        let expected = format!("{base}/assets/collectibles/nameplates/angel/static.png");
+        assert_eq!(plate("nameplates/angel/").as_deref(), Some(expected.as_str()));
+        // Where a picture is asked for is not up to what someone wears.
+        assert_eq!((plate("../../secret"), plate("")), (None, None));
+        assert_eq!(cdn.tag_badge(Snowflake(9), "abc", 16), format!("{base}/guild-tag-badges/9/abc.webp?size=16"));
+        assert!(cdn.tag_badge(Snowflake(9), "../x", 16).contains("/9/..%2Fx.webp"));
     }
 
     #[test]

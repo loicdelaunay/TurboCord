@@ -24,6 +24,10 @@ choice! {
     Density { SuperCompact, Compact, #[default] Normal, Large }
     /// When animated images move.
     Animations { Always, #[default] OnHover, Never }
+    /// Where the former texts of an edited message are.
+    EditsShown { #[default] Below, Inline, Hover }
+    /// The key pressed twice to search everywhere.
+    TwiceKey { #[default] Shift, Control, Alt, Off }
 }
 
 /// Groups of settings: a missing one takes its default.
@@ -60,6 +64,10 @@ settings! {
         /// Tells the others when we are typing.
         send_typing: bool = true,
         show_member_list: bool = true,
+        /// Opens the search of everything. Ctrl+K always does too.
+        search_key: TwiceKey = TwiceKey::default(),
+        /// Keeps the bar of the system above the window, where we can do without.
+        system_title_bar: bool = false,
         /// Closing the window keeps receiving messages.
         run_in_background: bool = true,
         start_hidden: bool = false,
@@ -110,6 +118,10 @@ settings! {
     FeatureSettings {
         /// A button in the message field to hide that we are typing.
         typing_button: bool = true,
+        /// Looks at the programs of this computer for the game being played, and tells it.
+        detect_games: bool = false,
+        /// A button beside our name to hide what we play, on official Discord.
+        game_button: bool = true,
         /// A button to mark everything as read, on every server.
         read_all_button: bool = true,
         /// Offers to send a text that is too long as several messages.
@@ -126,12 +138,33 @@ settings! {
         player: bool = false,
         /// How long the call has lasted, next to its channel.
         call_timer: bool = true,
+        /// What people put around their picture and behind their name.
+        decorations: bool = true,
+        /// What is said in voice messages can be written, on this computer.
+        transcribe: bool = false,
+        /// By itself, for those on screen.
+        transcribe_all: bool = false,
+        /// Notes of what people say in a call.
+        take_notes: bool = false,
         /// Translations made on this computer.
         translator: bool = false,
         /// What messages are translated into, `None` for the language of the application.
         translate_to: Option<String> = None,
         /// Languages that are not translated by themselves either, since the user reads them.
         languages_read: BTreeSet<String> = BTreeSet::new(),
+        /// Every message on screen in another language is translated, in every conversation.
+        translate_all: bool = false,
+        /// Deleted messages stay on screen, and former texts of the edited ones. In memory only.
+        keep_deleted: bool = false,
+        keep_edits: bool = false,
+        edits_shown: EditsShown = EditsShown::default(),
+        /// When a message was deleted is only said under the pointer.
+        deletion_on_hover: bool = false,
+        /// Ours and those of bots too.
+        keep_own: bool = false,
+        keep_bots: bool = false,
+        /// The oldest deleted messages go first.
+        keep_most: u32 = 500,
     }
 
     /// Of every call, whatever the server.
@@ -146,6 +179,8 @@ settings! {
         cues: bool = true,
         /// Rings when someone calls us.
         ring: bool = true,
+        /// How loud the sounds that people play in a call are, from 0 to 2, 1 being as they were made.
+        soundboard: f32 = 1.0,
         /// The people heard otherwise than as they are. Change it with [`Self::hear`].
         people: Vec<PersonSound> = Vec::new(),
     }
@@ -164,6 +199,8 @@ settings! {
         screen_sound: bool = false,
         /// `None` for the default one of the system.
         camera: Option<turbocord_video::SourceId> = None,
+        /// Blurs what is behind us.
+        camera_blur: bool = false,
     }
 
     ExtensionSettings {
@@ -220,6 +257,7 @@ impl VideoSettings {
             content: if self.screen_motion { Content::Motion } else { Content::Detail },
             layers: 1,
             cursor: self.screen_cursor,
+            blur: false,
         }
     }
 
@@ -232,6 +270,7 @@ impl VideoSettings {
             content: Content::Motion,
             layers: turbocord_video::MAX_LAYERS as u8,
             cursor: false,
+            blur: self.camera_blur,
         }
     }
 }
@@ -351,6 +390,8 @@ pub struct Saved {
     pub gif_favourites: Vec<GifItem>,
     /// Most recent first.
     pub recent_emojis: Vec<String>,
+    /// Sounds of the soundboard, the last one chosen being the last.
+    pub favourite_sounds: Vec<Key>,
     /// Our microphone and the others, in calls: kept from one to the next. Being deafened mutes too.
     pub muted: bool,
     pub deafened: bool,

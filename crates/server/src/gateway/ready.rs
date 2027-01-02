@@ -102,6 +102,8 @@ pub fn open(tx: &mut Tx, token: &str, capabilities: u64, presence: Option<(Statu
         // Those in a voice channel are shown before the member list is asked for.
         merged_members: ready.guilds.iter().map(|g| people_in_voice(tx, g.as_ref())).collect::<Result<_>>()?,
         lazy_private_channels: Vec::new(),
+        // Said in the guilds of `READY`.
+        guilds: Vec::new(),
     };
 
     let session = Arc::new(Session::new(ready.session_id.clone(), me, login.id));
@@ -130,6 +132,7 @@ pub fn visible_guild(cx: &crate::app::Ctx, state: &crate::guild::GuildState, use
     let Some(mut guild) = store::guild(cx, state.id)? else { return Ok(None) };
     guild.channels = store::guild_channels(cx, state.id)?;
     guild.channels.retain(|c| state.can_see(user, c.id));
+    cx.app.hub.write_statuses(&mut guild.channels);
     guild.threads = cx.active_threads(state, user, None)?;
     let there = |s: &VoiceState| s.guild_id == Some(state.id) && s.channel_id.is_some_and(|c| state.can_see(user, c));
     guild.voice_states = cx.app.hub.voices(there).into_iter().map(|v| v.state).collect();

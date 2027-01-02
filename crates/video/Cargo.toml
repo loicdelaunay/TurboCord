@@ -31,6 +31,9 @@ hang = "=0.22.7"
 kodecs-h264 = "=0.5.3"
 moq-net = "=0.22.6"
 moq-video = { version = "=0.22.11", default-features = false, features = ["capture", "nvidia", "vaapi"] }
+# Pure Rust: finds people in the pictures of a camera.
+rten = { version = "=0.28.0", default-features = false, features = ["onnx_format"] }
+rten-tensor = "=0.28.0"
 openh264 = { version = "=0.9.10", default-features = false, features = ["libloading"] }
 openh264-sys2 = { version = "=0.9.10", default-features = false }
 yuv = "=0.8.23"

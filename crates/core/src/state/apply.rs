@@ -14,7 +14,7 @@ use turbocord_client::Page;
 use turbocord_model::{
     gateway::{
         ChannelUnread, GuildDelete, MemberListItem, MemberListUpdate, ReactionEvent, Ready, ReadySupplemental, Session,
-        Suggestions, ThreadListSync, TypingStart, VideoLimits,
+        Suggestions, SupplementalGuild, ThreadListSync, TypingStart, VideoLimits,
     },
     *,
 };
@@ -134,6 +134,11 @@ impl Prepared {
             let relationship = related(relationship, &mut out.users);
             out.relationships.insert(relationship.id, relationship);
         }
+        for request in ready.guild_join_requests {
+            if let Some(guild) = out.guilds.get_mut(&request.guild_id) {
+                guild.join_request = Some(request);
+            }
+        }
         out.presences = ready.presences.into_iter().filter_map(|p| Some((p.id()?, p))).collect();
         out.read_states = read_states;
         out
@@ -179,6 +184,12 @@ impl GuildState {
         let voice = std::mem::take(&mut info.voice_states).into_iter().map(|v| (v.user_id, v)).collect();
         let followed = threads.values().filter(|t| t.member.is_some()).map(|t| t.id).collect();
         info.presences = Vec::new();
+        for sound in &mut info.soundboard_sounds {
+            sound.guild_id = Some(info.id);
+        }
+        for stage in &mut info.stage_instances {
+            stage.guild_id = info.id;
+        }
         info.roles.shrink_to_fit();
         info.emojis.shrink_to_fit();
         // What Discord applies to new guilds, unless the server says otherwise.
@@ -197,6 +208,11 @@ impl GuildState {
             users.insert(id, user);
         }
         member.user_id = None;
+        // Few lists say these two: what was known still holds.
+        if let Some(former) = self.members.get(&id) {
+            member.pending = member.pending.or(former.pending);
+            member.flags = member.flags.or(former.flags);
+        }
         self.members.insert(id, member);
         Some(id)
     }
@@ -231,6 +247,10 @@ impl State {
                 // People already met keep their name until the server says more.
                 for (user, member) in former.members {
                     guild.members.entry(user).or_insert(member);
+                }
+                // Few servers say them here. They are asked again when they are needed.
+                if guild.info.soundboard_sounds.is_empty() {
+                    guild.info.soundboard_sounds = former.info.soundboard_sounds;
                 }
             }
             fx.dirty.insert(guild_id);
@@ -341,6 +361,8 @@ impl State {
             | Event::StreamServerUpdate(_)
             | Event::StreamUpdate(_)
             | Event::StreamDelete(_)
+            // For `core::live`.
+            | Event::VoiceEffect(_)
             | Event::AuditLogEntryCreate(_) => return,
 
             // ---- Guilds ----
@@ -351,6 +373,10 @@ impl State {
                 let new = former.is_none();
                 if let Some(former) = former {
                     state.followed.extend(former.followed);
+                    state.join_request = former.join_request;
+                    if state.info.soundboard_sounds.is_empty() {
+                        state.info.soundboard_sounds = former.info.soundboard_sounds;
+                    }
                     for (user, member) in former.members {
                         state.members.entry(user).or_insert(member);
                     }
@@ -386,6 +412,12 @@ impl State {
                 }
                 if info.guild_scheduled_events.is_empty() {
                     info.guild_scheduled_events = former.guild_scheduled_events;
+                }
+                if info.soundboard_sounds.is_empty() {
+                    info.soundboard_sounds = former.soundboard_sounds;
+                }
+                if info.stage_instances.is_empty() {
+                    info.stage_instances = former.stage_instances;
                 }
                 info.voice_states = Vec::new();
                 info.default_message_notifications =
@@ -439,6 +471,34 @@ impl State {
                 fx.change(Change::Guild(key(s.guild_id)));
             }
 
+            // ---- In voice channels ----
+            Event::VoiceStatusUpdate(new) => instance.status_changed(new, fx),
+            Event::ChannelInfo(all) | Event::ChannelStatuses(all) => instance.statuses_told(all, fx),
+            Event::SoundboardSounds(all) => {
+                let Some(guild) = instance.guilds.get_mut(&all.guild_id) else { return };
+                let known = |mut sound: SoundboardSound| {
+                    sound.guild_id = Some(all.guild_id);
+                    sound
+                };
+                guild.info.soundboard_sounds = all.soundboard_sounds.into_iter().map(known).collect();
+                fx.change(Change::Guild(key(all.guild_id)));
+            }
+            Event::SoundsUpdate(some) => {
+                for sound in some.soundboard_sounds {
+                    instance.sound_changed(SoundboardSound { guild_id: Some(some.guild_id), ..sound }, fx);
+                }
+            }
+            Event::SoundCreate(sound) | Event::SoundUpdate(sound) => instance.sound_changed(*sound, fx),
+            Event::SoundDelete(gone) => {
+                let Some(guild) = instance.guilds.get_mut(&gone.guild_id) else { return };
+                guild.info.soundboard_sounds.retain(|sound| sound.sound_id != gone.sound_id);
+                fx.change(Change::Guild(key(gone.guild_id)));
+            }
+            Event::StageInstanceCreate(stage) | Event::StageInstanceUpdate(stage) => {
+                instance.stage_changed(stage, false, fx);
+            }
+            Event::StageInstanceDelete(stage) => instance.stage_changed(stage, true, fx),
+
             Event::ScheduledEventCreate(e) | Event::ScheduledEventUpdate(e) => {
                 let Some(guild) = instance.guilds.get_mut(&e.guild_id) else { return };
                 fx.change(Change::Guild(key(e.guild_id)));
@@ -476,12 +536,14 @@ impl State {
                 if who != Some(instance.me.id) && !who.is_some_and(|id| guild.members.contains_key(&id)) {
                     return;
                 }
-                let before = guild.members.get(&instance.me.id).map(|m| m.roles.clone());
+                let before = guild.members.get(&instance.me.id).map(|m| (m.roles.clone(), m.pending));
                 guild.learn_member(m.member, &mut instance.users);
                 if who == Some(instance.me.id)
-                    && guild.members.get(&instance.me.id).map(|m| &m.roles) != before.as_ref()
+                    && guild.members.get(&instance.me.id).map(|m| (m.roles.clone(), m.pending)) != before
                 {
                     instance.permissions_changed(m.guild_id, &shown, fx);
+                    // The message field opens once the rules are accepted.
+                    fx.changes.extend(shown.channels.iter().map(|c| Change::Messages(key(*c))));
                 } else if shown.guild(m.guild_id) {
                     fx.change(Change::Members(key(m.guild_id)));
                     fx.changes.extend(shown.channels.iter().map(|c| Change::Messages(key(*c))));
@@ -512,6 +574,33 @@ impl State {
                 }
             }
             Event::GuildBanAdd(_) | Event::GuildBanRemove(_) => return,
+            Event::JoinRequestCreate(e) | Event::JoinRequestUpdate(e) => {
+                let mut request = e.request;
+                // Those of the others are for who decides of them.
+                if request.user_id != instance.me.id {
+                    return;
+                }
+                if let Some(status) = e.status {
+                    request.application_status = status;
+                }
+                return self.join_request(id, e.guild_id, Some(request), fx);
+            }
+            Event::JoinRequestDelete(e) => {
+                if e.user_id == instance.me.id {
+                    self.join_request(id, e.guild_id, None, fx);
+                }
+                return;
+            }
+
+            // ---- What only the settings of a guild show ----
+            Event::AutoModRuleCreate(r) | Event::AutoModRuleUpdate(r) | Event::AutoModRuleDelete(r) => {
+                fx.change(Change::AutoMod(key(r.guild_id)));
+                return;
+            }
+            Event::IntegrationsUpdate(i) => {
+                fx.change(Change::Integrations(key(i.guild_id)));
+                return;
+            }
 
             // ---- Channels ----
             Event::ChannelCreate(c) | Event::ChannelUpdate(c) => {
@@ -708,6 +797,7 @@ impl State {
                             message_id: many.message_id,
                             guild_id: many.guild_id,
                             emoji: group.emoji.clone(),
+                            ..Default::default()
                         };
                         instance.react(&one, true, &shown, fx);
                     }
@@ -728,8 +818,12 @@ impl State {
             // ---- People ----
             Event::TypingStart(t) => return self.typing_started(id, *t, fx),
             Event::PresenceUpdate(p) => return self.presence_changed(id, p, fx),
-            Event::UserUpdate(user) => {
+            Event::UserUpdate(mut user) => {
                 if user.id == instance.me.id {
+                    // Without what did not change: the plan decides which emoji can be used.
+                    user.premium_type = user.premium_type.or(instance.me.premium_type);
+                    user.mfa_enabled = user.mfa_enabled.or(instance.me.mfa_enabled);
+                    user.email = user.email.take().or(instance.me.email.take());
                     instance.me = *user;
                     fx.change(Change::Instances);
                 } else if instance.users.contains_key(&user.id) {
@@ -743,6 +837,10 @@ impl State {
                 // Updates may only carry what changed.
                 new.nickname = new.nickname.or_else(|| former.and_then(|f| f.nickname.clone()));
                 let user = new.id;
+                // Their conversation has nothing new any more, or has again.
+                if former.is_some_and(|f| f.user_ignored) != new.user_ignored {
+                    fx.change(Change::PrivateChannels);
+                }
                 instance.relationships.insert(user, new);
                 fx.change(Change::Relationships);
                 if asked && let Some(notice) = self.friend_request(id, user) {
@@ -750,7 +848,9 @@ impl State {
                 }
             }
             Event::RelationshipRemove(r) => {
-                instance.relationships.remove(&r.id);
+                if instance.relationships.remove(&r.id).is_some_and(|former| former.user_ignored) {
+                    fx.change(Change::PrivateChannels);
+                }
                 fx.change(Change::Relationships);
             }
             Event::UserGuildSettingsUpdate(settings) => {
@@ -800,6 +900,10 @@ impl State {
                 // What a moderator does to us shows wherever we look.
                 if visible && voice.user_id == instance.me.id {
                     fx.change(Change::Call);
+                }
+                let before = guild.voice.get(&voice.user_id).and_then(|v| v.channel_id);
+                if visible && before != voice.channel_id {
+                    fx.change(Change::Voice);
                 }
                 match voice.channel_id {
                     Some(_) => _ = guild.voice.insert(voice.user_id, voice),
@@ -985,7 +1089,7 @@ impl State {
             && let Some(item) = known
         {
             let ghost = Arc::new(Item { deleted_at: Some(clock::now_ms()), ..(*item).clone() });
-            let evicted = self.ghosts.add(channel, ghost.clone());
+            let evicted = self.ghosts.add(channel, ghost.clone(), self.settings.features.keep_most as usize);
             if let Some(window) = self.instance_mut(channel.instance).and_then(|i| i.window_mut(channel.id)) {
                 window.restore(std::iter::once(ghost));
             }
@@ -1111,7 +1215,7 @@ impl State {
         let displayed = self.shows(channel) || (self.typing_everywhere && self.view.visible);
         let Some(instance) = self.instance_mut(id) else { return };
         if typing.user_id == instance.me.id
-            || instance.is_blocked(typing.user_id)
+            || instance.is_silenced(typing.user_id)
             || instance.channel(channel.id).is_none()
         {
             return;
@@ -1192,7 +1296,7 @@ impl State {
         let instance = self.instance(id)?;
         let silent =
             !wanted.enabled || wanted.muted_instances.contains(&id) || instance.account.status == Some(Status::Dnd);
-        let user = instance.users.get(&user).filter(|_| !silent)?;
+        let user = instance.users.get(&user).filter(|u| !silent && !instance.is_ignored(u.id))?;
         Some(Notification {
             kind: NotificationKind::FriendRequest,
             instance: id,
@@ -1268,6 +1372,20 @@ impl Instance {
                 guild.learn_member(member, &mut self.users);
             }
         }
+        for SupplementalGuild { id, voice_states } in supplement.guilds {
+            let key = self.key(id);
+            let Some(guild) = self.guilds.get_mut(&id) else { continue };
+            if voice_states.is_empty() {
+                continue;
+            }
+            for voice in voice_states.into_iter().filter(|v| v.channel_id.is_some()) {
+                // What came since then is newer.
+                guild.voice.entry(voice.user_id).or_insert(VoiceState { guild_id: Some(id), ..voice });
+            }
+            fx.changes.extend([Change::Channels(key), Change::Voice]);
+            // Some of them may have to be asked about.
+            fx.work.push(Work::Sync);
+        }
         for channel in supplement.lazy_private_channels {
             let channel = private(channel, &mut self.users, self.me.id);
             self.private_channels.insert(channel.id, channel);
@@ -1314,7 +1432,7 @@ impl Instance {
         }
     }
 
-    fn permissions_changed(&mut self, guild: Snowflake, shown: &Shown, fx: &mut Fx) {
+    pub(super) fn permissions_changed(&mut self, guild: Snowflake, shown: &Shown, fx: &mut Fx) {
         fx.dirty.insert(guild);
         fx.change(Change::Guild(self.key(guild)));
         if shown.guild(guild) {
@@ -1420,6 +1538,8 @@ impl Instance {
         let mut channel = compact(Channel { guild_id: Some(guild_id), ..channel });
         if let Some(former) = guild.channels.get(&channel.id) {
             channel.last_message_id = channel.last_message_id.max(former.last_message_id);
+            // Told apart: nothing here means that it is not said.
+            channel.status = channel.status.or_else(|| former.status.clone());
         }
         self.homes.insert(channel.id, guild_id);
         guild.channels.insert(channel.id, channel);
@@ -1542,18 +1662,16 @@ impl Instance {
     pub(crate) fn react(&mut self, r: &ReactionEvent, add: bool, shown: &Shown, fx: &mut Fx) {
         let me = r.user_id == self.me.id;
         self.change_message(r.channel_id, r.message_id, shown, fx, |m| {
-            match m.reactions.iter_mut().find(|own| own.emoji.same(&r.emoji)) {
-                Some(own) if me && own.me == add => {}
-                Some(own) if add => {
-                    own.count += 1;
-                    own.me |= me;
+            let known = m.reactions.iter().position(|own| own.emoji.same(&r.emoji));
+            let place = known.or_else(|| {
+                m.reactions.extend(add.then(|| Reaction { emoji: r.emoji.clone(), ..Default::default() }));
+                add.then(|| m.reactions.len() - 1)
+            });
+            if let Some(own) = place.and_then(|i| m.reactions.get_mut(i)) {
+                own.change(r.kind, me, add);
+                if !r.burst_colors.is_empty() {
+                    own.burst_colors.clone_from(&r.burst_colors);
                 }
-                Some(own) => {
-                    own.count = own.count.saturating_sub(1);
-                    own.me &= !me;
-                }
-                None if add => m.reactions.push(Reaction { count: 1, me, emoji: r.emoji.clone() }),
-                None => {}
             }
             m.reactions.retain(|own| own.count > 0);
         });

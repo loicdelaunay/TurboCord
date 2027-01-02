@@ -1,17 +1,24 @@
 //! "Voice connected", above our name: where we talk, for how long, and the way out. It is there
 //! whatever the window shows, as long as the call lasts.
 
-use super::{code, own_trouble, video};
+use super::{code, mini, own_trouble, video};
 use crate::{
     bridge::follow,
     format,
-    i18n::{Lang, Text, Translate, calls as t, video as video_text},
+    i18n::{Lang, Text, Translate, calls as t, live, notes as nt, video as video_text},
+    notes,
+    popups::soundboard,
     shared::AppExt,
     shell,
 };
 use gpui_kit::{prelude::*, *};
 use std::time::Duration;
-use turbocord_core::{Change, Key, Location, State, client::voice::Route, clock, state::CallStatus};
+use turbocord_core::{
+    Change, Key, Location, State,
+    client::voice::Route,
+    clock,
+    state::{CallStatus, NoSoundboard},
+};
 use turbocord_ui::{
     UiExt,
     base::{IconBtn, Tone, tip},
@@ -37,6 +44,8 @@ struct Shown {
     camera: bool,
     /// Whether we may show anything here.
     shows: bool,
+    /// Whether there is a soundboard here.
+    sounds: bool,
 }
 
 fn shown(state: &State, lang: Lang) -> Option<Shown> {
@@ -60,6 +69,7 @@ fn shown(state: &State, lang: Lang) -> Option<Shown> {
         sharing: video::sharing(state, lang),
         camera: state.videos.camera.is_some(),
         shows: state.sharing_refused().is_none(),
+        sounds: state.soundboard_refused() != Some(NoSoundboard::Absent),
     })
 }
 
@@ -90,6 +100,7 @@ fn connection(cx: &App) -> String {
 pub struct CallPanel {
     shown: Option<Shown>,
     timer: Entity<Timer>,
+    _notes: Option<Subscription>,
     _follow: Subscription,
 }
 
@@ -111,7 +122,8 @@ impl CallPanel {
                 this.refresh(cx);
             }
         });
-        let mut this = Self { shown: None, timer: cx.new(|cx| Timer::new(window, cx)), _follow: follow };
+        let notes = notes::shared(cx).map(|notes| cx.observe(&notes, |_, _, cx| cx.notify()));
+        let mut this = Self { shown: None, timer: cx.new(|cx| Timer::new(window, cx)), _notes: notes, _follow: follow };
         this.refresh(cx);
         this
     }
@@ -131,6 +143,10 @@ impl CallPanel {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let shown = cx.core().read(|s| shown(s, cx.lang()));
+        // To know whether there is a soundboard: asked once.
+        if let Some(shown) = &shown {
+            cx.core().load_sounds(shown.channel.instance);
+        }
         if shown != self.shown {
             // Kept as it is drawn.
             cx.notify();
@@ -171,6 +187,14 @@ impl Render for CallPanel {
                     .child(div().min_w_0().truncate().type_scale(Type::Label).child(cx.t(label))),
             )
             .children(lock)
+            .child(
+                div().debug_selector(|| "panel-small".into()).child(
+                    IconBtn::new("small", Glyph::OpenNew, cx.t(video_text::SMALL_CALL))
+                        .size(side)
+                        .icon_size(m.icon_small)
+                        .on_click(|_, _, cx| mini::open(None, cx)),
+                ),
+            )
             .child(
                 IconBtn::new("leave", Glyph::CallEnd, cx.t(t::LEAVE))
                     .size(side)
@@ -248,14 +272,59 @@ impl Render for CallPanel {
             .child(place)
             .children(shown.origin.map(|origin| line(origin).px(px(2.0))))
             .children(sharing)
-            .children(shown.shows.then(|| buttons(shown.camera, shown.sharing.is_some(), cx)))
+            .children(noting(shown.channel, cx))
+            .children((shown.shows || shown.sounds).then(|| {
+                let show = shown.shows.then_some((shown.camera, shown.sharing.is_some()));
+                buttons(show, shown.sounds, cx)
+            }))
             .children(trouble);
         div().flex_none().w_full().px(px(m.gap)).pt(px(m.gap)).bg(color(ColorRole::SURFACE_CONTAINER_LOW)).child(card)
     }
 }
 
-/// Showing our camera, and our screen: the whole width, for them to be found at once.
-fn buttons(camera: bool, sharing: bool, cx: &App) -> Div {
+/// That notes are taken, for how long and what they take, and the way to stop.
+fn noting(channel: Key, cx: &App) -> Option<impl IntoElement + use<>> {
+    let m = *cx.ui().metrics();
+    let (count, began, size) = notes::summary(channel, cx)?;
+    let lang = cx.lang();
+    let what = if count > 1 { nt::going(lang, count).into() } else { cx.t(nt::ONE_GOING) };
+    let minutes = clock::now_ms().saturating_sub(began) / 60_000;
+    let size = if size > 0 { format!(" · {}", format::bytes(lang, size)) } else { String::new() };
+    let said = SharedString::from(format!("{what} · {minutes} min{size}"));
+    let side = m.touch_target.min(32.0);
+    let stop = IconBtn::new("stop-notes", Glyph::Close, cx.t(nt::STOP)).size(side).icon_size(m.icon_small);
+    let read = div()
+        .id("read-notes")
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .type_scale(Type::Small)
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .tooltip(tip(said.clone()))
+        .child(said)
+        .on_click(|_, window, cx| notes::open(None, window, cx));
+    let line = div()
+        .debug_selector(|| "noting".into())
+        .flex()
+        .items_center()
+        .w_full()
+        .gap(px(m.gap * 0.75))
+        .mt(px(m.gap * 0.5))
+        .pl(px(m.gap))
+        .pr(px(2.0))
+        .rounded(cx.ui().radius(8.0))
+        .bg(color(ColorRole::PRIMARY_CONTAINER))
+        .text_color(color(ColorRole::ON_PRIMARY_CONTAINER))
+        .child(icon(Glyph::Note, px(m.icon_small)))
+        .child(read)
+        .child(stop.on_click(move |_, _, cx| notes::stop_in(channel, cx)));
+    Some(line)
+}
+
+/// Showing our camera, and our screen: the whole width, for them to be found at once. Then the sounds,
+/// in a few pixels when they are not alone.
+fn buttons(show: Option<(bool, bool)>, sounds: bool, cx: &App) -> Div {
     let m = *cx.ui().metrics();
     let one = |id: &'static str, glyph, label, short, on: bool, run: fn(&mut App)| {
         let (container, content) = if on {
@@ -290,19 +359,34 @@ fn buttons(camera: bool, sharing: bool, cx: &App) -> Div {
             .child(div().min_w_0().truncate().child(cx.t(short)))
             .on_click(move |_, _, cx| run(cx))
     };
-    let (eye, eye_label) = match camera {
-        true => (Glyph::Camcorder, video_text::CAMERA_OFF),
-        false => (Glyph::CamcorderOff, video_text::CAMERA_ON),
-    };
-    let label = if sharing { video_text::CHANGE_SOURCE } else { video_text::SHARE };
+    let board = sounds.then(|| {
+        div().debug_selector(|| "panel-soundboard".into()).child(
+            IconBtn::new("panel-soundboard", Glyph::Soundboard, cx.t(live::SOUNDBOARD))
+                .size(m.touch_target.min(32.0))
+                .icon_size(m.icon_small)
+                .tone(Tone::Tonal)
+                .on_click(|e, window, cx| soundboard::open(e.position(), window, cx)),
+        )
+    });
+    let shown = show.map(|(camera, sharing)| {
+        let (eye, eye_label) = match camera {
+            true => (Glyph::Camcorder, video_text::CAMERA_OFF),
+            false => (Glyph::CamcorderOff, video_text::CAMERA_ON),
+        };
+        let label = if sharing { video_text::CHANGE_SOURCE } else { video_text::SHARE };
+        [
+            one("panel-camera", eye, eye_label, video_text::CAMERA_SHORT, camera, video::toggle_camera),
+            // Stopping is right above: this one shares something else.
+            one("panel-share", Glyph::ScreenShare, label, video_text::SHARE_SHORT, sharing, video::choose),
+        ]
+    });
     div()
         .flex()
         .w_full()
         .gap(px(m.gap * 0.75))
         .pt(px(m.gap * 0.75))
-        .child(one("panel-camera", eye, eye_label, video_text::CAMERA_SHORT, camera, video::toggle_camera))
-        // Stopping is right above: this one shares something else.
-        .child(one("panel-share", Glyph::ScreenShare, label, video_text::SHARE_SHORT, sharing, video::choose))
+        .children(shown.into_iter().flatten())
+        .children(board)
 }
 
 /// How long the call has lasted. Only this is drawn again each second, and only while it is seen.

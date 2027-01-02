@@ -6,8 +6,8 @@ use crate::opener::{self, Answer, End, Opener, Order};
 use crate::port::{self, Port};
 use crate::resample::Resampler;
 use crate::{
-    Backend, Controls, Cue, DeviceId, DeviceState, Error, Event, Host, Levels, Measures, Received, Result, SAMPLE_RATE,
-    Settings, Source,
+    Backend, Clip, Controls, Cue, DeviceId, DeviceState, Error, Event, Host, Levels, Measures, Received, Result,
+    SAMPLE_RATE, Settings, Source, Track,
 };
 use neteq::api::clock::Clock;
 use parking_lot::Mutex;
@@ -52,6 +52,8 @@ pub struct Orders {
     pub controls: Option<Controls>,
     pub volumes: Vec<(Source, f32)>,
     pub cues: Vec<Cue>,
+    pub effects: Vec<(Arc<Clip>, f32)>,
+    pub listen: Option<Option<Arc<Track>>>,
     pub gone: Vec<Source>,
     pub over: bool,
 }
@@ -396,6 +398,12 @@ impl Run {
         for cue in orders.cues {
             self.mixer.play(cue);
         }
+        for (clip, volume) in orders.effects {
+            self.mixer.effect(clip, volume);
+        }
+        if let Some(track) = orders.listen {
+            self.mixer.listen(track);
+        }
         true
     }
 
@@ -406,7 +414,11 @@ impl Run {
         if !self.mixer.has_cues() || self.output.is_open() {
             self.cues_since = None;
         } else if now - *self.cues_since.get_or_insert(now) > Duration::from_secs(2) {
-            self.mixer.drop_cues();
+            let why = match &self.output.told {
+                DeviceState::Failed(error) => error.clone(),
+                _ => Error::NoAnswer,
+            };
+            self.mixer.drop_cues(why);
             self.cues_since = None;
         }
         let input = !self.controls.muted || self.controls.monitor;
@@ -553,6 +565,9 @@ impl Run {
 
     /// Says how loud it is, if anybody looks.
     fn tell(&mut self) {
+        if std::mem::take(&mut self.mixer.listened) {
+            self.host.event(Event::Listened);
+        }
         if self.shown.elapsed() < Duration::from_millis(30) && !self.shared.alone.load(Relaxed) {
             return;
         }

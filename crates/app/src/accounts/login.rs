@@ -1,4 +1,4 @@
-use super::{Accounts, Method, Step};
+use super::{Accounts, Method, Step, Wanted, web};
 use crate::i18n::{Translate, accounts as t};
 use gpui_kit::{prelude::*, *};
 use turbocord_core::{LoginStep, client::Endpoints};
@@ -100,8 +100,22 @@ impl Accounts {
             button("other", cx.t(t::SERVER), Emphasis::Text, cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.go(Step::Address, window, cx)))
         });
+        let page = (official && web::AVAILABLE).then(|| {
+            button("page", cx.t(t::USE_PAGE), Emphasis::Text, cx).on_click(cx.listener(
+                |this, _: &ClickEvent, window, cx| {
+                    if let Step::Login { endpoints, .. } = &this.step
+                        && !Self::allowed(endpoints, cx)
+                    {
+                        this.warn(Wanted::Page, window, cx);
+                    } else if !this.open_page_of_discord(window, cx) {
+                        this.error = Some(cx.t(t::PAGE_MISSING));
+                        cx.notify();
+                    }
+                },
+            ))
+        });
         form.child(div().h(px(1.0)).w_full().bg(color(ColorRole::OUTLINE_VARIANT)))
-            .child(div().flex().flex_col().items_center().gap(px(4.0)).children(server).child(other))
+            .child(div().flex().flex_col().items_center().gap(px(4.0)).children(page).children(server).child(other))
     }
 
     /// "No account yet? Create one", and the reverse.

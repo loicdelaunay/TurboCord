@@ -105,6 +105,7 @@ fn main() {
         },
         layers: number("layers").unwrap_or(1) as u8,
         cursor: option("cursor") != Some("no"),
+        blur: false,
     };
     let controls = Controls { bitrate: number("bitrate").unwrap_or(4_000_000), ..Controls::default() };
     let both = Both::default();

@@ -1,0 +1,16 @@
+[package]
+name = "tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Speech recognition on this computer"
+repository = "https://github.com/dkaraush/tinyasr"
+
+[features]
+default = ["std"]
+std = []
+c-api = []
+
+[lints.rust]
+# For its interface in C, which is not built here.
+dead_code = "allow"

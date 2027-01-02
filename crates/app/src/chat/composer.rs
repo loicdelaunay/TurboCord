@@ -4,6 +4,7 @@ use super::{
     Desk, Messages,
     command::{Closed, CommandLine},
     complete::{Insert, Suggestions, suggest},
+    recorder::{Recording, Wish},
     slash::Slash,
     uploads::{MAX_FILES, Pending},
 };
@@ -32,7 +33,7 @@ use turbocord_core::{
     gif::GifItem,
     markup,
     split::{Part, split},
-    state::Connection,
+    state::{Connection, Waiting},
 };
 use turbocord_model::{ChannelKind, Permissions};
 use turbocord_translate::{Failure, Language};
@@ -123,6 +124,8 @@ pub struct Composer {
     suggestions: Option<Suggestions>,
     /// A command being filled, instead of the text.
     command: Option<(Entity<CommandLine>, [Subscription; 2])>,
+    /// A voice message being recorded, instead of the text.
+    recording: Option<(Entity<Recording>, [Subscription; 2])>,
     /// Commands are being asked, for a channel.
     asking: Option<Key>,
     /// Names written in the text, with what stands for them in the message.
@@ -150,6 +153,8 @@ struct Situation {
     typists: Vec<Typist>,
     sentence: SharedString,
     can_attach: bool,
+    /// Voice messages are allowed.
+    can_record: bool,
     message_limit: usize,
     upload_limit: Option<u64>,
     /// A long text may leave as several messages.
@@ -167,6 +172,9 @@ fn blocked(state: &State, channel: Key, lang: Lang) -> Option<SharedString> {
     if info.kind == ChannelKind::Dm && instance.recipients(info).any(|u| instance.is_blocked(u.id)) {
         return Some(t::BLOCKED_USER.get(lang).into());
     }
+    if info.is_request() {
+        return Some(crate::i18n::people::ACCEPT_FIRST.get(lang).into());
+    }
     let permissions = instance.permissions(channel.id);
     if let Some(guild) = instance.guild_of(channel.id) {
         let me = guild.members.get(&instance.me.id);
@@ -179,6 +187,9 @@ fn blocked(state: &State, channel: Key, lang: Lang) -> Option<SharedString> {
     }
     if info.thread_metadata.as_ref().is_some_and(|m| m.locked) && !permissions.contains(Permissions::MANAGE_THREADS) {
         return Some(t::BLOCKED_ARCHIVED.get(lang).into());
+    }
+    if let Some(waiting) = state.guild_of(channel).and_then(|guild| state.waiting(guild)) {
+        return Some(crate::arrival::why(&waiting, lang));
     }
     (!permissions.contains(Permissions::SEND_MESSAGES)).then(|| t::BLOCKED_PERMISSION.get(lang).into())
 }
@@ -198,7 +209,7 @@ fn situation(state: &State, channel: Key, lang: Lang) -> Situation {
     let instance = state.instance(channel.instance);
     let guild = state.guild_of(channel).map(|g| g.id);
     let people = state.typing(channel).filter_map(|key| {
-        let instance = instance.filter(|i| !i.is_blocked(key.id))?;
+        let instance = instance.filter(|i| !i.is_silenced(key.id))?;
         let user = state.user(key)?;
         Some(Typist {
             name: state.display_name(channel, user).to_owned().into(),
@@ -223,6 +234,7 @@ fn situation(state: &State, channel: Key, lang: Lang) -> Situation {
         sentence: sentence(&names, lang),
         typists,
         can_attach: state.permissions(channel).contains(Permissions::ATTACH_FILES),
+        can_record: state.permissions(channel).contains(Permissions::ATTACH_FILES | Permissions::SEND_VOICE_MESSAGES),
         message_limit: state.message_limit(channel.instance),
         upload_limit: state.upload_limit(channel),
         splits,
@@ -266,6 +278,7 @@ impl Composer {
             files: Vec::new(),
             suggestions: None,
             command: None,
+            recording: None,
             asking: None,
             names: Vec::new(),
             translating: None,
@@ -299,6 +312,9 @@ impl Composer {
         if let Some((command, _)) = &self.command {
             return command.clone().update(cx, |command, cx| command.focus(window, cx));
         }
+        if let Some((recording, _)) = &self.recording {
+            return recording.clone().update(cx, |recording, cx| recording.focus(window, cx));
+        }
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
@@ -330,6 +346,11 @@ impl Composer {
         if let Some(former) = self.channel.take() {
             let reply = if let Mode::Reply(id) = self.mode { Some(id) } else { None };
             self.desk.park(former, reply, std::mem::take(&mut self.files));
+            // The microphone closes: nobody would see that it listens. What was said waits there.
+            if let Some((recording, _)) = self.recording.take() {
+                recording.update(cx, |recording, cx| recording.stop(cx));
+                self.desk.keep_recording(former, recording);
+            }
             // Another pane may have made its own text the draft meanwhile.
             if let Some(text) = self.desk.written(self.pane, former).filter(|t| !t.trim().is_empty()) {
                 cx.core().set_draft(former, text);
@@ -383,6 +404,9 @@ impl Composer {
         if let Some(parked) = channel.and_then(|c| self.desk.unpark(c)) {
             self.files = parked.files;
             self.mode = parked.reply.map_or(Mode::Write, Mode::Reply);
+        }
+        if let Some(recording) = channel.and_then(|c| self.desk.take_recording(c)) {
+            self.show_recording(recording, window, cx);
         }
         self.restore_draft(window, cx);
     }
@@ -675,6 +699,56 @@ impl Composer {
         found
     }
 
+    // ---- Voice messages ----
+
+    /// Opens the microphone. What is written stays for later: a voice message holds nothing else.
+    pub(crate) fn record(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_post(cx).is_none() || self.recording.is_some() || self.command.is_some() {
+            return;
+        }
+        let recording = cx.new(|cx| Recording::new(window, cx));
+        self.show_recording(recording, window, cx);
+        self.suggestions = None;
+        cx.notify();
+    }
+
+    /// How long what is being recorded is.
+    #[cfg(test)]
+    pub fn recorded(&self, cx: &App) -> Duration {
+        self.recording.as_ref().map_or(Duration::ZERO, |(recording, _)| recording.read(cx).duration())
+    }
+
+    fn show_recording(&mut self, recording: Entity<Recording>, window: &mut Window, cx: &mut Context<Self>) {
+        let wishes = cx.subscribe_in(&recording, window, |this, _, wish: &Wish, window, cx| match wish {
+            Wish::Send => this.send(window, cx),
+            Wish::Discard => {
+                if let Some((recording, _)) = this.recording.take() {
+                    recording.update(cx, |recording, cx| recording.stop(cx));
+                }
+                this.focus(window, cx);
+                cx.notify();
+            }
+        });
+        // Only whether it can be sent shows around it.
+        let mut ready = recording.read(cx).can_send();
+        let changes = cx.observe(&recording, move |_, recording, cx| {
+            let now = recording.read(cx).can_send();
+            if std::mem::replace(&mut ready, now) != now {
+                cx.notify();
+            }
+        });
+        self.recording = Some((recording, [wishes, changes]));
+    }
+
+    fn send_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel) = self.may_post(cx) else { return };
+        let Some((recording, _)) = self.recording.as_ref() else { return };
+        let Some(recorded) = recording.clone().update(cx, |recording, cx| recording.take(cx)) else { return };
+        self.recording = None;
+        self.post(channel, Outgoing::voice(recorded), cx);
+        self.focus(window, cx);
+    }
+
     // ---- Translating ----
 
     /// Replaces the text by its translation, for the user to read before sending it.
@@ -783,7 +857,7 @@ impl Composer {
                 .collect();
             let translations = translations.clone();
             let arrives = MenuEntry::new(cx.t(tr::AUTOMATIC), move |_, cx| {
-                translations.update(cx, |t, cx| t.choose(channel, |c| c.automatic = !automatic, cx));
+                translations.update(cx, |t, cx| t.set_automatic(channel, !automatic, cx));
             });
             entries.push(arrives.checked(automatic).separated());
             let packs = MenuEntry::new(cx.t(tr::PACKS), |window, cx| {
@@ -849,6 +923,9 @@ impl Composer {
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(command) = self.command.as_ref().map(|(c, _)| c.clone()) {
             return command.update(cx, |command, cx| command.run(window, cx));
+        }
+        if self.recording.is_some() {
+            return self.send_recording(window, cx);
         }
         // Not the text that the user no longer wants to send.
         if matches!(self.translating, Some(Translating::Working { .. })) {
@@ -1133,6 +1210,14 @@ impl Composer {
                 });
                 entries.push(command.icon(Glyph::Terminal));
             }
+            // Its button has no room.
+            if tight && can.contains(Permissions::ATTACH_FILES | Permissions::SEND_VOICE_MESSAGES) {
+                let this = this.clone();
+                let record = MenuEntry::new(cx.tr(Label::RecordVoice), move |window, cx| {
+                    let _ = this.update(cx, |this, cx| this.record(window, cx));
+                });
+                entries.push(record.icon(Glyph::Mic));
+            }
             let (button, shown) = cx.core().read(|s| (s.settings.features.typing_button, s.settings.send_typing));
             if tight && button {
                 let hide = MenuEntry::new(cx.t(compose::HIDE_TYPING), |_, cx| toggle_typing(cx));
@@ -1198,7 +1283,7 @@ impl Composer {
         self.count_down(now.wait, cx);
         let text = self.wire(cx);
         let editing = matches!(self.mode, Mode::Edit(_));
-        if editing || self.command.is_some() || now.blocked.is_some() {
+        if editing || self.command.is_some() || self.recording.is_some() || now.blocked.is_some() {
             self.cut = None;
         } else {
             self.cut(&text, &now, cx);
@@ -1228,6 +1313,9 @@ impl Composer {
         if !self.tight && translate::is_on(cx) {
             buttons.insert(buttons.len() - 1, ComposerButton::Translate);
         }
+        if !self.tight && !editing && now.can_record {
+            buttons.push(ComposerButton::Voice);
+        }
         let working = matches!(self.translating, Some(Translating::Working { .. }));
         let mut can_send = !working && if editing { left >= 0 } else { self.can_send(&now, &text) };
         let mut completion = self.suggestions.as_ref().map(Suggestions::view).map(|c| {
@@ -1242,6 +1330,12 @@ impl Composer {
             (completion, notice, can_send) = (list, problem, ready);
             buttons.clear();
         }
+        let recording = self.recording.as_ref().map(|(r, _)| r.clone());
+        if let Some(recording) = &recording {
+            (completion, can_send) = (None, recording.read(cx).can_send() && now.blocked.is_none() && now.wait == 0);
+            notice = now.slow.clone();
+            buttons.clear();
+        }
         let above = match self.desk.leaving(channel) {
             Some(leaving) => {
                 let text = compose::leaving(lang, leaving.place, leaving.count);
@@ -1253,7 +1347,7 @@ impl Composer {
                     cx.notify();
                 }))))
             }
-            None if left < 0 && !editing && command.is_none() => {
+            None if left < 0 && !editing && command.is_none() && recording.is_none() => {
                 let parts = self.cut.as_ref().filter(|c| c.is_offered()).map(|c| c.parts.len()).map(|count| {
                     // What Enter does too.
                     button("as-messages", compose::as_messages(lang, count), Emphasis::Filled, cx)
@@ -1270,18 +1364,27 @@ impl Composer {
             }
             None => None,
         };
-        let typing_button = now.typing_button.filter(|_| !editing && !self.tight && command.is_none());
+        let alone = command.is_none() && recording.is_none();
+        let typing_button = now.typing_button.filter(|_| !editing && !self.tight && alone);
+        let body = command.map(IntoElement::into_any_element).or(recording.map(IntoElement::into_any_element));
         let replying = matches!(self.mode, Mode::Reply(_));
+        // The rules to accept first are read from here.
+        let rules = cx.core().read(|s| s.guild_of(channel).filter(|g| s.waiting(*g) == Some(Waiting::Rules)));
+        let rules = rules.map(|guild| {
+            button("rules", cx.t(crate::i18n::arrival::READ_RULES), Emphasis::Filled, cx)
+                .on_click(move |_, window, cx| crate::arrival::read_rules(guild, window, cx))
+        });
         Field::new("composer", &self.input)
             .buttons(buttons)
             .mode(mode)
             .uploads(self.files.iter().map(|f| f.card(now.upload_limit, lang)).collect())
             .blocked(now.blocked)
+            .remedy(rules)
             .can_send(can_send)
             .notice(notice)
             .above(above)
-            .above(self.translation_bar(cx))
-            .body(command)
+            .above(self.translation_bar(cx).filter(|_| self.recording.is_none()))
+            .body(body)
             .completion(completion)
             .typing(now.typists, now.sentence)
             .when(replying, |field| {
@@ -1347,6 +1450,7 @@ impl Composer {
                             this.browse(window, cx);
                         }
                         ComposerButton::Attach => this.open_menu(at, window, cx),
+                        ComposerButton::Voice => this.record(window, cx),
                         ComposerButton::Translate => this.press_translate(at, window, cx),
                         ComposerButton::Emoji => this.express(expressions::Page::Emoji, Some(at), window, cx),
                         ComposerButton::Gif => this.express(expressions::Page::Gifs, Some(at), window, cx),
@@ -1435,7 +1539,7 @@ impl Render for Composer {
         let (known, tight) = (self.height, self.tight);
         // A message has to fit between the buttons.
         let hides = cx.core().read(|s| s.settings.features.typing_button);
-        let buttons = 9.0 + f32::from(u8::from(hides)) + f32::from(u8::from(translate::is_on(cx)));
+        let buttons = 10.0 + f32::from(u8::from(hides)) + f32::from(u8::from(translate::is_on(cx)));
         let narrow = px(cx.ui().metrics().composer_height * buttons);
         let measure = canvas(
             move |bounds, window, cx| {

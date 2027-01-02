@@ -37,7 +37,13 @@ texts! {
     RECONNECTING = "Reconnecting…" | "Reconnexion…";
     PAUSED = "Paused" | "En pause";
     TRY_AGAIN = "Try again" | "Réessayer";
+    NO_PREVIEW = "No preview of this screen yet" | "Pas encore d’aperçu de cet écran";
+    PREVIEW_OLD = "A picture from a few minutes ago at most" | "Une image d’il y a quelques minutes au plus";
     LARGE = "Fill the window" | "Remplir la fenêtre";
+    SMALL = "Show in a small window" | "Afficher dans une petite fenêtre";
+    SMALL_CALL = "Show the call in a small window above the others" | "Afficher l’appel dans une petite fenêtre au-dessus des autres";
+    COME_BACK = "Back to TurboCord" | "Revenir à TurboCord";
+    CLOSE_SMALL = "Close this window: the call goes on" | "Fermer cette fenêtre : l’appel continue";
     FULL_SCREEN = "Full screen" | "Plein écran";
     LEAVE_FULL_SCREEN = "Leave full screen" | "Quitter le plein écran";
     CLOSE_LARGE = "Back to the call" | "Revenir à l’appel";
@@ -52,6 +58,8 @@ texts! {
     NO_SCREENS = "No screen can be shared here." | "Aucun écran ne peut être partagé ici.";
     NO_WINDOWS = "No other window is open." | "Aucune autre fenêtre n’est ouverte.";
     DESKTOP_ASKS = "Your desktop will ask which screen or window to share." | "Votre bureau vous demandera quel écran ou quelle fenêtre partager.";
+    best_plan(lines, rate) = "Up to {lines}p at {rate} pictures a second here, with your subscription and the boosts of the server." | "Jusqu’à {lines}p à {rate} images par seconde ici, selon votre abonnement et les boosts du serveur.";
+    best_server(lines, rate) = "Up to {lines}p at {rate} pictures a second on this server." | "Jusqu’à {lines}p à {rate} images par seconde sur ce serveur.";
     QUALITY = "Quality" | "Qualité";
     lines(n) = "{n}p" | "{n}p";
     RATE = "Pictures per second" | "Images par seconde";
@@ -92,6 +100,8 @@ texts! {
     NO_CAMERA = "No camera was found." | "Aucune caméra trouvée.";
     CAMERA_AWAY = "Not plugged in" | "Débranchée";
     TRY_CAMERA = "Try the camera" | "Essayer la caméra";
+    BLUR = "Blur what is behind me" | "Flouter ce qui est derrière moi";
+    BLUR_D = "Done on this computer, before anything is sent. It takes some of the processor while the camera is on." | "Fait sur cet ordinateur, avant tout envoi. Occupe un peu le processeur tant que la caméra est allumée.";
     TRY_CAMERA_D = "Only you see it." | "Vous seul la voyez.";
     CAMERA_IN_USE = "Your camera is on in the call: turn it off to try another one." | "Votre caméra est allumée dans l’appel : coupez-la pour en essayer une autre.";
     STOP_CAMERA = "Stop" | "Arrêter";

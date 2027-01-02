@@ -232,9 +232,9 @@ fn shot(medium: Medium, sent: Option<Rc<Sent>>) -> Shot {
     Shot { hidden: medium.item.spoiler, medium, sent }
 }
 
-/// The pictures of a message, none for someone blocked.
+/// The pictures of a message, none for someone blocked or ignored.
 fn shots(state: &State, channel: Key, message: &Message) -> Vec<Shot> {
-    let Some(instance) = state.instance(channel.instance).filter(|i| !i.is_blocked(message.author.id)) else {
+    let Some(instance) = state.instance(channel.instance).filter(|i| !i.is_silenced(message.author.id)) else {
         return Vec::new();
     };
     let empty = message.attachments.is_empty() && message.embeds.is_empty() && message.components.is_empty();

@@ -89,7 +89,7 @@ impl Gallery {
             Page::Picker => {
                 let corner = window.viewport_size();
                 let position = point(corner.width - px(260.0), corner.height - px(90.0));
-                let frame = PickerFrame::new("picker", emoji_picker_size(cx))
+                let frame = PickerFrame::new("picker", emoji_picker_size(window, cx))
                     .pages(
                         vec![
                             (cx.tr(Label::Gif), Glyph::Gif),

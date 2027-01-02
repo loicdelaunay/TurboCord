@@ -3,6 +3,8 @@
 `icons/` is exported from Material Symbols Rounded, © Google, under the Apache License 2.0
 (<https://www.apache.org/licenses/LICENSE-2.0>).
 
+`fonts/` comes from Fontsource, under the SIL Open Font License 1.1: see `fonts/LICENSE.txt`.
+
 `emoji.tsv` is derived from `emojibase-data`, under the following licence, and from the
 Unicode CLDR it includes (<https://www.unicode.org/license.txt>).
 

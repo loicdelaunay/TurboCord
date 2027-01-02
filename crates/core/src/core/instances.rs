@@ -18,7 +18,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 use turbocord_client::{
-    AppCommandIndex, CloseReason, Endpoints, GatewayEvent, GatewayHandle, GatewayOptions, GuildSubscription,
+    AppCommandIndex, CloseReason, Endpoints, Game, GatewayEvent, GatewayHandle, GatewayOptions, GuildSubscription,
     MemberRequest, MfaMethod, Password, PresenceUpdate, Rest, RestOptions, SettingsEdit, Status, Token, UserSettings,
     auth,
 };
@@ -37,6 +37,9 @@ pub(super) struct Link {
     asked: HashSet<(Snowflake, Snowflake)>,
     /// Commands by guild or private conversation.
     pub commands: HashMap<Snowflake, Arc<AppCommandIndex>>,
+    /// What was asked in this session: the sounds, and the statuses of the channels of some guilds.
+    pub sounds_asked: bool,
+    pub statuses_asked: HashSet<Snowflake>,
 }
 
 /// A login under way, on one server.
@@ -311,18 +314,40 @@ impl Core {
         status: turbocord_model::Status,
         custom_status: Option<turbocord_client::CustomStatus>,
     ) -> Result<()> {
-        let presence = PresenceUpdate { status, custom_status: custom_status.clone(), idle_since: None };
-        self.0.links.lock().get(&instance).ok_or(Error::LoggedOut)?.gateway.set_presence(presence);
+        if !self.0.links.lock().contains_key(&instance) {
+            return Err(Error::LoggedOut);
+        }
         if let Some(instance) = self.0.state.write().instance_mut(instance) {
             instance.account.status = Some(status);
             instance.account.custom_status.clone_from(&custom_status);
         }
+        self.0.show_status(instance);
         // Not to be disturbed: it may be ringing.
         self.0.order(Order::Refresh);
         self.0.mutes.notify_one();
         self.0.changes.send([Change::Instances], []);
         let edit = SettingsEdit { status: Some(status), custom_status: Some(custom_status), ..Default::default() };
         self.request(instance, move |rest| async move { rest.edit_settings(&edit).await }).await
+    }
+
+    /// What is being played on this computer, told to every server where the account shows it.
+    pub fn set_playing(&self, game: Option<Game>) {
+        let accounts: Vec<_> = {
+            let mut state = self.0.state.write();
+            if state.playing == game {
+                return;
+            }
+            state.playing = game;
+            state.instances.iter().map(|i| i.id()).collect()
+        };
+        accounts.into_iter().for_each(|id| self.0.show_status(id));
+        self.0.changes.send([Change::Instances], []);
+    }
+
+    /// The games that official Discord recognises, asked without any account.
+    pub async fn detectable_games(&self) -> Result<Vec<turbocord_client::DetectableGame>> {
+        let rest = Rest::new(Endpoints::discord(), None, RestOptions::default())?;
+        Ok(self.run(async move { rest.detectable_games().await }).await??)
     }
 
     /// Looks for members by name, to complete a mention. They come as [`Change::Members`].
@@ -365,7 +390,7 @@ impl Inner {
             Arc::new(Probe { tools: self.tools.clone(), instance: id });
         let options = RestOptions { locale: Some(self.locale()), inspector: Some(inspector.clone()) };
         let rest = Rest::new(config.endpoints.clone(), Some(token.clone()), options)?;
-        let presence = self.state.read().instance(id).and_then(|i| presence(&i.account));
+        let presence = self.presence(id);
         let options = GatewayOptions { presence, locale: Some(self.locale()), inspector: Some(inspector) };
         let mut links = self.links.lock();
         let wanted = self.update(|state, fx| {
@@ -387,6 +412,8 @@ impl Inner {
             subscribed: HashSet::new(),
             asked: HashSet::new(),
             commands: HashMap::new(),
+            sounds_asked: false,
+            statuses_asked: HashSet::new(),
         };
         links.insert(id, link);
         drop(links);
@@ -435,6 +462,7 @@ impl Inner {
 
     /// Replaces the subscriptions of an instance by these.
     pub(super) fn subscribe(&self, id: InstanceId, wanted: HashMap<Snowflake, GuildSubscription>) {
+        self.ask_statuses(id, wanted.keys().copied());
         let mut links = self.links.lock();
         let Some(link) = links.get_mut(&id) else { return };
         link.subscribed.retain(|guild| {
@@ -530,6 +558,10 @@ impl Inner {
         };
         match event {
             Event::Ready(ready) => {
+                let sounds = self.links.lock().get_mut(&id).is_some_and(|link| {
+                    link.statuses_asked.clear();
+                    std::mem::take(&mut link.sounds_asked)
+                });
                 let official = self.state.read().instance(id).is_some_and(|i| i.config.endpoints.quirks.official);
                 // The long part, done while the interface can still read.
                 let ready = Prepared::new(*ready, official);
@@ -537,7 +569,12 @@ impl Inner {
                 self.read_again(id);
                 self.show_status(id);
                 self.disk.changed(File::Config);
+                // They may have changed meanwhile.
+                if sounds {
+                    Core(self.clone()).load_sounds(id);
+                }
             }
+            Event::VoiceEffect(effect) => self.hear_effect(id, &effect),
             Event::MessageDelete(m) => self.deleted(Key::new(id, m.channel_id), &[m.id]),
             Event::MessageDeleteBulk(m) => self.deleted(Key::new(id, m.channel_id), &m.ids),
             Event::MessageUpdate(patch) => {
@@ -548,12 +585,12 @@ impl Inner {
                     let mut after = item.message.clone();
                     (*patch).clone().apply(&mut after);
                     self.hooks.on_edited(&item.message, &after, channel);
-                    self.hooks.on_edit(&item.message, channel)
+                    self.hooks.on_edit(&item.message, channel) || self.state.read().remembers(channel, &item.message).1
                 });
                 self.update(|state, fx| state.edit_message(channel, *patch, keep, fx));
             }
             Event::MessageCreate(message) => {
-                let remember = self.hooks.wants_recent_messages();
+                let remember = self.hooks.wants_recent_messages() || self.state.read().looks_back();
                 self.update(|state, fx| state.message_received(id, *message, remember, fx));
             }
             Event::MessageAck(ack) if self.is_echo(id, &ack) => {}
@@ -583,10 +620,15 @@ impl Inner {
         }
     }
 
+    fn presence(&self, id: InstanceId) -> Option<PresenceUpdate> {
+        let state = self.state.read();
+        presence(&state.instance(id)?.account, state.playing.as_ref())
+    }
+
     /// The status of the account, chosen here or on another device, is for this
     /// connection too.
-    fn show_status(&self, id: InstanceId) {
-        let presence = self.state.read().instance(id).and_then(|i| presence(&i.account));
+    pub(super) fn show_status(&self, id: InstanceId) {
+        let presence = self.presence(id);
         if let Some((link, presence)) = self.links.lock().get(&id).zip(presence) {
             link.gateway.set_presence(presence);
         }
@@ -596,14 +638,22 @@ impl Inner {
     pub(super) fn deleted(self: &Arc<Self>, channel: Key, ids: &[Snowflake]) {
         for id in ids {
             let known = self.state.read().known_message(channel, *id);
-            let decision = known.map_or(DeleteDecision::Remove, |i| self.hooks.on_delete(&i.message, channel));
+            // Plugins are told in any case.
+            let decision = known.map_or(DeleteDecision::Remove, |i| {
+                let asked = self.hooks.on_delete(&i.message, channel);
+                if self.state.read().remembers(channel, &i.message).0 { DeleteDecision::Keep } else { asked }
+            });
             self.update(|state, fx| state.delete_message(channel, *id, decision, fx));
         }
     }
 }
 
-fn presence(account: &UserSettings) -> Option<PresenceUpdate> {
-    Some(PresenceUpdate { status: account.status?, custom_status: account.custom_status.clone(), idle_since: None })
+/// `playing` is left out where the account hides it, and when it is invisible.
+fn presence(account: &UserSettings, playing: Option<&Game>) -> Option<PresenceUpdate> {
+    let status = account.status?;
+    let shown = account.show_current_game != Some(false) && status != turbocord_model::Status::Invisible;
+    let game = playing.filter(|_| shown).cloned();
+    Some(PresenceUpdate { status, custom_status: account.custom_status.clone(), idle_since: None, game })
 }
 
 /// Applies what one connection receives, until it is replaced or closed.
@@ -614,5 +664,26 @@ async fn listen(inner: Weak<Inner>, id: InstanceId, number: u64, mut events: mps
             return;
         }
         inner.receive(id, event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Game, UserSettings, presence};
+    use turbocord_model::Status;
+
+    #[test]
+    fn a_game_is_told_unless_it_is_hidden() {
+        let game = Game { name: "Chess".into(), application: None, since: 0 };
+        let told = |status: Option<Status>, shown: Option<bool>| {
+            let account = UserSettings { status, show_current_game: shown, ..Default::default() };
+            presence(&account, Some(&game)).map(|p| p.game.is_some())
+        };
+        assert_eq!(told(Some(Status::Dnd), None), Some(true));
+        assert_eq!(told(Some(Status::Online), Some(true)), Some(true));
+        assert_eq!(told(Some(Status::Online), Some(false)), Some(false));
+        assert_eq!(told(Some(Status::Invisible), None), Some(false));
+        // Until the status of the account is known, nothing takes its place.
+        assert_eq!(told(None, None), None);
     }
 }

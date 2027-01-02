@@ -1,7 +1,8 @@
+use crate::clip::{self, Clip, Listening, Track};
 use crate::cue::{Player, Ringer};
 use crate::decoder::{self, Buffer};
 use crate::limiter::Limiter;
-use crate::{Cue, MAX_VOLUME, Ring, Source, decibels, loudness};
+use crate::{Cue, Error, MAX_VOLUME, Ring, Source, decibels, loudness};
 use neteq::api::clock::Clock;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -62,6 +63,12 @@ pub struct Mixer {
     volumes: HashMap<Source, f32>,
     cues: Vec<Player>,
     ringer: Option<Ringer>,
+    /// The sounds that people play in the call, with their volume.
+    effects: Vec<(clip::Player, f32)>,
+    /// What someone here listens to, whatever the call.
+    listening: Option<Listening>,
+    /// It is over, to be taken.
+    pub listened: bool,
     /// Ourselves, during the microphone test.
     own: VecDeque<f32>,
     own_ready: bool,
@@ -86,6 +93,9 @@ impl Mixer {
             volumes: HashMap::new(),
             cues: Vec::new(),
             ringer: None,
+            effects: Vec::new(),
+            listening: None,
+            listened: false,
             own: VecDeque::new(),
             own_ready: false,
             output_gain: 1.0,
@@ -120,12 +130,43 @@ impl Mixer {
         }
     }
 
-    pub fn has_cues(&self) -> bool {
-        !self.cues.is_empty()
+    /// A sound of the soundboard, unless we hear nobody.
+    pub fn effect(&mut self, clip: Arc<Clip>, volume: f32) {
+        // Nobody can fill a call with noise, nor our processor.
+        const MOST: usize = 8;
+        if !self.deafened && self.effects.len() < MOST {
+            self.effects.push((clip::Player::new(clip, 0), clean_volume(volume)));
+        }
     }
 
-    pub fn drop_cues(&mut self) {
+    /// Instead of the former one. The same again only tells that it changed.
+    pub fn listen(&mut self, track: Option<Arc<Track>>) {
+        let known = |listening: &Listening| track.as_ref().is_some_and(|track| Arc::ptr_eq(track, &listening.track));
+        if !self.listening.as_ref().is_some_and(known) {
+            if let Some(former) = self.listening.take() {
+                former.track.stop();
+            }
+            self.listening = track.map(Listening::new);
+        }
+        // Stopped while it was silent: nothing will play that says so.
+        if self.listening.take_if(|listening| listening.track.is_over() && !listening.sounds()).is_some() {
+            self.listened = true;
+        }
+    }
+
+    /// Whether the application itself has something to play: what does not depend on the others.
+    pub fn has_cues(&self) -> bool {
+        !self.cues.is_empty() || !self.effects.is_empty() || self.listening.as_ref().is_some_and(Listening::sounds)
+    }
+
+    /// They could not be played in time, for that reason.
+    pub fn drop_cues(&mut self, why: Error) {
         self.cues.clear();
+        self.effects.clear();
+        if let Some(listening) = self.listening.take_if(|listening| listening.sounds()) {
+            listening.track.fail(why);
+            self.listened = true;
+        }
     }
 
     pub fn anyone_speaking(&self) -> bool {
@@ -271,6 +312,14 @@ impl Mixer {
             }
         }
         self.cues.retain_mut(|cue| cue.add(output));
+        if self.deafened {
+            self.effects.clear();
+        }
+        self.effects.retain_mut(|(player, volume)| player.add(output, *volume, *volume));
+        if self.listening.as_mut().is_some_and(|listening| !listening.add(output)) {
+            self.listening = None;
+            self.listened = true;
+        }
         if let Some(ringer) = &mut self.ringer {
             ringer.add(output);
             if ringer.is_over() {
@@ -311,7 +360,7 @@ fn add(output: &mut [f32], samples: &[i16], from: f32, to: f32) {
     }
 }
 
-fn slide(from: f32, to: f32, index: usize) -> f32 {
+pub fn slide(from: f32, to: f32, index: usize) -> f32 {
     from + (to - from) * (index + 1) as f32 / (TICK / 2) as f32
 }
 

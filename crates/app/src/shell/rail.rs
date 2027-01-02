@@ -24,7 +24,7 @@ use turbocord_ui::{
     Metrics, UiExt,
     icons::Glyph,
     media::Source,
-    rail::{RailItem, rail_folder, rail_separator},
+    rail::{RailItem, Talker, Voice, VoicePlace, rail_folder, rail_separator},
     theme::{ColorRole, color},
 };
 
@@ -35,6 +35,8 @@ pub struct Rail {
     rows: Rows<RowId>,
     lines: Vec<Line>,
     shown: Option<Key>,
+    /// Where we talk, as last seen.
+    call: Option<Key>,
     /// What the heights were measured with.
     measured: Option<Metrics>,
     _follow: Subscription,
@@ -89,6 +91,7 @@ struct GuildFace {
     icon: Option<Source>,
     badge: Badge,
     available: bool,
+    voice: Option<Voice>,
 }
 
 #[derive(Clone)]
@@ -104,6 +107,40 @@ struct Section {
     faces: Vec<Face>,
 }
 
+/// Who talks in a guild, channel by channel.
+fn voice(state: &State, guild: Key) -> Option<Voice> {
+    const NAMED: usize = 8;
+    let ours = state.is_talking_in(guild);
+    let places = state.talking_in(guild);
+    let instance = state.instance(guild.instance)?;
+    let places: Vec<_> = places
+        .into_iter()
+        .map(|(channel, there)| {
+            let mut people: Vec<_> = there
+                .iter()
+                .filter_map(|v| Some((v, state.user(guild.with(v.user_id))?)))
+                .map(|(v, user)| {
+                    let signs = [
+                        (v.self_stream, Glyph::ScreenShare, ColorRole::ERROR),
+                        (v.self_video, Glyph::Camcorder, ColorRole::ON_SURFACE_VARIANT),
+                        (v.self_deaf || v.deaf, Glyph::HeadphonesOff, ColorRole::ON_SURFACE_VARIANT),
+                        ((v.self_mute || v.mute) && !v.self_deaf, Glyph::MicOff, ColorRole::ON_SURFACE_VARIANT),
+                    ];
+                    Talker {
+                        name: state.display_name(guild, user).to_owned().into(),
+                        avatar: images::member_avatar(instance, Some(guild.id), user, 24.0),
+                        marks: signs.into_iter().filter(|(on, ..)| *on).map(|(_, glyph, role)| (glyph, role)).collect(),
+                    }
+                })
+                .collect();
+            people.sort_by_key(|p| p.name.to_lowercase());
+            people.truncate(NAMED);
+            VoicePlace { name: state.channel_name(channel).into(), more: there.len() - people.len(), people }
+        })
+        .collect();
+    (ours || !places.is_empty()).then_some(Voice { ours, places })
+}
+
 fn sections(state: &State, size: f32) -> Vec<Section> {
     let guild = |key: Key, badge: Badge, available: bool| {
         let instance = state.instance(key.instance)?;
@@ -114,6 +151,7 @@ fn sections(state: &State, size: f32) -> Vec<Section> {
             icon: images::guild_icon(instance, info, size),
             badge,
             available,
+            voice: voice(state, key),
         })
     };
     let face = |item: Item| match item {
@@ -155,7 +193,7 @@ fn sections(state: &State, size: f32) -> Vec<Section> {
 
 impl Rail {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let follow = follow(cx, |_, batch, cx| {
+        let follow = follow(cx, |this: &mut Self, batch, cx| {
             let mine = |c: &Change| {
                 matches!(
                     c,
@@ -167,9 +205,13 @@ impl Rail {
                         | Change::Unread(_)
                         | Change::PrivateChannels
                         | Change::Tabs
+                        | Change::Voice
                 )
             };
-            if batch.any(mine) {
+            // Somebody starts or stops talking many times a minute, which shows nothing here.
+            let call = cx.core().read(|s| s.call.as_ref().and_then(|call| call.guild));
+            let moved = std::mem::replace(&mut this.call, call) != call;
+            if moved || batch.any(mine) {
                 cx.notify();
             }
         });
@@ -179,6 +221,7 @@ impl Rail {
             rows: Rows::new(ListState::new(0, ListAlignment::Top, px(200.0))),
             lines: Vec::new(),
             shown: None,
+            call: None,
             measured: None,
             _follow: Subscription::join(follow, ornaments),
         }
@@ -212,6 +255,7 @@ impl Rail {
             .unread(face.badge.unread)
             .mentions(face.badge.mentions)
             .muted(!face.available)
+            .voice(face.voice)
             .ornaments(shown::ornaments(Target::Guild(key), cx))
             .on_click(move |e, _, cx| {
                 let entrance = cx.core().read(|s| s.entrance(key));
@@ -245,7 +289,7 @@ impl Rail {
 
 /// Shows it at once. Servers learn it when nobody can undo it any more, which is a
 /// little longer than the message stays: the pointer over it keeps it there.
-fn read_everything(cx: &mut App) {
+pub fn read_everything(cx: &mut App) {
     const HOLD: Duration = Duration::from_secs(15);
     act(cx, |core| async move { core.read_everything(HOLD).await });
     overlay::toast_with(cx.t(t::ALL_READ), cx.t(common::UNDO), cx, |_, cx| {
@@ -305,9 +349,13 @@ impl Rail {
                 let number = self.number(instance, place);
                 let minis = guilds.iter().map(|g| (g.name.clone(), g.icon.clone())).collect();
                 let here = guilds.iter().any(|g| self.shown == Some(g.key));
+                // Closed, it says for its guilds where we are; the others can wait.
+                let talking = guilds.iter().find(|g| g.voice.as_ref().is_some_and(|v| v.ours));
+                let talking = talking.filter(|_| !open).and_then(|g| g.voice.clone());
                 let folder = RailItem::folder(number, t::folder(cx.lang(), name), color, open, minis)
                     .selected(here && !open)
                     .unread(badge.unread && !open)
+                    .voice(talking)
                     .mentions(if open { 0 } else { badge.mentions })
                     .on_click(move |_, _, cx| {
                         cx.core().edit_rail(instance, |entries| {

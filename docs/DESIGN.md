@@ -103,6 +103,25 @@ shapes, state layers, type scale and motion come from Material 3.
   Panes use Ctrl+\, Ctrl+Shift+\, Ctrl+Shift+W, and Alt+Shift with the left and right arrows,
   Page Up and Page Down.
 
+## Voice messages, statuses, sounds and stages
+
+- **Voice message**: the microphone of the message field, where files may be sent and the channel allows
+  it; in the (+) of a narrow pane. The field becomes the recording: give up, a red dot, the time, the level
+  as it comes, stop, send. Once stopped it can be listened to. Space stops or listens, Enter sends, Escape
+  gives up. Going elsewhere stops it, and it waits in its conversation. The microphone is only open
+  meanwhile. People in a call hear it too, unless our microphone is off there, and the field says so.
+- **Received ones** play where they are; a click on the shape goes there. One plays at a time, through
+  the speakers of the call if there is one.
+- **Status of a voice channel**: a line under its name, in the sidebar and on its page, and instead of
+  the topic in the header. Who may change it clicks it on the page or uses the menu of the channel.
+- **Soundboard**: a button among those of a call, only where the server has one. Favourites first, then the
+  sounds of this server, of the others and of everybody, a search field, and how loud they are here. On a
+  sound: listen alone, and the star. What cannot be played is dimmed and says why, Nitro included. The sounds of a
+  server are managed in its settings, after the stickers.
+- **Stage**: its topic and who it is for on top, those who speak as in any call, and the audience below,
+  raised hands first. Who listens has a hand to raise instead of a microphone, and speaks only after
+  accepting. The menu of a person lets moderators invite them or send them back.
+
 ## Panes
 
 - Each pane has its own tab strip, header, content and message field. The rail, the sidebar,
@@ -121,6 +140,72 @@ shapes, state layers, type scale and motion come from Material 3.
 - With several panes the member list stays as long as one of them has members: the panes must
   not move under the pointer when another one is clicked.
 
+## Window and panels
+
+- **No title bar on Windows.** The tabs are the first line of the window: their empty part moves it, and
+  the buttons of the window are at their end. A bar of its own comes back above a page, a banner or a
+  warning. **Settings › Appearance** gives back the bar of the system, which macOS and Linux keep.
+- **The edges of the channels and of the members are dragged** to change their width; a double click
+  gives back the usual one. Made small, the members are reduced to their avatars, then hidden.
+- **The members have three states**: the whole list, only the avatars (the pointer over one says who it
+  is and what they do), or a button against the edge to have them back.
+- **The servers where people talk have a sign**, green where we are. The pointer over it says who is in
+  which channel, among the channels we can see.
+- **Deleted messages can stay on screen**, in red with the time, and edited ones can show their former texts:
+  two switches of **Settings › Features**, off until asked for. In memory only, and never more than chosen.
+  Former texts are below the message, or in its text with what was removed struck out and what was added
+  highlighted, or under the pointer. The time of a deletion can be under the pointer only as well.
+- **Every conversation can be translated as it comes**, on this computer, with an exception for some of them. Only
+  what is on screen is.
+- **Voice messages can be written**, on this computer: a word to press under each of them, or by themselves. The
+  language is found alone, and can be corrected. The translation goes below.
+- **Notes can be taken in a call**, of one person from their menu, or of the channel from its button. People who
+  are noted have a sign wherever they are shown, and the call panel says for how long and how much it takes, with
+  the way to stop; it is said again every half-hour. Only we see it, so a button tells the channel in its
+  messages. Notes are read as an exchange, several together if wanted, in the order in which things were said.
+- **Everything is searched from one field**, opened by pressing Shift twice (or Ctrl, or Alt, or not at all: it
+  is a setting) and by Ctrl+K: places and people of every server, messages, pages of the settings and actions.
+  Tab goes from a kind to the next, and results are sorted by likeness, by date or by name. Messages already in
+  memory answer at once; those of the server of the open channel are only asked for under **Messages**, once
+  nothing more is typed.
+- **A call fits in a small window** above the other programs: the video that was chosen, else a screen that is
+  watched, else the camera of whoever speaks, else the people. It can be moved from anywhere, keeps its place,
+  ends with the call, and stays when the large window is closed. On Wayland, only the menu of the window can
+  keep it above.
+- **A shared screen is seen before it is watched**, in a bubble over its author: a small picture that their
+  application sends every few minutes. Ours is sent too, to those who may join the channel.
+- **What is behind us can be blurred**, on this computer, before anything is sent. Without the model that finds
+  people, the camera does not start rather than show the room.
+- **Eleven fonts come with the application**, each written with itself in **Settings › Appearance**, with a
+  sample of the one under the pointer. A font of the computer can be named too.
+- **The game being played is found here**, only when asked to: what runs is compared with the list of games of
+  Discord, and only the game and its start are told.
+- **What we play is hidden in one click**, beside our name, for an account of Discord. It is the setting
+  of the account: it counts in every application.
+- **A voice channel has its messages too**: a button of its header shows them beside the people.
+- **Settings › Appearance** chooses the graphics card on Windows, by the setting Windows has for each program.
+
+## What people show
+
+- **Tag of a server**, after the name in messages, in the member list, below a voice channel and in
+  the profile: its little picture and its letters, in the quiet tone of a counter. The pointer over it
+  says which server it is when we are in it, and the profile leads there. Ours is chosen in the profile.
+- **Roles with several colours**: each letter takes its own, made readable on the surface like a
+  single one. It is still: nothing is drawn again. Mentions and the dots of roles keep the first colour.
+- **Around an avatar, behind a member**: they follow the setting of the animated pictures,
+  but are still in lists unless these always move. The moving version is only read once it has to move. What is behind a name fades before
+  reaching it. One switch of the features turns both off.
+- **Emoji and stickers are found from a column on the left**: what was used last, the guild on screen, the others as
+  in the bar, then the kinds of emoji. It follows the grid, and a button for the kinds stays in sight below many
+  guilds. In a narrow window, there are fewer emoji on a line.
+- **Super reactions** have a chip of their own before the plain one, in the colours of the emoji. Sparks leave it
+  once, when one more comes while it is on screen, and never with the animations off. Without Nitro, the
+  entry of the menu says so and stays grey.
+- **Message requests**, below the friends: strangers who wrote, spam last. They have no badge and notify
+  nobody. Above the field, a bar accepts or deletes; until then nothing can be written.
+- **Ignoring**, above blocking in the menu of someone: their messages fold into a line, without a badge,
+  a notification or a ring. They are not told, and the settings list them beside the blocked people.
+
 ## Signing in
 
 One page, arranged like Discord's: the form (e-mail or phone number, password) on the left, the
@@ -132,8 +217,30 @@ are two links under the form.
   with what was typed, or the code appears.
 - **The form and the code do not depend on each other.** An error of the code is written in its
   place. It is renewed a few times while the window is in use, then on request.
-- **A captcha is never answered.** The message then points to the QR code.
+- **A captcha is for the user to answer.** On Windows and macOS, Discord's own login page then opens
+  inside the window, in the browser of the system; a link under the form opens it at any time. It is
+  private, cannot leave Discord, and is closed once logged in: only the session is kept. On Linux the
+  message points to the QR code.
 - A server of one's own has neither a warning nor a code; its address is shown above the form.
+
+## Newcomers and administration
+
+The pages of Discord that other servers lack are only there when the server of the guild answers
+their requests: official Discord always, any other one is asked once, in silence, when the settings of
+the guild open. Each also takes its permission, and its feature where Discord wants one.
+
+- **Arriving.** A guild that asks questions shows them once to who just joined, one at a time over the
+  whole window, with "Later" to leave them. They stay in the sidebar above the channels, under
+  "Channels & Roles", where each change is sent at once. Rules to accept take the place of the
+  message field: a sentence and a button that opens them. So does the wait, when moderators decide.
+- **AutoMod** groups the rules by what they look for, with a switch on each. A list of words has
+  one per line. What a kind of rule cannot do is not shown.
+- **Integrations** says who added each one. The key next to an application opens who may use its
+  commands.
+- **The address of its own** is above the other invitations; without the feature, a line says which
+  boost level gives it.
+- **Insights** shows the figures that Discord gives to any client. Their history is only on its site,
+  where a button leads.
 
 ## Material finish
 

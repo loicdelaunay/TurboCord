@@ -6,7 +6,7 @@
 mod note;
 mod packs;
 
-pub use note::{note, reason};
+pub use note::{note, reason, waits_for};
 pub use packs::Progress;
 
 use crate::{
@@ -43,6 +43,9 @@ pub struct Conversation {
     /// What arrives is translated by itself.
     #[serde(default)]
     pub automatic: bool,
+    /// Nor does it when everything else is.
+    #[serde(default)]
+    pub never: bool,
 }
 
 /// The place of a message, or something about the packs.
@@ -89,6 +92,8 @@ pub struct Translations {
 #[derive(Clone, PartialEq)]
 struct Wanted {
     on: bool,
+    /// Every conversation is translated by itself.
+    all: bool,
     to: Language,
     read: Vec<Language>,
 }
@@ -127,12 +132,12 @@ pub fn of_application(lang: Lang) -> Language {
 }
 
 fn wanted(cx: &App) -> Wanted {
-    let (on, read) = cx.core().read(|s| {
+    let (on, all, read) = cx.core().read(|s| {
         let features = &s.settings.features;
         let read = features.languages_read.iter().filter_map(|code| Language::from_code(code)).collect();
-        (features.translator, read)
+        (features.translator, features.translate_all, read)
     });
-    Wanted { on, to: own_language(cx), read }
+    Wanted { on, all, to: own_language(cx), read }
 }
 
 /// What can be translated of a message: its text or that of the message it forwards,
@@ -174,6 +179,43 @@ pub fn toggle(channel: Key, id: Snowflake, cx: &mut App) {
     });
 }
 
+/// The languages that the user understands, their own first.
+pub fn understood(cx: &App) -> Vec<Language> {
+    let mut all = vec![own_language(cx)];
+    if let Some(translations) = shared(cx) {
+        let wanted = &translations.read(cx).wanted;
+        all.push(wanted.to);
+        all.extend(wanted.read.iter().copied());
+    }
+    all
+}
+
+/// Whether what was said or written in a language is worth translating: it is not one that the user reads.
+pub fn is_foreign(code: &str, cx: &App) -> bool {
+    let Some((translations, language)) = shared(cx).zip(Language::from_code(code)) else { return false };
+    let this = translations.read(cx);
+    this.translator.is_some() && language != this.wanted.to && !this.wanted.read.contains(&language)
+}
+
+/// Translates something that was said, whose language is known, into that of the user.
+pub fn spoken(
+    text: String,
+    code: &str,
+    automatic: bool,
+    cx: &App,
+) -> Option<impl Future<Output = Result<String, Failure>> + use<>> {
+    let from = Language::from_code(code)?;
+    let this = shared(cx).filter(|_| is_foreign(code, cx))?;
+    let this = this.read(cx);
+    let ask =
+        Ask { texts: vec![text], from: Some(from), guess: None, to: this.wanted.to, known: Vec::new(), automatic };
+    let answer = this.translator.as_ref()?.ask(ask);
+    Some(async move {
+        let done = answer.await.unwrap_or(Err(Failure::Broken))?;
+        Ok(done.texts.into_iter().next().unwrap_or_default())
+    })
+}
+
 impl Translations {
     fn new(cx: &mut Context<Self>) -> Self {
         let packs = Packs::new(cx.shared().data_dir.join("translator"));
@@ -192,7 +234,7 @@ impl Translations {
             screens: HashMap::new(),
             downloads: HashMap::new(),
             conversations: interface::read(cx.core()).translated,
-            wanted: Wanted { on: false, to: Language::ENGLISH, read: Vec::new() },
+            wanted: Wanted { on: false, all: false, to: Language::ENGLISH, read: Vec::new() },
             _follow: follow,
         };
         this.follow_settings(cx);
@@ -334,22 +376,37 @@ impl Translations {
     }
 
     pub fn is_automatic(&self, channel: Key) -> bool {
-        self.translator.is_some() && self.conversation(channel).is_some_and(|c| c.automatic)
+        let own = self.conversation(channel);
+        self.translator.is_some()
+            && if self.wanted.all { own.is_none_or(|c| !c.never) } else { own.is_some_and(|c| c.automatic) }
+    }
+
+    /// Translates a conversation by itself, or not any more.
+    pub fn set_automatic(&mut self, channel: Key, automatic: bool, cx: &mut Context<Self>) {
+        let all = self.wanted.all;
+        self.choose(channel, |c| if all { c.never = !automatic } else { c.automatic = automatic }, cx);
     }
 
     pub fn choose(&mut self, channel: Key, change: impl FnOnce(&mut Conversation), cx: &mut Context<Self>) {
         let known = self.conversations.iter().position(|c| c.channel == channel);
         let mut conversation = match known {
             Some(i) => self.conversations.remove(i),
-            None => Conversation { channel, to: None, automatic: false },
+            None => Conversation { channel, to: None, automatic: false, never: false },
         };
         change(&mut conversation);
-        if !conversation.automatic {
+        if conversation.automatic || conversation.never || conversation.to.is_some() {
+            self.conversations.push(conversation);
+        }
+        if !self.is_automatic(channel) {
             self.screens.retain(|_, (c, _)| *c != channel);
             self.forget_unseen(cx);
-        }
-        if conversation.automatic || conversation.to.is_some() {
-            self.conversations.push(conversation);
+            // What came by itself goes the same way.
+            let gone: Vec<_> =
+                self.entries.iter().filter(|((c, _), e)| *c == channel && e.automatic).map(|(k, _)| *k).collect();
+            for (channel, id) in gone {
+                self.entries.remove(&(channel, id));
+                cx.emit(Changed::Message(channel, id));
+            }
         }
         let excess = self.conversations.len().saturating_sub(CONVERSATIONS);
         self.conversations.drain(..excess);
@@ -443,6 +500,34 @@ mod tests {
                 assert_eq!(this.writes_in(channel).map(Language::code), Some("es"));
             });
             assert_eq!(interface::read(cx.core()).translated.len(), 1);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn everything_is_translated_except_where_it_is_refused(cx: &mut TestAppContext) {
+        let cx = testing::window(cx);
+        let [one, other] = [5, 6].map(|id| Key::new(InstanceId(1), Snowflake(id)));
+        cx.update(|_, cx| {
+            init(cx);
+            shared(cx).unwrap().update(cx, |this, cx| {
+                this.translator = Some(Translator::new(this.packs.clone()));
+                assert!(!this.is_automatic(one));
+                this.wanted.all = true;
+                assert!(this.is_automatic(one) && this.is_automatic(other));
+                this.keep((one, Snowflake(1)), 0, true, Task::ready(()));
+                this.keep((one, Snowflake(2)), 0, false, Task::ready(()));
+                this.set_automatic(one, false, cx);
+                assert!(!this.is_automatic(one) && this.is_automatic(other));
+                let left: Vec<_> = this.entries.keys().map(|(_, id)| id.0).collect();
+                assert_eq!(left, [2], "what was asked by hand stays");
+                this.set_automatic(one, true, cx);
+                assert!(this.is_automatic(one) && this.conversations.is_empty());
+                // What was chosen for one conversation still counts without it.
+                this.set_automatic(one, false, cx);
+                this.wanted.all = false;
+                this.set_automatic(one, true, cx);
+                assert!(this.is_automatic(one) && !this.is_automatic(other));
+            });
         });
     }
 

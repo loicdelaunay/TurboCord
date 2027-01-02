@@ -1,6 +1,7 @@
 //! Captures a screen, a window or a camera, and encodes it. One thread for each capture, which
 //! sleeps until something changes.
 
+mod backdrop;
 pub mod encoder;
 mod native;
 mod pace;
@@ -16,6 +17,7 @@ pub mod offers;
 use crate::{
     CLOCK, Controls, Encoded, Error, Event, Host, MAX_ENCODED, MAX_LAYERS, Recording, Result, Settings, Source, picture,
 };
+use backdrop::Backdrop;
 use encoder::{Encoder, Encoders, Shape};
 use moq_video::Frame;
 use pace::Plan;
@@ -119,8 +121,14 @@ pub fn start(
     });
     let theirs = desk.clone();
     // Made there: what the system attaches to a thread stays on it.
+    let backdrop = match settings.blur && source.is_camera() {
+        // Rather no picture than one that shows what was to be hidden.
+        true => Some(Backdrop::new().map_err(Error::Other)?),
+        false => None,
+    };
     let run = move || {
         let recorder = Recorder {
+            backdrop,
             encoders,
             settings,
             host,
@@ -178,6 +186,8 @@ impl Feed {
 }
 
 struct Recorder {
+    /// Hides what is behind the person.
+    backdrop: Option<Backdrop>,
     encoders: Arc<Encoders>,
     settings: Settings,
     host: Box<dyn Host>,
@@ -203,6 +213,8 @@ struct Layer {
 /// The last picture of the source.
 struct Last {
     frame: Frame,
+    /// It is as the camera sees it, and may not be shown so.
+    bare: bool,
     /// When it came.
     at: Instant,
     /// When it was last encoded, `None` when it is still to be.
@@ -253,7 +265,7 @@ impl Recorder {
                 biased;
                 () = desk.changed.notified() => {}
                 frame = feed.next() => {
-                    self.last = Some(Last { frame: frame?, at: Instant::now(), sent: None, previewed: None });
+                    self.last = Some(Last { frame: frame?, bare: self.backdrop.is_some(), at: Instant::now(), sent: None, previewed: None });
                 }
                 () = sleep => {}
             }
@@ -272,6 +284,9 @@ impl Recorder {
                 }
                 continue;
             }
+            if needed(&controls) {
+                self.hide()?;
+            }
             let framerate = self.arrange(&controls, now);
             if self.next(&controls, now).is_some_and(|due| due <= now && slot <= now) {
                 self.encode(&controls, framerate, now)?;
@@ -282,6 +297,16 @@ impl Recorder {
             let encode = self.next(&controls, now).map(|at| at.max(slot));
             due = [encode, self.preview(&controls, now)].into_iter().flatten().min();
         }
+    }
+
+    /// Before anybody sees the last picture, ourselves included.
+    fn hide(&mut self) -> Result<()> {
+        if let Some((backdrop, last)) = self.backdrop.as_mut().zip(self.last.as_mut()).filter(|(_, last)| last.bare) {
+            let most = (self.settings.width, self.settings.height);
+            last.frame = backdrop.hide(&last.frame, most).map_err(Error::Other)?;
+            last.bare = false;
+        }
+        Ok(())
     }
 
     /// Follows the size of the source and the rate. Returns the pictures a second.

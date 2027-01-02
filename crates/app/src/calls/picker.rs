@@ -53,7 +53,7 @@ struct Picker {
 pub fn open(window: &mut Window, cx: &mut App) {
     let call = cx.core().read(|s| {
         let channel = s.call.as_ref()?.channel;
-        Some((channel, s.instance(channel.instance)?.video_limits(false)))
+        Some((channel, s.instance(channel.instance)?.video_limits(false, channel.id)))
     });
     let Some((channel, limits)) = call else { return };
     let view = cx.new(|cx| {
@@ -314,6 +314,14 @@ impl Picker {
             .into_any_element()
     }
 
+    /// The best that can be chosen here, and whom it comes from.
+    fn best(&self, cx: &App) -> SharedString {
+        let official =
+            cx.core().read(|s| s.instance(self.channel.instance).is_some_and(|i| i.config.endpoints.quirks.official));
+        let (lines, rate) = (self.limits.height, self.limits.framerate);
+        if official { t::best_plan(cx.lang(), lines, rate) } else { t::best_server(cx.lang(), lines, rate) }.into()
+    }
+
     fn options(&self, narrow: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let lang = cx.lang();
         let video = cx.core().read(|s| s.settings.video.clone());
@@ -379,6 +387,11 @@ impl Picker {
         });
         vec![
             row(t::QUALITY, quality),
+            div()
+                .type_scale(Type::Small)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(self.best(cx))
+                .into_any_element(),
             row(t::RATE, rate),
             row(t::PRIORITY, mode),
             SettingRow::new(cx.t(t::SOUND)).detail(detail).control(sound).into_any_element(),

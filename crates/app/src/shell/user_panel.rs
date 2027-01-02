@@ -7,10 +7,10 @@ use crate::{
     images, menus, overlay,
     people::presence,
     settings,
-    shared::AppExt,
+    shared::{AppExt, act_then},
 };
 use gpui_kit::{prelude::*, *};
-use turbocord_core::{InstanceId, State, state::Connection};
+use turbocord_core::{InstanceId, State, client::SettingsEdit, state::Connection};
 use turbocord_model::Status;
 use turbocord_ui::{
     UiExt,
@@ -20,6 +20,23 @@ use turbocord_ui::{
     overlay::MenuEntry,
     theme::{ColorRole, Type, TypeExt, color, tint},
 };
+
+/// Whether the others see what we play with this account. `None` where nothing is ever shown.
+pub fn shows_game(state: &State, account: InstanceId) -> Option<bool> {
+    let instance = state.instance(account).filter(|i| i.config.endpoints.quirks.official)?;
+    Some(instance.account.show_current_game.unwrap_or(true))
+}
+
+/// For the account, and so in every application where it is logged in.
+pub fn show_game(account: InstanceId, shown: bool, cx: &mut App) {
+    let edit = SettingsEdit { show_current_game: Some(shown), ..Default::default() };
+    let told = if shown { t::GAME_SHOWN } else { t::GAME_HIDDEN };
+    act_then(
+        cx,
+        move |core| async move { core.edit_privacy(account, edit).await },
+        move |(), cx| overlay::toast(cx.t(told), cx),
+    );
+}
 
 pub struct UserPanel {
     sound: Sound,
@@ -106,7 +123,11 @@ impl UserPanel {
         let follow = follow(cx, |this: &mut Self, batch, cx| {
             // Who talks changes a call all the time, and nothing here.
             let sound = cx.core().read(Sound::now);
-            if batch.instances() || batch.has(turbocord_core::Change::Tabs) || sound != this.sound {
+            if batch.has(turbocord_core::Change::Settings)
+                || batch.instances()
+                || batch.has(turbocord_core::Change::Tabs)
+                || sound != this.sound
+            {
                 this.sound = sound;
                 cx.notify();
             }
@@ -125,7 +146,9 @@ impl Render for UserPanel {
             let online = instance.connection == Connection::Online;
             let status = if online { instance.account.status.unwrap_or(Status::Online) } else { Status::Offline };
             let custom = instance.account.custom_status.as_ref().and_then(|c| c.text.clone()).filter(|t| !t.is_empty());
-            let detail = match (custom, s.instances.len()) {
+            let hidden = instance.account.show_current_game == Some(false);
+            let playing = s.playing.as_ref().filter(|_| online && !hidden).map(|game| t::playing(lang, &game.name));
+            let detail = match (custom.or(playing), s.instances.len()) {
                 (Some(text), _) => text,
                 // Which of the accounts this is.
                 (None, 2..) => instance.config.name.clone(),
@@ -186,10 +209,26 @@ impl Render for UserPanel {
                 )
                 .on_click(move |e, window, cx| menus::status::open(id, e.position(), window, cx))
         });
+        // The name comes first where there is little room.
+        let roomy = m.sidebar_width >= (m.touch_target.min(36.0) * 4.0 + m.avatar_list + m.gap * 6.0).max(200.0);
+        let game = cx.core().read(|s| {
+            let id = account(s).filter(|_| roomy && s.settings.features.game_button)?;
+            Some((id, shows_game(s, id)?))
+        });
+        let game = game.map(|(id, shown)| {
+            let (glyph, label) = if shown { (Glyph::Game, t::HIDE_GAME) } else { (Glyph::GameOff, t::SHOW_GAME) };
+            let button = IconBtn::new("game", glyph, cx.t(label))
+                .size(m.touch_target.min(36.0))
+                .tone(if shown { Tone::Standard } else { Tone::Danger })
+                .toggle(!shown)
+                .on_click(move |_, _, cx| show_game(id, !shown, cx));
+            div().debug_selector(|| "game-button".into()).flex_none().child(button)
+        });
         div().size_full().p(px(m.gap)).bg(color(ColorRole::SURFACE_CONTAINER_LOW)).child(
             panel
                 .children(identity)
                 .when(cx.core().read(|s| s.instances.is_empty()), |d| d.child(div().flex_1()))
+                .children(game)
                 .children(self.sound.buttons(cx))
                 .child(
                     IconBtn::new("settings", Glyph::Settings, cx.t(t::SETTINGS))

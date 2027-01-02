@@ -420,13 +420,19 @@ async fn commands_survive_reconnections_and_are_grouped() {
     assert_eq!(peer.expect(8).await, expected);
 
     let custom = CustomStatus { text: Some("busy".into()), ..Default::default() };
-    let presence = PresenceUpdate { status: Presence::Dnd, custom_status: Some(custom), idle_since: None };
+    let presence = PresenceUpdate { status: Presence::Dnd, custom_status: Some(custom), ..Default::default() };
     handle.set_presence(presence);
     let expected = json!({
         "status": "dnd", "since": 0, "afk": false,
         "activities": [{ "name": "Custom Status", "type": 4, "state": "busy" }],
     });
     assert_eq!(peer.expect(3).await, expected);
+
+    let game = Game { name: "Chess".into(), application: Some(Snowflake(77)), since: 1_000 };
+    let presence = PresenceUpdate { status: Presence::Dnd, game: Some(game), ..Default::default() };
+    handle.set_presence(presence);
+    let playing = json!([{ "name": "Chess", "type": 0, "application_id": "77", "timestamps": { "start": 1000 } }]);
+    assert_eq!(peer.expect(3).await["activities"], playing);
 
     handle.unsubscribe(Snowflake(4));
     let nothing = json!({ "typing": false, "threads": false, "activities": false, "channels": {} });
@@ -500,6 +506,20 @@ async fn joining_a_call_goes_both_ways_without_showing_its_token() {
         assert_ne!(peer.read().await["op"], 4);
         peer.send(json!({ "op": 11 })).await;
     }
+}
+
+#[tokio::test]
+async fn a_guild_is_asked_for_its_statuses_and_its_sounds() {
+    let server = Server::new().await;
+    let (handle, mut events) = server.connect(GatewayOptions::default()).await;
+    let mut peer = server.accept(200).await;
+    peer.ready(json!({})).await;
+    assert!(!online(&mut events).await);
+    handle.request_statuses(Snowflake(5));
+    handle.request_sounds(&(1..=150).map(Snowflake).collect::<Vec<_>>());
+    assert_eq!(peer.expect(43).await, json!({ "guild_id": "5", "fields": ["status"] }));
+    assert_eq!(peer.expect(31).await["guild_ids"].as_array().unwrap().len(), 100);
+    assert_eq!(peer.expect(31).await["guild_ids"][49], json!("150"));
 }
 
 #[tokio::test]

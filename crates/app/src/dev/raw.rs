@@ -126,6 +126,7 @@ fn why(reason: &Reason, lang: Lang) -> String {
         Reason::Member => t::CHANNEL_MEMBER.get(lang).into(),
         Reason::Private => t::BY_PRIVATE.get(lang).into(),
         Reason::Timeout => t::BY_TIMEOUT.get(lang).into(),
+        Reason::Pending => t::BY_PENDING.get(lang).into(),
         Reason::Nowhere => t::BY_NOTHING.get(lang).into(),
     }
 }

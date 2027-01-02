@@ -50,6 +50,7 @@ target/debug/examples/demo call 3180 amelie                   # calls loic, unti
 target/debug/examples/demo answer 3180 amelie                 # answers whoever calls her, after four seconds
 target/debug/examples/demo talk 3180 lounge amelie:screen zoe:camera # someone shares a screen, another one has a camera
 target/debug/examples/demo bots 3200                          # applications, see below
+target/debug/examples/demo live 3210 3180 table                # the soundboard and a stage, see below
 ```
 
 TurboCord Server has no bots, so `demo bots` pretends to be a server that has some:
@@ -57,6 +58,10 @@ buttons, menus, forms, layouts, slash commands and stickers, each answering with
 it received. It holds everything in memory and only knows the routes this needs:
 editing a message there fails, for instance. It also stands for KLIPY and GIPHY when
 `TURBOCORD_DEV_GIFS=http://127.0.0.1:3200` is set, with any text as the key.
+
+`demo live` stands in front of the server of another port and adds what only Discord has: a soundboard,
+and stages, which are the voice channels named at the end. Calls are real; log in there and give its port to
+`talk`. The tests of calls use the same file, `crates/core/tests/calls/pretend.rs`.
 
 `demo talk` puts people in a voice channel (`lounge`, `table`, which takes three people, or `closed`),
 each with an invented voice: the rings, the page and the encryption can be seen without any sound
@@ -303,6 +308,10 @@ which rewrites the whole directory. The feature embeds the 15 MB font in the exa
 only. An icon that the Material kit uses by itself and that is missing from the list
 draws nothing; a test checks the ones it names.
 
+**Fonts.** `crates/ui/assets/fonts` comes from the npm packages `@fontsource/<font>`, each unpacked in
+`x/<font>/package`, and is written by `crates/ui/scripts/fonts.py . crates/ui/assets/fonts`, which needs
+`fonttools` and `brotli`. A font that reserves its name cannot be reduced: it stays out.
+
 **Translator.** `crates/translate/engine.wasm` is built from `crates/translate/engine` with
 `crates/translate/engine/build.sh` (it needs the target `wasm32-unknown-unknown`); a test fails
 when it was forgotten. `packs.tsv` is written by `scripts/packs.py`, which downloads every
@@ -310,6 +319,14 @@ model once to take its hash. To see what the translator says and costs:
 
 ```sh
 echo "Salut, ça va ?" | cargo run --release -p turbocord-translate --example measure -- /tmp/packs fr en
+```
+
+**Transcription.** `vendor/tinyasr` is a copy of the sources at the commit that its README names; `packs.tsv` lists
+the models of that same commit. To hear a file, then somebody who says it in a call of the demo:
+
+```sh
+cargo run --release -p turbocord-speech --example hear -- /tmp/models words.wav fr en
+cargo run -p turbocord --example demo -- talk 3080 lounge omar:say=words.wav   # 16 kHz, one channel
 ```
 
 **Emoji.** `crates/ui/assets/emoji.tsv` holds names, keywords and shortcodes in

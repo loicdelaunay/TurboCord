@@ -72,6 +72,7 @@ impl Outgoing {
         message.poll.clone_from(&self.poll);
         message.flags.set(MessageFlags::SUPPRESS_NOTIFICATIONS, self.silent);
         message.flags.set(MessageFlags::SUPPRESS_EMBEDS, self.no_embeds);
+        message.flags |= self.flags();
         message
     }
 
@@ -85,6 +86,8 @@ impl Outgoing {
                 UploadSource::Memory(bytes) => bytes.len() as u64,
                 UploadSource::File(_) => 0,
             },
+            duration_secs: upload.voice.as_ref().map(|voice| voice.duration_secs),
+            waveform: upload.voice.as_ref().map(|voice| voice.waveform.clone()),
             ..Default::default()
         };
         Message {
@@ -100,6 +103,7 @@ impl Outgoing {
             }),
             referenced_message: replied.map(Box::new),
             nonce: Some(nonce.to_owned()),
+            flags: self.flags(),
             ..Default::default()
         }
     }
@@ -250,7 +254,7 @@ impl Core {
                 Ok(message) => {
                     inner.unsent.lock().remove(&(channel, nonce.clone()));
                     let id = message.id;
-                    let remember = inner.hooks.wants_recent_messages();
+                    let remember = inner.hooks.wants_recent_messages() || inner.state.read().looks_back();
                     inner.update(|state, fx| {
                         state.drop_pending(channel, &nonce, fx);
                         state.message_received(channel.instance, message, remember, fx);
@@ -320,6 +324,7 @@ impl Core {
                     message_id: message,
                     guild_id: None,
                     emoji: emoji.clone(),
+                    ..Default::default()
                 };
                 instance.react(&event, add, &shown, fx);
             });
@@ -386,6 +391,16 @@ impl Core {
             } else if state.forget_ghost(channel, message) {
                 fx.changes.insert(Change::Messages(channel));
             }
+        });
+    }
+}
+
+impl Core {
+    /// Forgets every deleted message that was kept.
+    pub fn forget_deleted(&self) {
+        self.0.update(|state, fx| {
+            let places = state.forget_ghosts();
+            fx.changes.extend(places.into_iter().map(Change::Messages));
         });
     }
 }

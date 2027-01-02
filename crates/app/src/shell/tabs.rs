@@ -2,7 +2,7 @@
 
 use crate::{
     bridge::follow,
-    i18n::{Translate, settings as settings_t, shell as t},
+    i18n::{Translate, people, settings as settings_t, shell as t},
     images,
     keys::{GoBack, GoForward},
     menus,
@@ -27,6 +27,9 @@ pub struct TabBar {
     pane: PaneId,
     /// Not the pane in use.
     quiet: bool,
+    /// Left free at the end.
+    trailing: f32,
+    moves_window: bool,
     scroll: ScrollHandle,
     active: Option<TabId>,
     _follow: Subscription,
@@ -50,6 +53,10 @@ fn tab(state: &State, known: &Known, lang: crate::i18n::Lang) -> Tab {
         Location::Settings(_) => {
             tab.title = settings_t::TITLE.get(lang).into();
             tab.icon = Glyph::Settings;
+        }
+        page if page.is_requests() => {
+            tab.title = people::REQUESTS.get(lang).into();
+            tab.icon = Glyph::Mail;
         }
         Location::Page(name) => tab.title = name.clone().into(),
     }
@@ -86,12 +93,21 @@ impl TabBar {
                 cx.notify();
             }
         });
-        Self { pane, quiet: false, scroll: ScrollHandle::new(), active: None, _follow: follow }
+        Self {
+            pane,
+            quiet: false,
+            trailing: 0.0,
+            moves_window: false,
+            scroll: ScrollHandle::new(),
+            active: None,
+            _follow: follow,
+        }
     }
 
     /// The strip changed size or stands out otherwise: its current tab stays in view.
-    pub fn arrange(&mut self, quiet: bool, cx: &mut Context<Self>) {
+    pub fn arrange(&mut self, quiet: bool, trailing: f32, moves_window: bool, cx: &mut Context<Self>) {
         (self.quiet, self.active) = (quiet, None);
+        (self.trailing, self.moves_window) = (trailing, moves_window);
         cx.notify();
     }
 }
@@ -124,6 +140,7 @@ impl Render for TabBar {
             .on_close(|key, _, cx| cx.core().tabs(|t| t.close(TabId(key))))
             .on_menu(|key, at, window, cx| menus::tab::open(TabId(key), at, window, cx))
             .quiet(self.quiet)
+            .moves_window(self.moves_window)
             .on_drop::<DraggedTab>(
                 |_| true,
                 move |dragged, index, window, cx| {
@@ -150,6 +167,7 @@ impl Render for TabBar {
             .items_center()
             .size_full()
             .pl(px(cx.ui().metrics().gap * 0.5))
+            .pr(px(self.trailing))
             .child(arrow("back", Glyph::ArrowBack, t::BACK, back, || Box::new(GoBack)))
             .child(arrow("forward", Glyph::ArrowForward, t::FORWARD, forward, || Box::new(GoForward)))
             .child(div().flex_1().min_w_0().child(strip))

@@ -12,6 +12,8 @@
 
 pub mod account;
 pub mod accounts;
+pub mod admin;
+pub mod arrival;
 pub mod audit;
 pub mod background;
 pub mod bots;
@@ -30,11 +32,14 @@ pub mod host;
 pub mod invites;
 pub mod labels;
 pub mod languages;
+pub mod live;
 pub mod manage;
 pub mod media;
 pub mod menus;
 pub mod moderation;
+pub mod notes;
 pub mod pages;
+pub mod people;
 pub mod permissions;
 pub mod popups;
 pub mod preferences;
@@ -42,6 +47,7 @@ pub mod settings;
 pub mod shell;
 pub mod social;
 pub mod sound;
+pub mod speech;
 pub mod system;
 pub mod themes;
 pub mod translate;
@@ -154,6 +160,8 @@ mod tests {
         ("bots", bots::TEXTS),
         ("calls", calls::TEXTS),
         ("background", background::TEXTS),
+        ("admin", admin::TEXTS),
+        ("arrival", arrival::TEXTS),
         ("audit", audit::TEXTS),
         ("chat", chat::TEXTS),
         ("compose", compose::TEXTS),
@@ -175,12 +183,16 @@ mod tests {
         ("menus", menus::TEXTS),
         ("moderation", moderation::TEXTS),
         ("pages", pages::TEXTS),
+        ("people", people::TEXTS),
         ("permissions", permissions::TEXTS),
         ("popups", popups::TEXTS),
         ("settings", settings::TEXTS),
         ("shell", shell::TEXTS),
         ("system", system::TEXTS),
         ("languages", languages::TEXTS),
+        ("live", live::TEXTS),
+        ("notes", notes::TEXTS),
+        ("speech", speech::TEXTS),
         ("themes", themes::TEXTS),
         ("translate", translate::TEXTS),
         ("updates", updates::TEXTS),

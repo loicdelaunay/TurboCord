@@ -148,9 +148,18 @@ Built in `turbocord_video`, `client::voice`, `server::voice` and `core::shows`, 
 | | Screen | Camera |
 |---|---|---|
 | Our server | What its owner decides, told in `READY` as `video_limits {width, height, framerate, bitrate}`; without it 1920×1080, 30 a second, 4 Mb/s | The same, at most 1280×720, 30 a second, 2.5 Mb/s |
-| Official Discord | 1280×720, 30 a second, 2.5 Mb/s, whatever the account and the server | The same |
+| Official Discord | What was paid for, see below: from 1280×720, 30 a second, 2.5 Mb/s, to 2560×1440, 60 a second, 12 Mb/s | 1280×720, 30 a second, 2.5 Mb/s |
 
-For Discord, the size is the one its help gives to everybody ("[all users can stream up to 720p/30fps](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share)"), and what its developer documentation calls the full quality of a camera. It gives no rate that we found: 2.5 Mb/s is our choice, enough for that size. More is what Discord sells, with a subscription or a boosted server. We do not know for sure who is entitled to what, so nobody is offered more, not even those who paid. The permission is `STREAM` for screens and cameras alike; private calls have none.
+For Discord, the size is the one its help gives to everybody ("[all users can stream up to 720p/30fps](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share)"), and what its developer documentation calls the full quality of a camera. It gives no rate that we found: those here are our choice, enough for each size. More is what Discord sells, and comes only with what the account (`premium_type`) or the server of the call (`premium_tier`) was paid for, the better of the two:
+
+| | Screen |
+|---|---|
+| Nothing, or Nitro Basic | 720p, 30 a second |
+| Server of level 1 | 720p, 60 a second |
+| Server of level 2 or 3, Nitro Classic | 1080p, 60 a second |
+| Nitro | 1440p, 60 a second |
+
+Only the first line comes from Discord's help. The boosts are as members of its forum quote them, and Nitro says "HD video streaming" without a number: 1440p is a careful guess. The permission is `STREAM` for screens and cameras alike; private calls have none.
 
 ### Streams
 
@@ -344,7 +353,7 @@ Tests run on loopback, with the real server, two or more `Core`, a synthetic mic
 6. **Watching.** H.264 in a pane, keyframe on loss, nothing received when hidden. *Done when* pictures of a recorded file match at 0 and 2 % loss, and damaged video only stops its own pane. **Built**: `crates/server/tests/server/video.rs` has our client and server carry a clip, cameras and screens, with losses, narrow lines, tunnels and late viewers; `crates/video/tests/video` damages what a real decoder reads; `crates/core/tests/calls/shows.rs` hides a stream, shows it again, and restarts the server under it.
 7. **Sending the screen**, then its sound. *Done when* a virtual screen arrives and the rate follows the simulated link. **Built**, and tried by hand between two windows: a screen, then a window of X11; its sound, played by one PulseAudio and heard from another one; the server restarted meanwhile; the window closed, and sharing stopped from the icon next to the clock; a line of 0.5 Mb/s, then of 0.2. At 0.2, voices included, the picture of the viewer stood still for as long as that lasted, and the one who shared was told that the connection was slow; the viewer was told nothing.
 8. **Camera.** Two qualities, a grid. *Done when* each viewer receives only the quality asked for. **Built**: a small tile takes the small quality, and the best one is then not even encoded. Tried with invented cameras and with a window taken for one, never with a real camera.
-9. **Later.** Stage channels, AV1, YUV texture in GPUI, telling a viewer that the network is too slow, answering a call with the camera on.
+9. **Later.** AV1, YUV texture in GPUI, telling a viewer that the network is too slow, answering a call with the camera on.
 
 ## To be tried by the owner
 

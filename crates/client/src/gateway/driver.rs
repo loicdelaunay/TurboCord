@@ -516,6 +516,7 @@ impl Driver {
             let mut outbox = self.shared.outbox.lock();
             outbox.presence_changed = false;
             outbox.streams.clear();
+            outbox.guilds.clear();
             outbox.presence.as_ref().map(|p| p.to_value())
         };
         // "unknown" keeps the status of the account. Only Discord knows it.
@@ -584,6 +585,9 @@ impl Driver {
                 value["guild_id"] = json!(guild);
                 (Opcode::GuildSubscriptions, value)
             });
+        }
+        if let Some(asked) = outbox.guilds.pop_front() {
+            return Some(asked);
         }
         outbox.members.pop_front().map(|request| (Opcode::RequestGuildMembers, json!(request)))
     }

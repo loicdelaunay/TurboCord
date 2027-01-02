@@ -44,6 +44,8 @@ pub enum ComposerButton {
     /// What is written, into another language.
     Translate,
     Emoji,
+    /// Records a voice message.
+    Voice,
 }
 
 /// The rounded field, what is attached to it and its buttons. The application
@@ -58,6 +60,8 @@ pub struct Composer {
     can_send: bool,
     /// Replaces the field: no permission, slow mode...
     blocked: Option<SharedString>,
+    /// What to do about it.
+    remedy: Option<AnyElement>,
     completion: Option<Completion>,
     typing: Option<(Vec<Typist>, SharedString)>,
     notice: Option<SharedString>,
@@ -84,6 +88,7 @@ impl Composer {
             buttons: vec![ComposerButton::Attach, ComposerButton::Gif, ComposerButton::Sticker, ComposerButton::Emoji],
             can_send: false,
             blocked: None,
+            remedy: None,
             completion: None,
             typing: None,
             notice: None,
@@ -122,6 +127,12 @@ impl Composer {
 
     pub fn blocked(mut self, reason: Option<SharedString>) -> Self {
         self.blocked = reason;
+        self
+    }
+
+    /// A button next to the reason why one cannot write.
+    pub fn remedy(mut self, button: Option<impl IntoElement>) -> Self {
+        self.remedy = button.map(IntoElement::into_any_element);
         self
     }
 
@@ -217,6 +228,7 @@ impl RenderOnce for Composer {
                 ComposerButton::Sticker => (Glyph::Sticker, Label::Sticker),
                 ComposerButton::Translate => (Glyph::Translate, Label::Translate),
                 ComposerButton::Emoji => (Glyph::Emoji, Label::Emoji),
+                ComposerButton::Voice => (Glyph::Mic, Label::RecordVoice),
             };
             let on_button = on_button.clone();
             IconBtn::new(("composer", kind as usize), glyph, cx.tr(label))
@@ -322,7 +334,8 @@ impl RenderOnce for Composer {
                 .px(px(m.padding))
                 .text_color(muted)
                 .child(icon(Glyph::Lock, px(m.icon_small)))
-                .child(div().min_w_0().child(reason)),
+                .child(div().flex_1().min_w_0().child(reason))
+                .children(self.remedy),
             None => div()
                 .flex()
                 .items_end()

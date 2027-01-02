@@ -36,6 +36,7 @@ pub enum Label {
     Copy,
     SpoilerTag,
     ReactionCount(u32),
+    SuperReactionCount(u32),
     // Attachments.
     Download,
     OpenImage,
@@ -59,6 +60,7 @@ pub enum Label {
     Gif,
     Sticker,
     Emoji,
+    RecordVoice,
     Send,
     RemoveAttachment,
     EditAttachment,

@@ -14,6 +14,8 @@ pub mod content;
 pub mod controls;
 pub mod devtools;
 pub mod emoji;
+pub mod flair;
+pub mod fonts;
 pub mod highlight;
 pub mod icons;
 pub mod interact;
@@ -30,6 +32,7 @@ mod strings;
 pub mod tabs;
 pub mod theme;
 pub mod video;
+pub mod wave;
 
 pub use media::Media;
 pub use strings::{Label, Strings};

@@ -52,7 +52,7 @@ pub fn quick(channel: Key, id: Snowflake, what: Quick, at: Point<Pixels>, window
     }
     let can = |permission| k.permissions.contains(permission);
     match what {
-        Quick::Edit if k.mine && k.written => {
+        Quick::Edit if k.mine && k.editable => {
             with_composer_of(channel, window, cx, |c, window, cx| c.edit(channel, id, window, cx))
         }
         Quick::Reply if can(Permissions::SEND_MESSAGES) => {
@@ -161,6 +161,8 @@ struct Known {
     deleted: bool,
     ephemeral: bool,
     written: bool,
+    /// A voice message has nothing to change.
+    editable: bool,
     private: bool,
     can_thread: bool,
     permissions: Permissions,
@@ -192,6 +194,8 @@ fn known(channel: Key, id: Snowflake, cx: &App) -> Option<Known> {
             deleted: item.deleted_at.is_some(),
             ephemeral: m.flags.contains(MessageFlags::EPHEMERAL),
             written: matches!(m.kind, MessageKind::Default | MessageKind::Reply),
+            editable: matches!(m.kind, MessageKind::Default | MessageKind::Reply)
+                && !m.flags.contains(MessageFlags::IS_VOICE_MESSAGE),
             private: kind.is_dm(),
             can_thread: matches!(kind, ChannelKind::Text | ChannelKind::Announcement),
             permissions: s.permissions(channel),
@@ -220,9 +224,10 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
             })
             .icon(Glyph::AddReaction),
         );
+        entries.extend(popups::super_reaction::entry(channel, id, at, cx));
     }
     let mut group = Vec::new();
-    if k.mine && k.written {
+    if k.mine && k.editable {
         group.push(
             MenuEntry::new(cx.t(t::EDIT), move |window, cx| {
                 with_composer_of(channel, window, cx, |c, window, cx| c.edit(channel, id, window, cx));

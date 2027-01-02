@@ -78,11 +78,21 @@ pub struct Settings {
     pub layers: u8,
     /// Whether the mouse pointer is part of a screen or a window.
     pub cursor: bool,
+    /// Blurs what is behind the person whom a camera films.
+    pub blur: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { width: 1280, height: 720, framerate: 30, content: Content::default(), layers: 1, cursor: true }
+        Self {
+            width: 1280,
+            height: 720,
+            framerate: 30,
+            content: Content::default(),
+            layers: 1,
+            cursor: true,
+            blur: false,
+        }
     }
 }
 

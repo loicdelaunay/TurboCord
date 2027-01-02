@@ -9,6 +9,7 @@ texts! {
     INTERRUPTED = "The application is closing." | "L’application se ferme.";
     UNAUTHORIZED = "The server refused this session. Log in again." | "Le serveur a refusé cette session. Reconnectez-vous.";
     CAPTCHA = "The server asks for a CAPTCHA, which TurboCord never answers for you. Do this once in the official client, or use another way to log in." | "Le serveur demande un CAPTCHA, auquel TurboCord ne répond jamais à votre place. Faites-le une fois dans le client officiel, ou connectez-vous d’une autre façon.";
+    LOGIN_REFUSED = "The server refuses this connection. Try again later, or in another way." | "Le serveur refuse cette connexion. Réessayez plus tard, ou d’une autre façon.";
     CAPTCHA_ACTION = "The server asks for a CAPTCHA. Do this in the official client." | "Le serveur demande un CAPTCHA. Faites cette action dans le client officiel.";
     MFA = "The server asks for your second factor for this action." | "Le serveur demande votre second facteur pour cette action.";
     SUSPENDED = "This account is suspended." | "Ce compte est suspendu.";

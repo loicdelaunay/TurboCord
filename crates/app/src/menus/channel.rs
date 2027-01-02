@@ -2,8 +2,8 @@ use super::{copy_id, copy_link, notifications, open_beside, open_in_tab};
 use crate::{
     calls,
     dialogs::{self, form::Form},
-    i18n::{Translate, calls as c, dialogs as d, menus as t},
-    manage,
+    i18n::{Translate, calls as c, dialogs as d, live as l, menus as t, notes as nt},
+    manage, notes,
     overlay::{self, Confirm},
     shared::{AppExt, act},
 };
@@ -70,6 +70,26 @@ fn entries(channel: Key, cx: &App) -> Vec<MenuEntry> {
     if k.permissions.contains(Permissions::CREATE_INSTANT_INVITE) && !k.thread {
         let invite = MenuEntry::new(cx.t(t::INVITE), move |window, cx| dialogs::invite::open(channel, window, cx));
         entries.push(invite.icon(Glyph::PersonAdd).separated());
+    }
+    if cx.core().read(|s| s.may_set_status(channel)) {
+        let known = cx.core().read(|s| s.voice_status(channel).is_some());
+        let label = if known { l::EDIT_STATUS } else { l::SET_STATUS };
+        let set = MenuEntry::new(cx.t(label), move |window, cx| calls::status::edit(channel, window, cx));
+        entries.push(set.icon(Glyph::Note));
+        if known {
+            let clear = MenuEntry::new(cx.t(l::CLEAR_STATUS), move |_, cx| {
+                act(cx, |core| async move { core.set_voice_status(channel, None).await });
+            });
+            entries.push(clear.icon(Glyph::Close));
+        }
+    }
+    super::add_group(&mut entries, calls::stage::entries(channel, cx));
+    if notes::is_on(cx) && calls::is_in(channel, cx) {
+        let on = notes::going(channel, None, cx).is_some();
+        let label = if on { nt::STOP_CHANNEL } else { nt::NOTE_CHANNEL };
+        let note = MenuEntry::new(cx.t(label), move |_, cx| notes::toggle(channel, None, cx)).icon(Glyph::Note);
+        entries.push(note.separated());
+        entries.push(MenuEntry::new(cx.t(nt::TITLE), |window, cx| notes::open(None, window, cx)).icon(Glyph::Inbox));
     }
     entries.extend(copy_link(channel, cx));
     entries.push(notifications::mute(channel, k.muted, cx).separated());

@@ -47,9 +47,14 @@ texts! {
     integration_create(who, what) = "{who} added the integration {what}" | "{who} a ajouté l’intégration {what}";
     integration_update(who, what) = "{who} changed the integration {what}" | "{who} a modifié l’intégration {what}";
     integration_delete(who, what) = "{who} removed the integration {what}" | "{who} a retiré l’intégration {what}";
-    stage_create(who, what) = "{who} started the stage {what}" | "{who} a lancé la scène {what}";
-    stage_update(who, what) = "{who} changed the stage {what}" | "{who} a modifié la scène {what}";
-    stage_delete(who, what) = "{who} ended the stage {what}" | "{who} a terminé la scène {what}";
+    stage_create(who, what) = "{who} started the stage {what}" | "{who} a lancé la conférence {what}";
+    stage_update(who, what) = "{who} changed the stage {what}" | "{who} a modifié la conférence {what}";
+    stage_delete(who, what) = "{who} ended the stage {what}" | "{who} a terminé la conférence {what}";
+    sound_create(who, what) = "{who} added the sound {what}" | "{who} a ajouté le son {what}";
+    sound_update(who, what) = "{who} changed the sound {what}" | "{who} a modifié le son {what}";
+    sound_delete(who, what) = "{who} deleted the sound {what}" | "{who} a supprimé le son {what}";
+    voice_status(who, what, status) = "{who} set the status of {what}: {status}" | "{who} a défini le statut de {what} : {status}";
+    voice_status_gone(who, what) = "{who} removed the status of {what}" | "{who} a retiré le statut de {what}";
     sticker_create(who, what) = "{who} added the sticker {what}" | "{who} a ajouté l’autocollant {what}";
     sticker_update(who, what) = "{who} changed the sticker {what}" | "{who} a modifié l’autocollant {what}";
     sticker_delete(who, what) = "{who} deleted the sticker {what}" | "{who} a supprimé l’autocollant {what}";

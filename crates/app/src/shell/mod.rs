@@ -4,12 +4,14 @@
 
 mod banners;
 mod channel_order;
+pub mod chrome;
 mod drag;
+mod edges;
 mod header;
 mod members;
 pub mod navigate;
 mod pane;
-mod rail;
+pub mod rail;
 mod rail_order;
 mod rows;
 mod sidebar;
@@ -18,7 +20,7 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 mod title;
-mod user_panel;
+pub mod user_panel;
 pub mod window;
 
 pub use navigate::{go, jump, open_in_new_tab};
@@ -39,6 +41,7 @@ use crate::{
     popups, settings,
     shared::AppExt,
 };
+use edges::Edge;
 use gpui_kit::{prelude::*, *};
 use pane::{Pane, Setting};
 use turbocord_core::{Appearance, Change, Key, Location, PaneId, State};
@@ -46,6 +49,7 @@ use turbocord_theme::{Panels, Placement};
 use turbocord_ui::{
     Metrics, UiExt,
     overlay::OverlayPanel,
+    tabs::tab_height,
     theme::{ColorRole, color},
 };
 
@@ -91,6 +95,12 @@ pub struct Shell {
     here: (PaneId, Location),
     panels: Option<Panels>,
     drawer: Option<Drawer>,
+    /// Width of the servers, then of the channels, and of what is on the right; nothing when they
+    /// are not docked.
+    left: (f32, f32),
+    right: f32,
+    /// The edge of a panel is being moved.
+    moving: Option<edges::Moving>,
     /// In place of the members.
     aside: Option<Aside>,
     /// Covers everything: settings, accounts.
@@ -116,6 +126,7 @@ impl Shell {
                     this.welcome(cx);
                 }
                 title::refresh(cx);
+                crate::arrival::greet(batch, cx);
             }),
             drag::cancel_with_escape(cx),
             cx.observe_window_bounds(window, |this, window, cx| {
@@ -164,6 +175,9 @@ impl Shell {
             here: (PaneId(u64::MAX), Location::default()),
             panels: None,
             drawer: None,
+            left: (0.0, 0.0),
+            right: 0.0,
+            moving: None,
             aside: None,
             page: None,
             focus: cx.focus_handle(),
@@ -361,7 +375,8 @@ impl Shell {
         let panels = Panels::fit_around(content, width, &metrics, open, self.panels);
         self.panels = Some(panels);
         let docked = |place, width| if place == Placement::Docked { width } else { 0.0 };
-        let left = docked(panels.rail, metrics.rail_width) + docked(panels.sidebar, metrics.sidebar_width);
+        self.left = (docked(panels.rail, metrics.rail_width), docked(panels.sidebar, metrics.sidebar_width));
+        let left = self.left.0 + self.left.1;
         let narrow = panels.sidebar == Placement::Overlay;
         self.split.room = if narrow { (0.0, 0.0) } else { (width - left, height - self.split.taken) };
         self.split.needed = content;
@@ -378,7 +393,14 @@ impl Shell {
         let several = several && !crowded;
         let beside = self.beside(panels, cx);
         let taken: f32 = beside.iter().map(|(_, width)| width).sum();
+        self.right = taken;
         let whole = width - left;
+        // The buttons of the window are over the end of the first line.
+        let buttons = if self.has_bar(cx) { 0.0 } else { chrome::taken(window) };
+        let top = if crowded { vec![active] } else { chrome::top(&layout) };
+        let bare = chrome::is_bare() && !self.has_bar(cx);
+        self.members.update(cx, |members, cx| members.set_first_line(bare && several, cx));
+        let corner = (buttons - if several { taken } else { 0.0 }).max(0.0);
         for (id, width) in layout.widths(whole - taken, least, gap) {
             let setting = Setting {
                 narrow,
@@ -388,6 +410,8 @@ impl Shell {
                 several,
                 active: id == active,
                 beside: if several { Vec::new() } else { beside.clone() },
+                trailing: if top.last() == Some(&id) { corner } else { 0.0 },
+                moves_window: bare && top.contains(&id),
             };
             if let Some(pane) = self.pane(id) {
                 pane.clone().update(cx, |pane, cx| pane.set(setting, cx));
@@ -403,6 +427,14 @@ impl Shell {
         }
         let docked = panels.members == Placement::Docked && self.lists_members(cx);
         if docked { vec![(self.members.clone().into(), cx.ui().metrics().members_width)] } else { Vec::new() }
+    }
+
+    /// Without the title bar of the system, the tabs are the first line; not when something else
+    /// is above them.
+    fn has_bar(&self, cx: &App) -> bool {
+        let narrow = self.panels.is_some_and(|p| p.sidebar != Placement::Docked);
+        chrome::is_bare()
+            && (self.page.is_some() || (narrow && self.strip.read(cx).is_shown()) || self.banners.read(cx).is_shown(cx))
     }
 
     /// With several panes the list stays as long as one of them has members: its
@@ -462,6 +494,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_edges(cx);
         self.fit(window, cx);
         let m = *cx.ui().metrics();
         let panels = self.panels.unwrap_or(Panels {
@@ -509,7 +542,15 @@ impl Render for Shell {
                     let view = view.cached(StyleRefinement::default().size_full());
                     div().flex_none().w(px(width)).h_full().child(view)
                 });
+                let single = !several;
+                let members = panels.members != Placement::Overlay && self.aside.is_none() && self.lists_members(cx);
+                let hidden = members && panels.members == Placement::Hidden;
+                let edges = (self.left.1 > 0.0).then(|| self.edge(Edge::Sidebar, self.left.0 + self.left.1, 0.0, cx));
+                // Alone, a pane has its tabs and its header over the members.
+                let under = if single { tab_height(cx) + m.header_height } else { 0.0 };
+                let right = (members && !hidden).then(|| self.edge(Edge::Members, self.right, under, cx));
                 div()
+                    .relative()
                     .flex()
                     .size_full()
                     .when(panels.rail == Placement::Docked, |d| d.child(rail()))
@@ -526,6 +567,9 @@ impl Render for Shell {
                                 .children(beside.collect::<Vec<_>>()),
                         ),
                     )
+                    .children(edges)
+                    .children(right)
+                    .children(hidden.then(|| self.members_tab(cx)))
             }
         };
         let lists_members = self.page.is_none()
@@ -542,23 +586,35 @@ impl Render for Shell {
             (None, Some(Drawer::Channels)) => true,
             (None, _) => panels.sidebar == Placement::Docked,
         };
+        let bar = self.has_bar(cx).then(chrome::bar).flatten();
+        let height = if bar.is_some() { chrome::HEIGHT } else { tab_height(cx) };
+        // What comes over the conversations leaves the buttons of the window alone.
+        let below = |panel: AnyElement| {
+            let top = if chrome::is_bare() { height } else { 0.0 };
+            div().absolute().top(px(top)).left_0().right_0().bottom_0().child(panel)
+        };
         let content = div()
             .key_context(keys::WINDOW)
             .track_focus(&self.focus)
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Edge>, window, cx| {
+                this.move_edge(*event.drag(cx), event.event.position.x, window, cx);
+            }))
             .on_key_down(cx.listener(Self::typed))
             .relative()
             .flex()
             .flex_col()
             .size_full()
+            .children(bar)
             .children((!says_what_we_show).then(|| self.strip.clone()))
             .child(div().relative().flex_1().min_h_0().w_full().child(window_content))
             .child(self.tools.clone())
-            .children(drawer.filter(|_| self.page.is_none()))
-            .children(aside_over.filter(|_| self.page.is_none()))
+            .children(drawer.filter(|_| self.page.is_none()).map(|d| below(d.into_any_element())))
+            .children(aside_over.filter(|_| self.page.is_none()).map(|a| below(a.into_any_element())))
             .children(self.page.is_none().then(|| self.downloads.clone()))
             .child(self.overlays.clone())
-            .child(self.incoming.clone());
-        let content = crate::voice::listen(content, window, cx);
+            .child(self.incoming.clone())
+            .children(chrome::buttons(height, cx));
+        let content = dialogs::switcher::twice::listen(crate::voice::listen(content, window, cx));
         turbocord_ui::root(self.shortcuts(content, cx), cx)
     }
 }

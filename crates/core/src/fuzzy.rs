@@ -6,7 +6,7 @@ fn is_separator(c: char) -> bool {
     !c.is_alphanumeric()
 }
 
-pub(crate) struct Matcher {
+pub struct Matcher {
     query: Vec<char>,
     words: Vec<Vec<char>>,
     /// The name under examination, reused from one to the next.

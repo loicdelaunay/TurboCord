@@ -13,7 +13,6 @@ use crate::{
     images, menus, popups,
     shared::AppExt,
 };
-use base64::prelude::*;
 use gpui_kit::{prelude::*, *};
 use std::rc::Rc;
 use turbocord_core::{ChatSettings, Key, Snowflake, clock, state::Instance};
@@ -392,25 +391,16 @@ fn file_card(index: usize, file: &Attachment, cx: &App) -> AnyElement {
     let download = move |_: &ClickEvent, _: &mut Window, cx: &mut App| files::save_as(saved.0.clone(), &saved.1, cx);
     let sound = file.content_type.as_deref().is_some_and(|t| t.starts_with("audio/"));
     if sound || file.duration_secs.is_some() || glyph_for(&name) == Glyph::Audio {
-        let voice = file.duration_secs.is_some();
-        let name = if voice { t::VOICE_MESSAGE.get(lang).to_owned() } else { name };
-        if voice {
-            detail = format!("{name} · {detail}");
+        if file.duration_secs.is_some() {
+            let detail = format!("{} · {detail}", t::VOICE_MESSAGE.get(lang));
+            return super::listen::VoiceMessage::new(file.clone(), detail).into_any_element();
         }
-        let wave = file.waveform.as_deref().map(waveform).unwrap_or_default();
         return AudioCard::new(("file", index), name, detail, cx.t(media::OPEN_OUTSIDE))
-            .wave(wave)
             .on_open(open)
             .on_download(download)
             .into_any_element();
     }
     FileCard::new(("file", index), name, detail).on_open(open).on_download(download).into_any_element()
-}
-
-/// The shape of a voice message, or nothing if it is something else.
-fn waveform(text: &str) -> Vec<u8> {
-    const MAX: usize = 1024;
-    if text.len() > MAX { Vec::new() } else { BASE64_STANDARD.decode(text).unwrap_or_default() }
 }
 
 /// The resolver of a channel, ready to be given to the components.
@@ -420,20 +410,13 @@ pub fn names(channel: Key) -> Rc<dyn TextResolver> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Attachment, MediaItem, Medium, file_name, is_picture, is_video, waveform};
+    use super::{Attachment, MediaItem, Medium, file_name, is_picture, is_video};
 
     #[test]
     fn names_of_linked_files() {
         assert_eq!(file_name("https://x.org/a/cat.png?width=3"), "cat.png");
         assert_eq!(file_name("https://x.org/a/"), "a");
         assert_eq!(file_name(""), "image");
-    }
-
-    #[test]
-    fn shapes_of_voice_messages() {
-        assert_eq!(waveform("AP8Q/w=="), [0, 255, 16, 255]);
-        assert_eq!(waveform("AP8="), [0, 255]);
-        assert!(waveform("not base64!").is_empty() && waveform("").is_empty());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use super::{Drawer, members, sidebar::channel_icon, with_shell};
 use crate::{
     bridge::follow,
+    calls::status,
     dialogs,
     i18n::{Translate, calls, shell as t},
     images, menus, overlay,
@@ -168,6 +169,7 @@ struct Shown {
     call: Option<bool>,
     /// Holds messages, which can be pinned and searched.
     messages: bool,
+    voice: bool,
     threads: bool,
 }
 
@@ -189,6 +191,7 @@ fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown 
         guild: false,
         call: None,
         messages: false,
+        voice: false,
         threads: false,
     };
     let key = match &tab.location {
@@ -196,6 +199,9 @@ fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown 
         Location::Guild(key) => {
             let name = state.guild(*key).map(|g| g.info.name.clone()).unwrap_or_default();
             return nowhere(Glyph::Dns, name.into());
+        }
+        page if page.is_requests() => {
+            return nowhere(Glyph::Mail, crate::i18n::people::REQUESTS.get(lang).into());
         }
         _ => return nowhere(Glyph::Friends, t::FRIENDS.get(lang).into()),
     };
@@ -212,7 +218,10 @@ fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown 
         ChannelKind::GroupDm => Leading::Person(images::conversation(instance, channel, side), None),
         kind => Leading::Icon(channel_icon(kind).glyph()),
     };
-    let topic = channel.topic.as_deref().map(|t| markup::plain(state, key, t)).filter(|t| !t.is_empty());
+    // What goes on in a voice channel now says more than what it is for.
+    let words = status::words(state, key);
+    let topic =
+        words.as_deref().or(channel.topic.as_deref()).map(|t| markup::plain(state, key, t)).filter(|t| !t.is_empty());
     Shown {
         channel: Some(key),
         leading,
@@ -228,6 +237,7 @@ fn shown(state: &State, tab: &Tab, side: f32, lang: crate::i18n::Lang) -> Shown 
             .filter(|_| channel.kind.is_dm() && state.call.as_ref().is_none_or(|call| call.channel != key)),
         // Voice channels have some too, but no list to show them yet.
         messages: channel.kind.has_messages() && !channel.kind.is_voice(),
+        voice: channel.kind.is_voice(),
         threads: matches!(channel.kind, ChannelKind::Text | ChannelKind::Announcement),
     }
 }
@@ -319,6 +329,14 @@ impl Render for Header {
                     popups::pins::open(channel, Some(at), window, cx);
                 }));
             }
+        }
+        if shown.voice {
+            let open = crate::look::sizes(cx).voice_chat;
+            let label = if open { t::HIDE_VOICE_CHAT } else { t::SHOW_VOICE_CHAT };
+            let toggle = |_, window: &mut Window, cx: &mut App| {
+                with_shell(window, cx, |shell, window, cx| shell.toggle_voice_chat(window, cx));
+            };
+            actions.push(Action { selected: open, ..Action::new("voice-chat", Glyph::Direct, cx.t(label), toggle) });
         }
         if has_members {
             let label = if members_open { t::HIDE_MEMBERS } else { t::SHOW_MEMBERS };

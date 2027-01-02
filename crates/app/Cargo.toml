@@ -14,6 +14,7 @@ workspace = true
 turbocord-model.workspace = true
 turbocord-core.workspace = true
 turbocord-plugin-host.workspace = true
+turbocord-speech.workspace = true
 turbocord-translate.workspace = true
 turbocord-update.workspace = true
 turbocord-theme.workspace = true
@@ -32,6 +33,8 @@ reqwest.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# What runs, to find the game being played.
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 sha2.workspace = true
 sys-locale = "0.3"
 tempfile.workspace = true
@@ -48,7 +51,15 @@ libc = "0.2"
 x11rb = { version = "0.13", default-features = false, features = ["xinput"] }
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }
 
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+# To keep a window above the others. The version GPUI uses.
+raw-window-handle = "0.6"
+
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# Not on Linux, where the program would no longer start without WebKitGTK.
+gpui-webview.workspace = true
+# The version of `gpui-webview`.
+wry = "0.57"
 tray-icon = { version = "0.29", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
@@ -65,6 +76,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -82,7 +94,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+tokio-tungstenite = "0.29"
 gpui-kit = { workspace = true, features = ["test-support"] }
+# The moving pictures of the demo.
+png = "0.18"
 turbocord-server = { path = "../server" }
 # Cameras and screens of the demo. Never in the application itself: see docs/ARCHITECTURE.md.
 turbocord-video = { workspace = true, features = ["testing"] }

@@ -6,11 +6,15 @@ pub mod cinema;
 mod code;
 pub mod codec;
 mod incoming;
+pub mod mini;
 mod page;
 mod panel;
+mod peek;
 mod person;
 mod picker;
 pub mod show;
+pub mod stage;
+pub mod status;
 pub mod stream;
 mod strip;
 pub mod video;
@@ -18,6 +22,7 @@ pub mod video;
 pub use incoming::{IncomingCalls, first as first_incoming};
 pub use page::VoicePage;
 pub use panel::CallPanel;
+pub use peek::init as init_previews;
 #[cfg(test)]
 pub use person::is_movable;
 pub use person::{Look, PersonView, accept, names_of};
@@ -116,7 +121,7 @@ fn enter(channel: Key, cx: &mut App) {
     // Its own page says it already.
     let shown = shell::active_channel(cx) == Some(channel) && obstacle(channel, cx).is_some();
     if !shown || matches!(e, Error::LoggedOut) {
-        overlay::toast(refusal(channel, &e, cx), cx);
+        overlay::toast(refusal(&e, cx), cx);
     }
 }
 
@@ -125,23 +130,18 @@ pub fn is_in(channel: Key, cx: &App) -> bool {
     cx.core().read(|s| s.call.as_ref().is_some_and(|call| call.channel == channel))
 }
 
-fn refusal(channel: Key, error: &Error, cx: &App) -> SharedString {
+fn refusal(error: &Error, cx: &App) -> SharedString {
     match error {
         // A connection that is coming back is no log out.
         Error::LoggedOut => cx.t(t::AWAY),
-        Error::Call(CallEnd::Gone) if is_stage(channel, cx) => cx.t(t::STAGE),
         error => errors::describe(error, cx.lang()),
     }
-}
-
-fn is_stage(channel: Key, cx: &App) -> bool {
-    cx.core().read(|s| s.channel(channel).is_some_and(|c| c.kind == ChannelKind::Stage))
 }
 
 /// Why a channel cannot be joined now, as far as we know.
 fn obstacle(channel: Key, cx: &App) -> Option<SharedString> {
     let why = cx.core().read(|s| s.call_refused(channel))?;
-    Some(refusal(channel, &why.into(), cx))
+    Some(refusal(&why.into(), cx))
 }
 
 /// Our microphone, in a call or for the next one. It is off too while we are deafened.
@@ -262,6 +262,11 @@ pub fn sound(error: &audio::Error, lang: Lang) -> String {
         audio::Error::Other(what) => return t::device(lang, what),
     };
     text.get(lang).to_owned()
+}
+
+/// Why nothing of what we wanted to listen to is heard.
+pub fn silent(error: &audio::Error, lang: Lang) -> String {
+    t::speakers(lang, sound(error, lang))
 }
 
 /// The key without which we are not heard, or that there is none. `None` when no key is needed.

@@ -6,7 +6,10 @@ use crate::{
     shared::{AppExt, act},
 };
 use gpui_kit::{prelude::*, *};
-use turbocord_core::{Key, Snowflake, State, state::Locked};
+use turbocord_core::{
+    Key, Snowflake, State,
+    state::{GuildState, Locked, RailItem},
+};
 use turbocord_model::Emoji;
 use turbocord_ui::picker::{
     CustomEmoji, EmojiChoice, EmojiPicker, EmojiPickerEvent, EmojiSection, PickerFrame, emoji_picker_size,
@@ -23,17 +26,36 @@ pub fn reason(locked: Locked, lang: Lang) -> SharedString {
     text.get(lang).into()
 }
 
+/// The guilds of an account as the bar has them, the one on screen first.
+pub fn guilds(state: &State, channel: Key) -> Vec<&GuildState> {
+    let Some(instance) = state.instance(channel.instance) else { return Vec::new() };
+    let here = state.guild_of(channel).map(|g| g.id);
+    let mut order = Vec::new();
+    for item in state.rail().into_iter().filter(|view| view.instance == channel.instance).flat_map(|view| view.items) {
+        match item {
+            RailItem::Guild { key, .. } => order.push(key.id),
+            RailItem::Folder { guilds, .. } => {
+                order.extend(guilds.iter().filter_map(|g| match g {
+                    RailItem::Guild { key, .. } => Some(key.id),
+                    RailItem::Folder { .. } => None,
+                }));
+            }
+        }
+    }
+    let place = |id| order.iter().position(|known| *known == id).unwrap_or(usize::MAX);
+    let mut guilds: Vec<_> = instance.guilds.values().collect();
+    guilds.sort_by_cached_key(|g| (Some(g.info.id) != here, place(g.info.id), g.info.name.to_lowercase()));
+    guilds
+}
+
 /// Emoji of the guild on screen first, then of the others of the same account.
 /// The names belong to a server: they mean nothing on another one.
 fn sections(state: &State, channel: Key, lang: Lang) -> Vec<EmojiSection> {
     let Some((instance, rules)) = state.instance(channel.instance).zip(state.expression_rules(channel)) else {
         return Vec::new();
     };
-    let here = state.guild_of(channel).map(|g| g.id);
     let hide = state.settings.features.hide_locked_emojis;
-    let mut guilds: Vec<_> = instance.guilds.values().filter(|g| !g.info.emojis.is_empty()).collect();
-    guilds.sort_by_key(|g| (Some(g.info.id) != here, g.info.name.to_lowercase()));
-    let section = |g: &turbocord_core::state::GuildState| EmojiSection {
+    let section = |g: &GuildState| EmojiSection {
         title: g.info.name.clone().into(),
         icon: images::guild_icon(instance, &g.info, 24.0),
         emoji: g
@@ -55,7 +77,7 @@ fn sections(state: &State, channel: Key, lang: Lang) -> Vec<EmojiSection> {
             })
             .collect(),
     };
-    guilds.into_iter().map(section).collect()
+    guilds(state, channel).into_iter().filter(|g| !g.info.emojis.is_empty()).map(section).collect()
 }
 
 /// Custom emoji are remembered by their identifier, the others by themselves.
@@ -136,20 +158,38 @@ struct Framed {
 }
 
 impl Render for Framed {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        PickerFrame::new("emoji", emoji_picker_size(cx)).child(self.picker.clone())
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        PickerFrame::new("emoji", emoji_picker_size(window, cx)).child(self.picker.clone())
     }
+}
+
+fn reaction_of(choice: EmojiChoice) -> Emoji {
+    match choice {
+        EmojiChoice::Unicode(emoji) => Emoji { name: Some(emoji.to_string()), ..Default::default() },
+        EmojiChoice::Custom(c) => {
+            Emoji { id: Some(Snowflake(c.id)), name: Some(c.name.to_string()), ..Default::default() }
+        }
+    }
+}
+
+/// Adds a super reaction to a message.
+pub fn super_react(channel: Key, message: Snowflake, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    open(channel, true, at, window, cx, move |choice, _, cx| {
+        let emoji = reaction_of(choice);
+        let present = cx.core().read(|s| {
+            s.message(channel, message)
+                .is_some_and(|i| i.message.reactions.iter().any(|r| r.me_burst && r.emoji.same(&emoji)))
+        });
+        if !present {
+            super::super_reaction::toggle(channel, message, emoji, cx);
+        }
+    });
 }
 
 /// Adds a reaction to a message.
 pub fn react(channel: Key, message: Snowflake, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     open(channel, true, at, window, cx, move |choice, _, cx| {
-        let emoji = match choice {
-            EmojiChoice::Unicode(emoji) => Emoji { name: Some(emoji.to_string()), ..Default::default() },
-            EmojiChoice::Custom(c) => {
-                Emoji { id: Some(Snowflake(c.id)), name: Some(c.name.to_string()), ..Default::default() }
-            }
-        };
+        let emoji = reaction_of(choice);
         // The picker adds: taking a reaction back is done on the message.
         let present = cx.core().read(|s| {
             s.message(channel, message)

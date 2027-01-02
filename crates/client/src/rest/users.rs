@@ -38,6 +38,7 @@ edit! {
         restricted_guilds: Vec<Snowflake>,
         default_guilds_restricted: bool,
         friend_source_flags: FriendSources,
+        show_current_game: bool,
     }
 
     NotificationEdit {
@@ -131,6 +132,12 @@ impl Rest {
         Ok((account.user, token))
     }
 
+    /// Shows the tag of a guild beside our name, or none.
+    pub async fn show_tag_of(&self, guild: Option<Snowflake>) -> Result<User> {
+        let body = json!({ "identity_enabled": guild.is_some(), "identity_guild_id": guild });
+        self.put("/users/@me/clan").json(&body).receive("user").await
+    }
+
     pub async fn edit_profile(&self, edit: &ProfileEdit) -> Result<()> {
         self.patch("/users/@me/profile").json(edit).done().await
     }
@@ -208,6 +215,18 @@ impl Rest {
 
     pub async fn block(&self, user: Snowflake) -> Result<()> {
         self.put(format!("/users/@me/relationships/{user}")).json(&json!({ "type": 2 })).done().await
+    }
+
+    /// Hides what someone writes without telling them, whatever they are to us, or shows it
+    /// again. [`Error::Unsupported`] where the server has never heard of it.
+    pub async fn ignore(&self, user: Snowflake, ignored: bool) -> Result<()> {
+        let path = format!("/users/@me/relationships/{user}/ignore");
+        let call = if ignored { self.put(path) } else { self.delete(path) };
+        match call.done().await {
+            // Without a code, it is the address that does not exist, not the person.
+            Err(Error::Api { status: 404 | 405, error }) if error.code == 0 => Err(Error::Unsupported),
+            answer => answer,
+        }
     }
 
     /// Ends a friendship, a request in either direction, or a block.

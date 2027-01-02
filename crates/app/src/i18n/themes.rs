@@ -4,7 +4,12 @@ texts! {
     CONTRAST = "Contrast" | "Contraste";
     ROUNDNESS = "Rounded corners" | "Arrondi des coins";
     FONT = "Font" | "Police";
-    FONT_DETAIL = "The name of a font installed on this computer. Leave it empty for the one of the theme." | "Le nom d’une police installée sur cet ordinateur. Laissez vide pour celle du thème.";
+    FONT_DETAIL = "Put the pointer on one to see it below." | "Passez la souris sur l’une d’elles pour la voir plus bas.";
+    FONT_OF_THEME = "Theme" | "Thème";
+    FONT_OTHER = "Another font of this computer" | "Une autre police de cet ordinateur";
+    FONT_SAMPLE_NAME = "Zoé" | "Zoé";
+    FONT_SAMPLE_TIME = "Today at 21:07" | "Aujourd’hui à 21:07";
+    FONT_SAMPLE = "The quick brown fox jumps over the lazy dog. 0123456789, l1I O0 & @?!" | "Portez ce vieux whisky au juge blond qui fume : être, garçon, œuvre, où. 0123456789, l1I O0 & @ ?!";
     FONT_UNKNOWN = "This font is not installed." | "Cette police n’est pas installée.";
     OF_THEME = "Theme’s own" | "Celui du thème";
     SOFT = "Soft" | "Doux";

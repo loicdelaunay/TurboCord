@@ -33,6 +33,11 @@ impl MemberList {
         self.groups.iter().map(|g| g.count as usize + 1).sum()
     }
 
+    /// How many people a group has. Discord only says it beside the lines, not in them.
+    pub fn count(&self, group: &str) -> u32 {
+        self.groups.iter().find(|g| g.id == group).map_or(0, |g| g.count)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

@@ -2,6 +2,7 @@
 //! network, mixing. It knows no network: it hands encoded frames to a [`Host`], and is given
 //! those of the others through a [`Playback`].
 
+mod clip;
 mod cue;
 mod decoder;
 mod device;
@@ -14,17 +15,22 @@ mod opener;
 mod pace;
 mod port;
 mod priority;
+mod record;
 mod resample;
 mod run;
 pub mod share;
 pub mod synthetic;
 mod system;
+mod words;
 
+pub use clip::{Clip, ClipError, Track};
 pub use device::{Backend, Device, DeviceId, Devices, Format, Input, OpenDevice, Output, system};
 pub use engine::{
     Activation, Controls, Cue, DeviceState, Encoded, Engine, Event, Host, Levels, Measures, Noise, Playback, Received,
     Ring, Settings, Source,
 };
+pub use record::{Progress, RecordState, Recorded, Recorder};
+pub use words::{Said, Sentences, WORDS_RATE};
 
 /// Samples per second, everywhere past the devices.
 pub const SAMPLE_RATE: u32 = 48_000;

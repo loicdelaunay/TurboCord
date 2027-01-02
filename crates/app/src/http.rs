@@ -61,6 +61,21 @@ impl Downloads {
         Ok(Self { http, runtime: core.runtime().clone(), cache })
     }
 
+    /// The whole of a small file. One that is over `most` is refused.
+    pub async fn bytes(&self, url: String, most: u64) -> Result<Vec<u8>> {
+        let http = self.http.clone();
+        Aborting(self.runtime.spawn(async move {
+            let mut response = http.get(&url).await?;
+            let mut all = Vec::new();
+            while let Some(chunk) = response.chunk().await? {
+                anyhow::ensure!((all.len() + chunk.len()) as u64 <= most, "this file is too large");
+                all.extend_from_slice(&chunk);
+            }
+            Ok(all)
+        }))
+        .await
+    }
+
     /// Saves a file, removing what was written if it does not arrive whole. Without
     /// `replace`, it takes another name when there is already a file: the answer is where
     /// it went. `progress` is told the bytes received and expected.

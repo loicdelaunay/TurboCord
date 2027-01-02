@@ -8,8 +8,11 @@ use super::{
 };
 use crate::{
     bridge::{Batch, follow},
-    calls::{self, Look, PersonView, names_of},
-    dialogs,
+    calls::{
+        self, Look, PersonView,
+        status::{self, Note},
+    },
+    dialogs, flair,
     i18n::{Translate, shell as t},
     images,
     manage::channel::Access,
@@ -36,6 +39,7 @@ use turbocord_ui::{
     base::IconBtn,
     channels::{CategoryHeader, ChannelIcon, ChannelRow},
     controls::SearchBox,
+    flair::Decoration,
     icons::{Glyph, icon},
     media::Source,
     page::{EmptyState, row_skeletons},
@@ -47,6 +51,7 @@ enum RowId {
     Channel(Snowflake),
     /// Someone in a voice channel.
     Voice(Snowflake, Snowflake),
+    Note(Snowflake, Note),
 }
 
 /// The channels of a guild, or the conversations when there is none.
@@ -66,7 +71,15 @@ pub struct Sidebar {
 #[derive(Clone)]
 enum Line {
     Channel(Row),
-    Voice { channel: Snowflake, user: Snowflake },
+    Voice {
+        channel: Snowflake,
+        user: Snowflake,
+    },
+    /// What a voice channel says of itself.
+    Note {
+        channel: Snowflake,
+        note: Note,
+    },
 }
 
 impl Line {
@@ -74,6 +87,7 @@ impl Line {
         match self {
             Self::Channel(row) => RowId::Channel(row.key.id),
             Self::Voice { channel, user } => RowId::Voice(*channel, *user),
+            Self::Note { channel, note } => RowId::Note(*channel, *note),
         }
     }
 }
@@ -163,12 +177,19 @@ fn dropped(moved: Key, on: Key, on_category: bool, after: bool, cx: &mut App) {
     }
 }
 
-/// Who is in a voice channel comes right below it.
+/// What goes on in a voice channel, and who is there, come right below it.
 fn lines(state: &State, guild: Key) -> Vec<Line> {
     let people = |channel: Key| {
         let voice = state.channel(channel).is_some_and(|c| c.kind.is_voice());
-        let here = if voice { names_of(state, channel) } else { Vec::new() };
-        here.into_iter().map(move |user| Line::Voice { channel: channel.id, user })
+        let (before, here, after) = if voice {
+            let (before, after) = status::notes(state, channel);
+            (before, status::people(state, channel), after)
+        } else {
+            (None, Vec::new(), None)
+        };
+        let note = move |note| Line::Note { channel: channel.id, note };
+        let here = here.into_iter().map(move |user| Line::Voice { channel: channel.id, user });
+        before.map(note).into_iter().chain(here).chain(after.map(note))
     };
     let rows = state.channel_rows(guild, false).into_iter();
     rows.flat_map(|row| std::iter::once(Line::Channel(row)).chain(people(row.key))).collect()
@@ -316,6 +337,7 @@ impl Sidebar {
                         self.people.insert((*channel, *user), view);
                     }
                 }
+                Line::Note { .. } => {}
             }
         }
         cx.notify();
@@ -349,6 +371,10 @@ impl Sidebar {
                 view.update(cx, |view, cx| view.set_look(Look::Line(m.icon), cx));
                 PersonView::cached(&view, cx).into_any_element()
             }
+            Line::Note { channel, note } => match self.guild {
+                Some(guild) => status::line(guild.with(channel), note, m.icon, cx),
+                None => div().into_any_element(),
+            },
         };
         div().w_full().px(px(cx.ui().metrics().gap)).pb(px(1.0)).child(line).into_any_element()
     }
@@ -398,12 +424,21 @@ impl Sidebar {
                     .on_click(move |_, window, cx| dialogs::events::open(guild, window, cx)),
             )
         });
+        // So are the answers to its questions, where it asks some.
+        let asks = cx.core().read(|s| s.guild(guild).is_some_and(|g| g.has_onboarding()));
+        let answers = asks.then(|| {
+            div().flex_none().px(px(m.gap)).pb(px(m.gap)).child(
+                ChannelRow::new("answers", cx.t(crate::i18n::arrival::CHANNELS_AND_ROLES), ChannelIcon::Answers)
+                    .on_click(move |_, window, cx| crate::arrival::open(guild, window, cx)),
+            )
+        });
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(header)
             .children(events)
+            .children(answers)
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()
     }
@@ -411,6 +446,21 @@ impl Sidebar {
     fn private(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let m = *cx.ui().metrics();
         let wanted = self.find.read(cx).value().trim().to_lowercase();
+        let (waiting, asked) =
+            cx.core().read(|s| (s.message_requests(None).len(), s.tabs().active().location.is_requests()));
+        // Kept while it is shown, to say that none is left.
+        let waiting = (waiting > 0 || asked).then(|| {
+            let title = crate::i18n::people::REQUESTS;
+            div().flex_none().px(px(m.gap)).pb(px(m.gap)).child(draggable(
+                "drag-requests",
+                DraggedPlace { place: Some(Location::requests()), moved: None, name: cx.t(title), glyph: Glyph::Mail },
+                ChannelRow::new("requests", cx.t(title), ChannelIcon::Requests)
+                    .selected(asked)
+                    .detail((waiting > 0).then(|| waiting.to_string().into()))
+                    .on_click(|e, _, cx| follow_click(Location::requests(), e, cx))
+                    .on_middle_click(|_, _, cx| open_in_new_tab(Location::requests(), false, cx)),
+            ))
+        });
         let (conversations, shown, friends, requests) = cx.core().read(|s| {
             let named = |key: Key| wanted.is_empty() || s.channel_name(key).to_lowercase().contains(&wanted);
             let all: Vec<_> = s.conversations(None).into_iter().filter(|c| named(c.key)).collect();
@@ -465,6 +515,7 @@ impl Sidebar {
                         .on_middle_click(|_, _, cx| open_in_new_tab(Location::Friends, false, cx)),
                 )),
             )
+            .children(waiting)
             .child(
                 div()
                     .flex()
@@ -575,6 +626,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
     struct Shown {
         name: SharedString,
         avatar: Option<Source>,
+        decoration: Option<Decoration>,
         presence: Option<Presence>,
         detail: Option<SharedString>,
         call: Option<turbocord_ui::channels::VoiceMark>,
@@ -604,6 +656,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
         Some(Shown {
             name: name.into(),
             avatar: images::conversation(instance, channel, side),
+            decoration: person.and_then(|user| flair::decoration(s, instance, None, user, side, flair::Place::List)),
             presence: person.map(|_| presence(status.map(|p| p.status))),
             detail: (!detail.is_empty()).then(|| detail.into()),
             call,
@@ -623,6 +676,7 @@ fn conversation(c: turbocord_core::state::Conversation, shown: Option<Key>, cx: 
         view.presence,
     )
     .called(cx.core().read(|s| s.channel_name(key)))
+    .decoration(view.decoration)
     .subtitle(view.detail)
     .mark(view.call)
     .selected(shown == Some(key))

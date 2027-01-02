@@ -14,6 +14,7 @@ La première version à télécharger. Le programme est jeune : lisez ce qui n'a
 - Discord et vos propres serveurs côte à côte dans une fenêtre, chaque action partant vers le bon
 - Salons vocaux, appels privés, partage d'écran et caméras, chiffrés de bout en bout
 - Onglets, vue partagée, quatre tailles d'affichage, dix thèmes et un éditeur de thème
+- Messages vocaux et appels mis par écrit sur votre ordinateur, si on le demande
 - Traduction locale, galerie d'images, commandes du lecteur, longs textes coupés en plusieurs
   messages
 - Extensions isolées, dont deux pour commencer : Saisie partout et Messages supprimés
@@ -22,9 +23,9 @@ La première version à télécharger. Le programme est jeune : lisez ce qui n'a
 
 **À savoir avant de l'installer**
 - **Discord n'autorise pas les clients tiers : votre compte pourrait être suspendu.** La connexion
-  au vrai Discord, et les appels là-bas, n'ont pas encore été essayés.
-- Elle n'a été utilisée à la main que sous Linux. Sous Windows et macOS, elle est testée
-  automatiquement.
+  au vrai Discord et l'entrée dans un salon vocal marchent, mais ont très peu servi.
+- Elle a été utilisée à la main sous Linux, et un peu sous Windows. Sous macOS, elle est seulement
+  testée automatiquement.
 - Le vocal et la vidéo ont été essayés avec des sons et des images inventés, jamais avec un vrai
   micro ou une vraie caméra.
 - Sous Linux sans carte graphique, comme dans certaines machines virtuelles, la fenêtre peut

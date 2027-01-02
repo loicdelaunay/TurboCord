@@ -2,6 +2,8 @@
 //! none: commands, buttons, menus, layouts and forms, answered as Discord does.
 //! It also stands in for the GIF providers, see `TURBOCORD_DEV_GIFS`.
 
+use super::manage::{self, Manage};
+use super::people;
 use anyhow::Result;
 use axum::{
     Router,
@@ -24,6 +26,8 @@ use turbocord_core::{Snowflake, clock};
 
 const ME: &str = "1";
 const BOT: &str = "50";
+/// What the voice message says.
+const TONE: &[u8] = include_bytes!("../../../audio/tests/data/tone.ogg");
 const GUILD: &str = "10";
 const BUTTONS: u64 = 11;
 const LAYOUTS: u64 = 12;
@@ -36,6 +40,7 @@ struct Lab {
     messages: Mutex<HashMap<u64, Vec<Value>>>,
     last: Mutex<u64>,
     push: broadcast::Sender<Value>,
+    manage: Manage,
 }
 
 pub async fn serve(port: u16) -> Result<()> {
@@ -46,9 +51,13 @@ pub async fn serve(port: u16) -> Result<()> {
         messages: Mutex::default(),
         last: Mutex::default(),
         push: broadcast::channel(64).0,
+        manage: Manage::new(),
     });
     for (channel, message) in lab.history() {
         lab.write(channel, BOT, message);
+    }
+    for (channel, author, message) in people::history() {
+        lab.write(channel, author, message);
     }
     println!("ready on {origin}: log in as loic with the token {TOKEN}");
     let app = Router::new().fallback(handle).with_state(lab);
@@ -61,9 +70,9 @@ fn user(id: &str) -> Value {
         ME => "loic",
         BOT => "Helper",
         "2" => "ana",
-        _ => "omar",
+        _ => people::name(id).unwrap_or("omar"),
     };
-    json!({ "id": id, "username": name, "bot": id == BOT })
+    people::dress(json!({ "id": id, "username": name, "bot": id == BOT }), GUILD)
 }
 
 fn button(style: u8, label: &str, id: &str) -> Value {
@@ -149,8 +158,8 @@ impl Lab {
             (
                 COMMANDS,
                 json!({ "content": "", "flags": 1 << 13, "attachments": [
-                { "id": "1", "filename": "voice-message.ogg", "content_type": "audio/ogg", "size": 48_000, "duration_secs": 12.4,
-                  "url": format!("{}/pictures/1.png", self.origin), "waveform": "AAYQIEBggKDA4P/gwKCAYEBgoP/AgEAgIEBggMD/oGBAIBAgQGCAoMDggEAgEAYA" }] }),
+                { "id": "1", "filename": "voice-message.ogg", "content_type": "audio/ogg", "size": TONE.len(), "duration_secs": 1.0,
+                  "url": format!("{}/sounds/tone.ogg", self.origin), "waveform": "AAYQIEBggKDA4P/gwKCAYEBgoP/AgEAgIEBggMD/oGBAIBAgQGCAoMDggEAgEAYA" }] }),
             ),
             (
                 COMMANDS,
@@ -167,7 +176,9 @@ impl Lab {
             *last = Snowflake::from_timestamp_ms(clock::now_ms()).0.max(*last + 1);
             *last
         };
-        let fixed = json!({ "id": id.to_string(), "channel_id": channel.to_string(), "guild_id": GUILD, "type": 0,
+        // The private ones are numbered from 20.
+        let guild = (channel < 20).then_some(GUILD);
+        let fixed = json!({ "id": id.to_string(), "channel_id": channel.to_string(), "guild_id": guild, "type": 0,
             "author": user(author), "timestamp": clock::to_iso(clock::now_ms()) });
         for (key, value) in fixed.as_object().into_iter().flatten() {
             message[key] = value.clone();
@@ -190,20 +201,28 @@ impl Lab {
             let last = messages.get(&id).and_then(|m| m.last()).map(|m| m["id"].clone());
             json!({ "id": id.to_string(), "type": 0, "name": name, "position": id, "last_message_id": last })
         };
+        let last = |id: u64| {
+            let messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
+            messages.get(&id).and_then(|m| m.last()).map_or(Value::Null, |m| m["id"].clone())
+        };
         let role = |id: &str, name: &str, color: u32, permissions: &str| json!({ "id": id, "name": name, "color": color, "permissions": permissions, "position": 1 });
-        json!({
+        let (club, newcomer) = manage::club();
+        let mut ready = json!({
             "v": 9, "session_id": "lab", "user": user(ME),
             "guilds": [{
                 "stickers": (1..=9).map(|i| json!({ "id": format!("7{i}"), "name": format!("Landscape {i}"), "format_type": 1 })).collect::<Value>(),
                 "emojis": [{ "id": "81", "name": "hills" }, { "id": "82", "name": "dunes" }],
+                "features": self.manage.features(), "premium_tier": 3,
                 "id": GUILD, "name": "Bot lab", "owner_id": ME, "joined_at": "2015-01-01T00:00:00Z", "member_count": 4,
                 "roles": [role(GUILD, "@everyone", 0, "0"), role("20", "Cooks", 0xE67E22, "0"), role("21", "Guests", 0x3498DB, "0")],
                 "channels": [channel(BUTTONS, "buttons"), channel(LAYOUTS, "layouts"), channel(COMMANDS, "commands")],
-            }],
-            "merged_members": [[{ "user_id": ME, "roles": ["20"] }, { "user_id": BOT, "roles": [] }, { "user_id": "2", "roles": ["21"] }, { "user_id": "3", "roles": [] }]],
+            }, club],
+            "merged_members": [[{ "user_id": ME, "roles": ["20"] }, { "user_id": BOT, "roles": [] }, { "user_id": "2", "roles": ["21"] }, { "user_id": "3", "roles": [] }], [newcomer]],
             "users": [user(ME), user(BOT), user("2"), user("3")],
             "read_state": [], "user_guild_settings": [], "private_channels": [], "relationships": [],
-        })
+        });
+        people::furnish(&mut ready, user, last);
+        ready
     }
 
     fn commands() -> Value {
@@ -307,6 +326,10 @@ async fn gateway(lab: Arc<Lab>, mut socket: WebSocket) {
                     Some(1) => json!({ "op": 11 }),
                     Some(2) => json!({ "op": 0, "s": 1, "t": "READY", "d": lab.ready() }),
                     Some(6) => json!({ "op": 9, "d": false }),
+                    // Whatever part was asked for: there are few people.
+                    Some(14 | 37) => {
+                        json!({ "op": 0, "s": 2, "t": "GUILD_MEMBER_LIST_UPDATE", "d": people::members(GUILD, user) })
+                    }
                     _ => continue,
                 }
             }
@@ -348,6 +371,12 @@ async fn handle(State(lab): State<Arc<Lab>>, request: Request) -> Response {
             Err(e) => e.into_response(),
         };
     }
+    if let Some(picture) = people::picture(&full, &query) {
+        return ([("content-type", "image/png")], picture).into_response();
+    }
+    if full.starts_with("/sounds/") {
+        return ([("content-type", "audio/ogg")], TONE).into_response();
+    }
     let pictures = ["/pictures/", "/stickers/", "/emojis/"];
     let picture = pictures.iter().find_map(|p| full.strip_prefix(p)).and_then(|n| n.split('.').next());
     if let Some(seed) = picture {
@@ -376,6 +405,17 @@ async fn handle(State(lab): State<Arc<Lab>>, request: Request) -> Response {
     let raw = to_bytes(body, 64 << 20).await.unwrap_or_default();
     let body: Value = serde_json::from_slice(&raw).unwrap_or_default();
     let segments: Vec<_> = path.split('/').skip(1).collect();
+    if let Some((found, told)) = people::change(parts.method.as_str(), &segments, &query, &body, user) {
+        for (name, data) in told {
+            lab.dispatch(name, data);
+        }
+        return if found.is_null() { StatusCode::NO_CONTENT.into_response() } else { answer(StatusCode::OK, found) };
+    }
+    if let Some(outcome) = lab.manage.answer(parts.method.as_str(), &segments, &body) {
+        outcome.events.into_iter().for_each(|(name, data)| lab.dispatch(name, data));
+        let status = StatusCode::from_u16(outcome.status).unwrap_or(StatusCode::OK);
+        return if outcome.body.is_null() { status.into_response() } else { answer(status, outcome.body) };
+    }
     let found = match (parts.method.as_str(), segments.as_slice()) {
         ("GET", ["users", "@me"]) => user(ME),
         ("GET", ["users", "@me", "settings"]) => json!({ "status": "online" }),

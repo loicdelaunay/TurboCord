@@ -14,17 +14,17 @@ use turbocord_core::{
 use turbocord_model::{ChannelKind, Overwrite, OverwriteKind, Permissions};
 
 /// Someone else, with an application of their own.
-struct Guest {
-    core: Core,
-    id: InstanceId,
+pub(super) struct Guest {
+    pub(super) core: Core,
+    pub(super) id: InstanceId,
     ear: Ear,
     /// Draws what their screen and their camera see.
     hand: Hand,
-    user: Snowflake,
+    pub(super) user: Snowflake,
 }
 
 impl App<'_> {
-    fn guild(&self) -> Key {
+    pub(super) fn guild(&self) -> Key {
         self.core.read(|s| s.guild_of(self.channels[0]).unwrap())
     }
 
@@ -38,7 +38,7 @@ impl App<'_> {
     }
 
     /// A member of the guild, silent until told otherwise.
-    fn guest(&mut self, name: &str) -> Guest {
+    pub(super) fn guest(&mut self, name: &str) -> Guest {
         let guild = self.guild().id;
         let user = self._servers[0].add_user(name, PASSWORD, false).unwrap();
         self.device(name, name, user, guild)
@@ -75,7 +75,7 @@ impl App<'_> {
         self.settle();
     }
 
-    fn bounds(&mut self, what: &str) -> Option<gpui_kit::Bounds<Pixels>> {
+    pub(super) fn bounds(&mut self, what: &str) -> Option<gpui_kit::Bounds<Pixels>> {
         self.settle();
         // The names of what can be drawn are not known beforehand.
         self.cx.debug_bounds(String::leak(what.to_owned()))
@@ -93,7 +93,7 @@ impl App<'_> {
         self.settle();
     }
 
-    fn said(&mut self) -> String {
+    pub(super) fn said(&mut self) -> String {
         self.settle();
         self.cx.update(|_, cx| overlay::said(cx)).unwrap_or_default().to_string()
     }
@@ -104,7 +104,15 @@ impl App<'_> {
 }
 
 impl Guest {
-    fn join(&self, channel: Key) {
+    pub(super) fn speaks(&self) {
+        self.ear.hush(false);
+    }
+
+    pub(super) fn hushes(&self) {
+        self.ear.hush(true);
+    }
+
+    pub(super) fn join(&self, channel: Key) {
         let channel = Key::new(self.id, channel.id);
         until(|| self.core.read(|s| s.channel(channel).is_some()));
         self.core.join_call(channel).unwrap();
@@ -189,6 +197,39 @@ fn a_click_joins_and_another_one_moves(cx: &mut TestAppContext) {
     app.until(|s| s.call.is_none());
     app.press("escape");
     assert!(app.bounds("call-panel").is_none());
+}
+
+/// The messages of a voice channel, written without leaving the call.
+#[gpui_kit::test]
+fn a_voice_channel_is_written_in_too(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let lounge = app.make("Lounge", Default::default());
+    app.click(&row(lounge), Modifiers::none());
+    app.connected(lounge);
+    assert!(app.bounds("voice-chat").is_none());
+    let guild = app.guild();
+    assert!(app.core.read(|s| s.is_talking_in(guild)));
+    assert_eq!(
+        app.core.read(|s| s.talking_in(guild).iter().map(|(c, who)| (*c, who.len())).collect::<Vec<_>>()),
+        [(lounge, 1)]
+    );
+
+    let shell = app.shell.clone();
+    app.cx.update(|window, cx| shell.update(cx, |shell, cx| shell.toggle_voice_chat(window, cx)));
+    assert!(app.bounds("voice-chat").is_some() && app.bounds("voice-page").is_some());
+    app.press("h e l l o enter");
+    app.until(|s| {
+        s.messages(lounge).is_some_and(|w| w.iter().any(|i| !i.is_pending() && i.message.content == "hello"))
+    });
+    assert_eq!(app.call(), Some(lounge));
+    // It stays for the next voice channel, and leaves the other ones alone.
+    app.core.go(Location::Channel(app.channels[0]));
+    assert!(app.bounds("voice-chat").is_none());
+    app.core.go(Location::Channel(lounge));
+    assert!(app.bounds("voice-chat").is_some());
+    app.cx.update(|window, cx| shell.update(cx, |shell, cx| shell.toggle_voice_chat(window, cx)));
+    assert!(app.bounds("voice-chat").is_none() && app.bounds("voice-page").is_some());
 }
 
 #[gpui_kit::test]
@@ -681,6 +722,51 @@ fn a_shared_screen_is_only_received_while_it_is_seen(cx: &mut TestAppContext) {
     app.until(|s| s.videos.watched.is_empty());
     assert_eq!(app.said(), "bob stopped sharing their screen.");
     assert!(app.call().is_some());
+}
+
+#[gpui_kit::test]
+fn a_small_window_follows_the_call(cx: &mut TestAppContext) {
+    use calls::mini::{self, Mini};
+    let mut app = App::open(cx);
+    app.core.go(Location::Channel(app.channels[0]));
+    let small = |app: &mut App| app.cx.update(|_, cx| (mini::is_open(cx), Mini::video(cx)));
+    let open = |app: &mut App, video| {
+        app.cx.update(|_, cx| mini::open(video, cx));
+        app.settle();
+    };
+    open(&mut app, None);
+    assert!(!small(&mut app).0, "there is no call");
+
+    let lounge = app.make("Lounge", Default::default());
+    let guest = app.guest("bob");
+    guest.join(lounge);
+    guest.shares();
+    app.cx.update(|_, cx| calls::join(lounge, cx));
+    app.connected(lounge);
+    app.click("panel-small", Modifiers::none());
+    assert_eq!(small(&mut app), (true, None), "people: nothing is watched yet");
+    assert_eq!(app.cx.windows().len(), 2);
+    open(&mut app, None);
+    assert_eq!(app.cx.windows().len(), 2, "only one");
+
+    let video = VideoId { person: lounge.with(guest.user), screen: true };
+    let shares = |s: &State| s.voice_state(lounge, guest.user).is_some_and(|v| v.self_stream);
+    app.drawing(&[&guest], |app| app.core.read(shares));
+    app.cx.update(|_, cx| calls::video::watch(video.person, cx));
+    app.drawing(&[&guest], |app| app.core.read(|s| s.videos.watched.contains_key(&video.person)));
+    app.settle();
+    assert_eq!(small(&mut app).1, Some(video), "a screen comes first");
+    guest.core.stop_sharing();
+    app.until(|s| s.videos.watched.is_empty());
+    app.settle();
+    assert_eq!(small(&mut app), (true, None));
+
+    app.core.leave_call();
+    app.until(|s| s.call.is_none());
+    app.settle();
+    assert!(!small(&mut app).0 && app.cx.windows().len() == 1, "it ends with the call");
+    let kept = app.cx.update(|_, cx| crate::interface::read(cx.core()).mini);
+    assert!(kept.is_some(), "where it was");
 }
 
 #[gpui_kit::test]

@@ -2,7 +2,7 @@
 
 use crate::{
     errors,
-    i18n::{Text, Translate, common, invites as t, manage as mt},
+    i18n::{Text, Translate, admin, common, invites as t, manage as mt},
     manage::{
         pictures::{self, Picture},
         widgets::{PictureField, field_gap},
@@ -271,6 +271,9 @@ impl CreateGuild {
             });
             div().flex().flex_wrap().gap(px(m.gap)).children(chips.collect::<Vec<_>>())
         });
+        let instance = self.instance;
+        let link = button("template-link", cx.t(admin::USE_TEMPLATE), Emphasis::Text, cx)
+            .on_click(move |_, window, cx| super::template::open(instance, window, cx));
         dialog_body()
             .gap(px(m.gap))
             .child(div().text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(cx.t(t::CREATE_TEXT)))
@@ -278,6 +281,7 @@ impl CreateGuild {
             .child(own)
             .child(div().pt(px(m.gap)).type_scale(Type::Label).child(cx.t(t::TEMPLATES)))
             .children(others)
+            .child(div().flex().justify_center().pt(px(m.gap)).child(link))
     }
 }
 

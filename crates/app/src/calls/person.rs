@@ -1,8 +1,9 @@
 //! Someone in a call, below their channel or on its page. Each one is a view of its own: people
 //! start and stop talking all the time, and only what shows them is drawn again.
 
-use super::{move_to, show::Screen};
+use super::{move_to, peek, show::Screen};
 use crate::{
+    flair,
     i18n::{Lang, Text, Translate, calls as t, video as video_text},
     images, menus, popups,
     shared::AppExt,
@@ -18,6 +19,7 @@ use turbocord_ui::{
     UiExt,
     avatar::Avatar,
     channels::{Speaker, VoiceMark},
+    flair::Flair,
     icons::Glyph,
     media::Source,
     theme::{ColorRole, Type, TypeExt, color, tint},
@@ -35,6 +37,7 @@ pub enum Look {
 struct Shown {
     name: SharedString,
     avatar: Option<Source>,
+    flair: Flair,
     speaking: bool,
     marks: Vec<VoiceMark>,
     note: Option<(SharedString, ColorRole)>,
@@ -193,6 +196,7 @@ fn shown(state: &State, channel: Key, place: Key, user: Snowflake, (side, tile):
     Shown {
         name: known.map_or_else(|| t::SOMEONE.get(lang).into(), |u| state.display_name(place, u).to_owned().into()),
         avatar: known.and_then(|u| images::member_avatar(instance, state.guild_of(channel).map(|g| g.id), u, side)),
+        flair: known.map(|u| flair::of(state, place, u, side, flair::Place::List, lang)).unwrap_or_default(),
         speaking,
         marks,
         note,
@@ -236,7 +240,11 @@ impl PersonView {
             Look::Line(_) => (cx.ui().metrics().avatar_list, false),
             Look::Tile(_) => (112.0, true),
         };
-        cx.core().read(|s| shown(s, self.channel, self.place, self.user, look, cx.lang()))
+        let mut shown = cx.core().read(|s| shown(s, self.channel, self.place, self.user, look, cx.lang()));
+        if crate::notes::is_noted(self.channel, self.user, cx) {
+            shown.marks.insert(0, mark(Glyph::Note, crate::i18n::notes::NOTED, ColorRole::PRIMARY, cx.lang()));
+        }
+        shown
     }
 
     /// Draws again only when something it shows has changed.
@@ -285,6 +293,7 @@ impl Render for PersonView {
         let person = Speaker::new("person", shown.name.clone())
             .picture(picture, ground(channel, place))
             .avatar(shown.avatar.clone())
+            .flair(shown.flair)
             .speaking(shown.speaking.then(|| cx.t(t::SPEAKING)))
             .marks(shown.marks)
             .note(shown.note)
@@ -315,11 +324,15 @@ impl Render for PersonView {
             guild: place,
             user,
             from: channel.id,
-            name: shown.name,
-            avatar: shown.avatar,
+            name: shown.name.clone(),
+            avatar: shown.avatar.clone(),
             grip: Point::default(),
         };
         let whole = div().id("place").debug_selector(move || format!("person-{user}")).size_full().child(person);
+        let whole = match shown.live {
+            Some(_) => whole.hoverable_tooltip(peek::bubble(channel, user, shown.name, shown.avatar)),
+            None => whole,
+        };
         // The first picture has to be asked for, by a place that is painted.
         let whole =
             whole.relative().children(waiting.map(|screen| div().absolute().inset_0().opacity(0.0).child(screen)));

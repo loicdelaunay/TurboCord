@@ -29,13 +29,16 @@ Your Discord guilds and your own server, in the same window.**
 - Guilds, channels, threads, forums, announcements, private messages and groups
 - Replies, edits, reactions, polls, files, pinned messages, forwarding and search
 - Full formatting: highlighted code, spoilers, quotes, lists, mentions
-- Slash commands, bot buttons and menus, quick switcher with <kbd>Ctrl</kbd> <kbd>K</kbd>
+- Slash commands, bot buttons and menus
+- **Search everything** with <kbd>Shift</kbd> <kbd>Shift</kbd>: places, people, messages, settings and actions
 - GIFs from several sources: Discord, KLIPY and GIPHY (with your own free key), your favourites and a folder on your computer
 
 ### 🎁 Built in, each with its own switch
 <img src="docs/images/translator.webp" alt="Messages in German, French and Spanish with their English translation below, and the media controls above the name">
 
-- **Local translator**, 21 languages: messages and what you write, translated on your computer. You only download the languages you want
+- **Local translator**, 21 languages: messages and what you write, translated on your computer. You only download the languages you want, and everything can be translated as it comes
+- **Voice messages in words**, in about 70 languages, recognised on your computer and translated if you want
+- **Notes of a call**: what one person says, or a whole channel with who comes and goes, read again as a conversation. Only text is kept, and a sign reminds you that it is running
 - **Gallery** of all the pictures of a conversation, with sharp zoom, download and reverse image search in your browser
 - **Long texts** cut cleanly into several messages, code blocks included
 - **Hidden typing**, and **everything read** in one click, on all your servers at once
@@ -70,7 +73,7 @@ Your Discord guilds and your own server, in the same window.**
 - What you do not look at is neither received nor decoded, and each video is decoded in a process of its own, without rights
 - You always see that you are sharing, and stop in one click, even with the window closed
 
-⚠️ Voice, calls and video were tried between accounts of our own server, on Linux, with invented pictures and sounds. **Nobody has tried them on Discord yet**, nor on Windows, macOS or with a real camera.
+⚠️ Voice, calls and video were tried between accounts of our own server, on Linux, with invented pictures and sounds. On Discord, a voice channel was joined from Windows; **private calls, sharing and cameras have not been tried there yet**, nor anything on macOS or with a real camera.
 
 ### 🗂️ Real tabs
 - Open a channel in a new tab with a middle click
@@ -96,7 +99,7 @@ Your Discord guilds and your own server, in the same window.**
 ### 🧩 Extensible
 - Extensions in Rust, fast and isolated, that announce the permissions they ask for
 - Several lists of extensions: add those of the community, turn them off, or publish yours on GitHub
-- Two already written: **Typing everywhere** (who is typing, in every channel) and **Deleted messages**
+- One already written: **Typing everywhere** (who is typing, in every channel)
 - Installed, set up and turned on from the application, or from a folder to create yours
 - 🚧 Built-in catalogue, and installation from any GitHub repository
 
@@ -140,7 +143,7 @@ Discord's own two clients, and the five community clients written in Rust that p
 | Open source | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | Official client | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-⚠️ for our voice and our video: channels, private calls, cameras and shared screens work, tried on `turbocord-server` only, never on Discord.
+⚠️ for our voice and our video: channels, private calls, cameras and shared screens work, tried on `turbocord-server`; on Discord, only a voice channel was.
 
 ### Performance
 
@@ -182,13 +185,13 @@ cargo run --release -p turbocord
 ```
 
 > [!NOTE]
-> TurboCord has only been tried by hand on Linux so far. On Windows and macOS it is compiled and tested automatically, but nobody has used it there yet.
+> TurboCord has been used by hand on Linux, and a little on Windows. On macOS it is compiled and tested automatically, but nobody has used it there yet.
 
 ## ⚠️ With your Discord account
 
 TurboCord is neither affiliated with Discord nor endorsed by it. **Discord does not allow third-party clients on user accounts: your account could be suspended.** The application reminds you of it before the first connection.
 
-TurboCord says who it is, automates nothing and gets around no captcha. Your session is kept in the keyring of your system, never in a plain file. Signing in to the real Discord has not been tested yet.
+TurboCord says who it is, automates nothing and gets around no captcha. Your session is kept in the keyring of your system, never in a plain file. Signing in to the real Discord and joining a voice channel there work, as first tried on Windows; the rest of it has been used very little.
 
 ## 🏠 Host your own server
 

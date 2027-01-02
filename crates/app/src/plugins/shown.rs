@@ -85,6 +85,14 @@ pub struct Note {
     pub lines: Vec<AnyElement>,
 }
 
+/// A text of the past, and until when it was there.
+pub fn former(text: &str, until: Option<u64>, lang: Lang) -> AnyElement {
+    let rule = div().flex_none().w(px(2.0)).rounded_full().bg(color(ColorRole::OUTLINE_VARIANT));
+    let former = div().min_w_0().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT));
+    let time = until.map(|at| format!(" ({})", format::clock(lang, &format::local(at)))).unwrap_or_default();
+    div().flex().gap(px(6.0)).child(rule).child(former.child(format!("{text}{time}"))).into_any_element()
+}
+
 /// `deleted`: the badge goes with what is already said about the deletion.
 pub fn note(message: Key, deleted: bool, cx: &App) -> Option<Note> {
     let found = host(cx)?.decorations(Target::Message(message));
@@ -98,12 +106,7 @@ pub fn note(message: Key, deleted: bool, cx: &App) -> Option<Note> {
     let mut note = Note { badge: None, lines: Vec::new() };
     for decoration in &found {
         // Former texts are about the past, whatever the colour of the message.
-        let lines = decoration.lines.iter().map(|l| {
-            let rule = div().flex_none().w(px(2.0)).rounded_full().bg(color(ColorRole::OUTLINE_VARIANT));
-            let former = div().min_w_0().type_scale(Type::Small).text_color(color(ColorRole::ON_SURFACE_VARIANT));
-            let time = l.time.map(|at| format!(" ({})", format::clock(lang, &format::local(at)))).unwrap_or_default();
-            div().flex().gap(px(6.0)).child(rule).child(former.child(format!("{}{time}", l.text))).into_any_element()
-        });
+        let lines = decoration.lines.iter().map(|l| former(&l.text, l.time, lang));
         note.lines.extend(lines);
         match &decoration.badge {
             Some(badge) if deleted && note.badge.is_none() => note.badge = Some(text(badge, lang)),

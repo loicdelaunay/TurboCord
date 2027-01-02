@@ -86,6 +86,8 @@ pub struct Metrics {
     pub sidebar_width: f32,
     pub members_width: f32,
     pub header_height: f32,
+    /// The least height of the tabs: they may hold the buttons of the window.
+    pub tabs_min_height: f32,
     pub channel_row: f32,
     pub member_row: f32,
     /// A row of menus, settings and pickers.
@@ -117,6 +119,7 @@ impl Default for Metrics {
             sidebar_width: 248.0,
             members_width: 240.0,
             header_height: 48.0,
+            tabs_min_height: 26.0,
             channel_row: 34.0,
             member_row: 42.0,
             list_row: 40.0,
@@ -175,6 +178,11 @@ impl Ui {
         px(side / 2.0 * (self.theme.shape_scale * 2.0).min(1.0))
     }
 
+    /// What is used when neither the theme nor the user asks for another one.
+    pub fn default_family(&self) -> SharedString {
+        self.default_sans.clone()
+    }
+
     /// Roboto, which the Material components ask for, if installed; the theme may
     /// name another.
     pub fn font_family(&self) -> SharedString {
@@ -223,6 +231,9 @@ impl UiExt for App {
 pub fn init(theme: UiTheme, metrics: Metrics, strings: Strings, cx: &mut App) {
     gpui_kit::init(cx);
     gpui_kit_material::init(cx);
+    for family in theme.font_family.iter().chain(&theme.mono_family) {
+        crate::fonts::load(family, cx);
+    }
     let ui = Ui {
         scheme: theme.scheme(),
         default_sans: installed(&SANS_FONTS, cx).unwrap_or(".SystemUIFont").into(),
@@ -244,6 +255,9 @@ pub fn init(theme: UiTheme, metrics: Metrics, strings: Strings, cx: &mut App) {
 
 /// Changes the theme; colours cross-fade over a few frames.
 pub fn set_theme(theme: UiTheme, window: &mut Window, cx: &mut App) {
+    for family in theme.font_family.iter().chain(&theme.mono_family) {
+        crate::fonts::load(family, cx);
+    }
     let ui = cx.global_mut::<Ui>();
     ui.scheme = theme.scheme();
     ui.theme = theme;

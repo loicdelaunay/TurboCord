@@ -15,6 +15,7 @@
 //! - `menus`, `dialogs`, `popups`, `settings`, `pages`, `accounts`: one file for each.
 
 mod accounts;
+mod arrival;
 mod assets;
 mod background;
 mod bridge;
@@ -25,7 +26,10 @@ mod dev;
 mod dialogs;
 mod errors;
 mod files;
+mod flair;
 mod format;
+mod games;
+mod graphics;
 mod http;
 mod i18n;
 mod images;
@@ -37,6 +41,7 @@ mod lookup;
 mod manage;
 mod menus;
 mod net;
+mod notes;
 mod notices;
 mod overlay;
 mod pages;
@@ -48,6 +53,7 @@ mod settings;
 mod shared;
 mod shell;
 mod signals;
+mod speech;
 mod start;
 #[cfg(test)]
 mod testing;
@@ -227,6 +233,11 @@ fn run(
     translate::init(cx);
     background::init(hidden, cx);
     voice::init(cx);
+    games::init(cx);
+    speech::init(cx);
+    notes::init(cx);
+    dialogs::switcher::twice::init(cx);
+    calls::init_previews(cx);
     // The new version draws its window, or runs without one: it works.
     let confirm = move |_: &mut App| {
         if let Err(e) = installation.confirm() {

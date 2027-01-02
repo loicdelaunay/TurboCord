@@ -124,7 +124,10 @@ pub fn landing_mark(zone: Zone, cx: &App) -> Div {
 pub fn cancel_with_escape(cx: &mut App) -> Subscription {
     cx.intercept_keystrokes(|event, window, cx| {
         if event.keystroke.key == "escape" && cx.has_active_drag() {
-            with_shell(window, cx, |shell, _, _| shell.forget_divider());
+            with_shell(window, cx, |shell, window, cx| {
+                shell.forget_divider();
+                shell.forget_edge(window, cx);
+            });
             cx.stop_active_drag(window);
             cx.stop_propagation();
         }

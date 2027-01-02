@@ -5,6 +5,8 @@ use turbocord_audio::Ring;
 use turbocord_client::{Endpoints, Page};
 use turbocord_model::{Event, Message, MessageFlags, MessagePatch, NotificationLevel, Status, gateway::Ready};
 
+mod arrival;
+mod live;
 mod random;
 
 const ONE: InstanceId = InstanceId(1);
@@ -232,6 +234,42 @@ fn supplement_gives_presences_to_people_we_know() {
     assert_eq!(world.state.channel_name(key(301)), "group");
 }
 
+/// Discord leaves them out of `READY`, where our server has them.
+#[test]
+fn supplement_says_who_is_in_voice() {
+    let mut world = World::new();
+    let voice = |user: u64, channel: Option<u64>| json!({ "user_id": user.to_string(), "channel_id": channel.map(|c| c.to_string()) });
+    let arrived = json!({ "guild_id": GUILD.to_string(), "channel_id": null, "user_id": "900" });
+    world.receive(
+        "READY_SUPPLEMENTAL",
+        json!({
+            "guilds": [
+                { "id": GUILD.to_string(), "voice_states": [voice(FRIEND, Some(LOUNGE)), voice(900, Some(LOUNGE)), voice(901, None)], "embedded_activities": [] },
+                { "id": "424242", "voice_states": [voice(5, Some(6))] },
+                { "id": "424243" },
+            ],
+            "merged_members": [],
+            "merged_presences": { "guilds": [], "friends": [] },
+        }),
+    );
+    let there = |world: &World| {
+        let mut there: Vec<_> = world.state.voice_states(key(LOUNGE)).iter().map(|v| v.user_id.0).collect();
+        there.sort_unstable();
+        there
+    };
+    assert_eq!(there(&world), [FRIEND.min(900), FRIEND.max(900)]);
+    assert!(world.fx.changes.contains(&Change::Channels(key(GUILD))) && world.fx.work.contains(&Work::Sync));
+    assert!(world.fx.changes.contains(&Change::Voice));
+    let places = world.state.talking_in(key(GUILD));
+    assert_eq!((places.len(), places[0].0, places[0].1.len()), (1, key(LOUNGE), 2));
+    assert!(!world.state.is_talking_in(key(GUILD)));
+    // Nobody named the second one yet.
+    assert_eq!(world.state.strangers_in_voice(key(GUILD)), Some(vec![Snowflake(900)]));
+    world.receive("VOICE_STATE_UPDATE", arrived);
+    assert_eq!(there(&world), [FRIEND]);
+    assert_eq!(world.state.strangers_in_voice(key(GUILD)), None);
+}
+
 #[test]
 fn who_joins_a_call_is_known_by_name() {
     let mut world = World::new();
@@ -249,7 +287,11 @@ fn who_joins_a_call_is_known_by_name() {
     let user = world.state.user(key(900)).cloned().unwrap();
     assert_eq!(world.state.display_name(key(GUILD), &user), "Newcomer");
     assert!(world.state.guild(key(GUILD)).unwrap().voice[&Snowflake(900)].member.is_none(), "kept once");
-    assert!(world.fx.changes.is_empty(), "their guild is not on screen");
+    // Their guild is not on screen: only the rail says that somebody talks there.
+    assert_eq!(world.fx.changes.iter().collect::<Vec<_>>(), [&Change::Voice]);
+    world.fx.changes.clear();
+    world.receive("VOICE_STATE_UPDATE", state(900, true));
+    assert!(world.fx.changes.is_empty(), "nobody came nor left");
     // Silenced by a moderator, we have to know it wherever we look.
     world.receive("VOICE_STATE_UPDATE", state(ME, true));
     assert!(world.fx.changes.contains(&Change::Call));
@@ -1068,11 +1110,12 @@ fn deleted_messages_can_stay() {
     assert!(world.state.forget_ghost(key(GENERAL), nth(2)));
     assert_eq!((world.ids(GENERAL), world.state.ghosts()), (vec![nth(3), nth(4)], 0));
 
-    for n in 0..MAX_GHOSTS as u64 + 5 {
+    let most = world.state.settings.features.keep_most as usize;
+    for n in 0..most as u64 + 5 {
         world.receive("MESSAGE_CREATE", plain(1000 + n));
         delete(&mut world, 1000 + n, DeleteDecision::Keep);
     }
-    assert_eq!(world.state.ghosts(), MAX_GHOSTS);
+    assert_eq!(world.state.ghosts(), most);
     assert!(world.window(GENERAL).get(nth(1000)).is_none(), "the oldest left the screen too");
 }
 
@@ -1091,6 +1134,50 @@ fn recent_messages_make_deletions_elsewhere_visible() {
     assert_eq!(world.ids(GENERAL), [nth(4), nth(5), nth(6)]);
     let ghost = world.window(GENERAL).get(nth(5)).unwrap();
     assert_eq!((ghost.message.content.as_str(), ghost.edits[0].content.as_str()), ("new", "message 5"));
+}
+
+#[test]
+fn the_past_is_kept_as_the_settings_say() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![plain(2), plain(1)]);
+    let mut message = world.window(GENERAL).get(nth(1)).unwrap().message.clone();
+    let asks = |world: &World, message: &Message| world.state.remembers(key(GENERAL), message);
+    assert_eq!((asks(&world, &message), world.state.looks_back()), ((false, false), false), "nothing unless asked");
+    let features =
+        |world: &mut World, change: fn(&mut crate::FeatureSettings)| change(&mut world.state.settings.features);
+    features(&mut world, |f| (f.keep_deleted, f.keep_edits) = (true, true));
+    assert_eq!((asks(&world, &message), world.state.looks_back()), ((true, true), true));
+    message.author.bot = true;
+    assert_eq!(asks(&world, &message), (false, false));
+    features(&mut world, |f| f.keep_bots = true);
+    assert_eq!(asks(&world, &message), (true, true));
+    message.author.id = world.state.instance(ONE).unwrap().me.id;
+    assert_eq!(asks(&world, &message), (false, false), "ours");
+    features(&mut world, |f| f.keep_own = true);
+    assert_eq!(asks(&world, &message), (true, true));
+
+    let edit = MessagePatch { id: nth(2), content: Some("new".into()), ..Default::default() };
+    world.state.edit_message(key(GENERAL), edit, true, &mut Fx::default());
+    world.state.delete_message(key(GENERAL), nth(1), DeleteDecision::Keep, &mut Fx::default());
+    assert_eq!((world.ids(GENERAL).len(), world.window(GENERAL).get(nth(2)).unwrap().edits.len()), (2, 1));
+    assert_eq!(world.state.forget_edits().into_iter().collect::<Vec<_>>(), [key(GENERAL)]);
+    assert!(world.window(GENERAL).get(nth(2)).unwrap().edits.is_empty());
+    assert_eq!(world.state.forget_ghosts().into_iter().collect::<Vec<_>>(), [key(GENERAL)]);
+    assert_eq!((world.ids(GENERAL), world.state.ghosts()), (vec![nth(2)], 0));
+}
+
+#[test]
+fn messages_in_memory_are_found_by_their_words() {
+    let mut world = World::new();
+    world.open(GENERAL, vec![plain(3), plain(2), plain(1)]);
+    let found = |world: &World, words: &str| {
+        world.state.known_messages(words, 2).into_iter().map(|(_, item)| item.message.id).collect::<Vec<_>>()
+    };
+    assert_eq!(found(&world, "MESS"), [nth(3), nth(2)], "the last ones first, and no more than asked");
+    assert_eq!(found(&world, "message 1"), [nth(1)], "every word");
+    assert!(found(&world, "nothing").is_empty() && found(&world, "  ").is_empty());
+    world.state.delete_message(key(GENERAL), nth(3), DeleteDecision::Keep, &mut Fx::default());
+    assert_eq!(found(&world, "message"), [nth(2), nth(1)], "a deleted one is not for searching");
 }
 
 #[test]
@@ -1281,7 +1368,8 @@ fn member_lists_of_other_channels_are_ignored() {
         json!({ "guild_id": GUILD.to_string(), "id": id, "member_count": 9, "online_count": 1,
             "groups": [{ "id": "online", "count": 1 }],
             "ops": [{ "op": "SYNC", "range": [0, 99], "items": [
-                { "group": { "id": "online", "count": 1 } },
+                // As on Discord, without the number.
+                { "group": { "id": "online" } },
                 { "member": { "user": { "id": "777", "username": "zoe" }, "nick": "Zoé", "roles": [], "presence": { "status": "idle" } } },
             ]}] })
     };
@@ -1294,6 +1382,7 @@ fn member_lists_of_other_channels_are_ignored() {
     let guild = world.state.guild(key(GUILD)).unwrap();
     let list = guild.member_list.as_ref().unwrap();
     assert_eq!((list.len(), list.row(1)), (2, Some(&MemberRow::Member(Snowflake(777)))));
+    assert_eq!((list.count("online"), list.count("offline")), (1, 0));
     let instance = world.state.instance(ONE).unwrap();
     assert_eq!(instance.presences[&Snowflake(777)].status, turbocord_model::Status::Idle);
     // On official Discord every thread received at first is followed.
@@ -1450,6 +1539,18 @@ fn quick_switcher_and_completions() {
     assert_eq!(names(&world, "!lou"), ["Lounge"]);
     assert!(names(&world, "secret").is_empty(), "hidden channels stay hidden");
     assert_eq!(names(&world, ""), ["Ana"]);
+    let sought = |world: &World, query: &str, sought, order| {
+        world.state.find(query, sought, order, 10).into_iter().map(|f| f.name).collect::<Vec<_>>()
+    };
+    assert_eq!(sought(&world, "", Sought::Guilds, Order::Best), ["Rust FR"]);
+    assert_eq!(sought(&world, "rust", Sought::Guilds, Order::Name), ["Rust FR"]);
+    assert!(sought(&world, "rust", Sought::People, Order::Best).is_empty());
+    let names_of = |order| sought(&world, "", Sought::Channels, order);
+    let (named, recent) = (names_of(Order::Name), names_of(Order::Recent));
+    let mut sorted = named.clone();
+    sorted.sort_by_key(|name| name.to_lowercase());
+    assert!(named.len() > 1 && named == sorted && recent.len() == named.len());
+    assert_eq!(sought(&world, "@ana", Sought::Channels, Order::Best), ["Ana"], "a first character decides");
     let found = world.state.quick_switch("rust", 1).remove(0);
     assert_eq!(found.location(&world.state), Some(Location::Channel(key(GENERAL))));
 
@@ -1535,7 +1636,7 @@ fn everything_new_is_known_even_when_muted_but_not_when_hidden() {
     assert!(world.state.has_unread());
     let former = read(&mut world);
     assert_eq!(former.keys().map(|k| k.id.0).collect::<Vec<_>>(), [GENERAL], "not the secret channel");
-    assert!(!world.state.has_unread());
+    assert!(!world.state.unread_channels().contains(&key(305)));
     assert_eq!(world.state.unread_again(former, &mut world.fx), []);
     let instance = world.state.instance(ONE).unwrap();
     assert_eq!((instance.read_state(Snowflake(GENERAL)), instance.mentions(Snowflake(GENERAL))), (nth(2), 1));
@@ -1545,7 +1646,7 @@ fn everything_new_is_known_even_when_muted_but_not_when_hidden() {
     let former = read(&mut world);
     world.receive("MESSAGE_CREATE", message(8, GENERAL, ME, json!({})));
     world.state.unread_again(former, &mut world.fx);
-    assert!(!world.state.has_unread());
+    assert!(!world.state.unread_channels().contains(&key(305)));
 
     world.state.instance_mut(ONE).unwrap().connection = Connection::Off;
     world.receive("MESSAGE_CREATE", plain(9));
@@ -1649,7 +1750,8 @@ fn video_stays_within_what_a_server_allows() {
     use turbocord_model::gateway::VideoLimits;
     use turbocord_video::{Settings, Source, SourceId};
     let limits = |world: &World, camera| {
-        let VideoLimits { width, height, framerate, bitrate } = world.state.instances[0].video_limits(camera);
+        let VideoLimits { width, height, framerate, bitrate } =
+            world.state.instances[0].video_limits(camera, Snowflake(LOUNGE));
         (width, height, framerate, bitrate)
     };
     let told = |limits: Value| {
@@ -1666,6 +1768,22 @@ fn video_stays_within_what_a_server_allows() {
     // What official Discord sells is not taken, even if it were offered.
     let free = (1280, 720, 30, 2_500_000);
     assert_eq!(limits(&World::with(Endpoints::discord(), generous), false), free);
+    // What was paid for is there: by the account, or for the server, and the better of the two.
+    let paid = |plan: Value, tier: u8| {
+        let mut ready = ready();
+        ready["user"]["premium_type"] = plan;
+        let mut world = World::with(Endpoints::discord(), ready);
+        world.state.instances[0].guilds.get_mut(&Snowflake(GUILD)).unwrap().info.premium_tier = tier;
+        let (_, height, framerate, _) = limits(&world, false);
+        (height, framerate)
+    };
+    let basic = json!(3);
+    assert_eq!([paid(json!(null), 0), paid(json!(0), 0), paid(basic.clone(), 0)], [(720, 30); 3]);
+    assert_eq!([paid(json!(null), 1), paid(basic, 2), paid(json!(null), 3)], [(720, 60), (1080, 60), (1080, 60)]);
+    assert_eq!(
+        [paid(json!(1), 0), paid(json!(1), 1), paid(json!(2), 0), paid(json!(2), 3)],
+        [(1080, 60), (1080, 60), (1440, 60), (1440, 60)]
+    );
     assert_eq!(limits(&World::with(server(), told(json!("many"))), false), (1920, 1080, 30, 4_000_000));
     assert_eq!(
         limits(&World::with(server(), told(json!({ "width": 0, "bitrate": 0 }))), false),
@@ -1674,9 +1792,10 @@ fn video_stays_within_what_a_server_allows() {
 
     let asked = Settings { width: 3840, height: 2160, framerate: 144, ..Settings::default() };
     let discord = World::with(Endpoints::discord(), ready());
-    let screen = discord.state.instances[0].allowed_video(&Source::Screen(SourceId("1".into())), asked);
+    let screen =
+        discord.state.instances[0].allowed_video(&Source::Screen(SourceId("1".into())), asked, Snowflake(LOUNGE));
     assert_eq!((screen.width, screen.height, screen.framerate, screen.layers), (1280, 720, 30, 1));
-    assert_eq!(discord.state.instances[0].allowed_video(&Source::Camera(None), asked).layers, 2);
+    assert_eq!(discord.state.instances[0].allowed_video(&Source::Camera(None), asked, Snowflake(LOUNGE)).layers, 2);
 }
 
 #[test]
@@ -1820,4 +1939,135 @@ fn the_calls_of_a_hostile_server_are_bounded() {
     world.receive("VOICE_STATE_UPDATE", lounge);
     assert!(world.state.voice_states(key(DM)).is_empty());
     assert_eq!(world.state.voice_states(key(LOUNGE)).len(), 1);
+}
+
+/// A stranger who wrote to us, as the official server tells it.
+fn request(id: u64, user: &str, spam: bool) -> Value {
+    let recipient = json!({ "id": user, "username": format!("stranger{user}") });
+    json!({ "id": id.to_string(), "type": 1, "recipients": [recipient], "is_message_request": !spam, "is_spam": spam, "last_message_id": nth(id) })
+}
+
+#[test]
+fn strangers_wait_apart_and_in_silence() {
+    let mut world = World::new();
+    world.receive("CHANNEL_CREATE", request(310, "900", true));
+    world.receive("CHANNEL_CREATE", request(305, "901", false));
+    let listed = |world: &World| world.state.conversations(None).iter().map(|c| c.key.id.0).collect::<Vec<_>>();
+    let waiting = |world: &World| world.state.message_requests(None).iter().map(|c| c.key.id.0).collect::<Vec<_>>();
+    assert_eq!((listed(&world), waiting(&world)), (vec![DM], vec![305, 310]), "spam comes last");
+    world.receive("MESSAGE_CREATE", message(700, 305, 901, json!({})));
+    assert!(world.notified().is_none());
+    assert_eq!(world.state.badge(ONE, None), Badge::default());
+    assert!(!world.state.unread_channels().contains(&key(305)));
+
+    let mut accepted = request(305, "901", false);
+    accepted["is_message_request"] = false.into();
+    world.receive("CHANNEL_UPDATE", accepted);
+    assert_eq!((listed(&world), waiting(&world)), (vec![305, DM], vec![310]));
+    world.receive("MESSAGE_CREATE", message(701, 305, 901, json!({})));
+    assert!(world.notified().is_some());
+    assert_eq!(world.state.badge(ONE, None).mentions, 1);
+    world.receive("CHANNEL_DELETE", request(310, "900", true));
+    assert!(waiting(&world).is_empty());
+}
+
+#[test]
+fn someone_ignored_says_nothing_but_can_write() {
+    let mut world = World::new();
+    world.state.saved.tabs.navigate(Location::Friends);
+    let relation = |ignored: bool| json!({ "id": FRIEND.to_string(), "type": 1, "user_ignored": ignored });
+    world.receive("RELATIONSHIP_UPDATE", relation(true));
+    assert!(world.fx.changes.contains(&Change::PrivateChannels));
+    let instance = |world: &World| world.state.instance(ONE).unwrap().is_silenced(Snowflake(FRIEND));
+    assert!(instance(&world));
+    assert_eq!(world.state.friends(FriendList::Ignored, None).len(), 1);
+    assert_eq!(world.state.friends(FriendList::All, None).len(), 1, "still a friend");
+    world.receive("MESSAGE_CREATE", message(5, DM, FRIEND, json!({})));
+    assert!(world.notified().is_none());
+    world.receive(
+        "TYPING_START",
+        json!({ "channel_id": DM.to_string(), "user_id": FRIEND.to_string(), "timestamp": 1 }),
+    );
+    let called = json!({ "mentions": [{ "id": ME.to_string(), "username": "loic" }] });
+    world.receive("MESSAGE_CREATE", message(6, GENERAL, FRIEND, called));
+    assert!(world.notified().is_none());
+    assert_eq!(world.state.typing(key(DM)).count(), 0);
+    assert_eq!(world.state.badge(ONE, None), Badge::default());
+    assert_eq!(world.state.instance(ONE).unwrap().mentions(Snowflake(GENERAL)), 1, "the one from before");
+
+    world.receive("RELATIONSHIP_UPDATE", relation(false));
+    assert!(!instance(&world) && world.state.friends(FriendList::Ignored, None).is_empty());
+    assert!(world.state.badge(ONE, None).unread, "what was written meanwhile");
+    // Someone who is nothing else to us.
+    world.receive(
+        "RELATIONSHIP_ADD",
+        json!({ "id": "901", "type": 0, "user_ignored": true, "user": { "id": "901", "username": "eve" } }),
+    );
+    assert_eq!(world.state.friends(FriendList::Ignored, None).len(), 1);
+    world.receive("RELATIONSHIP_REMOVE", json!({ "id": "901", "type": 0, "user_ignored": true }));
+    assert!(world.state.friends(FriendList::Ignored, None).is_empty());
+}
+
+#[test]
+fn super_reactions_are_counted_beside_the_others() {
+    let mut world = World::new();
+    let known = json!({ "reactions": [{ "count": 2, "me": true, "me_burst": false, "emoji": { "name": "🔥" },
+        "count_details": { "normal": 2, "burst": 0 }, "burst_colors": [] }] });
+    world.open(GENERAL, vec![message(1, GENERAL, FRIEND, known)]);
+    let event = |user: u64, kind: u8| {
+        json!({ "user_id": user.to_string(), "channel_id": GENERAL.to_string(), "message_id": nth(1),
+        "emoji": { "name": "🔥" }, "type": kind, "burst_colors": ["#f0ca59", "#4c704f"] })
+    };
+    let reaction = |world: &World| world.window(GENERAL).get(nth(1)).unwrap().message.reactions[0].clone();
+    world.receive("MESSAGE_REACTION_ADD", event(FRIEND, 1));
+    world.receive("MESSAGE_REACTION_ADD", event(ME, 1));
+    world.receive("MESSAGE_REACTION_ADD", event(ME, 1));
+    let now = reaction(&world);
+    assert_eq!((now.count, now.counts().normal, now.counts().burst), (4, 2, 2));
+    assert!(now.me && now.me_burst && now.burst_colors.len() == 2);
+    world.receive("MESSAGE_REACTION_REMOVE", event(ME, 1));
+    let now = reaction(&world);
+    assert_eq!((now.count, now.me, now.me_burst), (3, true, false));
+
+    // Where they exist, and where they are paid for.
+    let item = world.window(GENERAL).get(nth(1)).unwrap().message.clone();
+    let plain = Message::default();
+    assert_eq!(world.state.super_reactions(key(GENERAL), &item), Some(Ok(())));
+    assert_eq!(world.state.super_reactions(key(GENERAL), &plain), None);
+    let mut official = World::with(Endpoints::discord(), ready());
+    assert_eq!(official.state.super_reactions(key(GENERAL), &plain), Some(Err(Locked::Nitro)));
+    official.state.instances[0].me.premium_type = Some(2);
+    assert_eq!(official.state.super_reactions(key(GENERAL), &plain), Some(Ok(())));
+}
+
+#[test]
+fn what_people_show_with_their_name() {
+    let mut start = ready();
+    let worn = json!({
+        "primary_guild": { "identity_guild_id": GUILD.to_string(), "identity_enabled": true, "tag": "RUST", "badge": "b1" },
+        "avatar_decoration_data": { "asset": "a_ring", "sku_id": "1" },
+        "collectibles": { "nameplate": { "asset": "nameplates/x/", "palette": "sky" } },
+    });
+    for (field, value) in worn.as_object().unwrap() {
+        start["users"][0][field] = value.clone();
+    }
+    start["guilds"][0]["properties"]["profile"] = json!({ "tag": "RUST", "badge": "b1" });
+    start["guilds"][0]["roles"][2]["colors"] =
+        json!({ "primary_color": 7, "secondary_color": 9, "tertiary_color": null });
+    start["merged_members"][0].as_array_mut().unwrap().push(json!({ "user_id": FRIEND.to_string(), "roles": ["21"],
+        "avatar_decoration_data": { "asset": "here" } }));
+    let world = World::with(server(), start);
+    let instance = world.state.instance(ONE).unwrap();
+    // As an old message tells her, without any of it.
+    let ana: User = serde_json::from_value(json!({ "id": FRIEND.to_string(), "username": "ana" })).unwrap();
+    let tag = instance.guild_tag(&ana).unwrap();
+    assert_eq!((tag.tag.as_str(), tag.name.as_deref(), tag.guild), ("RUST", Some("Rust FR"), key(GUILD)));
+    assert_eq!(instance.own_tags(), [tag]);
+    assert_eq!(instance.avatar_decoration(None, &ana).unwrap().asset, "a_ring");
+    assert_eq!(instance.avatar_decoration(Some(Snowflake(GUILD)), &ana).unwrap().asset, "here");
+    assert_eq!(instance.nameplate(Some(Snowflake(GUILD)), &ana).unwrap().palette, "sky");
+    let gradient = world.state.name_gradient(key(GENERAL), Snowflake(FRIEND)).unwrap();
+    assert_eq!((gradient.primary_color, gradient.secondary_color), (7, Some(9)));
+    assert_eq!(world.state.name_color(key(GENERAL), Snowflake(FRIEND)), Some(7));
+    assert!(instance.guild_tag(&instance.me).is_none() && instance.avatar_decoration(None, &instance.me).is_none());
 }

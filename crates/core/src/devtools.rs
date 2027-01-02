@@ -185,6 +185,8 @@ pub enum Reason {
     Private,
     /// Taken away until the end of a timeout.
     Timeout,
+    /// The rules were not accepted yet.
+    Pending,
     /// Nothing gives it.
     Nowhere,
 }
@@ -251,11 +253,19 @@ pub fn explain_permissions(state: &State, channel: Key, user: Snowflake) -> Vec<
     };
     let quiet = guild.members.get(&user).and_then(|m| m.communication_disabled_until.as_deref());
     let quiet = quiet.and_then(crate::clock::parse_iso).is_some_and(|until| until > crate::clock::now_ms());
+    let pending = guild.is_pending(user);
     all.iter_names()
         .map(|(name, p)| {
             let held = held.contains(p);
             let spared = Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY;
-            let reason = if quiet && !held && !spared.contains(p) { Reason::Timeout } else { decided(p) };
+            let taken = !held && !spared.contains(p);
+            let reason = if taken && quiet {
+                Reason::Timeout
+            } else if taken && pending {
+                Reason::Pending
+            } else {
+                decided(p)
+            };
             Explained { name, held, reason }
         })
         .collect()

@@ -1,6 +1,6 @@
 //! One role: how it looks, what it allows, who has it.
 
-use super::{is_official, permissions, roles::is_editable};
+use super::{is_official, permissions, role_colors, roles::is_editable};
 use crate::{
     bridge::follow,
     i18n::{Translate, manage as t},
@@ -35,7 +35,7 @@ use turbocord_ui::{
 };
 
 /// The colours Discord offers, light ones then dark ones.
-const COLORS: [u32; 20] = [
+pub(super) const COLORS: [u32; 20] = [
     0x1a_bc9c, 0x2e_cc71, 0x34_98db, 0x9b_59b6, 0xe9_1e63, 0xf1_c40f, 0xe6_7e22, 0xe7_4c3c, 0x95_a5a6, 0x60_7d8b,
     0x11_806a, 0x1f_8b4c, 0x20_6694, 0x71_368a, 0xad_1457, 0xc2_7c0e, 0xa8_4300, 0x99_2d22, 0x97_9c9f, 0x54_6e7a,
 ];
@@ -62,6 +62,8 @@ pub struct Editor {
     name: Entity<InputState>,
     hex: Entity<InputState>,
     rgb: u32,
+    /// The other colours, where there can be several.
+    pub(super) shades: role_colors::Shades,
     hoist: bool,
     mentionable: bool,
     /// `None` leaves what the server has.
@@ -73,12 +75,12 @@ pub struct Editor {
     _subscriptions: Vec<Subscription>,
 }
 
-fn hex(rgb: u32) -> String {
+pub(super) fn hex(rgb: u32) -> String {
     if rgb == 0 { String::new() } else { format!("#{rgb:06X}") }
 }
 
 /// `#RRGGBB` or `RRGGBB`; nothing at all is no colour.
-fn parse_hex(text: &str) -> Option<u32> {
+pub(super) fn parse_hex(text: &str) -> Option<u32> {
     let digits = text.trim().trim_start_matches('#');
     match digits.len() {
         0 => Some(0),
@@ -118,6 +120,7 @@ impl Editor {
             name,
             hex: code,
             rgb: known.color,
+            shades: role_colors::Shades::new(&known, window, cx),
             hoist: known.hoist,
             mentionable: known.mentionable,
             mark: None,
@@ -134,6 +137,15 @@ impl Editor {
         self.known.id
     }
 
+    pub(super) fn rgb(&self) -> u32 {
+        self.rgb
+    }
+
+    /// The name as it is being typed.
+    pub(super) fn title(&self, cx: &App) -> SharedString {
+        self.name.read(cx).value().clone()
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let id = self.known.id;
         let new = cx.core().read(|s| s.guild(self.guild).and_then(|g| g.role(id).cloned()));
@@ -142,6 +154,7 @@ impl Editor {
         {
             (self.rgb, self.hoist, self.mentionable) = (new.color, new.hoist, new.mentionable);
             (self.permissions, self.mark, self.known) = (new.permissions, None, new);
+            self.shades.reset(&self.known);
         }
         cx.notify();
     }
@@ -157,10 +170,12 @@ impl Editor {
                 (known.icon.is_some().then_some(None), known.unicode_emoji.is_some().then_some(None))
             }
         };
+        let (color, colors) = self.shades.change(known, self.rgb);
         let edit = RoleEdit {
             name: (known.id != self.guild.id && name != known.name).then_some(name),
             permissions: (self.permissions != known.permissions).then_some(self.permissions),
-            color: (self.rgb != known.color).then_some(self.rgb),
+            color,
+            colors,
             hoist: (self.hoist != known.hoist).then_some(self.hoist),
             mentionable: (self.mentionable != known.mentionable).then_some(self.mentionable),
             icon,
@@ -169,6 +184,7 @@ impl Editor {
         let changed = edit.name.is_some()
             || edit.permissions.is_some()
             || edit.color.is_some()
+            || edit.colors.is_some()
             || edit.hoist.is_some()
             || edit.mentionable.is_some()
             || edit.icon.is_some()
@@ -275,16 +291,19 @@ impl Editor {
         };
         let hoist = toggle("hoist", t::HOIST, self.hoist, |this, on| this.hoist = on, cx);
         let mention = toggle("mentionable", t::MENTIONABLE, self.mentionable, |this, on| this.mentionable = on, cx);
+        let shades = role_colors::row(self, self.guild, &self.known, locked, cx);
         vec![
             text_field("name", &self.name, cx.t(t::ROLE_NAME), cx).max_length(100).disabled(locked).into_any_element(),
             setting_group(
                 None,
-                [
-                    SettingRow::new(cx.t(t::ROLE_COLOR))
-                        .detail(cx.t(t::ROLE_COLOR_D))
-                        .control(colors)
-                        .below()
-                        .into_any_element(),
+                [SettingRow::new(cx.t(t::ROLE_COLOR))
+                    .detail(cx.t(t::ROLE_COLOR_D))
+                    .control(colors)
+                    .below()
+                    .into_any_element()]
+                .into_iter()
+                .chain(shades)
+                .chain([
                     SettingRow::new(cx.t(t::ROLE_ICON))
                         .detail(cx.t(t::ROLE_ICON_D))
                         .control(self.mark(locked, cx))
@@ -294,7 +313,7 @@ impl Editor {
                         .detail(cx.t(t::MENTIONABLE_D))
                         .control(mention)
                         .into_any_element(),
-                ],
+                ]),
                 cx,
             )
             .into_any_element(),
@@ -527,6 +546,8 @@ impl Drafted for Editor {
         self.hex.update(cx, |h, cx| h.set_value(hex(known.color), window, cx));
         (self.rgb, self.hoist, self.mentionable) = (known.color, known.hoist, known.mentionable);
         (self.permissions, self.mark) = (known.permissions, None);
+        self.shades.reset(&self.known);
+        self.shades.rewrite(window, cx);
         cx.notify();
     }
 }

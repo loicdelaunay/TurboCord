@@ -1,11 +1,15 @@
 //! The application: instances, their connections, and one method per action.
 
 mod actions;
+mod admin;
 mod call;
 mod instances;
+mod live;
 mod messages;
+mod people;
 mod places;
 mod read_all;
+pub(crate) mod scribe;
 mod shows;
 mod video;
 
@@ -13,6 +17,7 @@ pub use call::{Backends, CallMeasures};
 pub use instances::{LoginSession, LoginStep, QrStep};
 pub use messages::{Outgoing, Unfinished};
 pub use places::Forum;
+pub use scribe::Wanted;
 pub use video::{CODECS, CameraTest, SharedSounds, VideoFeed};
 
 use crate::{
@@ -29,6 +34,7 @@ use crate::{
 use instances::Link;
 use parking_lot::{Mutex, RwLock};
 use std::{
+    collections::BTreeSet,
     collections::HashMap,
     future::Future,
     path::PathBuf,
@@ -123,6 +129,9 @@ pub(crate) struct Inner {
     /// To the task that holds the call.
     calls: mpsc::UnboundedSender<call::Order>,
     live: Mutex<call::Live>,
+    clips: live::Clips,
+    /// What is said, for whoever writes it down.
+    scribe: scribe::Shared,
 }
 
 impl Drop for Inner {
@@ -189,6 +198,8 @@ impl Core {
             asking_devices: Arc::default(),
             calls,
             live: Mutex::default(),
+            clips: live::Clips::default(),
+            scribe: Arc::default(),
         }));
         core.0.rt.spawn(call::run(Arc::downgrade(&core.0), orders));
         core.0.start_tasks();
@@ -248,6 +259,16 @@ impl Core {
             let before = state.settings.clone();
             f(&mut state.settings);
             inner.tools.enable(state.settings.developer_mode);
+            // What is not wanted any more is not kept either.
+            let (was, now) = (&before.features, state.settings.features.clone());
+            let mut places = BTreeSet::new();
+            if was.keep_deleted && !now.keep_deleted {
+                places.extend(state.forget_ghosts());
+            }
+            if was.keep_edits && !now.keep_edits {
+                places.extend(state.forget_edits());
+            }
+            inner.changes.send(places.into_iter().map(Change::Messages), []);
             let ringing = before.notifications != state.settings.notifications;
             (before != state.settings, ringing || before.voice != state.settings.voice)
         };

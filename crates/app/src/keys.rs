@@ -56,6 +56,9 @@ actions!(
         LeaveMessages,
         // In the viewer.
         SavePicture,
+        // In the search of everything.
+        NextKind,
+        PreviousKind,
         // In a call, and for the next one.
         ToggleMicrophone,
         ToggleSound,
@@ -73,6 +76,8 @@ pub const COMPOSER: &str = "Composer";
 /// The list of messages, when it has the keyboard: its keys are letters, see
 /// `chat::Messages`.
 pub const MESSAGES: &str = "Messages";
+/// The search of everything.
+pub const FINDER: &str = "Finder";
 /// A picture over the window.
 pub const VIEWER: &str = "Viewer";
 
@@ -165,6 +170,9 @@ fn bindings() -> Vec<KeyBinding> {
     all.push(KeyBinding::new("shift-tab", FocusMessages, Some(&composer)));
     all.push(KeyBinding::new("pageup", ScrollUp, Some(&composer)));
     all.push(KeyBinding::new("pagedown", ScrollDown, Some(&composer)));
+    let finder = format!("{FINDER} > Input");
+    all.push(KeyBinding::new("tab", NextKind, Some(&finder)));
+    all.push(KeyBinding::new("shift-tab", PreviousKind, Some(&finder)));
     // Without this one, Escape would be the one of the whole window.
     all.push(KeyBinding::new("escape", LeaveMessages, Some(MESSAGES)));
     all.push(KeyBinding::new(command!("s"), SavePicture, Some(VIEWER)));

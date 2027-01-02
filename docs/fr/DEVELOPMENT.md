@@ -51,6 +51,7 @@ target/debug/examples/demo call 3180 amelie                   # appelle loic, ju
 target/debug/examples/demo answer 3180 amelie                 # répond à qui l'appelle, après quatre secondes
 target/debug/examples/demo talk 3180 lounge amelie:screen zoe:camera # quelqu'un partage un écran, une autre a une caméra
 target/debug/examples/demo bots 3200                          # des applications, voir plus bas
+target/debug/examples/demo live 3210 3180 table                # le soundboard et une conférence, voir plus bas
 ```
 
 TurboCord Server n'a pas de bots : `demo bots` se fait donc passer pour un serveur qui en a,
@@ -59,6 +60,10 @@ autocollants, chacun répondant par ce qu'il a reçu. Il garde tout en mémoire 
 les routes nécessaires à cet usage : modifier un message y échoue, par exemple. Il remplace
 aussi KLIPY et GIPHY quand `TURBOCORD_DEV_GIFS=http://127.0.0.1:3200` est défini, avec
 n'importe quel texte comme clé.
+
+`demo live` se place devant le serveur d'un autre port et ajoute ce que seul Discord a : un soundboard, et des
+conférences, qui sont les salons vocaux nommés à la fin. Les appels sont réels ; connectez-vous là et donnez
+son port à `talk`. Les tests des appels utilisent le même fichier, `crates/core/tests/calls/pretend.rs`.
 
 `demo talk` met des personnes dans un salon vocal (`lounge`, `table`, qui en accepte trois, ou
 `closed`), chacune avec une voix inventée : les anneaux, la page et le chiffrement se voient sans
@@ -319,6 +324,10 @@ qui réécrit tout le dossier. Cette fonctionnalité n'intègre la police de 15 
 l'exemple. Une icône que le kit Material utilise de lui-même et qui manque dans la liste ne
 dessine rien ; un test vérifie celles qu'il nomme.
 
+**Polices.** `crates/ui/assets/fonts` vient des paquets npm `@fontsource/<police>`, chacun décompressé dans
+`x/<police>/package`, et est écrit par `crates/ui/scripts/fonts.py . crates/ui/assets/fonts`, qui demande
+`fonttools` et `brotli`. Une police qui réserve son nom ne peut pas être réduite : elle reste dehors.
+
 **Traducteur.** `crates/translate/engine.wasm` est compilé depuis `crates/translate/engine` par
 `crates/translate/engine/build.sh` (il faut la cible `wasm32-unknown-unknown`) ; un test échoue
 si on l'a oublié. `packs.tsv` est écrit par `scripts/packs.py`, qui télécharge chaque modèle une
@@ -326,6 +335,14 @@ fois pour en prendre l'empreinte. Pour voir ce que dit et ce que coûte le tradu
 
 ```sh
 echo "Salut, ça va ?" | cargo run --release -p turbocord-translate --example measure -- /tmp/packs fr en
+```
+
+**Transcription.** `vendor/tinyasr` est une copie des sources au commit que nomme son README ; `packs.tsv` liste les
+modèles de ce même commit. Pour entendre un fichier, puis quelqu'un qui le dit dans un appel de la démo :
+
+```sh
+cargo run --release -p turbocord-speech --example hear -- /tmp/models mots.wav fr en
+cargo run -p turbocord --example demo -- talk 3080 lounge omar:say=mots.wav   # 16 kHz, un seul canal
 ```
 
 **Emojis.** `crates/ui/assets/emoji.tsv` contient les noms, les mots-clés et les codes courts en

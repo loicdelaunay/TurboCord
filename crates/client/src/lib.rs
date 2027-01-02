@@ -20,8 +20,8 @@ pub use cdn::Cdn;
 pub use endpoints::{Endpoints, Quirks};
 pub use error::{Error, FieldError, MfaChallenge, MfaMethod, Result};
 pub use gateway::{
-    CloseReason, Counters, DropReason, GatewayEvent, GatewayHandle, GatewayOptions, GuildSubscription, MemberRequest,
-    PresenceUpdate, Status, StreamRequest,
+    CloseReason, Counters, DropReason, Game, GatewayEvent, GatewayHandle, GatewayOptions, GuildSubscription,
+    MemberRequest, PresenceUpdate, Status, StreamRequest,
 };
 pub use inspect::{Direction, Inspector, Record};
 pub use rest::*;

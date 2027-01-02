@@ -10,7 +10,7 @@ use super::{
 use crate::{
     bridge::{Batch, Hub, follow},
     format,
-    i18n::{Translate, chat as t, common},
+    i18n::{Translate, chat as t, common, people},
     interactions, menus, plugins,
     shared::AppExt,
     shell::{Rows, with_composer_of},
@@ -24,10 +24,10 @@ use std::{
     time::Duration,
 };
 use turbocord_core::{
-    Change, ChatSettings, Key, PaneId, Snowflake,
+    Change, ChatSettings, EditsShown, Key, PaneId, Snowflake, State,
     state::{Item, LoadFailure},
 };
-use turbocord_model::{ChannelKind, MessageKind};
+use turbocord_model::{ChannelKind, MessageFlags, MessageKind};
 use turbocord_plugin_host::Target;
 use turbocord_ui::{
     Metrics, UiExt,
@@ -108,10 +108,17 @@ pub struct Messages {
     /// Messages of blocked people the user wanted to see.
     unfolded: HashSet<Snowflake>,
     wanted_chat: ChatSettings,
+    /// How the past of messages is shown, which changes their height.
+    past: (EditsShown, bool),
     /// What the heights were measured with.
     measured: Option<(Metrics, crate::i18n::Lang, f32)>,
     _subscriptions: [Subscription; 4],
     _translated: Option<Subscription>,
+    _transcribed: Option<Subscription>,
+}
+
+fn past(state: &State) -> (EditsShown, bool) {
+    (state.settings.features.edits_shown, state.settings.features.deletion_on_hover)
 }
 
 impl Messages {
@@ -157,9 +164,11 @@ impl Messages {
             focus,
             unfolded: HashSet::new(),
             wanted_chat: cx.core().read(|s| s.settings.chat.clone()),
+            past: cx.core().read(past),
             measured: None,
             _subscriptions: subscriptions,
             _translated: translate::shared(cx).map(|t| cx.subscribe(&t, Self::translated)),
+            _transcribed: crate::speech::shared(cx).map(|s| cx.subscribe(&s, Self::transcribed)),
         };
         this.refresh(cx);
         this
@@ -174,6 +183,11 @@ impl Messages {
             self.parsed.clear();
             self.rows.list.remeasure();
             return self.refresh(cx);
+        }
+        let now = cx.core().read(past);
+        if std::mem::replace(&mut self.past, now) != now {
+            self.rows.list.remeasure();
+            cx.notify();
         }
         if messages || batch.has(Change::Relationships) {
             self.refresh(cx);
@@ -222,10 +236,27 @@ impl Messages {
 
     /// The translation of a message came, or went away.
     fn translated(&mut self, _: Entity<translate::Translations>, changed: &translate::Changed, cx: &mut Context<Self>) {
-        if let translate::Changed::Message(channel, message) = changed {
-            let Some(index) = self.position(*message).filter(|_| self.channel == Some(*channel)) else { return };
-            self.rows.list.remeasure_items(index..index + 1);
+        match changed {
+            translate::Changed::Message(channel, message) => self.redraw(*channel, *message, cx),
+            translate::Changed::Packs => cx.notify(),
         }
+    }
+
+    fn transcribed(
+        &mut self,
+        _: Entity<crate::speech::Speech>,
+        changed: &crate::speech::Changed,
+        cx: &mut Context<Self>,
+    ) {
+        if let crate::speech::Changed::Message(channel, message) = changed {
+            self.redraw(*channel, *message, cx);
+        }
+    }
+
+    /// What is below a message changed, and its height with it.
+    fn redraw(&mut self, channel: Key, message: Snowflake, cx: &mut Context<Self>) {
+        let Some(index) = self.position(message).filter(|_| self.channel == Some(channel)) else { return };
+        self.rows.list.remeasure_items(index..index + 1);
         cx.notify();
     }
 
@@ -368,6 +399,7 @@ impl Messages {
             m.author.id == me
                 && written
                 && m.webhook_id.is_none()
+                && !m.flags.contains(MessageFlags::IS_VOICE_MESSAGE)
                 && r.item.deleted_at.is_none()
                 && !r.item.is_pending()
         };
@@ -391,7 +423,7 @@ impl Messages {
             let (Some(window), Some(instance)) = (s.messages(channel), s.instance(channel.instance)) else {
                 return Default::default();
             };
-            let mut lines = rows(window, |user| instance.is_blocked(user));
+            let mut lines = rows(window, |user| instance.is_silenced(user));
             for line in &mut lines {
                 line.folded &= !unfolded.contains(&line.item.message.id);
                 line.button = system::call_button(s, channel, &line.item.message).is_some();
@@ -559,6 +591,10 @@ impl Messages {
         let shows = |p: &&turbocord_core::Pane| p.active().location.channel() == Some(channel);
         let there: Vec<_> = core.read(|s| s.laid_out().filter(shows).map(|p| p.id).collect());
         let mine = self.desk.leads(pane, &there);
+        if crate::speech::is_automatic(cx) {
+            let messages = self.in_view.clone();
+            window.defer(cx, move |_, cx| crate::speech::on_screen(channel, &messages, cx));
+        }
         if let Some(translations) = translate::shared(cx)
             && translations.read(cx).follows(pane, channel)
         {
@@ -606,7 +642,7 @@ impl Messages {
         let day = line.day.map(|day| date_divider(format::date(lang, day), cx));
         let unread = line.unread.then(|| new_messages_divider(cx));
         let row = if line.folded {
-            self.folded(id, cx)
+            self.folded(id, line.item.message.author.id, cx)
         } else {
             let this = cx.weak_entity();
             let multiple = line.item.message.poll.as_ref().is_some_and(|p| p.allow_multiselect);
@@ -632,7 +668,9 @@ impl Messages {
         };
         let last = index + 1 == self.rows.len();
         // Only what is in view gets a place.
-        let watched = translate::shared(cx).is_some_and(|t| t.read(cx).is_automatic(channel)).then(|| {
+        let wanted =
+            crate::speech::is_automatic(cx) || translate::shared(cx).is_some_and(|t| t.read(cx).is_automatic(channel));
+        let watched = wanted.then(|| {
             let this = cx.entity();
             let seen = move |_, _: &mut Window, cx: &mut App| this.update(cx, |this, _| this.in_view.push(id));
             canvas(seen, |_, (), _, _| ()).absolute().size_0()
@@ -687,10 +725,15 @@ impl Messages {
             .into_any_element()
     }
 
-    fn folded(&self, id: Snowflake, cx: &Context<Self>) -> AnyElement {
+    fn folded(&self, id: Snowflake, author: Snowflake, cx: &Context<Self>) -> AnyElement {
         let m = cx.ui().metrics();
+        let blocked = self.channel.is_some_and(|channel| {
+            cx.core().read(|s| s.instance(channel.instance).is_some_and(|i| i.is_blocked(author)))
+        });
+        let text = if blocked { t::BLOCKED } else { people::IGNORED_ONE };
         div()
             .id(("folded", id.0))
+            .debug_selector(move || format!("folded-{id}"))
             .role(Role::Button)
             .flex()
             .items_center()
@@ -701,7 +744,7 @@ impl Messages {
             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
             .cursor_pointer()
             .child(icon(Glyph::VisibilityOff, px(m.icon_small)))
-            .child(cx.t(t::BLOCKED))
+            .child(cx.t(text))
             .child(div().text_color(color(ColorRole::PRIMARY)).child(cx.t(t::SHOW)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.unfolded.insert(id);

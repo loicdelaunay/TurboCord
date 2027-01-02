@@ -5,6 +5,7 @@ use crate::{
     i18n::{Translate, menus as t, shell},
     overlay, settings,
     shared::{AppExt, act, copy},
+    shell::user_panel,
 };
 use gpui_kit::{App, Pixels, Point, Window};
 use turbocord_core::InstanceId;
@@ -45,6 +46,11 @@ fn entries(instance: InstanceId, cx: &App) -> Vec<MenuEntry> {
             })
             .icon(Glyph::Close),
         );
+    }
+    // Also where its button has no room, or was turned off.
+    if let Some(shown) = cx.core().read(|s| user_panel::shows_game(s, instance)) {
+        let change = move |_: &mut Window, cx: &mut App| user_panel::show_game(instance, !shown, cx);
+        entries.push(MenuEntry::new(cx.t(shell::GAME), change).checked(shown).separated());
     }
     entries.push(
         MenuEntry::new(cx.t(t::COPY_USERNAME), move |_, cx| copy(username.clone(), cx)).icon(Glyph::Copy).separated(),

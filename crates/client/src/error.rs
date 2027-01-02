@@ -58,6 +58,8 @@ pub enum Error {
     InvalidToken,
     #[error("not a PNG, JPEG, GIF or WebP image")]
     InvalidImage,
+    #[error("not an MP3 or OGG sound")]
+    InvalidSound,
     #[error("this instance does not offer this")]
     Unsupported,
 }

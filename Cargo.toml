@@ -20,6 +20,8 @@ turbocord-audio = { path = "crates/audio" }
 turbocord-video = { path = "crates/video" }
 turbocord-core = { path = "crates/core" }
 turbocord-server = { path = "crates/server" }
+turbocord-packs = { path = "crates/packs" }
+turbocord-speech = { path = "crates/speech" }
 turbocord-plugin-host = { path = "crates/plugin-host" }
 turbocord-translate = { path = "crates/translate" }
 turbocord-update = { path = "crates/update" }
@@ -46,6 +48,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 # Pinned on purpose: gpui-kit-material is pre-stable and must match its Kit.
 gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "x11"] }
 gpui-kit-material = { version = "=0.7.0", default-features = false, features = ["full"] }
+# The page of Discord, where it asks for a captcha. Goes with the Kit too.
+gpui-webview = { version = "=1.2.0", default-features = false, features = ["gpui-pre"] }
 gpui-material-symbols = { version = "0.6", default-features = false, features = ["gpui-kit"] }
 
 # Until a release newer than 0.2.1: see vendor/davey/README.md.
@@ -80,6 +84,15 @@ panic = "abort"
 # docs/VOICE.md. The crates of the Fourier transform count as much as the others.
 [profile.release.package]
 opusic-sys.opt-level = 2
+# Thirty pictures a second, when what is behind us is blurred.
+rten.opt-level = 3
+rten-base.opt-level = 3
+rten-gemm.opt-level = 3
+rten-simd.opt-level = 3
+rten-tensor.opt-level = 3
+rten-vecmath.opt-level = 3
+# What is said has to be written faster than it is said.
+tinyasr.opt-level = 3
 neteq.opt-level = 2
 sonora.opt-level = 2
 sonora-aec3.opt-level = 2
@@ -97,5 +110,5 @@ turbocord-audio.opt-level = 2
 # And its pictures: making them smaller takes three times less.
 fast_image_resize.opt-level = 2
 moq-video.opt-level = 2
-turbocord-video.opt-level = 2
+turbocord-video.opt-level = 3
 yuv.opt-level = 2

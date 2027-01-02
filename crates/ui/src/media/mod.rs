@@ -199,6 +199,11 @@ impl Media {
         });
     }
 
+    /// When animated images move, as the application chose.
+    pub fn animate(cx: &App) -> Animate {
+        cx.global::<Self>().animate
+    }
+
     pub fn set_animate(animate: Animate, cx: &mut App) {
         cx.global_mut::<Self>().animate = animate;
         cx.refresh_windows();

@@ -28,6 +28,7 @@ use turbocord_model::{
 const QUEUE: usize = 256;
 const MAX_MEMBER_REQUESTS: usize = 64;
 const MAX_STREAM_REQUESTS: usize = 32;
+const MAX_GUILD_REQUESTS: usize = 64;
 
 #[derive(Clone, Debug)]
 pub enum GatewayEvent {
@@ -97,6 +98,17 @@ pub struct PresenceUpdate {
     /// When the user left the computer, in Unix milliseconds. Mobile
     /// notifications are only sent for people who are away.
     pub idle_since: Option<u64>,
+    pub game: Option<Game>,
+}
+
+/// What is being played, for the others to see.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Game {
+    pub name: String,
+    /// Its number at Discord, which gives it its picture.
+    pub application: Option<Snowflake>,
+    /// Since when, in Unix milliseconds.
+    pub since: u64,
 }
 
 impl PresenceUpdate {
@@ -114,6 +126,13 @@ impl PresenceUpdate {
                 }
                 activity
             })
+            .chain(self.game.iter().map(|game| {
+                let mut activity = json!({ "name": game.name, "type": 0, "timestamps": { "start": game.since } });
+                if let Some(application) = game.application {
+                    activity["application_id"] = json!(application);
+                }
+                activity
+            }))
             .collect();
         json!({
             "status": self.status,
@@ -216,6 +235,8 @@ struct Outbox {
     voice: Option<UpdateVoiceState>,
     /// About shared screens, in order. Only of the current session.
     streams: VecDeque<(Opcode, Value)>,
+    /// About guilds. Only of the current session too.
+    guilds: VecDeque<(Opcode, Value)>,
     /// Replaces the current one from the next connection on.
     token: Option<Token>,
     poked: bool,
@@ -330,6 +351,30 @@ impl GatewayHandle {
                 out.streams.pop_front();
             }
             out.streams.push_back(request.message());
+        });
+    }
+
+    /// Asks for the statuses of the voice channels of a guild, which come as [`Event::ChannelInfo`].
+    /// Forgotten with the session.
+    pub fn request_statuses(&self, guild: Snowflake) {
+        self.ask(Opcode::RequestChannelInfo, json!({ "guild_id": guild, "fields": ["status"] }));
+    }
+
+    /// Asks for the soundboards of some guilds: one [`Event::SoundboardSounds`] for each. Forgotten
+    /// with the session.
+    pub fn request_sounds(&self, guilds: &[Snowflake]) {
+        // Far from what a message may weigh.
+        for guilds in guilds.chunks(100) {
+            self.ask(Opcode::RequestSoundboardSounds, json!({ "guild_ids": guilds }));
+        }
+    }
+
+    fn ask(&self, op: Opcode, data: Value) {
+        self.change(|out| {
+            if out.guilds.len() == MAX_GUILD_REQUESTS {
+                out.guilds.pop_front();
+            }
+            out.guilds.push_back((op, data));
         });
     }
 

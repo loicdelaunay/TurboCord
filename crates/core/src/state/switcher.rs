@@ -1,12 +1,12 @@
 //! Finding things by name: the quick switcher, and what the composer suggests.
 
-use super::{Badge, Instance, Locked, State};
+use super::{Badge, Instance, Item, Locked, State};
 use crate::{
     composer::{Query, QueryKind},
     fuzzy::Matcher,
     tabs::Location,
 };
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 use turbocord_model::{Channel, ChannelKind, Emoji, Key, Permissions, RelationshipKind, Snowflake};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,6 +27,28 @@ pub struct Found {
     /// The guild of a channel, or its category in a guild that is known.
     pub context: Option<String>,
     pub badge: Badge,
+    /// The last thing written there, to sort by.
+    pub last: Option<Snowflake>,
+}
+
+/// What to look for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Sought {
+    #[default]
+    Everything,
+    Channels,
+    People,
+    Guilds,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Order {
+    /// What looks the most like what is typed, and calls us.
+    #[default]
+    Best,
+    /// Where something was written last.
+    Recent,
+    Name,
 }
 
 /// A possible result, whose texts are only copied when it is among the best.
@@ -37,6 +59,7 @@ struct Candidate<'a> {
     name: Cow<'a, str>,
     context: Option<&'a str>,
     badge: Badge,
+    last: Option<Snowflake>,
 }
 
 /// Something to insert in a message.
@@ -58,19 +81,39 @@ impl State {
     /// Searches every instance. A first character restricts the search as in
     /// Discord: `@` people, `#` text channels, `!` voice channels, `*` guilds.
     pub fn quick_switch(&self, input: &str, limit: usize) -> Vec<Found> {
+        self.find(input, Sought::Everything, Order::Best, limit)
+    }
+
+    /// The same, for one kind of things and in another order.
+    pub fn find(&self, input: &str, sought: Sought, order: Order, limit: usize) -> Vec<Found> {
         let input = input.trim();
-        let prefix = input.chars().next().filter(|c| "@#!*".contains(*c));
-        let query = prefix.map_or(input, |c| input[c.len_utf8()..].trim_start());
-        if query.is_empty() && prefix.is_none() {
-            return self.suggestions(limit);
-        }
+        let prefix = input.char_indices().next().filter(|(_, c)| "@#!*".contains(*c));
+        let query = prefix.map_or(input, |(_, c)| input[c.len_utf8()..].trim_start());
+        let wanted = match (prefix, sought) {
+            (Some((_, c)), _) => &input[..c.len_utf8()],
+            (None, Sought::Everything) if query.is_empty() => {
+                let mut found = self.suggestions(if order == Order::Best { limit } else { limit * 4 });
+                arrange(&mut found, order);
+                found.truncate(limit);
+                return found;
+            }
+            (None, Sought::Everything) => "@#!*",
+            (None, Sought::Channels) => "#!",
+            (None, Sought::People) => "@",
+            (None, Sought::Guilds) => "*",
+        };
         let mut matcher = Matcher::new(query);
         let mut found = Vec::new();
         for instance in &self.instances {
-            search_instance(instance, prefix, &mut matcher, &mut found);
+            search_instance(instance, wanted, &mut matcher, &mut found);
         }
         found.sort_unstable_by(|a, b| {
-            b.score.cmp(&a.score).then_with(|| a.name.cmp(&b.name)).then_with(|| a.key.cmp(&b.key))
+            let asked = match order {
+                Order::Best => b.score.cmp(&a.score),
+                Order::Recent => b.last.cmp(&a.last),
+                Order::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            };
+            asked.then_with(|| a.name.cmp(&b.name)).then_with(|| a.key.cmp(&b.key))
         });
         found.truncate(limit);
         let copy = |c: Candidate| Found {
@@ -79,6 +122,7 @@ impl State {
             name: c.name.into_owned(),
             context: c.context.map(str::to_owned),
             badge: c.badge,
+            last: c.last,
         };
         found.into_iter().map(copy).collect()
     }
@@ -111,7 +155,30 @@ impl State {
             name: self.channel_name(key),
             context: instance.guild_of(key.id).map(|g| g.info.name.clone()),
             badge: instance.channel_badge(key.id),
+            last: channel.last_message_id,
         })
+    }
+
+    /// Messages in memory where every word is written, the last ones first. Servers know many more.
+    pub fn known_messages(&self, words: &str, limit: usize) -> Vec<(Key, Arc<Item>)> {
+        let words: Vec<_> = words.split_whitespace().map(str::to_lowercase).collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let windows = self.instances.iter().flat_map(|i| {
+            i.windows.iter().flat_map(|(channel, window)| window.iter().map(|item| (i.key(*channel), item)))
+        });
+        let mut found = BTreeMap::new();
+        for (channel, item) in windows.chain(self.recent.iter()) {
+            if item.is_pending() || item.deleted_at.is_some() {
+                continue;
+            }
+            let text = item.message.content.to_lowercase();
+            if words.iter().all(|word| text.contains(word)) {
+                found.insert((item.message.id, channel), item);
+            }
+        }
+        found.into_iter().rev().take(limit).map(|((_, channel), item)| (channel, item.clone())).collect()
     }
 
     /// Suggests how to finish the word under the cursor. Commands are not in the
@@ -131,14 +198,31 @@ impl State {
     }
 }
 
-fn search_instance<'a>(instance: &'a Instance, prefix: Option<char>, m: &mut Matcher, out: &mut Vec<Candidate<'a>>) {
-    let any = |p: char| prefix.is_none() || prefix == Some(p);
-    let mut push = |key, kind, name: Cow<'a, str>, context: Option<&'a str>, badge: Badge, score: i32| {
+fn arrange(found: &mut [Found], order: Order) {
+    match order {
+        Order::Best => {}
+        Order::Recent => found.sort_by_key(|f| std::cmp::Reverse(f.last)),
+        Order::Name => found.sort_by_key(|f| f.name.to_lowercase()),
+    }
+}
+
+/// `wanted`: people are `@`, text channels `#`, voice channels `!`, guilds `*`.
+fn search_instance<'a>(instance: &'a Instance, wanted: &str, m: &mut Matcher, out: &mut Vec<Candidate<'a>>) {
+    let any = |kind: char| wanted.contains(kind);
+    let mut push = |key: Key, kind, name: Cow<'a, str>, context: Option<&'a str>, badge: Badge, score: i32| {
+        let last = match kind {
+            FoundKind::Channel(_) => instance.channel(key.id).and_then(|c| c.last_message_id),
+            FoundKind::Guild => {
+                instance.guilds.get(&key.id).and_then(|g| g.channels.values().filter_map(|c| c.last_message_id).max())
+            }
+            FoundKind::User => None,
+        };
         let bonus = if badge.mentions > 0 { 12 } else { i32::from(badge.unread) * 4 };
-        out.push(Candidate { score: score + bonus, key, kind, name, context, badge });
+        out.push(Candidate { score: score + bonus, key, kind, name, context, badge, last });
     };
     if any('*') {
-        for guild in instance.guilds.values() {
+        // One that is unavailable has no name.
+        for guild in instance.guilds.values().filter(|g| !g.info.name.is_empty()) {
             if let Some(score) = m.score(&guild.info.name) {
                 push(
                     instance.key(guild.info.id),

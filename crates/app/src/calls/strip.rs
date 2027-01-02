@@ -38,6 +38,13 @@ impl Strip {
     }
 }
 
+impl Strip {
+    /// Whether it says anything.
+    pub fn is_shown(&self) -> bool {
+        self.shown.0.is_some() || self.shown.1
+    }
+}
+
 impl Render for Strip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Again: the language may be another one.

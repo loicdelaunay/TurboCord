@@ -127,6 +127,28 @@ impl Show {
     }
 }
 
+/// One picture of a video, as it is shown or as it will be: for that, it is received for a moment.
+pub async fn still(video: VideoId, size: (u32, u32), cx: &mut AsyncApp) -> Option<Arc<RenderImage>> {
+    let show = cx.update(|cx| Show::of(video, cx));
+    for _ in 0..20 {
+        let picture = show.update(cx, |show, cx| {
+            // A place that nobody paints: it is forgotten after a while, unless asked for again.
+            show.places.insert(cx.entity_id(), (size, None));
+            show.settle(cx);
+            show.picture.clone()
+        });
+        if picture.is_some() {
+            show.update(cx, |show, cx| {
+                show.places.remove(&cx.entity_id());
+                show.settle(cx);
+            });
+            return picture;
+        }
+        cx.background_executor().timer(Duration::from_millis(250)).await;
+    }
+    None
+}
+
 /// How many videos are received for the window.
 #[cfg(test)]
 pub fn received(cx: &App) -> usize {

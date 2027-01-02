@@ -25,6 +25,7 @@ macro_rules! forward {
         )+ }
     };
 }
+pub(super) use forward;
 
 forward! {
     // ---- Messages ----
@@ -258,7 +259,7 @@ impl Core {
         self.request(instance, move |rest| async move { rest.edit_profile(&edit).await }).await
     }
 
-    /// Who may write to us and ask to be our friend.
+    /// Who may write to us and ask to be our friend, and whether they see what we play.
     pub async fn edit_privacy(&self, instance: InstanceId, edit: SettingsEdit) -> Result<()> {
         let sent = edit.clone();
         self.request(instance, move |rest| async move { rest.edit_settings(&sent).await }).await?;
@@ -267,10 +268,13 @@ impl Core {
                 restricted_guilds: edit.restricted_guilds,
                 default_guilds_restricted: edit.default_guilds_restricted,
                 friend_source_flags: edit.friend_source_flags,
+                show_current_game: edit.show_current_game,
                 ..Default::default()
             };
             patch.apply(&mut instance.account);
         }
+        // What we play may be hidden from now on, or shown again.
+        self.0.show_status(instance);
         self.0.changes.send([Change::Instances], []);
         Ok(())
     }

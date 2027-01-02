@@ -1,0 +1,47 @@
+name: Windows build to try
+
+# A program to try on Windows a few minutes after a change, started there first. It is slower and
+# larger than what a release holds, which release.yml builds from the sources alone.
+on:
+  push:
+    branches: ["claude/**"]
+    paths-ignore: ["docs/**", "**.md"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target $env:TARGET && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - run: cargo build --release --locked -p turbocord --target $env:TARGET
+      - run: packaging/windows/package.ps1 "target/$env:TARGET/release/turbocord.exe" try dist
+      - name: Start it
+        run: packaging/windows/try.ps1 dist try pictures
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-try
+          path: |
+            dist/*.zip
+            pictures/*
+          retention-days: 7
+          compression-level: 0

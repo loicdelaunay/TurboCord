@@ -148,9 +148,18 @@ Fait dans `turbocord_video`, `client::voice`, `server::voice` et `core::shows`, 
 | | Écran | Caméra |
 |---|---|---|
 | Notre serveur | Ce que décide son propriétaire, dit dans `READY` par `video_limits {width, height, framerate, bitrate}` ; sans cela 1920×1080, 30 par seconde, 4 Mb/s | Pareil, au plus 1280×720, 30 par seconde, 2,5 Mb/s |
-| Discord officiel | 1280×720, 30 par seconde, 2,5 Mb/s, quels que soient le compte et le serveur | Pareil |
+| Discord officiel | Ce qui a été payé, voir plus bas : de 1280×720, 30 par seconde, 2,5 Mb/s, à 2560×1440, 60 par seconde, 12 Mb/s | 1280×720, 30 par seconde, 2,5 Mb/s |
 
-Pour Discord, la taille est celle que son aide donne à tout le monde (« [all users can stream up to 720p/30fps](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share) »), et ce que sa documentation pour développeurs appelle la pleine qualité d'une caméra. Nous n'y avons trouvé aucun débit : 2,5 Mb/s est notre choix, suffisant pour cette taille. Au-delà, c'est ce que Discord vend, avec un abonnement ou un serveur boosté. Nous ne savons pas avec certitude qui a droit à quoi : personne ne se voit donc proposer plus, pas même ceux qui ont payé. La permission est `STREAM`, pour les écrans comme pour les caméras ; les appels privés n'en ont pas.
+Pour Discord, la taille est celle que son aide donne à tout le monde (« [all users can stream up to 720p/30fps](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share) »), et ce que sa documentation pour développeurs appelle la pleine qualité d'une caméra. Nous n'y avons trouvé aucun débit : ceux d'ici sont notre choix, suffisants pour chaque taille. Au-delà, c'est ce que Discord vend, et cela ne vient qu'avec ce qui a été payé pour le compte (`premium_type`) ou pour le serveur de l'appel (`premium_tier`), le meilleur des deux :
+
+| | Écran |
+|---|---|
+| Rien, ou Nitro Basic | 720p, 30 par seconde |
+| Serveur de niveau 1 | 720p, 60 par seconde |
+| Serveur de niveau 2 ou 3, Nitro Classic | 1080p, 60 par seconde |
+| Nitro | 1440p, 60 par seconde |
+
+Seule la première ligne vient de l'aide de Discord. Les boosts sont tels que les citent des membres de son forum, et Nitro parle de « HD video streaming » sans nombre : 1440p est une estimation prudente. La permission est `STREAM`, pour les écrans comme pour les caméras ; les appels privés n'en ont pas.
 
 ### Les partages
 
@@ -345,7 +354,7 @@ Les tests tournent en boucle locale, avec le vrai serveur, deux `Core` ou plus, 
 6. **Regarder.** H.264 dans un volet, image complète après une perte, rien de reçu quand c'est caché. *Terminé quand* les images d'un fichier enregistré correspondent à 0 et 2 % de pertes, et qu'une vidéo abîmée n'arrête que son propre volet. **Fait** : dans `crates/server/tests/server/video.rs`, notre client et notre serveur transportent un clip, des caméras et des écrans, avec des pertes, des lignes étroites, des tunnels et des spectateurs en retard ; `crates/video/tests/video` abîme ce que lit un vrai décodeur ; `crates/core/tests/calls/shows.rs` cache un partage, le montre de nouveau, et redémarre le serveur pendant ce temps.
 7. **Envoyer l'écran**, puis son audio. *Terminé quand* un écran virtuel arrive et que le débit suit la liaison simulée. **Fait**, et essayé à la main entre deux fenêtres : un écran, puis une fenêtre de X11 ; son audio, joué par un PulseAudio et entendu depuis un autre ; le serveur redémarré pendant ce temps ; la fenêtre fermée, et le partage arrêté depuis l'icône près de l'horloge ; une ligne à 0,5 Mb/s, puis à 0,2. À 0,2, voix comprises, l'image du spectateur est restée figée tant que cela durait, et celui qui partageait était averti que la connexion était lente ; le spectateur, lui, n'en a rien su.
 8. **Caméra.** Deux qualités, une grille. *Terminé quand* chaque spectateur ne reçoit que la qualité demandée. **Fait** : une petite tuile prend la petite qualité, et la meilleure n'est alors même pas encodée. Essayé avec des caméras inventées et avec une fenêtre prise pour une caméra, jamais avec une vraie.
-9. **Plus tard.** Salons de scène, AV1, texture YUV dans GPUI, dire à un spectateur que le réseau est trop lent, répondre à un appel caméra allumée.
+9. **Plus tard.** AV1, texture YUV dans GPUI, dire à un spectateur que le réseau est trop lent, répondre à un appel caméra allumée.
 
 ## À essayer par le propriétaire du projet
 

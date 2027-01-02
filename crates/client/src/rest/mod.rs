@@ -1,10 +1,12 @@
 //! The REST API of one instance.
 
+mod admin;
 mod channels;
 mod guilds;
 mod instance;
 mod interactions;
 mod limits;
+mod live;
 mod members;
 mod messages;
 mod misc;
@@ -12,6 +14,7 @@ mod security;
 mod upload;
 mod users;
 
+pub use admin::{AutoModRuleEdit, GuildFigures, OnboardingAnswers, OnboardingEdit, TemplateEdit, VerificationEdit};
 pub use channels::{ArchivedThreads, ChannelEdit, ChannelPosition, ForumPost, NewThread, ThreadList, ThreadQuery};
 pub use guilds::{
     AuditQuery, Directory, EmojiEdit, GuildEdit, ListedGuild, NewInvite, RoleEdit, ScheduledEventEdit, StickerEdit,
@@ -19,16 +22,17 @@ pub use guilds::{
 };
 pub use instance::{InstanceInfo, InstanceInvite, NewInstanceInvite, Registration};
 pub use interactions::{AppCommand, AppCommandIndex, Application, CommandOption, InteractionContext, OptionValue};
+pub use live::{SoundData, SoundEdit};
 pub use members::{MemberEdit, MemberOrder, MemberPage, MemberQuery, OwnMemberEdit};
 pub use messages::{
     AllowedMentions, KeptAttachment, MessageEdit, NewMessage, NewPoll, Page, SearchQuery, SearchResults,
 };
-pub use misc::{Gif, GifCategory, GifTrends, ImageData};
+pub use misc::{DetectableGame, Executable, Gif, GifCategory, GifTrends, ImageData};
 pub use security::{AccountSession, BackupCode, SessionClient};
 pub use turbocord_model::{
     AuditEntry, AuditLog, CustomStatus, GuildFolder, ScheduledEvent, UserSettings, Webhook, gateway::Choice,
 };
-pub use upload::{Progress, Upload, UploadSource};
+pub use upload::{Progress, Upload, UploadSource, VoiceInfo};
 pub use users::{
     AccountEdit, ChannelNotificationEdit, ConnectedAccount, MuteConfig, MutualGuild, NotificationEdit, Profile,
     ProfileBadge, ProfileEdit, ProfileMetadata, SettingsEdit,

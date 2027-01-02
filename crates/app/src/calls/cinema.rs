@@ -1,6 +1,6 @@
 //! A video in the whole window, or on the whole screen.
 
-use super::{Strip, show::Screen, stream, video as words};
+use super::{Strip, mini, show::Screen, stream, video as words};
 use crate::{
     bridge::follow,
     i18n::{Translate, video as t},
@@ -82,7 +82,7 @@ pub fn open(video: VideoId, window: &mut Window, cx: &mut App) {
 }
 
 /// Whether the video is still there to be shown.
-fn goes_on(state: &State, video: VideoId) -> bool {
+pub fn goes_on(state: &State, video: VideoId) -> bool {
     let me = state.instance(video.person.instance).is_some_and(|i| i.me.id == video.person.id);
     let videos = &state.videos;
     match (me, video.screen) {
@@ -164,6 +164,10 @@ impl Render for Cinema {
                         .map(|n| div().flex_none().type_scale(Type::Small).child(stream::viewers(n, lang))),
                 )
                 .children((video.screen && !ours).then(|| stream::volume_slider(video.person, 110.0, cx)))
+                .child(IconBtn::new("small", Glyph::OpenNew, cx.t(t::SMALL)).on_click(move |_, window, cx| {
+                    mini::open(Some(video), cx);
+                    overlay::close(window, cx);
+                }))
                 .child(
                     IconBtn::new("full", glyph, cx.t(label))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_full(window, cx))),

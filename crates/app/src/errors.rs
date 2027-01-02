@@ -46,6 +46,7 @@ fn of_client(error: &client::Error, lang: Lang) -> SharedString {
         E::NotCompatible => t::NOT_COMPATIBLE,
         E::InvalidToken => t::INVALID_TOKEN,
         E::InvalidImage => t::INVALID_IMAGE,
+        E::InvalidSound => crate::i18n::live::NOT_A_SOUND,
         E::Unsupported => t::UNSUPPORTED,
     };
     text.get(lang).into()
@@ -63,6 +64,8 @@ fn api(error: &client::Error, status: u16, message: &str, lang: Lang) -> SharedS
         (40011, _) => t::OWNS_GUILDS.get(lang).into(),
         (50007, _) => t::NO_MESSAGES.get(lang).into(),
         (50009, _) => t::NOT_VERIFIED.get(lang).into(),
+        (50020, _) => crate::i18n::admin::VANITY_TAKEN.get(lang).into(),
+        (10057, _) => crate::i18n::admin::WRONG_TEMPLATE.get(lang).into(),
         (30001..=30099, _) => t::TOO_MANY.get(lang).into(),
         // A channel, or a message.
         (10003 | 10008, _) | (0, 404) => t::NOT_FOUND.get(lang).into(),
@@ -90,6 +93,10 @@ pub fn field(error: &client::FieldError, lang: Lang) -> SharedString {
 pub fn login(error: &Error, lang: Lang) -> SharedString {
     match error {
         Error::Client(client::Error::Captcha) => t::CAPTCHA.get(lang).into(),
+        // Nobody is there yet to have rights or not.
+        Error::Client(e @ client::Error::Api { status: 403, .. }) if e.api_code() == 0 => {
+            t::LOGIN_REFUSED.get(lang).into()
+        }
         _ => describe(error, lang),
     }
 }
@@ -117,5 +124,8 @@ mod tests {
         assert_eq!(describe(&api_error(404, gone), Lang::French), t::NOT_FOUND.fr);
         assert_eq!(describe(&api_error(503, serde_json::json!({})), Lang::English), t::SERVER_DOWN.en);
         assert_eq!(login(&Error::Client(client::Error::Captcha), Lang::English), t::CAPTCHA.en);
+        let blocked = api_error(403, serde_json::json!({}));
+        assert_eq!(describe(&blocked, Lang::English), t::FORBIDDEN.en);
+        assert_eq!(login(&blocked, Lang::English), t::LOGIN_REFUSED.en);
     }
 }

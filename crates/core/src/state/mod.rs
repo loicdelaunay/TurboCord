@@ -1,11 +1,14 @@
 //! Everything the interface displays, for every instance.
 
 mod apply;
+mod arrival;
 mod badge;
 mod call;
 mod expressions;
+mod live;
 mod members;
 mod names;
+mod people;
 mod reading;
 mod ringing;
 mod switcher;
@@ -16,18 +19,20 @@ mod window;
 #[cfg(test)]
 mod tests;
 
+pub use arrival::Waiting;
 pub use badge::{Badge, ChannelSettings, Notification, NotificationKind};
 pub use call::{Call, CallEnd, CallStatus, InCall, Sound};
 pub use expressions::{ExpressionRules, Locked};
+pub use live::{MAX_STAGE_TOPIC, MAX_STATUS, NoSoundboard, Part, Stage};
 pub use members::{MemberList, MemberRow};
+pub use people::GuildTag;
 pub(crate) use reading::Reading;
 pub use ringing::{Incoming, PrivateCall};
-pub use switcher::{Completion, Found, FoundKind};
+pub use switcher::{Completion, Found, FoundKind, Order, Sought};
 pub use tree::{ChannelRow, Conversation, Friend, FriendList, PostOrder, RailItem, RailView, RowKind, SlowMode};
 pub use video::{Sent, Share, ShareSound, VideoEnd, VideoId, VideoStatus, Videos, Watched};
 pub use window::{
-    Delivery, Edit, Item, LoadFailure, Loading, MAX_GHOSTS, MAX_MESSAGES, MAX_RECENT, PAGE, SendFailure, Transfer,
-    Window,
+    Delivery, Edit, Item, LoadFailure, Loading, MAX_MESSAGES, MAX_RECENT, PAGE, SendFailure, Transfer, Window,
 };
 
 pub(crate) use apply::{Fx, History, Prepared, Work};
@@ -45,8 +50,8 @@ use std::{
 };
 use turbocord_client::{CloseReason, DropReason, UserSettings};
 use turbocord_model::{
-    Channel, ChannelKind, ForumTag, Guild, GuildNotificationSettings, InstanceId, Key, Member, Permissions, Presence,
-    ReadState, Relationship, RelationshipKind, Snowflake, User, VoiceState,
+    Channel, ChannelKind, ForumTag, Guild, GuildNotificationSettings, InstanceId, JoinRequest, Key, Member,
+    Permissions, Presence, ReadState, Relationship, RelationshipKind, Snowflake, SoundboardSound, User, VoiceState,
     gateway::{Session, VideoLimits},
 };
 use window::{Ghosts, Recent};
@@ -100,6 +105,8 @@ pub struct Instance {
     pub sessions: Vec<Session>,
     /// What the server lets people show, when it says so: see [`Self::video_limits`].
     pub(crate) video_limits: Option<VideoLimits>,
+    /// The sounds of the soundboard that everybody has. `None` until asked, empty without a soundboard.
+    pub sounds: Option<Vec<SoundboardSound>>,
     pub(crate) windows: HashMap<Snowflake, Window>,
     pub(crate) typing: HashMap<Snowflake, Vec<Typist>>,
     /// Guilds as `READY` listed them, until its supplement refers to them.
@@ -129,6 +136,8 @@ pub struct GuildState {
     pub voice: HashMap<Snowflake, VoiceState>,
     /// Threads we take part in.
     pub(crate) followed: HashSet<Snowflake>,
+    /// What became of our answers to its rules, if it has some.
+    pub(crate) join_request: Option<JoinRequest>,
     pub badge: Badge,
 }
 
@@ -152,6 +161,7 @@ impl Instance {
             account: UserSettings::default(),
             sessions: Vec::new(),
             video_limits: None,
+            sounds: None,
             windows: HashMap::new(),
             typing: HashMap::new(),
             order: Vec::new(),
@@ -269,9 +279,8 @@ impl GuildState {
             allowed.set(Permissions::SEND_MESSAGES, allowed.contains(Permissions::SEND_MESSAGES_IN_THREADS));
         }
         let until = self.members.get(&user).and_then(|m| m.communication_disabled_until.as_deref());
-        if !allowed.contains(Permissions::ADMINISTRATOR)
-            && until.and_then(crate::clock::parse_iso).is_some_and(|until| until > crate::clock::now_ms())
-        {
+        let quiet = until.and_then(crate::clock::parse_iso).is_some_and(|until| until > crate::clock::now_ms());
+        if !allowed.contains(Permissions::ADMINISTRATOR) && (quiet || self.is_pending(user)) {
             allowed &= Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY;
         }
         allowed
@@ -377,6 +386,8 @@ pub struct State {
     /// GIF providers whose key the user gave.
     pub gif_keys: BTreeSet<crate::gif::GifSource>,
     pub view: View,
+    /// What is being played on this computer, when it is looked for.
+    pub playing: Option<turbocord_client::Game>,
     /// How many times another place came on screen in each pane, see [`Self::moves`].
     moves: HashMap<PaneId, u64>,
     /// Receives who is typing everywhere, and not only where we are.
@@ -508,6 +519,7 @@ impl State {
     fn is_private(&self, location: &Location) -> bool {
         match location {
             Location::Friends => true,
+            page if page.is_requests() => true,
             Location::Channel(key) => self.guild_of(*key).is_none(),
             _ => false,
         }
@@ -649,6 +661,48 @@ impl State {
         found
     }
 
+    /// What the settings say of the past of a message: whether it stays once deleted, and its former
+    /// texts once edited.
+    pub(crate) fn remembers(&self, channel: Key, message: &turbocord_model::Message) -> (bool, bool) {
+        let features = &self.settings.features;
+        let ours = self.instance(channel.instance).is_some_and(|i| i.me.id == message.author.id);
+        let wanted = (features.keep_own || !ours) && (features.keep_bots || !message.author.bot);
+        (wanted && features.keep_deleted, wanted && features.keep_edits)
+    }
+
+    /// Whether messages of channels that are not open have to be remembered for that.
+    pub(crate) fn looks_back(&self) -> bool {
+        self.settings.features.keep_deleted || self.settings.features.keep_edits
+    }
+
+    /// Forgets every deleted message that was kept. Returns where there were some.
+    pub(crate) fn forget_ghosts(&mut self) -> BTreeSet<Key> {
+        let all: Vec<_> = self.ghosts.all().collect();
+        for (channel, id) in &all {
+            self.forget_ghost(*channel, *id);
+        }
+        all.into_iter().map(|(channel, _)| channel).collect()
+    }
+
+    /// Forgets the former texts of every message. Returns where there were some.
+    pub(crate) fn forget_edits(&mut self) -> BTreeSet<Key> {
+        let mut found = BTreeSet::new();
+        for instance in &mut self.instances {
+            let id = instance.config.id;
+            for (channel, window) in &mut instance.windows {
+                let edited: Vec<_> = window.iter().filter(|i| !i.edits.is_empty()).map(|i| i.message.id).collect();
+                for message in edited {
+                    if let Some(item) = window.get_mut(message) {
+                        item.edits.clear();
+                        found.insert(Key::new(id, *channel));
+                    }
+                }
+            }
+        }
+        self.recent.forget_edits();
+        found
+    }
+
     /// Deleted messages kept in memory.
     pub fn ghosts(&self) -> usize {
         self.ghosts.len()
@@ -673,6 +727,7 @@ impl State {
         saved.hide_muted.retain(|k| k.instance != id);
         saved.last_channels.retain(|(k, _)| k.instance != id);
         saved.drafts.retain(|(k, _)| k.instance != id);
+        saved.favourite_sounds.retain(|k| k.instance != id);
         self.settings.notifications.muted_instances.remove(&id);
         self.settings.voice.people.retain(|p| p.person.instance != id);
     }
@@ -700,6 +755,7 @@ impl State {
             Change::Relationships,
             Change::Tabs,
             Change::Call,
+            Change::Voice,
         ];
         for location in self.on_screen().map(|p| &p.active().location) {
             all.extend(location.channel().into_iter().flat_map(|c| [Change::Messages(c), Change::Typing(c)]));

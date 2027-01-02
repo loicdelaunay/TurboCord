@@ -191,6 +191,18 @@ impl Rest {
         self.put(format!("/channels/{channel}/recipients/{user}")).json(&serde_json::json!({})).done().await
     }
 
+    /// Accepts the conversation that a stranger started, which then joins the others.
+    pub async fn accept_request(&self, channel: Snowflake) -> Result<Channel> {
+        const ACCEPTED: u8 = 2;
+        let body = serde_json::json!({ "consent_status": ACCEPTED });
+        self.put(format!("/channels/{channel}/recipients/@me")).json(&body).receive("channel").await
+    }
+
+    /// Refuses it: the conversation disappears. They are not told.
+    pub async fn refuse_request(&self, channel: Snowflake) -> Result<()> {
+        self.delete(format!("/channels/{channel}/recipients/@me")).done().await
+    }
+
     /// Names someone within a group, or goes back to their own name. Official
     /// Discord has no request for this: [`Error::Unsupported`].
     pub async fn set_group_nick(&self, channel: Snowflake, user: Snowflake, nick: Option<&str>) -> Result<()> {

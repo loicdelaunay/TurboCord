@@ -23,6 +23,7 @@ mod watch;
 
 pub use backend::{Backend, Host, Recording, Viewer, Watching};
 pub use openh264::OpenH264;
+pub use picture::fit;
 pub use system::{System, run_decoder, this_program};
 pub use types::{
     Codec, Codecs, Content, Controls, Encoded, Event, Format, Image, Missing, Offer, Offers, Received, Settings,

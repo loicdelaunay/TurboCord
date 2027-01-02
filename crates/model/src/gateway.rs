@@ -37,7 +37,11 @@ pub enum Opcode {
     StreamPing = 21,
     /// [`SetStreamPaused`] (U).
     StreamSetPaused = 22,
+    /// The soundboards of some guilds: [`crate::Event::SoundboardSounds`].
+    RequestSoundboardSounds = 31,
     GuildSubscriptionsBulk = 37,
+    /// The statuses of the voice channels of a guild: [`crate::Event::ChannelInfo`].
+    RequestChannelInfo = 43,
 }
 
 impl Opcode {
@@ -61,7 +65,9 @@ impl Opcode {
             20 => Self::StreamWatch,
             21 => Self::StreamPing,
             22 => Self::StreamSetPaused,
+            31 => Self::RequestSoundboardSounds,
             37 => Self::GuildSubscriptionsBulk,
+            43 => Self::RequestChannelInfo,
             _ => return None,
         })
     }
@@ -200,6 +206,9 @@ pub struct Ready {
     /// Ours only, on `turbocord-server`: what its owner lets people show in calls.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
     pub video_limits: Option<VideoLimits>,
+    /// Our answers to the rules of guilds, as long as they matter (U).
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "readable")]
+    pub guild_join_requests: Vec<JoinRequest>,
 }
 
 /// The best video that may be sent, by a screen or a camera. The server also counts what passes.
@@ -252,9 +261,20 @@ pub struct MergedPresences {
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReadySupplemental {
+    /// Who is in the voice channels of each guild: Discord leaves it out of [`Ready`].
+    #[serde(deserialize_with = "null_default")]
+    pub guilds: Vec<SupplementalGuild>,
     pub merged_presences: MergedPresences,
     pub merged_members: Vec<Vec<Member>>,
     pub lazy_private_channels: Vec<Channel>,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SupplementalGuild {
+    pub id: Snowflake,
+    #[serde(deserialize_with = "null_default")]
+    pub voice_states: Vec<VoiceState>,
 }
 
 /// Group header or member, in the member list the server sorts for us.
@@ -264,6 +284,7 @@ pub enum MemberListItem {
     /// `id` is a role, or `"online"` / `"offline"`.
     Group {
         id: String,
+        /// Not always there: [`MemberListUpdate::groups`] has it.
         #[serde(default)]
         count: u32,
     },
@@ -426,7 +447,16 @@ payload! {
         /** Marked unread on purpose, as opposed to read. */
         #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")] manual: bool,
     }
-    ReactionEvent { user_id: Snowflake, channel_id: Snowflake, message_id: Snowflake, guild_id: Option<Snowflake>, emoji: Emoji }
+    ReactionEvent {
+        user_id: Snowflake,
+        channel_id: Snowflake,
+        message_id: Snowflake,
+        guild_id: Option<Snowflake>,
+        emoji: Emoji,
+        #[serde(rename = "type", deserialize_with = "null_default")] kind: ReactionKind,
+        /** Of a super reaction. */
+        #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")] burst_colors: Vec<String>,
+    }
     PollVote { user_id: Snowflake, channel_id: Snowflake, message_id: Snowflake, answer_id: u32 }
     TypingStart { channel_id: Snowflake, guild_id: Option<Snowflake>, user_id: Snowflake, /** Unix seconds. */ timestamp: u64, member: Option<Member> }
     ChannelPins { channel_id: Snowflake, guild_id: Option<Snowflake>, last_pin_timestamp: Option<String> }
@@ -555,6 +585,11 @@ payload! {
         #[serde(deserialize_with = "null_default")] unavailable: bool,
     }
     AuditLogEntry { guild_id: Snowflake, #[serde(flatten)] entry: AuditEntry }
+    /** The applications and accounts linked to a guild have to be read again. */
+    IntegrationsChanged { guild_id: Snowflake }
+    /** Ours, or someone else's for who decides of them (U). */
+    JoinRequestEvent { guild_id: Snowflake, status: Option<JoinStatus>, #[serde(deserialize_with = "null_default")] request: JoinRequest }
+    JoinRequestGone { guild_id: Snowflake, user_id: Snowflake }
 }
 
 macro_rules! events {
@@ -659,6 +694,18 @@ events! {
     SessionsReplace(Vec<Session>) = "SESSIONS_REPLACE",
     VoiceStateUpdate(VoiceState) = "VOICE_STATE_UPDATE",
     VoiceServerUpdate(VoiceServerUpdate) = "VOICE_SERVER_UPDATE",
+    VoiceStatusUpdate(VoiceStatus) = "VOICE_CHANNEL_STATUS_UPDATE",
+    ChannelInfo(VoiceStatuses) = "CHANNEL_INFO",
+    ChannelStatuses(VoiceStatuses) = "CHANNEL_STATUSES",
+    VoiceEffect(VoiceEffect) = "VOICE_CHANNEL_EFFECT_SEND",
+    SoundboardSounds(GuildSounds) = "SOUNDBOARD_SOUNDS",
+    SoundsUpdate(GuildSounds) = "GUILD_SOUNDBOARD_SOUNDS_UPDATE",
+    SoundCreate(Box<SoundboardSound>) = "GUILD_SOUNDBOARD_SOUND_CREATE",
+    SoundUpdate(Box<SoundboardSound>) = "GUILD_SOUNDBOARD_SOUND_UPDATE",
+    SoundDelete(SoundDelete) = "GUILD_SOUNDBOARD_SOUND_DELETE",
+    StageInstanceCreate(StageInstance) = "STAGE_INSTANCE_CREATE",
+    StageInstanceUpdate(StageInstance) = "STAGE_INSTANCE_UPDATE",
+    StageInstanceDelete(StageInstance) = "STAGE_INSTANCE_DELETE",
     CallCreate(Call) = "CALL_CREATE",
     CallUpdate(Call) = "CALL_UPDATE",
     CallDelete(CallDelete) = "CALL_DELETE",
@@ -681,6 +728,14 @@ events! {
     ScheduledEventUserRemove(EventUser) = "GUILD_SCHEDULED_EVENT_USER_REMOVE",
     WebhooksUpdate(WebhooksUpdate) = "WEBHOOKS_UPDATE",
     AuditLogEntryCreate(Box<AuditLogEntry>) = "GUILD_AUDIT_LOG_ENTRY_CREATE",
+    /// Official Discord only tells bots of these three.
+    AutoModRuleCreate(Box<AutoModRule>) = "AUTO_MODERATION_RULE_CREATE",
+    AutoModRuleUpdate(Box<AutoModRule>) = "AUTO_MODERATION_RULE_UPDATE",
+    AutoModRuleDelete(Box<AutoModRule>) = "AUTO_MODERATION_RULE_DELETE",
+    IntegrationsUpdate(IntegrationsChanged) = "GUILD_INTEGRATIONS_UPDATE",
+    JoinRequestCreate(Box<JoinRequestEvent>) = "GUILD_JOIN_REQUEST_CREATE",
+    JoinRequestUpdate(Box<JoinRequestEvent>) = "GUILD_JOIN_REQUEST_UPDATE",
+    JoinRequestDelete(JoinRequestGone) = "GUILD_JOIN_REQUEST_DELETE",
 }
 
 #[cfg(test)]
@@ -880,7 +935,7 @@ mod tests {
 
     #[test]
     fn voice_operations_are_known() {
-        for op in [4, 13, 18, 19, 20, 21, 22] {
+        for op in [4, 13, 18, 19, 20, 21, 22, 31, 43] {
             assert_eq!(Opcode::from_code(op).map(|o| o as u8), Some(op));
         }
     }

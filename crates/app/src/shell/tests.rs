@@ -28,6 +28,12 @@ use turbocord_translate::{Failure, Language, State as Pack};
 
 mod accounts;
 mod calls;
+mod live;
+mod panels;
+mod people;
+#[path = "../../../core/tests/calls/pretend.rs"]
+mod pretend;
+mod words;
 
 const PASSWORD: &str = "correct horse battery";
 
@@ -106,6 +112,9 @@ impl<'a> App<'a> {
             turbocord_ui::Media::init(Arc::new(downloads.clone()), 1 << 20, look::animate(cx), cx);
             files::init(downloads, cx);
             translate::init(cx);
+            crate::speech::init(cx);
+            crate::notes::init(cx);
+            crate::dialogs::switcher::twice::init(cx);
             bridge::pump(changes, cx);
             window::show(cx, |_| ());
         });
@@ -390,6 +399,50 @@ fn a_tab_joins_another_pane(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_key_pressed_twice_searches_everything(cx: &mut TestAppContext) {
+    let (mut app, [_, right]) = App::side_by_side(cx);
+    let second = app.channels[1];
+    app.core.tabs(|t| t.focus(right));
+    let twice = |app: &mut App, held: Modifiers| {
+        for held in [held, Modifiers::none(), held, Modifiers::none()] {
+            app.cx.simulate_modifiers_change(held);
+        }
+        app.settle();
+        app.cx.update(|_, cx| overlay::is_open(cx))
+    };
+    assert!(!twice(&mut app, Modifiers::control()), "another key");
+    // Two capital letters.
+    for letter in ["shift-a", "shift-b"] {
+        app.cx.simulate_modifiers_change(Modifiers::shift());
+        app.press(letter);
+        app.cx.simulate_modifiers_change(Modifiers::none());
+    }
+    app.settle();
+    assert!(!app.cx.update(|_, cx| overlay::is_open(cx)));
+    assert!(twice(&mut app, Modifiers::shift()));
+    app.press("escape");
+    app.settle();
+    assert!(!app.cx.update(|_, cx| overlay::is_open(cx)));
+
+    // Another key, then a page of the settings by its name.
+    app.core.update_settings(|s| s.search_key = turbocord_core::TwiceKey::Control);
+    assert!(!twice(&mut app, Modifiers::shift()) && twice(&mut app, Modifiers::control()));
+    crate::testing::frames(app.cx);
+    app.cx.simulate_input("keyboard");
+    // Around every kind, and back to all of them.
+    app.press("shift-tab tab");
+    app.settle();
+    app.press("enter");
+    app.settle();
+    assert!(app.shell.read_with(app.cx, |shell, _| shell.page.is_some()));
+    app.press("escape");
+    app.settle();
+    assert_eq!(app.core.read(|s| s.tabs().active().location.clone()), Location::Channel(second));
+    app.core.update_settings(|s| s.search_key = turbocord_core::TwiceKey::Off);
+    assert!(!twice(&mut app, Modifiers::control()) && !twice(&mut app, Modifiers::shift()));
+}
+
+#[gpui_kit::test]
 fn a_hidden_pane_takes_no_draft(cx: &mut TestAppContext) {
     let (mut app, [left, right]) = App::side_by_side(cx);
     let [first, second] = app.channels;
@@ -507,7 +560,7 @@ fn picture(name: &str) -> Upload {
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::new(300, 200).write_to(&mut png, image::ImageFormat::Png).unwrap();
     let source = UploadSource::Memory(png.into_inner().into());
-    Upload { filename: name.into(), description: None, source }
+    Upload { filename: name.into(), description: None, voice: None, source }
 }
 
 #[gpui_kit::test]

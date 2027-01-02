@@ -25,5 +25,6 @@ pub mod purge;
 pub mod shortcuts;
 pub mod status;
 pub mod switcher;
+pub mod template;
 pub mod thread;
 pub mod topic;

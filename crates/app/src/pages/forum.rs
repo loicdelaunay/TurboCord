@@ -91,7 +91,7 @@ fn react(message: &mut Message, emoji: Emoji) {
     match message.reactions.iter_mut().find(|r| r.emoji.same(&emoji)) {
         Some(known) if known.me => {}
         Some(known) => (known.count, known.me) = (known.count + 1, true),
-        None => message.reactions.push(turbocord_model::Reaction { count: 1, me: true, emoji }),
+        None => message.reactions.push(turbocord_model::Reaction { count: 1, me: true, emoji, ..Default::default() }),
     }
 }
 
@@ -246,7 +246,7 @@ impl Forum {
                 }
                 None => ReactionEmoji::Unicode(name),
             };
-            Some((emoji, Reaction { emoji: drawn, count, me }, live.is_some()))
+            Some((emoji, Reaction { emoji: drawn, count, me, burst: None }, live.is_some()))
         })?;
         let me = shown.me;
         let bar = ReactionsBar::new(vec![shown]);

@@ -430,10 +430,7 @@ description = "Says hello"
     #[test]
     fn catalogue_matches_the_extensions() {
         let index: serde_json::Value = serde_json::from_str(include_str!("../../../registry/index.json")).unwrap();
-        let sources = [
-            include_str!("../../../extensions/typing-everywhere/plugin.toml"),
-            include_str!("../../../extensions/deleted-messages/plugin.toml"),
-        ];
+        let sources = [include_str!("../../../extensions/typing-everywhere/plugin.toml")];
         assert_eq!(index["plugins"].as_array().unwrap().len(), sources.len());
         for (entry, source) in index["plugins"].as_array().unwrap().iter().zip(sources) {
             let manifest = Manifest::parse(source).unwrap();
@@ -442,6 +439,8 @@ description = "Says hello"
             assert_eq!(serde_json::from_value::<Text>(entry["name"].clone()).unwrap(), manifest.name);
             assert_eq!(serde_json::from_value::<Text>(entry["description"].clone()).unwrap(), manifest.description);
         }
+        // Examples, which nobody installs.
+        Manifest::parse(include_str!("../../../extensions/deleted-messages/plugin.toml")).unwrap();
         Manifest::parse(include_str!("../../../extensions/template/plugin.toml")).unwrap();
     }
 }

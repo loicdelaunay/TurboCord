@@ -36,6 +36,10 @@ pub enum Change {
     Typing(Key),
     /// The displayed member list of a guild.
     Members(Key),
+    /// The rules of AutoMod, which the state does not keep.
+    AutoMod(Key),
+    /// The applications and accounts linked to a guild, not kept either.
+    Integrations(Key),
     /// Status or activity of someone displayed.
     Presence,
     Relationships,
@@ -45,6 +49,8 @@ pub enum Change {
     /// of private conversations, whether they ring here or not. Who comes and goes in the channels of a
     /// guild is a [`Self::Channels`].
     Call,
+    /// Who is in the voice channels of any guild, for the rail.
+    Voice,
     /// The keyring stopped or started working.
     Secrets,
 }

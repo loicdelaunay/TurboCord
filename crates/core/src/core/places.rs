@@ -398,7 +398,7 @@ impl State {
 impl Inner {
     /// Brings subscriptions, windows and read states in line with what is displayed.
     pub(super) fn sync(self: &Arc<Self>) {
-        let (load, attended, read, unknown, subscriptions) = self.update(|state, fx| {
+        let (load, attended, read, unknown, subscriptions, talking) = self.update(|state, fx| {
             let (mut load, mut attended, mut read, mut unknown) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for channel in state.shown_channels() {
                 let instance = state.instance(channel.instance);
@@ -432,10 +432,14 @@ impl Inner {
             }
             let ids: Vec<_> = state.instances.iter().map(|i| i.id()).collect();
             let subscriptions: Vec<_> = ids.into_iter().map(|id| (id, state.subscriptions(id))).collect();
-            (load, attended, read, unknown, subscriptions)
+            let talking = state.shown_guild().and_then(|key| Some((key, state.strangers_in_voice(key)?)));
+            (load, attended, read, unknown, subscriptions, talking)
         });
         for (instance, wanted) in subscriptions {
             self.subscribe(instance, wanted);
+        }
+        if let Some((guild, strangers)) = talking {
+            self.ask_members(guild, strangers);
         }
         for channel in load {
             self.load(channel, Page::Latest);

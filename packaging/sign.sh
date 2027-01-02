@@ -26,6 +26,5 @@ trap 'rm -f "$key"' EXIT
 printf '%s\n' "$TURBOCORD_SIGNING_KEY" > "$key"
 unset TURBOCORD_SIGNING_KEY
 scripts/build-extensions.sh "$key" "v$version"
-for plugin in typing-everywhere deleted-messages; do
-  cp "extensions/$plugin/dist/$plugin".* "$dist/"
-done
+# `deleted-messages` is an example: the application does the same by itself.
+cp extensions/typing-everywhere/dist/typing-everywhere.* "$dist/"

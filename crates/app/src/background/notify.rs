@@ -89,7 +89,9 @@ pub(crate) struct Shown {
 pub fn plain(tag: String, title: String, body: String, cx: &App) {
     if cx.core().read(|s| s.settings.notifications.enabled) {
         let bubble = Bubble { tag, title, body, sound: false, kind: Kind::Plain, lang: cx.lang() };
-        cx.global::<Background>().system.notify(bubble, cx);
+        if let Some(background) = cx.try_global::<Background>() {
+            background.system.notify(bubble, cx);
+        }
     }
 }
 

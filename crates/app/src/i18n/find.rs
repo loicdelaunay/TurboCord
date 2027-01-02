@@ -1,7 +1,26 @@
 use super::texts;
 
 texts! {
-    SWITCH = "Where do you want to go?" | "Où voulez-vous aller ?";
+    FIND_ANYTHING = "Search everything" | "Tout rechercher";
+    ALL = "All" | "Tout";
+    CHANNELS = "Channels" | "Salons";
+    ALL_PEOPLE = "People" | "Personnes";
+    ALL_GUILDS = "Servers" | "Serveurs";
+    MESSAGES = "Messages" | "Messages";
+    ALL_ACTIONS = "Actions" | "Actions";
+    ACTIONS = "Settings and actions" | "Réglages et actions";
+    SETTINGS = "Settings" | "Paramètres";
+    ACTION = "Action" | "Action";
+    PLACES = "Places and people" | "Lieux et personnes";
+    SORT_BEST = "Best match" | "Pertinence";
+    SORT_RECENT = "Recent" | "Récents";
+    SORT_NAME = "A to Z" | "A à Z";
+    sorted(order) = "Sort: {order}" | "Tri : {order}";
+    in_messages(words) = "Search messages for “{words}”" | "Chercher « {words} » dans les messages";
+    LOOKING = "Searching…" | "Recherche…";
+    TYPE_MORE = "Type at least two letters" | "Tapez au moins deux lettres";
+    NO_MESSAGE = "No message with these words in this server, nor among those already read" | "Aucun message avec ces mots dans ce serveur, ni parmi ceux déjà lus";
+    NEXT_KIND = "next kind" | "catégorie suivante";
     PEOPLE = "people" | "personnes";
     TEXT = "text channels" | "salons textuels";
     VOICE = "voice channels" | "salons vocaux";

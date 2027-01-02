@@ -61,5 +61,6 @@ texts! {
     CHANNEL_MEMBER = "this channel, for this person" | "ce salon, pour cette personne";
     BY_PRIVATE = "private conversation" | "conversation privée";
     BY_TIMEOUT = "timed out" | "exclusion temporaire";
+    BY_PENDING = "taken away until the rules are accepted" | "retirée tant que les règles ne sont pas acceptées";
     BY_NOTHING = "nothing gives it" | "rien ne la donne";
 }
