@@ -25,6 +25,7 @@ mod dev;
 mod dialogs;
 mod errors;
 mod files;
+mod flair;
 mod format;
 mod games;
 mod graphics;

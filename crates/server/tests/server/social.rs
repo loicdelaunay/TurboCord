@@ -137,3 +137,41 @@ async fn notification_settings_are_kept() {
     alice.patch("/users/@me/settings-proto/1", proto.clone()).await.ok();
     assert_eq!(alice.get("/users/@me/settings-proto/1").await.ok(), proto);
 }
+
+#[tokio::test]
+async fn ignoring_someone_stays_between_us() {
+    let server = TestServer::start();
+    let (alice, bob, eve) = (server.user("alice").await, server.user("bob").await, server.user("eve").await);
+    friends(&server, &alice, &bob).await;
+    let dm = alice.post("/users/@me/channels", json!({"recipients": [bob.id]})).await.ok();
+    let dm = dm["id"].as_str().unwrap();
+    let (mut a, mut b) = (alice.connect().await, bob.connect().await);
+    let route = format!("/users/@me/relationships/{}/ignore", bob.id);
+    alice.delete(&route).await.denied(404, 10013);
+    alice.put(&route, json!({})).await.ok();
+    let told = a.expect("RELATIONSHIP_UPDATE").await;
+    assert_eq!((&told["type"], &told["user_ignored"], &told["id"]), (&json!(1), &json!(true), &json!(bob.id)));
+
+    // He can still write, and nothing tells him. She is not called.
+    bob.say(dm, "hello?").await;
+    assert_eq!(a.expect("MESSAGE_CREATE").await["content"], "hello?");
+    let ready = alice.connect().await.ready;
+    assert_eq!(ready["relationships"][0]["user_ignored"], true);
+    let counted =
+        ready["read_state"]["entries"].as_array().unwrap().iter().any(|e| e["id"] == dm && e["mention_count"] != 0);
+    assert!(!counted, "{}", ready["read_state"]);
+
+    // No longer friends, she still ignores him.
+    bob.delete(&format!("/users/@me/relationships/{}", alice.id)).await.ok();
+    assert_eq!(b.expect("RELATIONSHIP_REMOVE").await["id"], alice.id, "and nothing before");
+    let told = a.expect("RELATIONSHIP_UPDATE").await;
+    assert_eq!((&told["type"], &told["user_ignored"]), (&json!(0), &json!(true)));
+    alice.delete(&format!("/users/@me/relationships/{}", bob.id)).await.denied(404, 10013);
+    alice.delete(&route).await.ok();
+    assert_eq!(a.expect("RELATIONSHIP_REMOVE").await["id"], bob.id);
+    assert_eq!(alice.get("/users/@me/relationships").await.ok(), json!([]));
+
+    // Nobody is found out this way.
+    alice.put(&format!("/users/@me/relationships/{}/ignore", eve.id), json!({})).await.denied(404, 10013);
+    alice.put(&format!("/users/@me/relationships/{}/ignore", alice.id), json!({})).await.denied(404, 10013);
+}

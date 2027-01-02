@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use turbocord_client::*;
-use turbocord_model::{Emoji, Overwrite, Permissions, Snowflake};
+use turbocord_model::{Emoji, Overwrite, Permissions, RoleColors, Snowflake};
 
 const C: Snowflake = Snowflake(1);
 const M: Snowflake = Snowflake(2);
@@ -536,4 +536,61 @@ fn tempdir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("turbocord-client-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+#[tokio::test]
+async fn super_reactions_say_their_kind() {
+    let mock = Mock::new(|_, _| answer(204, "")).await;
+    let rest = mock.rest();
+    let fire = Emoji { name: Some("🔥".into()), ..Default::default() };
+    rest.react(C, M, &fire).await.unwrap();
+    rest.super_react(C, M, &fire).await.unwrap();
+    rest.super_unreact(C, M, &fire).await.unwrap();
+    let lines: Vec<_> = mock.seen().iter().map(|s| s.line().to_owned()).collect();
+    let base = "/api/v9/channels/1/messages/2/reactions/%F0%9F%94%A5";
+    let expected = [format!("PUT {base}/@me"), format!("PUT {base}/@me?type=1"), format!("DELETE {base}/1/@me")];
+    assert_eq!(lines, expected);
+}
+
+#[tokio::test]
+async fn someone_is_ignored_where_the_server_knows_how() {
+    let mock = Mock::new(|_, _| answer(204, "")).await;
+    mock.rest().ignore(M, true).await.unwrap();
+    mock.rest().ignore(M, false).await.unwrap();
+    let lines: Vec<_> = mock.seen().iter().map(|s| s.line().to_owned()).collect();
+    let route = "/api/v9/users/@me/relationships/2/ignore";
+    assert_eq!(lines, [format!("PUT {route}"), format!("DELETE {route}")]);
+
+    let old = Mock::new(|_, _| answer(404, json!({ "message": "404: Not Found", "code": 0 }))).await;
+    assert!(matches!(old.rest().ignore(M, true).await, Err(Error::Unsupported)));
+    let gone = Mock::new(|_, _| answer(404, json!({ "message": "Unknown User", "code": 10013 }))).await;
+    assert!(matches!(gone.rest().ignore(M, true).await, Err(Error::Api { status: 404, .. })));
+}
+
+#[tokio::test]
+async fn requests_from_strangers_are_answered() {
+    let accepted = json!({ "id": "1", "type": 1, "is_message_request": false, "recipients": [] });
+    let mock = Mock::new(move |_, _| answer(200, accepted.clone())).await;
+    assert!(!mock.rest().accept_request(C).await.unwrap().is_request());
+    mock.rest().refuse_request(C).await.unwrap();
+    let seen = mock.seen();
+    assert_eq!(seen[0].line(), "PUT /api/v9/channels/1/recipients/@me");
+    assert_eq!(seen[0].json(), json!({ "consent_status": 2 }));
+    assert_eq!(seen[1].line(), "DELETE /api/v9/channels/1/recipients/@me");
+}
+
+#[tokio::test]
+async fn our_tag_and_the_colours_of_a_role() {
+    let mock = Mock::new(|_, _| answer(200, json!({ "id": "2" }))).await;
+    let rest = mock.rest();
+    rest.show_tag_of(Some(C)).await.unwrap();
+    rest.show_tag_of(None).await.unwrap();
+    let colors = RoleColors { primary_color: 1, secondary_color: Some(2), tertiary_color: None };
+    rest.edit_role(C, M, &RoleEdit { colors: Some(colors), ..Default::default() }).await.unwrap();
+    let seen = mock.seen();
+    assert_eq!(seen[0].line(), "PUT /api/v9/users/@me/clan");
+    assert_eq!(seen[0].json(), json!({ "identity_enabled": true, "identity_guild_id": "1" }));
+    assert_eq!(seen[1].json(), json!({ "identity_enabled": false, "identity_guild_id": null }));
+    let colors = json!({ "primary_color": 1, "secondary_color": 2, "tertiary_color": null });
+    assert_eq!(seen[2].json(), json!({ "colors": colors }));
 }

@@ -10,7 +10,7 @@ use crate::{
     bridge::follow,
     calls::VoicePage,
     chat::{Composer, Desk, Messages},
-    pages::{Forum, Friends},
+    pages::{Forum, Friends, Requests, requests},
     plugins,
     shared::AppExt,
 };
@@ -26,6 +26,7 @@ use turbocord_ui::{
 /// What fills a pane, by kind of place.
 enum Center {
     Friends(Entity<Friends>),
+    Requests(Entity<Requests>),
     /// The list of messages and the message field.
     Chat,
     Forum(Entity<Forum>),
@@ -37,6 +38,7 @@ enum Center {
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Friends,
+    Requests,
     Chat,
     Forum(Key),
     Voice(Key),
@@ -46,6 +48,7 @@ enum Kind {
 fn kind(state: &State, location: &Location) -> Kind {
     let key = match location {
         Location::Friends => return Kind::Friends,
+        page if page.is_requests() => return Kind::Requests,
         Location::Channel(key) => *key,
         _ => return Kind::Nothing,
     };
@@ -89,6 +92,8 @@ pub struct Pane {
     call: Option<Entity<VoicePage>>,
     /// The messages of a voice channel are beside its people.
     voice_chat: bool,
+    /// Whether the conversation on screen waits for our answer.
+    request: bool,
     location: Location,
     setting: Setting,
     /// Where what is being dragged over it would go.
@@ -112,6 +117,7 @@ impl Pane {
             follow(cx, |this: &mut Self, batch, cx| {
                 if batch.any(|c| matches!(c, Change::Call | Change::PrivateChannels)) {
                     this.follow_call(cx);
+                    this.follow_request(cx);
                 }
             }),
         ];
@@ -124,6 +130,7 @@ impl Pane {
             center: Center::Nothing,
             call: None,
             voice_chat: false,
+            request: false,
             location: Location::default(),
             setting: Setting::default(),
             landing: None,
@@ -208,6 +215,7 @@ impl Pane {
         self.messages.update(cx, |m, cx| m.relocate(cx));
         let same = match (&self.center, wanted) {
             (Center::Friends(_), Kind::Friends) | (Center::Chat, Kind::Chat) | (Center::Nothing, Kind::Nothing) => true,
+            (Center::Requests(_), Kind::Requests) => true,
             (Center::Forum(page), Kind::Forum(key)) => page.read(cx).channel() == key,
             (Center::Voice(page), Kind::Voice(key)) => page.read(cx).channel() == key,
             _ => false,
@@ -215,6 +223,7 @@ impl Pane {
         if !same {
             self.center = match wanted {
                 Kind::Friends => Center::Friends(cx.new(|cx| Friends::new(window, cx))),
+                Kind::Requests => Center::Requests(cx.new(Requests::new)),
                 Kind::Chat => Center::Chat,
                 Kind::Forum(key) => Center::Forum(cx.new(|cx| Forum::new(key, window, cx))),
                 Kind::Voice(key) => Center::Voice(cx.new(|cx| VoicePage::new(key, cx))),
@@ -229,6 +238,15 @@ impl Pane {
             cx.notify();
         }
         self.follow_call(cx);
+        self.follow_request(cx);
+    }
+
+    fn follow_request(&mut self, cx: &mut Context<Self>) {
+        let now = self.location.channel().is_some_and(|channel| requests::is_one(channel, cx));
+        if self.request != now {
+            self.request = now;
+            cx.notify();
+        }
     }
 
     /// The call of a private conversation is above its messages for as long as it lasts, whether we
@@ -326,6 +344,7 @@ impl Pane {
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.center {
             Center::Friends(page) => page.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
+            Center::Requests(page) => page.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
             Center::Forum(page) => page.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
             Center::Voice(page) if !self.voice_chat => page.clone().into_any_element(),
             Center::Voice(page) => {
@@ -395,6 +414,7 @@ impl Pane {
             .size_full()
             .children(call)
             .child(self.messages.clone().cached(StyleRefinement::default().flex_1().min_h_0().w_full()))
+            .children(self.location.channel().filter(|_| self.request).map(|c| requests::bar(c, cx)))
             .child(self.composer.clone().cached(StyleRefinement::default().flex_none().w_full().h(height)))
             .children(self.location.channel().and_then(|c| plugins::shown::under_composer(c, cx)))
             .into_any_element()

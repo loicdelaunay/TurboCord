@@ -438,7 +438,16 @@ payload! {
         /** Marked unread on purpose, as opposed to read. */
         #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")] manual: bool,
     }
-    ReactionEvent { user_id: Snowflake, channel_id: Snowflake, message_id: Snowflake, guild_id: Option<Snowflake>, emoji: Emoji }
+    ReactionEvent {
+        user_id: Snowflake,
+        channel_id: Snowflake,
+        message_id: Snowflake,
+        guild_id: Option<Snowflake>,
+        emoji: Emoji,
+        #[serde(rename = "type", deserialize_with = "null_default")] kind: ReactionKind,
+        /** Of a super reaction. */
+        #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")] burst_colors: Vec<String>,
+    }
     PollVote { user_id: Snowflake, channel_id: Snowflake, message_id: Snowflake, answer_id: u32 }
     TypingStart { channel_id: Snowflake, guild_id: Option<Snowflake>, user_id: Snowflake, /** Unix seconds. */ timestamp: u64, member: Option<Member> }
     ChannelPins { channel_id: Snowflake, guild_id: Option<Snowflake>, last_pin_timestamp: Option<String> }

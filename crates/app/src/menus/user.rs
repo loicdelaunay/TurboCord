@@ -167,6 +167,9 @@ fn entries(place: Key, user: Snowflake, met: Option<&User>, at: Point<Pixels>, c
             _ => Some(MenuEntry::new(cx.t(t::ADD_FRIEND), ask).icon(Glyph::PersonAdd)),
         };
         entries.extend(friend.map(MenuEntry::separated));
+        if relationship != RelationshipKind::Blocked {
+            entries.push(super::ignoring::entry(person, &name, cx));
+        }
         entries.push(if relationship == RelationshipKind::Blocked {
             MenuEntry::new(cx.t(t::UNBLOCK), undo).icon(Glyph::Undo)
         } else {

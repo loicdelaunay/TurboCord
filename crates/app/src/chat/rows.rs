@@ -31,7 +31,7 @@ pub struct Row {
     pub day: Option<Date>,
     /// Below the "new messages" line.
     pub unread: bool,
-    /// Written by someone blocked: folded.
+    /// Written by someone blocked or ignored: folded.
     pub folded: bool,
     /// The message of a call, with a button below.
     pub button: bool,

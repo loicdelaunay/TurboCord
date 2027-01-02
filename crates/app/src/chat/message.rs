@@ -6,7 +6,7 @@ use super::{
     system,
 };
 use crate::{
-    format,
+    flair, format,
     i18n::{Lang, Text, Translate, chat as t, shell},
     images, menus,
     plugins::shown,
@@ -30,6 +30,7 @@ use turbocord_ui::{
     base::IconBtn,
     content::{Poll, PollAnswer},
     controls::{Emphasis, button},
+    flair::Flair,
     icons::{Glyph, icon},
     markdown::{TextResolver, parse_inline},
     media::Source,
@@ -86,6 +87,14 @@ pub fn author(state: &State, channel: Key, message: &Message, side: f32) -> Auth
     }
 }
 
+/// What the author shows with their name. A webhook is nobody.
+fn worn(state: &State, channel: Key, message: &Message, side: f32, lang: Lang) -> Flair {
+    if message.webhook_id.is_some() {
+        return Flair::default();
+    }
+    flair::of(state, channel, &message.author, side, flair::Place::Alone, lang)
+}
+
 /// One line about a message without text.
 fn summary(state: &State, channel: Key, message: &Message, lang: Lang) -> SharedString {
     let text = markup::plain(state, channel, &message.content);
@@ -101,6 +110,7 @@ fn summary(state: &State, channel: Key, message: &Message, lang: Lang) -> Shared
 /// Everything read from the state for a row, so as to read it only once.
 struct Known {
     author: Author,
+    flair: Flair,
     mine: bool,
     mentioned: bool,
     reply: Option<ReplyPreview>,
@@ -133,6 +143,7 @@ fn known(state: &State, channel: Key, message: &Message, side: f32, lang: Lang) 
             ReplyPreview {
                 author: Some(author.name),
                 author_color: author.color,
+                gradient: worn(state, channel, original, 16.0, lang).gradient,
                 avatar: author.avatar,
                 text: summary(state, channel, original, lang),
             }
@@ -151,6 +162,7 @@ fn known(state: &State, channel: Key, message: &Message, side: f32, lang: Lang) 
     });
     Some(Known {
         author: author(state, channel, message, side),
+        flair: worn(state, channel, message, side, lang),
         mine: message.author.id == me && message.webhook_id.is_none(),
         mentioned: message.author.id != me
             && (message.mention_everyone || message.mentions.iter().any(|u| u.id == me) || roles()),
@@ -266,6 +278,7 @@ impl Row {
         let live = sent && !ephemeral && state == MessageState::Normal;
         let mut row = MessageRow::new(number(&self.key), known.author.name, when, full_time)
             .author_color(known.author.color)
+            .flair(known.flair)
             .role(known.author.role)
             .avatar(known.author.avatar)
             .tag((message.author.bot || message.webhook_id.is_some()).then(|| cx.t(shell::APP_TAG)))
@@ -446,7 +459,8 @@ fn toolbar(
 fn reactions(channel: Key, message: &Message, can_add: bool, cx: &App) -> ReactionsBar {
     let id = message.id;
     let shown = cx.core().read(|s| {
-        let one = |r: &turbocord_model::Reaction| {
+        // A super reaction has a chip of its own, before the plain one.
+        let chips = |r: &turbocord_model::Reaction| {
             let name: SharedString = r.emoji.name.clone().unwrap_or_default().into();
             let emoji = match r.emoji.id {
                 Some(custom) => ReactionEmoji::Custom {
@@ -455,15 +469,30 @@ fn reactions(channel: Key, message: &Message, can_add: bool, cx: &App) -> Reacti
                 },
                 None => ReactionEmoji::Unicode(name),
             };
-            Reaction { emoji, count: r.count, me: r.me }
+            let counts = r.counts();
+            let (burst, colors) = (counts.burst > 0, flair::burst(r));
+            let burst = burst.then(|| {
+                let chip = Reaction { emoji: emoji.clone(), count: counts.burst, me: r.me_burst, burst: Some(colors) };
+                (chip, r.emoji.clone())
+            });
+            // Nobody gave it: nothing but a server that counts otherwise says so.
+            let plain = (counts.normal > 0 || burst.is_none())
+                .then(|| (Reaction { emoji, count: counts.normal, me: r.me, burst: None }, r.emoji.clone()));
+            [burst, plain].into_iter().flatten()
         };
-        message.reactions.iter().map(one).collect::<Vec<_>>()
+        message.reactions.iter().flat_map(chips).collect::<Vec<_>>()
     });
-    let emojis: Vec<_> = message.reactions.iter().map(|r| r.emoji.clone()).collect();
-    let bar = ReactionsBar::new(shown).on_toggle(move |i, _, cx| {
-        if let Some(emoji) = emojis.get(i).cloned() {
-            act(cx, |core| async move { core.toggle_reaction(channel, id, emoji).await });
-        }
+    let (shown, given): (Vec<_>, Vec<_>) = shown
+        .into_iter()
+        .map(|(r, emoji)| {
+            let burst = r.burst.is_some();
+            (r, (emoji, burst))
+        })
+        .unzip();
+    let bar = ReactionsBar::new(shown).on_toggle(move |i, _, cx| match given.get(i).cloned() {
+        Some((emoji, true)) => crate::popups::super_reaction::toggle(channel, id, emoji, cx),
+        Some((emoji, false)) => act(cx, |core| async move { core.toggle_reaction(channel, id, emoji).await }),
+        None => {}
     });
     if can_add {
         bar.on_add(move |e, window, cx| popups::emoji::react(channel, id, e.position(), window, cx))
@@ -573,11 +602,15 @@ pub fn preview(channel: Key, message: Message, cx: &App) -> Option<Preview> {
 impl Preview {
     pub fn render(&self, cx: &App) -> MessageRow {
         let lang = cx.lang();
-        let author = cx.core().read(|s| author(s, self.channel, &self.message, 40.0));
+        let (author, flair) = cx.core().read(|s| {
+            let message = &self.message;
+            (author(s, self.channel, message, 40.0), worn(s, self.channel, message, 40.0, lang))
+        });
         let time = format::local(super::rows::written_at(&self.message));
         let when = format::message_time(lang, &time, format::now().date());
         MessageRow::new(self.message.id.0, author.name, when, format::full(lang, &time))
             .author_color(author.color)
+            .flair(flair)
             .role(author.role)
             .avatar(author.avatar)
             .tag(self.message.author.bot.then(|| cx.t(shell::APP_TAG)))

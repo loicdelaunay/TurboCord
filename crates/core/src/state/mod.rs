@@ -6,6 +6,7 @@ mod call;
 mod expressions;
 mod members;
 mod names;
+mod people;
 mod reading;
 mod ringing;
 mod switcher;
@@ -20,6 +21,7 @@ pub use badge::{Badge, ChannelSettings, Notification, NotificationKind};
 pub use call::{Call, CallEnd, CallStatus, InCall, Sound};
 pub use expressions::{ExpressionRules, Locked};
 pub use members::{MemberList, MemberRow};
+pub use people::GuildTag;
 pub(crate) use reading::Reading;
 pub use ringing::{Incoming, PrivateCall};
 pub use switcher::{Completion, Found, FoundKind, Order, Sought};
@@ -509,6 +511,7 @@ impl State {
     fn is_private(&self, location: &Location) -> bool {
         match location {
             Location::Friends => true,
+            page if page.is_requests() => true,
             Location::Channel(key) => self.guild_of(*key).is_none(),
             _ => false,
         }

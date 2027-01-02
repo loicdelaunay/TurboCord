@@ -167,6 +167,9 @@ fn blocked(state: &State, channel: Key, lang: Lang) -> Option<SharedString> {
     if info.kind == ChannelKind::Dm && instance.recipients(info).any(|u| instance.is_blocked(u.id)) {
         return Some(t::BLOCKED_USER.get(lang).into());
     }
+    if info.is_request() {
+        return Some(crate::i18n::people::ACCEPT_FIRST.get(lang).into());
+    }
     let permissions = instance.permissions(channel.id);
     if let Some(guild) = instance.guild_of(channel.id) {
         let me = guild.members.get(&instance.me.id);
@@ -198,7 +201,7 @@ fn situation(state: &State, channel: Key, lang: Lang) -> Situation {
     let instance = state.instance(channel.instance);
     let guild = state.guild_of(channel).map(|g| g.id);
     let people = state.typing(channel).filter_map(|key| {
-        let instance = instance.filter(|i| !i.is_blocked(key.id))?;
+        let instance = instance.filter(|i| !i.is_silenced(key.id))?;
         let user = state.user(key)?;
         Some(Typist {
             name: state.display_name(channel, user).to_owned().into(),

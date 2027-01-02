@@ -206,6 +206,7 @@ fn delete_account(tx: &mut Tx, user: Snowflake) -> Result<()> {
         relationships::erase(tx, other, user)?;
         relationships::erase(tx, user, other)?;
     }
+    tx.run("DELETE FROM relationships WHERE user_id = ?1 OR other_id = ?1", id)?;
     let uploads = tx.all("DELETE FROM uploads WHERE user_id = ? RETURNING blob", id, |r| r.get(0))?;
     tx.delete_blobs(uploads);
     for table in [

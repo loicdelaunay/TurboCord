@@ -2,7 +2,7 @@
 
 use crate::{
     bridge::follow,
-    i18n::{Translate, settings as settings_t, shell as t},
+    i18n::{Translate, people, settings as settings_t, shell as t},
     images,
     keys::{GoBack, GoForward},
     menus,
@@ -53,6 +53,10 @@ fn tab(state: &State, known: &Known, lang: crate::i18n::Lang) -> Tab {
         Location::Settings(_) => {
             tab.title = settings_t::TITLE.get(lang).into();
             tab.icon = Glyph::Settings;
+        }
+        page if page.is_requests() => {
+            tab.title = people::REQUESTS.get(lang).into();
+            tab.icon = Glyph::Mail;
         }
         Location::Page(name) => tab.title = name.clone().into(),
     }

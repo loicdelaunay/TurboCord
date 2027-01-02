@@ -4,7 +4,7 @@ use super::{chat::toggle, translator::TranslatorSettings};
 use crate::{
     bridge::follow,
     games::Games,
-    i18n::{Translate, calls, features as t},
+    i18n::{Translate, calls, features as t, people},
     player,
     shared::AppExt,
 };
@@ -21,19 +21,27 @@ pub struct Features {
     translator: Entity<TranslatorSettings>,
     games: Option<Entity<Games>>,
     _games: Option<Subscription>,
+    /// As it was last drawn everywhere.
+    decorations: bool,
     _follow: Subscription,
 }
 
 impl Features {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let follow = follow(cx, |_, batch, cx| {
+        let follow = follow(cx, |this: &mut Self, batch, cx| {
             if batch.has(Change::Settings) || batch.has(Change::Instances) {
+                let now = cx.core().read(|s| s.settings.features.decorations);
+                if std::mem::replace(&mut this.decorations, now) != now {
+                    // People are everywhere.
+                    cx.refresh_windows();
+                }
                 cx.notify();
             }
         });
         let games = crate::games::entity(cx);
         let told = games.as_ref().map(|games| cx.observe(games, |_, _, cx| cx.notify()));
-        Self { translator: cx.new(TranslatorSettings::new), games, _games: told, _follow: follow }
+        let decorations = cx.core().read(|s| s.settings.features.decorations);
+        Self { decorations, translator: cx.new(TranslatorSettings::new), games, _games: told, _follow: follow }
     }
 }
 
@@ -96,10 +104,19 @@ impl Render for Features {
             let control = switch("player", cx.t(t::PLAYER), false, |_, _, _| ()).disabled(true);
             SettingRow::new(cx.t(t::PLAYER)).detail(cx.t(t::PLAYER_UNAVAILABLE)).control(control).into_any_element()
         };
+        let decorations = toggle(
+            "decorations",
+            people::DECORATIONS,
+            Some(people::DECORATIONS_DETAIL),
+            on.decorations,
+            |s, on| s.features.decorations = on,
+            cx,
+        );
         let media = [
             feature!(gallery, GALLERY, GALLERY_DETAIL),
             feature!(save_button, SAVE, SAVE_DETAIL),
             feature!(reverse_search, REVERSE, REVERSE_DETAIL),
+            decorations,
             player,
         ];
         let timer = toggle(

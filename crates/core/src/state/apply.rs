@@ -708,6 +708,7 @@ impl State {
                             message_id: many.message_id,
                             guild_id: many.guild_id,
                             emoji: group.emoji.clone(),
+                            ..Default::default()
                         };
                         instance.react(&one, true, &shown, fx);
                     }
@@ -747,6 +748,10 @@ impl State {
                 // Updates may only carry what changed.
                 new.nickname = new.nickname.or_else(|| former.and_then(|f| f.nickname.clone()));
                 let user = new.id;
+                // Their conversation has nothing new any more, or has again.
+                if former.is_some_and(|f| f.user_ignored) != new.user_ignored {
+                    fx.change(Change::PrivateChannels);
+                }
                 instance.relationships.insert(user, new);
                 fx.change(Change::Relationships);
                 if asked && let Some(notice) = self.friend_request(id, user) {
@@ -754,7 +759,9 @@ impl State {
                 }
             }
             Event::RelationshipRemove(r) => {
-                instance.relationships.remove(&r.id);
+                if instance.relationships.remove(&r.id).is_some_and(|former| former.user_ignored) {
+                    fx.change(Change::PrivateChannels);
+                }
                 fx.change(Change::Relationships);
             }
             Event::UserGuildSettingsUpdate(settings) => {
@@ -1119,7 +1126,7 @@ impl State {
         let displayed = self.shows(channel) || (self.typing_everywhere && self.view.visible);
         let Some(instance) = self.instance_mut(id) else { return };
         if typing.user_id == instance.me.id
-            || instance.is_blocked(typing.user_id)
+            || instance.is_silenced(typing.user_id)
             || instance.channel(channel.id).is_none()
         {
             return;
@@ -1200,7 +1207,7 @@ impl State {
         let instance = self.instance(id)?;
         let silent =
             !wanted.enabled || wanted.muted_instances.contains(&id) || instance.account.status == Some(Status::Dnd);
-        let user = instance.users.get(&user).filter(|_| !silent)?;
+        let user = instance.users.get(&user).filter(|u| !silent && !instance.is_ignored(u.id))?;
         Some(Notification {
             kind: NotificationKind::FriendRequest,
             instance: id,
@@ -1564,18 +1571,16 @@ impl Instance {
     pub(crate) fn react(&mut self, r: &ReactionEvent, add: bool, shown: &Shown, fx: &mut Fx) {
         let me = r.user_id == self.me.id;
         self.change_message(r.channel_id, r.message_id, shown, fx, |m| {
-            match m.reactions.iter_mut().find(|own| own.emoji.same(&r.emoji)) {
-                Some(own) if me && own.me == add => {}
-                Some(own) if add => {
-                    own.count += 1;
-                    own.me |= me;
+            let known = m.reactions.iter().position(|own| own.emoji.same(&r.emoji));
+            let place = known.or_else(|| {
+                m.reactions.extend(add.then(|| Reaction { emoji: r.emoji.clone(), ..Default::default() }));
+                add.then(|| m.reactions.len() - 1)
+            });
+            if let Some(own) = place.and_then(|i| m.reactions.get_mut(i)) {
+                own.change(r.kind, me, add);
+                if !r.burst_colors.is_empty() {
+                    own.burst_colors.clone_from(&r.burst_colors);
                 }
-                Some(own) => {
-                    own.count = own.count.saturating_sub(1);
-                    own.me &= !me;
-                }
-                None if add => m.reactions.push(Reaction { count: 1, me, emoji: r.emoji.clone() }),
-                None => {}
             }
             m.reactions.retain(|own| own.count > 0);
         });

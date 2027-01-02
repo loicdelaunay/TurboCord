@@ -1,4 +1,5 @@
 use crate::base::tip;
+use crate::flair::Decoration;
 use crate::media::{Picture, Source};
 use crate::strings::Label;
 use crate::theme::{ColorRole, UiExt, color};
@@ -81,6 +82,7 @@ pub struct Avatar {
     letters: usize,
     presence: Option<Presence>,
     speaking: bool,
+    decoration: Option<Decoration>,
     surface: ColorRole,
 }
 
@@ -95,6 +97,7 @@ impl Avatar {
             letters: 2,
             presence: None,
             speaking: false,
+            decoration: None,
             surface: ColorRole::SURFACE,
         }
     }
@@ -123,6 +126,12 @@ impl Avatar {
     /// Someone heard now: a ring around their picture. It takes no room.
     pub fn speaking(mut self, speaking: bool) -> Self {
         self.speaking = speaking;
+        self
+    }
+
+    /// The picture they put around it. It takes no room either.
+    pub fn decoration(mut self, decoration: Option<Decoration>) -> Self {
+        self.decoration = decoration;
         self
     }
 
@@ -181,7 +190,8 @@ impl RenderOnce for Avatar {
             let ring = div().absolute().inset(px(-width)).border(px(width)).border_color(color(ColorRole::SUCCESS));
             ring.rounded(radius + px(width))
         });
-        div().relative().flex_none().size(px(size)).child(face).children(ring).children(dot)
+        let around = self.decoration.map(|decoration| decoration.around(size));
+        div().relative().flex_none().size(px(size)).child(face).children(around).children(ring).children(dot)
     }
 }
 

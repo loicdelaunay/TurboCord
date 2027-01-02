@@ -49,6 +49,8 @@ pub enum FriendList {
     /// Requests, received first.
     Pending,
     Blocked,
+    /// Whatever they are to us besides.
+    Ignored,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,7 +88,7 @@ pub struct SlowMode {
     pub until: u64,
 }
 
-fn activity(channel: &Channel) -> Snowflake {
+pub(super) fn activity(channel: &Channel) -> Snowflake {
     channel.last_message_id.unwrap_or_default().max(channel.id)
 }
 
@@ -183,13 +185,15 @@ impl State {
         posts.into_iter().map(|t| channel.with(t.id)).collect()
     }
 
-    /// Private conversations of every instance, or of one, most recent first.
+    /// Private conversations of every instance, or of one, most recent first. Without those of
+    /// [`Self::message_requests`].
     pub fn conversations(&self, only: Option<InstanceId>) -> Vec<Conversation> {
         let mut all: Vec<_> = self
             .instances
             .iter()
             .filter(|i| only.is_none_or(|id| id == i.id()))
             .flat_map(|i| i.private_channels.values().map(move |c| (activity(c), i, c)))
+            .filter(|(.., c)| !c.is_request())
             .collect();
         // Every server counts time from the same day, so the dates compare.
         all.sort_unstable_by_key(|(at, i, c)| Reverse((*at, i.id(), c.id)));
@@ -214,6 +218,7 @@ impl State {
                         matches!(relationship.kind, RelationshipKind::Incoming | RelationshipKind::Outgoing)
                     }
                     FriendList::Blocked => relationship.kind == RelationshipKind::Blocked,
+                    FriendList::Ignored => relationship.user_ignored && relationship.kind != RelationshipKind::Blocked,
                 };
                 if wanted {
                     let friend = Friend { user: instance.key(relationship.id), kind: relationship.kind, status };

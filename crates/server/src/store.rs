@@ -358,7 +358,7 @@ pub fn thread_members(conn: &Connection, thread: Snowflake) -> Result<Vec<Snowfl
 
 pub fn relationships(conn: &Connection, user: Snowflake) -> Result<Vec<Relationship>> {
     let sql = format!(
-        "SELECT {USER}, r.kind, r.nickname, r.since FROM relationships r JOIN users u ON u.id = r.other_id
+        "SELECT {USER}, r.kind, r.nickname, r.since, r.ignored FROM relationships r JOIN users u ON u.id = r.other_id
          WHERE r.user_id = ?"
     );
     Ok(conn.all(&sql, [user.db()], relationship_row)?)
@@ -366,7 +366,7 @@ pub fn relationships(conn: &Connection, user: Snowflake) -> Result<Vec<Relations
 
 pub fn relationship(conn: &Connection, user: Snowflake, other: Snowflake) -> Result<Option<Relationship>> {
     let sql = format!(
-        "SELECT {USER}, r.kind, r.nickname, r.since FROM relationships r JOIN users u ON u.id = r.other_id
+        "SELECT {USER}, r.kind, r.nickname, r.since, r.ignored FROM relationships r JOIN users u ON u.id = r.other_id
          WHERE r.user_id = ? AND r.other_id = ?"
     );
     Ok(conn.one(&sql, [user.db(), other.db()], relationship_row)?)
@@ -379,6 +379,7 @@ fn relationship_row(r: &Row) -> rusqlite::Result<Relationship> {
         kind: RelationshipKind::from_code(r.get(8)?),
         nickname: r.get(9)?,
         since: r.date(10)?,
+        user_ignored: r.get(11)?,
         user: Some(user),
     })
 }

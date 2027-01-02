@@ -3,7 +3,7 @@
 use super::{account::on_discord, whose};
 use crate::{
     bridge::follow,
-    i18n::{Text, Translate, account as t, menus as mt},
+    i18n::{Text, Translate, account as t, menus as mt, people},
     manage::{
         choose::{Choice, Look, row},
         widgets::{hint, person},
@@ -86,15 +86,15 @@ impl Render for Privacy {
                     .map(|g| (i.key(g.info.id), g.info.name.clone(), crate::images::guild_icon(i, &g.info, 24.0)))
                     .collect();
                 guilds.sort_by_cached_key(|g| g.1.to_lowercase());
-                let blocked: Vec<_> = s
-                    .friends(FriendList::Blocked, Some(id))
-                    .iter()
-                    .filter_map(|f| Some((f.user, s.user(f.user)?.clone())))
-                    .collect();
-                Some((id, i.account.clone(), guilds, blocked))
+                let listed = |list| {
+                    let all = s.friends(list, Some(id)).into_iter();
+                    all.filter_map(|f| Some((f.user, s.user(f.user)?.clone()))).collect::<Vec<_>>()
+                };
+                let (blocked, ignored) = (listed(FriendList::Blocked), listed(FriendList::Ignored));
+                Some((id, i.account.clone(), guilds, blocked, ignored))
             })
         });
-        let Some((account, settings, guilds, blocked)) = known else { return page.child(whose::none(cx)) };
+        let Some((account, settings, guilds, blocked, ignored)) = known else { return page.child(whose::none(cx)) };
         let allowed = !settings.default_guilds_restricted;
         let default = SettingRow::new(cx.t(t::DM_DEFAULT)).detail(cx.t(t::DM_DEFAULT_D)).control(switch(
             "default",
@@ -151,6 +151,21 @@ impl Render for Privacy {
                 .into_any_element()
         });
         let blocked: Vec<_> = blocked.chain(nobody).collect();
+        let nobody = ignored.is_empty().then(|| hint(cx.t(people::NOBODY_IGNORED)).py(px(m.gap)).into_any_element());
+        let ignored = ignored.into_iter().map(|(key, user)| {
+            let (name, detail) = (user.display_name().to_owned(), Some(user.username.clone().into()));
+            div()
+                .flex()
+                .items_center()
+                .py(px(m.gap * 0.75))
+                .child(person(account, None, &user, name, None, detail, cx))
+                .child(
+                    button(("unignore", key.id.0), cx.t(people::STOP_IGNORING), Emphasis::Outlined, cx)
+                        .on_click(move |_, _, cx| crate::menus::ignoring::stop(key, cx)),
+                )
+                .into_any_element()
+        });
+        let ignored: Vec<_> = ignored.chain(nobody).collect();
         let official = whose::is_official(account, cx).then(|| {
             div()
                 .flex()
@@ -169,6 +184,14 @@ impl Render for Privacy {
                     .gap(px(m.gap))
                     .child(setting_group(Some(cx.t(t::BLOCKED_SECTION)), blocked, cx))
                     .child(hint(cx.t(t::BLOCKED_D)).type_scale(Type::Small)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(m.gap))
+                    .child(setting_group(Some(cx.t(people::IGNORED_SECTION)), ignored, cx))
+                    .child(hint(cx.t(people::IGNORED_D)).type_scale(Type::Small)),
             )
             .children(official)
     }

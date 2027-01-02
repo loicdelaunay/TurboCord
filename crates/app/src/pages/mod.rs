@@ -3,9 +3,11 @@
 pub mod discover;
 mod forum;
 mod friends;
+pub mod requests;
 
 pub use forum::{Forum, tag_name};
 pub use friends::Friends;
+pub use requests::Requests;
 
 use crate::i18n::{Translate, pages as t};
 use gpui_kit::{App, IntoElement};

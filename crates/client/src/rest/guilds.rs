@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 use turbocord_model::{
-    AuditLog, Emoji, Guild, Invite, Permissions, Role, ScheduledEvent, Snowflake, Sticker, User, Webhook,
+    AuditLog, Emoji, Guild, Invite, Permissions, Role, RoleColors, ScheduledEvent, Snowflake, Sticker, User, Webhook,
 };
 
 edit! {
@@ -35,6 +35,8 @@ edit! {
         name: String,
         permissions: Permissions,
         color: u32,
+        /// Instead of `color`, where the guild has `ENHANCED_ROLE_COLORS`.
+        colors: RoleColors,
         /// Lists its members apart.
         hoist: bool,
         mentionable: bool,

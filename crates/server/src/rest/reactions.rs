@@ -119,7 +119,8 @@ fn announce(
     emoji: Emoji,
 ) -> Result<()> {
     let (channel_id, guild_id) = (access.channel.id, access.channel.guild_id);
-    tx.emit(access.audience(), name, &gateway::ReactionEvent { user_id, channel_id, message_id, guild_id, emoji })
+    let event = gateway::ReactionEvent { user_id, channel_id, message_id, guild_id, emoji, ..Default::default() };
+    tx.emit(access.audience(), name, &event)
 }
 
 async fn unreact(

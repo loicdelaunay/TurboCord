@@ -35,6 +35,17 @@ pub enum Location {
 }
 
 impl Location {
+    /// The conversations that strangers started, see [`crate::State::message_requests`].
+    const REQUESTS: &str = "message-requests";
+
+    pub fn requests() -> Self {
+        Self::Page(Self::REQUESTS.into())
+    }
+
+    pub fn is_requests(&self) -> bool {
+        matches!(self, Self::Page(name) if name == Self::REQUESTS)
+    }
+
     pub fn channel(&self) -> Option<Key> {
         if let Self::Channel(key) = self { Some(*key) } else { None }
     }

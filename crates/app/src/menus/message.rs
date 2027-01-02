@@ -220,6 +220,7 @@ fn entries(channel: Key, id: Snowflake, at: Point<Pixels>, cx: &App) -> Vec<Menu
             })
             .icon(Glyph::AddReaction),
         );
+        entries.extend(popups::super_reaction::entry(channel, id, at, cx));
     }
     let mut group = Vec::new();
     if k.mine && k.written {

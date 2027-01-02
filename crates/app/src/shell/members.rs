@@ -2,6 +2,7 @@
 
 use crate::{
     bridge::follow,
+    flair,
     i18n::{Lang, Translate, shell as t},
     images, menus,
     people::{presence, status_text},
@@ -21,6 +22,7 @@ use turbocord_ui::{
     avatar::{Presence, RoleBadge},
     base::IconBtn,
     channels::{MemberRow, section_title},
+    flair::Flair,
     icons::Glyph,
     media::Source,
     page::{EmptyState, skeleton},
@@ -45,6 +47,7 @@ struct Person {
     name: SharedString,
     avatar: Option<Source>,
     color: Option<u32>,
+    flair: Flair,
     presence: Presence,
     status: Option<SharedString>,
     bot: bool,
@@ -53,13 +56,14 @@ struct Person {
     typing: bool,
 }
 
-fn person(state: &State, instance: &Instance, channel: Key, user: &User, side: f32) -> Person {
+fn person(state: &State, instance: &Instance, channel: Key, user: &User, side: f32, lang: Lang) -> Person {
     let guild = instance.guild_of(channel.id);
     let known = instance.presences.get(&user.id);
     Person {
         name: state.display_name(channel, user).to_owned().into(),
         avatar: images::member_avatar(instance, guild.map(|g| g.info.id), user, side),
         color: state.name_color(channel, user.id),
+        flair: flair::of(state, channel, user, side, flair::Place::List, lang),
         // The gateway does not always tell our own.
         presence: presence(if user.id == instance.me.id {
             instance.account.status.or(Some(Status::Online))
@@ -96,7 +100,12 @@ impl Members {
                 batch.has(Change::Typing(key))
                     || batch.any(|c| matches!(c, Change::Members(g) | Change::Guild(g) if g.instance == key.instance))
             });
-            if mine || batch.has(Change::Presence) || batch.has(Change::Tabs) || batch.has(Change::PrivateChannels) {
+            if mine
+                || batch.has(Change::Presence)
+                || batch.has(Change::Tabs)
+                || batch.has(Change::PrivateChannels)
+                || batch.has(Change::Settings)
+            {
                 cx.notify();
             }
         });
@@ -154,13 +163,13 @@ impl Members {
         let lang = cx.lang();
         enum Shown {
             Title(String, String),
-            Person(Snowflake, Person),
+            Person(Snowflake, Box<Person>),
         }
         let shown = cx.core().read(|s| {
             let instance = s.instance(channel.instance)?;
             let one = |user: Snowflake| {
                 let user = s.user(channel.with(user))?;
-                Some(Shown::Person(user.id, person(s, instance, channel, user, m.avatar_list)))
+                Some(Shown::Person(user.id, Box::new(person(s, instance, channel, user, m.avatar_list, lang))))
             };
             let Some(guild) = instance.guild_of(channel.id) else {
                 // A group, or one person: everybody at once, ourselves last.
@@ -204,6 +213,7 @@ impl Members {
             Some(Shown::Person(id, p)) => MemberRow::new(("member", index), p.name, p.presence)
                 .avatar(p.avatar)
                 .name_color(p.color)
+                .flair(p.flair)
                 .status(p.status)
                 .tag(p.bot.then(|| cx.t(t::APP_TAG)))
                 .role(p.role)

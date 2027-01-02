@@ -136,6 +136,8 @@ settings! {
         player: bool = false,
         /// How long the call has lasted, next to its channel.
         call_timer: bool = true,
+        /// What people put around their picture and behind their name.
+        decorations: bool = true,
         /// Translations made on this computer.
         translator: bool = false,
         /// What messages are translated into, `None` for the language of the application.
