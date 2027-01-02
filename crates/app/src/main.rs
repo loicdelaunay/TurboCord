@@ -22,6 +22,7 @@ mod bridge;
 mod cache;
 mod calls;
 mod chat;
+mod clipboard;
 mod dev;
 mod dialogs;
 mod errors;

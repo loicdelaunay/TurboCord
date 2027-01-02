@@ -8,6 +8,7 @@ use crate::{
     },
     speech::{self, Trouble},
 };
+use std::time::Instant;
 use turbocord_core::Snowflake;
 use turbocord_speech::{Ask, Failure, Heard, Language};
 
@@ -90,15 +91,18 @@ fn a_call_is_noted_with_who_comes_and_goes(cx: &mut TestAppContext) {
     std::thread::sleep(Duration::from_millis(2000));
     app.core.leave_call();
     app.until(|s| s.call.is_none());
-    until(|| {
+    let whole = ["carol +", "bob: Hello.", "carol: Hello.", "carol -", "bob: Hello."];
+    let limit = Instant::now() + Duration::from_secs(20);
+    while !app.notes().iter().any(|note| note.whom.is_none() && words(note) == whole) {
+        let mut seen = || app.notes().into_iter().map(|note| (note.whom.clone(), note.lines)).collect::<Vec<_>>();
+        assert!(Instant::now() < limit, "{:#?}", seen());
+        std::thread::sleep(Duration::from_millis(20));
         app.settle();
-        app.notes().iter().any(|note| note.whom.is_none() && words(note).len() == 5)
-    });
+    }
     let notes = app.notes();
     assert!(notes.len() == 2 && notes.iter().all(|note| note.ended.is_some()));
     let (one, all) = (&notes[0], &notes[1]);
     assert_eq!(all.there, ["alice", "bob"]);
-    assert_eq!(words(all), ["carol +", "bob: Hello.", "carol: Hello.", "carol -", "bob: Hello."]);
     assert_eq!(words(one), ["carol +", "carol: Hello.", "carol -"]);
     assert!(app.bounds("noting").is_none());
     // Read together, what both heard is there once. Who came was seen once as well.

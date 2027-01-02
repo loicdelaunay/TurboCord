@@ -57,6 +57,9 @@ jobs:
       - run: rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --locked --no-fail-fast
+      # It takes the clipboard of the computer: never with the other tests.
+      - if: runner.os == 'Windows'
+        run: cargo test -p turbocord --bin turbocord --locked -- --ignored windows_has_both
       # Where a test program stopped, when the system ended it.
       - if: failure() && runner.os == 'macOS'
         run: |

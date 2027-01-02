@@ -46,6 +46,8 @@ gpui-kit.workspace = true
 gpui-kit-material.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Pictures for other programs: GPUI only gives them text.
+arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 libc = "0.2"
 # The key held to talk, on X11. The version GPUI uses.
 x11rb = { version = "0.13", default-features = false, features = ["xinput"] }
@@ -66,6 +68,8 @@ tray-icon = { version = "0.29", default-features = false }
 # What plays. The version GPUI uses.
 windows = { version = "0.62", default-features = false, features = ["std", "Media_Control", "Storage_Streams"] }
 windows-registry = "0.101"
+# Pictures as older programs read them. GPUI only gives them as PNG.
+clipboard-win = { version = "5.5", default-features = false, features = ["std"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Media_Audio",

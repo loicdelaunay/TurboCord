@@ -41,6 +41,9 @@ texts! {
     position_or_more(index, count) = "{index} of {count} or more" | "{index} sur {count} ou plus";
     PICTURES = "Pictures of the conversation" | "Images de la conversation";
     picture_by(name, date) = "Picture of {name}, {date}" | "Image de {name}, {date}";
+    COPY_PICTURE = "Copy the picture" | "Copier l’image";
+    PICTURE_COPIED = "The picture was copied." | "L’image est copiée.";
+    PICTURE_NOT_COPIED = "The picture could not be copied." | "L’image n’a pas pu être copiée.";
     SAVE_PICTURE = "Save the picture" | "Enregistrer l’image";
     SAVE_VIDEO = "Save the video" | "Enregistrer la vidéo";
     COPY_ADDRESS = "Copy its address" | "Copier son adresse";

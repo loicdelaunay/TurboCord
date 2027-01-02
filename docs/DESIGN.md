@@ -195,6 +195,8 @@ shapes, state layers, type scale and motion come from Material 3.
 - **Around an avatar, behind a member**: they follow the setting of the animated pictures,
   but are still in lists unless these always move. The moving version is only read once it has to move. What is behind a name fades before
   reaching it. One switch of the features turns both off.
+- **A picture can be copied** without being saved, from its menu, in the viewer, or there with Ctrl+C: the picture
+  itself, as large as it is, without what its file says of where it was taken.
 - **Emoji and stickers are found from a column on the left**: what was used last, the guild on screen, the others as
   in the bar, then the kinds of emoji. It follows the grid, and a button for the kinds stays in sight below many
   guilds. In a narrow window, there are fewer emoji on a line.

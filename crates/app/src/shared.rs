@@ -90,6 +90,7 @@ pub fn with_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static
 }
 
 pub fn copy(text: impl Into<String>, cx: &mut App) {
+    crate::clipboard::text_was_copied();
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.into()));
     crate::overlay::toast(cx.t(crate::i18n::common::COPIED), cx);
 }

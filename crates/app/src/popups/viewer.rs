@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     chat::{Medium, Origin, save},
-    errors, format,
+    clipboard, errors, format,
     i18n::{Translate, media, popups as t},
     keys::{self, SavePicture, ZoomIn, ZoomOut, ZoomReset},
     menus,
@@ -307,7 +307,7 @@ impl Viewer {
             ("-", _) => self.zoom_by(1.0 / 1.5, window, cx),
             ("0", _) => self.zoom_to(1.0, None, window, cx),
             ("1", _) => self.zoom_to(self.real_zoom(window, cx).unwrap_or(1.0), None, window, cx),
-            ("c", Some(medium)) if held => copy(medium.url.to_string(), cx),
+            ("c", Some(medium)) if held => clipboard::copy_picture(&medium, cx),
             ("enter" | "space", _) if hidden => self.reveal(cx),
             ("menu", _) => self.menu(self.stage(window).center(), window, cx),
             ("escape", _) => close(window, cx),
@@ -451,6 +451,11 @@ impl Viewer {
                 buttons.push(search.into_any_element());
             }
             if roomy {
+                let copied = shot.medium.clone();
+                let picture = button("copy", Glyph::Copy, cx.t(media::COPY_PICTURE)).on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    clipboard::copy_picture(&copied, cx);
+                });
                 let (linked, opened) = (shot.medium.url.clone(), shot.medium.url.clone());
                 let link = button("link", Glyph::Link, cx.t(media::COPY_LINK)).on_click(move |_, _, cx| {
                     cx.stop_propagation();
@@ -460,7 +465,7 @@ impl Viewer {
                     cx.stop_propagation();
                     turbocord_ui::open_link(&opened, cx);
                 });
-                buttons.extend([link.into_any_element(), open.into_any_element()]);
+                buttons.extend([picture, link, open].map(IntoElement::into_any_element));
             } else {
                 let more = cx.listener(|this, e: &ClickEvent, window, cx| {
                     cx.stop_propagation();

@@ -10,6 +10,7 @@ mod decode;
 mod glyph;
 mod picture;
 
+pub use decode::whole;
 pub use picture::Picture;
 
 use anyhow::{Context as _, Result, bail, ensure};

@@ -41,13 +41,19 @@ pub(super) fn decode(bytes: &[u8], target: (u32, u32), fit: Fit, animated: bool)
     if animated && let Some(frames) = animation(bytes, format, target, fit, BUDGET)? {
         return Ok(frames);
     }
+    Ok(vec![self::fit(whole(bytes)?, target, fit)])
+}
+
+/// A picture as large as it is, upright. Only the first image of one that moves.
+pub fn whole(bytes: &[u8]) -> Result<RgbaImage> {
+    let format = image::guess_format(bytes).context("unknown image format")?;
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits());
     let mut decoder = reader.into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    Ok(vec![self::fit(image.into_rgba8(), target, fit)])
+    Ok(image.into_rgba8())
 }
 
 /// The size of the picture itself, upright. Only its header is read.
